@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,6 +59,7 @@ def test_addresses_and_keys() -> None:
     assert "abc" not in body["url"] and body["secret"] == ("MCP_AMAP_KEY", "abc")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in for npm is a shell script")
 async def test_a_program_is_installed_once_and_kept_in_its_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
