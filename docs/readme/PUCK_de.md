@@ -1,5 +1,10 @@
 # Puck
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/puck/Puck-Logo-auf-dunkel.svg">
+  <img src="../../assets/brand/puck/Puck-Logo-auf-hell.svg" alt="" width="294" height="100">
+</picture>
+
 Puck ist ein persönlicher Agent, der auf deinem eigenen Rechner läuft. Er denkt mit, verfolgt Ziele und Routinen, füllt einen Feed mit Fundstücken und ist auf allen Geräten derselbe: im Browser, auf dem iPhone und unter Linux. Grundlage ist [nanoMuse](https://github.com/nano-muse/nanoMuse).
 
 ## Server einrichten

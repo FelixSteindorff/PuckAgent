@@ -1,4 +1,6 @@
 New in this version:
+- Puck has an icon of its own: a light P on midnight blue with an amber dot.
+- The first screen now says clearly that Puck needs a server of your own or an API key.
 - Notifications: Puck reaches you on the lock screen when it has something for you or needs an approval. Turn it on under Settings, Notifications from the server.
 - The name Puck is used everywhere.
 

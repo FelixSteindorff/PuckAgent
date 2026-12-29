@@ -41,7 +41,6 @@ jobs:
               - "android/**"
               - "scripts/android/**"
               - "scripts/rebrand.py"
-              - "scripts/gen-android-icons.py"
               - ".github/workflows/android.yml"
 
   debug-apk:

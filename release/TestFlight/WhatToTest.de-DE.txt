@@ -1,4 +1,6 @@
 Neu in dieser Fassung:
+- Puck hat ein eigenes Icon: ein helles P auf Mitternachtsblau mit einem bernsteinfarbenen Punkt.
+- Der Startbildschirm sagt jetzt klar, dass Puck einen eigenen Server oder einen API-Schlüssel braucht.
 - Mitteilungen: Puck meldet sich auf dem Sperrbildschirm, wenn er etwas für dich hat oder eine Freigabe braucht. Einschalten unter Einstellungen, Mitteilungen vom Server.
 - Der Name Puck steht jetzt überall.
 

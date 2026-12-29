@@ -73,9 +73,9 @@ Test-only: JUnit 4.13.2 (**EPL-1.0**), MockWebServer 4.12.0 (**Apache-2.0**), ko
 | models.dev registry snapshot | `android/src/ios/Resources/models-dev-api.json` | **MIT** ([models.dev](https://models.dev)) | |
 | Swift packages: SwiftAnthropic (**MIT**), swift-cmark (**BSD-2-Clause**), SwiftMath (**MIT**), RealTimeCutVADLibrary (**MIT**) and the Apache-2.0 Swift Server packages they pull in | `Minis.xcodeproj`, pinned in `Package.resolved` | as listed | Versions in upstream's inventory |
 
-### The nanoMuse mark
+### Names and marks
 
-The name nanoMuse and the mark in `assets/brand/` are the project's own. Use them to refer to this project; do not use them to suggest that something else is nanoMuse or endorsed by it.
+The name nanoMuse and its mark belong to the [nanoMuse](https://github.com/nano-muse/nanoMuse) project; Puck does not use that mark. The mark in `assets/brand/puck/` is Puck's own. Use it to refer to this project, not to suggest that something else is Puck or endorsed by it. Its word mark is set in Manrope (SIL Open Font License 1.1), converted to paths.
 
 ### The default face
 

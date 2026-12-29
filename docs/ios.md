@@ -33,7 +33,7 @@ android/deps/build_ish.sh
 android/deps/prepare_alpine_rootfs.sh
 android/deps/build_rclone_ios.sh
 scripts/rebrand.py               the `ios()` step: ids, names, versions, strings, links, colours
-scripts/gen-ios-icons.py         the app icon and the four alternates, from assets/brand/
+scripts/puck_icons.py            the two alternate app icons, the launch mark and the previews
 .github/workflows/ios-testflight.yml
 ```
 

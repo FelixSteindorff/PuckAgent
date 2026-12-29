@@ -21,7 +21,7 @@ android/deps/build_ish.sh
 android/deps/prepare_alpine_rootfs.sh
 android/deps/build_rclone_ios.sh
 scripts/rebrand.py               其中的 `ios()` 一步：id、名字、版本、字符串、链接、颜色
-scripts/gen-ios-icons.py         App 图标和四款备选图标，来自 assets/brand/
+scripts/puck_icons.py            两款备选 App 图标、启动画面标志和预览图
 .github/workflows/ios-testflight.yml
 ```
 

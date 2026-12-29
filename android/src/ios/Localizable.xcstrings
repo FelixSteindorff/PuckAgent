@@ -48607,55 +48607,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepSeek für den Chat und Qwen für die Hände, mit einem kostenlosen Guthaben pro Konto, bezahlt vom Entwickler. Nichts einzurichten."
+            "value" : "Das Modell, das dein Server anbietet. Nichts einzurichten."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepSeek for chat and Qwen for the hands, with a free allowance per account paid by the developer. Nothing to configure."
+            "value" : "The model your server offers. Nothing to configure."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepSeek para el chat y Qwen para las manos, con un saldo gratuito por cuenta que paga el desarrollador. Nada que configurar."
+            "value" : "El modelo que ofrece tu servidor. No hay nada que configurar."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepSeek pour le chat et Qwen pour les mains, avec un crédit gratuit par compte payé par le développeur. Rien à configurer."
+            "value" : "Le modèle proposé par votre serveur. Rien à configurer."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "チャットは DeepSeek、ハンズは Qwen。開発者が負担する無料枠がアカウントごとに付きます。設定は不要です。"
+            "value" : "サーバーが提供するモデルです。設定は不要です。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "채팅은 DeepSeek, 손은 Qwen. 개발자가 부담하는 계정당 무료 사용량이 있습니다. 설정할 것이 없습니다."
+            "value" : "서버가 제공하는 모델입니다. 설정할 것이 없습니다."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DeepSeek для чата и Qwen для рук, с бесплатным лимитом на аккаунт, который оплачивает разработчик. Настраивать нечего."
+            "value" : "Модель, которую предлагает ваш сервер. Настраивать нечего."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "对话用 DeepSeek，动手用 Qwen；每个账号都有一份由开发者承担的免费额度，不用配置。"
+            "value" : "你的服务器提供的模型，无需配置。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "對話用 DeepSeek，動手用 Qwen；每個帳號都有一份由開發者承擔的免費額度，不用配置。"
+            "value" : "你的伺服器提供的模型，無需設定。"
           }
         }
       }
@@ -81419,55 +81419,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Telefonnummer aus Festlandchina oder E-Mail"
+            "value" : "E-Mail-Adresse"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mainland China phone number or e-mail"
+            "value" : "E-mail address"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Número de teléfono de China continental o correo"
+            "value" : "Correo electrónico"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Numéro de Chine continentale ou e-mail"
+            "value" : "Adresse e-mail"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "中国本土の電話番号またはメールアドレス"
+            "value" : "メールアドレス"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "중국 본토 휴대전화 번호 또는 이메일"
+            "value" : "이메일 주소"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Номер телефона материкового Китая или эл. почта"
+            "value" : "Адрес эл. почты"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "中国大陆手机号或邮箱"
+            "value" : "电子邮箱"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "中國大陸手機號或信箱"
+            "value" : "電子郵件地址"
           }
         }
       }
@@ -88834,55 +88834,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puck ist ein gemeinnütziges quelloffenes Community-Projekt, kostenlos, für immer. Das Modell kommt mit einem kostenlosen Guthaben, bezahlt vom Entwickler; danach dein eigener Schlüssel. Nichts wird verkauft; was das Relay behält, steht in der Datenschutzerklärung, und Einstellungen → Datenkontrolle gehört dir."
+            "value" : "Puck ist ein kostenloses quelloffenes Projekt ohne zentralen Dienst. Das Modell kommt von deinem Server oder über deinen eigenen Schlüssel. Nichts wird verkauft. Was wo gespeichert wird, steht in der Datenschutzerklärung; unter Einstellungen → Datenkontrolle bestimmst du selbst."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puck is a non-profit open-source community project, free, forever. The model comes with a free allowance paid by the developer; after that, your own key. Nothing is sold; what the relay keeps is in the privacy policy, and Settings → Data controls is yours."
+            "value" : "Puck is a free open-source project without a central service. The model comes from your server or from your own key. Nothing is sold. What is stored where is in the privacy policy; Settings → Data controls is yours."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puck es un proyecto comunitario de código abierto y sin ánimo de lucro: gratuito, para siempre. El modelo viene con un saldo gratuito que paga el desarrollador; después, tu propia clave. No se vende nada; lo que guarda el relay está en la política de privacidad, y Ajustes → Control de datos es tuyo."
+            "value" : "Puck es un proyecto libre y gratuito sin servicio central. El modelo viene de tu servidor o de tu propia clave. No se vende nada. La política de privacidad explica qué se guarda y dónde; en Ajustes → Controles de datos decides tú."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puck est un projet communautaire open source sans but lucratif, gratuit, pour toujours. Le modèle vient avec un crédit gratuit payé par le développeur ; ensuite, votre propre clé. Rien n’est vendu ; ce que le relais conserve est dans la politique de confidentialité, et Réglages → Contrôle des données vous appartient."
+            "value" : "Puck est un projet libre et gratuit, sans service central. Le modèle vient de votre serveur ou de votre propre clé. Rien n’est vendu. La politique de confidentialité indique ce qui est stocké et où ; Réglages → Contrôle des données vous appartient."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puck は非営利のオープンソースコミュニティプロジェクトで、ずっと無料です。モデルには開発者が負担する無料枠が付き、その後は自分のキーを使います。何も売りません。リレーが保持するものはプライバシーポリシーに書かれ、設定 → データ管理はあなたのものです。"
+            "value" : "Puck は中央サービスを持たない無料のオープンソースプロジェクトです。モデルはあなたのサーバーまたは自分のキーから利用します。販売は一切ありません。保存先はプライバシーポリシーに記載されており、設定 → データ管理で自分で決められます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puck는 비영리 오픈 소스 커뮤니티 프로젝트이며, 영원히 무료입니다. 모델에는 개발자가 부담하는 무료 사용량이 딸려 있고, 그다음은 내 키입니다. 아무것도 팔지 않습니다. 릴레이가 보관하는 것은 개인정보 처리방침에 있고, 설정 → 데이터 관리는 내 것입니다."
+            "value" : "Puck은 중앙 서비스가 없는 무료 오픈 소스 프로젝트입니다. 모델은 당신의 서버나 자신의 키로 사용합니다. 아무것도 판매하지 않습니다. 무엇이 어디에 저장되는지는 개인정보 처리방침에 있으며, 설정 → 데이터 관리에서 직접 정할 수 있습니다."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puck является некоммерческим проектом сообщества с открытым кодом, бесплатным навсегда. Модель идёт с бесплатным лимитом, который оплачивает разработчик; дальше нужен ваш собственный ключ. Ничего не продаётся; что хранит релей, написано в политике конфиденциальности, а Настройки → Управление данными в ваших руках."
+            "value" : "Puck — бесплатный проект с открытым кодом без центрального сервиса. Модель предоставляет ваш сервер или ваш собственный ключ. Ничего не продаётся. Что и где хранится, описано в политике конфиденциальности; в «Настройки → Управление данными» решаете вы."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puck 是非营利的开源社区项目，永久免费。模型自带一份由开发者承担的免费额度，用完换自己的 key。数据不会出售；服务器保存什么写在隐私政策里，「设置 → 数据控制」由你决定。"
+            "value" : "Puck 是免费的开源项目，没有中央服务。模型来自你的服务器或你自己的密钥。不出售任何东西。数据存放在哪里见隐私政策；设置 → 数据控制由你决定。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puck 是非營利的開源社區項目，永久免費。模型自帶一份由開發者承擔的免費額度，用完換自己的 key。數據不會出售；伺服器保存什麼寫在隱私政策裡，「設置 → 數據控制」由你決定。"
+            "value" : "Puck 是免費的開源專案，沒有中央服務。模型來自你的伺服器或你自己的金鑰。不出售任何東西。資料存放在哪裡見隱私權政策；設定 → 資料控制由你決定。"
           }
         }
       }
@@ -100602,55 +100602,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ein Konto hält deine Geräte zusammen und trägt die kostenlose Modellnutzung; nichts wird berechnet. Dein eigener API-Schlüssel kann gleich danach dazu."
+            "value" : "Puck braucht einen Server: deinen eigenen oder den einer Person, der du vertraust. Er hält deine Geräte zusammen und kann ein Modell mitbringen. Ohne Server geht es mit deinem eigenen API-Schlüssel."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "One account keeps your devices together and carries the free model use; nothing is charged. Your own API key can be added right after."
+            "value" : "Puck needs a server: your own, or that of somebody you trust. It keeps your devices together and can bring a model. Without a server, use your own API key."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Una cuenta mantiene tus dispositivos juntos y trae el uso gratuito del modelo; no se cobra nada. Tu propia clave de API se puede añadir justo después."
+            "value" : "Puck necesita un servidor: el tuyo o el de alguien de confianza. Mantiene unidos tus dispositivos y puede aportar un modelo. Sin servidor, usa tu propia clave de API."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un compte relie vos appareils et porte l’usage gratuit du modèle ; rien n’est facturé. Votre propre clé d’API peut être ajoutée juste après."
+            "value" : "Puck a besoin d’un serveur : le vôtre ou celui d’une personne de confiance. Il relie vos appareils et peut fournir un modèle. Sans serveur, utilisez votre propre clé API."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "1 つのアカウントでデバイスがつながり、無料のモデル利用も付いてきます。料金はかかりません。自分の API キーはすぐあとで追加できます。"
+            "value" : "Puck にはサーバーが必要です。自分のもの、または信頼できる人のものを使えます。端末をつなぎ、モデルも提供できます。サーバーがない場合は自分の API キーを使ってください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "계정 하나가 기기들을 묶어 주고 무료 모델 사용량을 담습니다. 요금은 없습니다. 내 API 키는 바로 다음에 추가할 수 있습니다."
+            "value" : "Puck에는 서버가 필요합니다. 직접 운영하거나 믿을 수 있는 사람의 서버를 쓰세요. 기기를 이어 주고 모델도 제공할 수 있습니다. 서버가 없으면 자신의 API 키를 사용하세요."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Один аккаунт связывает ваши устройства и несёт бесплатное использование модели; ничего не списывается. Свой API-ключ можно добавить сразу после."
+            "value" : "Puck нужен сервер: ваш или того, кому вы доверяете. Он связывает ваши устройства и может предоставить модель. Без сервера используйте свой ключ API."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "一个账号连起你的几台设备，也承载免费的模型额度；不收费。登录之后随时可以改用自己的 API key。"
+            "value" : "Puck 需要一台服务器：你自己的，或你信任的人的。它把你的设备连在一起，也可以提供模型。没有服务器时，请使用自己的 API 密钥。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "一個帳號連起你的幾臺設備，也承載免費的模型額度；不收費。登錄之後隨時可以改用自己的 API key。"
+            "value" : "Puck 需要一台伺服器：你自己的，或你信任的人的。它把你的裝置連在一起，也可以提供模型。沒有伺服器時，請使用自己的 API 金鑰。"
           }
         }
       }
@@ -130873,55 +130873,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Anmelden · kostenlos"
+            "value" : "Bei einem Server anmelden"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sign in · free"
+            "value" : "Sign in to a server"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Iniciar sesión, gratis"
+            "value" : "Iniciar sesión en un servidor"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se connecter · gratuit"
+            "value" : "Se connecter à un serveur"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "サインイン · 無料"
+            "value" : "サーバーにサインイン"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "로그인 · 무료"
+            "value" : "서버에 로그인"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Войти · бесплатно"
+            "value" : "Войти на сервер"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "登录，免费开始"
+            "value" : "登录服务器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "登錄，免費開始"
+            "value" : "登入伺服器"
           }
         }
       }
@@ -131463,55 +131463,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Melde dich mit einer Telefonnummer oder E-Mail-Adresse an und leg gleich mit einem Startguthaben los, kein eigener Schlüssel nötig. Ein eigener Anbieter kann jederzeit dazu."
+            "value" : "Wähle zuerst deinen Server, dann melde dich mit E-Mail-Adresse und Code an. Ein eigener Modellanbieter kann jederzeit dazu."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sign in with a phone number or an e-mail address and start right away with a starter allowance, no key of your own needed. A provider of your own can be added at any time."
+            "value" : "Choose your server below, then sign in with your e-mail address and a code. A model provider of your own can be added at any time."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Inicia sesión con un número de teléfono o una dirección de correo y empieza enseguida con un saldo inicial, sin necesidad de una clave propia. Puedes añadir un proveedor propio en cualquier momento."
+            "value" : "Elige primero tu servidor y luego inicia sesión con tu correo y un código. Puedes añadir tu propio proveedor de modelos en cualquier momento."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connectez-vous avec un numéro de téléphone ou une adresse e-mail et commencez tout de suite avec un crédit de départ, sans clé à vous. Un fournisseur à vous peut être ajouté à tout moment."
+            "value" : "Choisissez d’abord votre serveur, puis connectez-vous avec votre adresse e-mail et un code. Vous pouvez ajouter votre propre fournisseur de modèles à tout moment."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "電話番号かメールアドレスでサインインすると、初回の無料枠ですぐに始められます。自分のキーは不要です。自分のプロバイダはいつでも追加できます。"
+            "value" : "先にサーバーを選び、メールアドレスとコードでサインインします。自分のモデルプロバイダーはいつでも追加できます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "휴대전화 번호나 이메일 주소로 로그인하면 시작 사용량으로 바로 시작할 수 있습니다. 내 키가 필요 없습니다. 내 제공자는 언제든 추가할 수 있습니다."
+            "value" : "먼저 서버를 선택한 다음 이메일 주소와 코드로 로그인하세요. 자신의 모델 제공자는 언제든지 추가할 수 있습니다."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Войдите по номеру телефона или адресу электронной почты и начните сразу со стартовым лимитом, свой ключ не нужен. Своего провайдера можно добавить в любой момент."
+            "value" : "Сначала выберите сервер, затем войдите с адресом эл. почты и кодом. Своего поставщика моделей можно добавить в любое время."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用手机号或邮箱登录，就能拿到一份赠送额度直接开始，不需要自己的 key。随时都可以再接入自己的模型。"
+            "value" : "先选择你的服务器，再用电子邮箱和验证码登录。随时可以添加自己的模型提供商。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "用手機號或電郵登入，就能拿到一份贈送額度直接開始，不需要自己的 key。隨時都可以再接入自己的模型。"
+            "value" : "先選擇你的伺服器，再用電子郵件和驗證碼登入。隨時可以新增自己的模型供應商。"
           }
         }
       }

@@ -10,6 +10,7 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 - Added `server/install.sh`: one command sets up the agent, its web app and the relay on a fresh Debian or Ubuntu machine.
 - Added `release/` for building the Linux and the iPhone app with your own ids.
 - Added notifications for the iPhone app that need no company in between but Apple: the runtime hands them to the account's relay, which signs in to Apple with the operator's own key (`APNS_*`). A relay without a key can pass a bare wake-up to another one (`PUSH_GATEWAY`). The text on the lock screen can be left out.
+- Puck has its own icon and logo in every app. The iPhone app's light and dark icons are now icon sets, so Apple no longer reports missing sizes; the two "Legacy" icons are gone.
 - Mail with the sign-in codes comes in German and English and carries the name Puck.
 
 ### Cloud

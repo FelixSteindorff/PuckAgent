@@ -1,10 +1,6 @@
 {
   "images": [
     {
-      "idiom": "universal",
-      "scale": "1x"
-    },
-    {
       "filename": "mark@2x.png",
       "idiom": "universal",
       "scale": "2x"
@@ -13,6 +9,28 @@
       "filename": "mark@3x.png",
       "idiom": "universal",
       "scale": "3x"
+    },
+    {
+      "filename": "mark-dark@2x.png",
+      "idiom": "universal",
+      "scale": "2x",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    },
+    {
+      "filename": "mark-dark@3x.png",
+      "idiom": "universal",
+      "scale": "3x",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
     }
   ],
   "info": {

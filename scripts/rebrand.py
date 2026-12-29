@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Turn the OpenMinis tree in android/ into nanoMuse. Idempotent; re-run after every
-upstream pull (CONTRIBUTING.md), then scripts/gen-android-icons.py.
+upstream pull (CONTRIBUTING.md), then scripts/puck_icons.py.
 
 What it changes, and only this:
 
@@ -22,7 +22,7 @@ What it changes, and only this:
   including the app group and iCloud container), the display names, MARKETING_VERSION /
   CURRENT_PROJECT_VERSION, "Minis" -> "nanoMuse" in Swift string literals and in
   Localizable.xcstrings (keys renamed, every translation updated), the About links, the
-  Soul emoji, the accent colour. Icons: scripts/gen-ios-icons.py.
+  Soul emoji, the accent colour. Icons: scripts/puck_icons.py.
 
 Anything else is a hand edit marked `// nanoMuse:` in the file.
 

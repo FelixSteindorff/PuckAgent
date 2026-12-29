@@ -1,36 +1,20 @@
-# nanoMuse brand
-
-Decided 2026-09-24. The app icon and the in-app colour system are one decision: the palette
-is derived from the icon so the whole app matches the tile on the home screen.
+# Puck's brand
 
 ## The mark
 
-One continuous pen stroke that reads as an **N**: a hooked entry, one rounded peak, a long
-diagonal, a tight valley, and an upward exit: an N with one arch, drawn without lifting the
-pen. The mark is abstract on purpose: it is a gesture first and a letter second.
+A sturdy lavender P on midnight blue. The small amber dot at its top right is a status light: an agent that stays attentive in the background. It does not claim that the app is online. The P carries the recognition, so the mark also works in one colour.
 
-- Source of truth: `assets/brand/nanomuse-icon-source-1024.png` (final render, white squircle on
-  brand blue). Everything else is derived from it.
-- `assets/brand/nanomuse-mark.svg`: the stroke alone, traced as a single filled path, viewBox
-  `0 0 100 100` in tile coordinates, gradient fill.
-- `assets/brand/nanomuse-icon.svg`: white squircle tile (`rx=27`) + mark. This is the app icon.
-- `assets/brand/nanomuse-icon-on-blue.svg`: the icon on the brand-blue backdrop, for
-  store listings and the splash only. Wherever the icon stands for the app (README, site,
-  social card, favicon) it is the plain tile: white, the mark, a hairline edge, no backdrop.
-- `assets/brand/nanomuse-mark-rgba-688.png`: the stroke with alpha, 688 px, raster fallback.
-- `docs/app-icon.png`: the tile rendered with rounded corners (27 % radius, transparent
-  outside, a hairline `#D9D9DE` edge so it keeps its shape on white), 512 px: the icon as it
-  sits on a home screen. This is the README hero and the picture to use wherever
-  the app is shown as an app.
+- `assets/brand/puck/`: the drawings, as mark (`Zeichen`) and as word mark (`Logo`), for light (`auf-hell`) and dark (`auf-dunkel`) pages and in one colour (`einfarbig`), and the pictures for Google Play.
+- `scripts/puck_icons.py`: draws the icons of the iPhone, web, relay and desktop apps from the same shape. The Android resources come from the design package and are kept as they are.
+- Midnight `#12182C`, in dark mode `#090E1B`; lavender `#F1EDFF`; amber `#FFC277`. On a light page `#272052` and `#9C4B13`.
+- Alt text: "Puck: lavender P with an amber signal dot on midnight blue". Beside the word Puck the mark is decoration and has an empty alt text.
+- The word mark is set in Manrope (SIL Open Font License) and converted to paths.
 
-The icon is **not** the mascot. The default face is the bundled **dragon** (`web/public/avatars/`,
-the Android app's `avatar/`); the other choices are an emoji on a colour and a face made in
-the avatar studio. The red panda of the early releases retired in 0.1.23. Never put the dragon
-(or the old red panda) on the launcher icon, and never put the N mark in the chat as a face.
+The mark stands for the app, never for the agent in a chat; the agent has its own face.
+
+The colours of the interface below are still nanoMuse's.
 
 ## Colour
-
-Measured from the icon.
 
 | Token | Value | Use |
 |---|---|---|
@@ -68,20 +52,3 @@ monochrome: your pill, the send button and the selected tab are the ink colour o
 canvas, and the blue is left to links and the status line (`ChatColors.kt`, written by
 `scripts/rebrand.py`). The dragon's own colours stay inside the avatar; they are not UI
 colours.
-
-## Android mapping (done in S1)
-
-- Adaptive icon: background layer = solid `#FFFFFF`; foreground layer = the mark as a
-  `VectorDrawable` whose `fillColor` is the two-stop linear gradient above; monochrome layer =
-  the same path with a flat fill (Android tints it).
-- Icon skins (activity aliases kept from OpenMinis): *Auto* = white tile; *Light* = white tile;
-  *Dark* = `#0F1B33` tile with a white mark.
-- Notification small icon: the mark, flat white, 24 dp.
-- Never ship the old OpenMinis icon, name or the letter-n drafts.
-
-## Don'ts
-
-- Don't recolour the mark outside the blue gradient / flat white / flat black.
-- Don't rotate, outline, or add a shadow to the stroke.
-- Don't place the mark on the brand blue without the white tile (contrast).
-- Don't use another product's mark, name or blue as an asset; the only mark is ours.

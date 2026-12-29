@@ -1,5 +1,10 @@
 # Puck
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/puck/Puck-Logo-auf-dunkel.svg">
+  <img src="assets/brand/puck/Puck-Logo-auf-hell.svg" alt="" width="294" height="100">
+</picture>
+
 Puck is a personal agent that runs on a machine of your own. It thinks ahead, keeps goals and routines, writes you a feed of things it found, and is the same Puck on every device: in the browser, on the iPhone and on Linux.
 
 [Deutsche Kurzfassung](docs/readme/PUCK_de.md)
