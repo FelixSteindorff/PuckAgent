@@ -123,8 +123,16 @@ class CalendarFeeds:
     def fetched_at(self) -> float:
         return max((s.fetched_at for s in self.states.values()), default=0.0)
 
+    @property
+    def _oldest(self) -> float:
+        """When the feed that waited longest was fetched: one may be fetched on its own."""
+        times = [
+            self.states[f.name].fetched_at for f in self.settings.feeds if f.name in self.states
+        ]
+        return min(times, default=0.0)
+
     def stale(self) -> bool:
-        return time.time() - self.fetched_at > self.settings.refresh_minutes * 60
+        return time.time() - self._oldest > self.settings.refresh_minutes * 60
 
     def _url(self, raw: str) -> str:
         url = raw
@@ -174,12 +182,13 @@ class CalendarFeeds:
             url = url[len("file://") :]
         return await asyncio.to_thread(Path(url).expanduser().read_text, "utf-8")
 
-    async def refresh(self, force: bool = False) -> dict[str, Any]:
-        """Fetch every feed (if stale or ``force``); each feed fails on its own."""
+    async def refresh(self, force: bool = False, only: set[str] | None = None) -> dict[str, Any]:
+        """Fetch every feed (if stale or ``force``), or at once those named in ``only``; each
+        feed fails on its own."""
         if not self.settings.enabled:
             return self.status()
         async with self._lock:
-            if not force and not self.stale():
+            if not force and only is None and not self.stale():
                 return self.status()
             wanted = {f.name for f in self.settings.feeds}
             for name in list(self.states):
@@ -187,6 +196,8 @@ class CalendarFeeds:
                     del self.states[name]
             texts: dict[str, str] = {}
             for feed in self.settings.feeds:
+                if only is not None and feed.name not in only:
+                    continue
                 state = self.states.setdefault(feed.name, FeedState(feed.name))
                 url = ""
                 try:

@@ -27,6 +27,7 @@ from nanomuse.config import (
     PROTOCOLS,
     CalendarFeedSettings,
     ContactSourceSettings,
+    MailboxSettings,
     MCPServerSettings,
     apply_app_settings,
     check_provider,
@@ -508,6 +509,10 @@ class Connections:
         self._toml_feeds = [
             f for f in svc.settings.connectors.calendar.feeds if f.name not in app_feeds
         ]
+        app_boxes = {b.get("name") for b in (self.data.get("email") or {}).get("more") or []}
+        self._toml_boxes = [
+            b for b in svc.settings.connectors.email.more if b.name not in app_boxes
+        ]
         app_sources = {
             c.get("name") for c in (self.data.get("contacts") or {}).get("sources") or []
         }
@@ -587,6 +592,7 @@ class Connections:
         configured = bool(
             email.imap_host and email.smtp_host and address and self.vault.get(EMAIL_PASSWORD)
         )
+        app_boxes = {b.get("name") for b in (self.data.get("email") or {}).get("more") or []}
         app_mcp = {m["name"] for m in (self.data.get("mcp") or {}).get("servers") or []}
         live_tools: dict[str, int] = {}
         for t in self.svc.app.tools:
@@ -632,6 +638,19 @@ class Connections:
                 "smtp_port": email.smtp_port,
                 "smtp_starttls": email.smtp_starttls,
                 "password_set": bool(self.vault.get(EMAIL_PASSWORD)),
+                "more": [
+                    {
+                        "name": b.name,
+                        "address": self.vault.resolve(b.address, strict=False),
+                        "imap_host": b.imap_host,
+                        "imap_port": b.imap_port,
+                        "smtp_host": b.smtp_host,
+                        "smtp_port": b.smtp_port,
+                        "smtp_starttls": b.smtp_starttls,
+                        "from_app": b.name in app_boxes,
+                    }
+                    for b in email.more
+                ],
             },
             "calendar": self._calendar_view(),
             "contacts": self._contacts_view(),
@@ -1172,9 +1191,69 @@ class Connections:
         self._publish()
         return self.view()["email"]
 
+    def set_mailbox(self, body: dict[str, Any]) -> dict[str, Any]:
+        """A further mailbox, or new details for one of that name (an empty password keeps
+        the one in the vault)."""
+        name = " ".join(str(body.get("name") or "").split())
+        if not name:
+            raise ValueError("the mailbox needs a name")
+        address, password = str(body.get("address") or "").strip(), str(body.get("password") or "")
+        hosts = {k: str(body.get(k) or "").strip() for k in ("imap_host", "smtp_host")}
+        if not address or not hosts["imap_host"]:
+            raise ValueError("the address and the mail server are needed")
+        email = dict(self.data.get("email") or {})
+        boxes = [dict(b) for b in email.get("more") or []]
+        stem = _vault_name(name, "EMAIL_BOX_")
+        clash = next(
+            (b for b in boxes if b["name"] != name and f"{{{{vault:{stem}_" in b["address"]), None
+        )
+        if clash is not None:
+            raise ValueError(f"the name is too close to “{clash['name']}”")
+        if not password and not (
+            self.vault.get(f"{stem}_PASSWORD") and any(b["name"] == name for b in boxes)
+        ):
+            raise ValueError("the password is needed")
+        self.vault.set(f"{stem}_ADDRESS", address)
+        if password:
+            self.vault.set(f"{stem}_PASSWORD", password)
+        box = {
+            "name": name,
+            **hosts,
+            "imap_port": int(body.get("imap_port") or 993),
+            "smtp_port": int(body.get("smtp_port") or 587),
+            "smtp_starttls": body.get("smtp_starttls") is not False,
+            "address": f"{{{{vault:{stem}_ADDRESS}}}}",
+            "password": f"{{{{vault:{stem}_PASSWORD}}}}",
+        }
+        if any(b["name"] == name for b in boxes):
+            boxes = [box if b["name"] == name else b for b in boxes]
+        else:
+            boxes.append(box)
+        return self._apply_mailboxes(boxes)
+
+    def remove_mailbox(self, name: str) -> dict[str, Any] | None:
+        boxes = [dict(b) for b in (self.data.get("email") or {}).get("more") or []]
+        if not any(b["name"] == name for b in boxes):
+            return None
+        stem = _vault_name(name, "EMAIL_BOX_")
+        self.vault.delete(f"{stem}_ADDRESS")
+        self.vault.delete(f"{stem}_PASSWORD")
+        return self._apply_mailboxes([b for b in boxes if b["name"] != name])
+
+    def _apply_mailboxes(self, boxes: list[dict[str, Any]]) -> dict[str, Any]:
+        self.data["email"] = {**(self.data.get("email") or {}), "more": boxes}
+        self._save()
+        mine = [MailboxSettings.model_validate(b) for b in boxes]
+        names = {b.name for b in mine}
+        email = self.settings.connectors.email
+        email.more = [b for b in self._toml_boxes if b.name not in names] + mine
+        self._sync_email_tools()
+        self._publish()
+        return self.view()["email"]
+
     def _sync_email_tools(self) -> None:
         tools = self.svc.app.tools
-        enabled = self.settings.connectors.email.enabled
+        enabled = bool(self.settings.connectors.email.mailboxes())
         if enabled and "read_emails" not in tools:
             tools.add(
                 ReadEmails(settings=self.settings.connectors.email, vault=self.vault),
@@ -1191,11 +1270,18 @@ class Connections:
             if t.name in ("read_emails", "send_email"):
                 t.settings = self.settings.connectors.email  # type: ignore[attr-defined]
 
-    async def test_email(self) -> dict[str, Any]:
-        email = self.settings.connectors.email
+    async def test_email(self, name: str = "") -> dict[str, Any]:
+        email: MailboxSettings = self.settings.connectors.email
         address = self.vault.get(EMAIL_ADDRESS) or ""
         password = self.vault.get(EMAIL_PASSWORD) or ""
-        if not (email.imap_host and email.smtp_host and address and password):
+        if name:
+            found = next((b for b in self.settings.connectors.email.more if b.name == name), None)
+            if found is None:
+                return {"ok": False, "error": "there is no mailbox of that name"}
+            email = found
+            address = self.vault.resolve(found.address, strict=False)
+            password = self.vault.resolve(found.password, strict=False)
+        if not (email.imap_host and (email.smtp_host or name) and address and password):
             return {"ok": False, "error": "fill in the servers, the address and the password first"}
 
         def probe() -> dict[str, Any]:
@@ -1208,10 +1294,15 @@ class Connections:
                 imap.logout()
             except (imaplib.IMAP4.error, OSError) as exc:
                 return {"ok": False, "error": f"IMAP: {exc}"[:300]}
+            if not email.smtp_host:
+                return out  # only read
             try:
-                smtp = smtplib.SMTP(email.smtp_host, email.smtp_port, timeout=15)
+                smtp: smtplib.SMTP
                 if email.smtp_starttls:
+                    smtp = smtplib.SMTP(email.smtp_host, email.smtp_port, timeout=15)
                     smtp.starttls()
+                else:
+                    smtp = smtplib.SMTP_SSL(email.smtp_host, email.smtp_port, timeout=15)
                 smtp.login(address, password)
                 smtp.quit()
             except (smtplib.SMTPException, OSError) as exc:

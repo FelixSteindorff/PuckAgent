@@ -29,6 +29,11 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 - Added Hopscotch as an optional chat provider for your own key, with `z-ai/glm-5.3` as the default.
 - Changed the MartLLM default to `deepseek/deepseek-v4.1-flash` after `openai/gpt-5.4-mini` disappeared from its model list. Existing model choices and key destinations stayed the same.
 - Fixed follow-up messages failing after a step-limit summary requested a tool. An interrupted summary no longer tells the next turn to stop using tools.
+- Puck reacts to mail and events as they happen: a switch under *Upcoming* (trigger kind `watch`) goes through every new mail and every event added, moved, called off or deleted, bundles what comes in together, waits during the quiet hours and tells only what matters. The instruction can be changed.
+- Any number of mailboxes. `read_emails` and `send_email` take `account`; new mail is announced by the mail server (IMAP IDLE) instead of being looked for every five minutes.
+- Fixed sign-in codes that stayed readable when a word of six to eight letters stood between them and “code”, or when they were on a line of their own. German mails are covered too.
+- Fixed iCloud calendar accounts, which were refused because iCloud names the port in its addresses.
+- Fixed the mail test for servers without STARTTLS (port 465).
 - A webhook takes a note as JSON (`title`, `text`, `key`, `private`), so a program that watches mail or a calendar can wake Puck at once. A trigger whose instruction says "only if it matters" may now stay quiet.
 - Added calendar accounts (CalDAV: iCloud, Nextcloud, Fastmail, GMX, WEB.DE, mailbox.org and others). The `calendar` tool can add, change and delete events there and take its last changes back; deleting asks first. Feeds by link stay read only.
 

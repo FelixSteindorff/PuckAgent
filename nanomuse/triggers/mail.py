@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from nanomuse.config import EmailSettings
+from nanomuse.config import MailboxSettings
 from nanomuse.vault import CredentialVault
 
 MAX_PER_LOOK = 20
@@ -34,6 +34,8 @@ class NewMail:
     subject: str
     date: str
     body: str
+    bulk: bool = False  # a newsletter or a list: it has an address to unsubscribe at
+    attachments: bool = False
 
     @property
     def key(self) -> str:
@@ -46,7 +48,7 @@ class NewMail:
 
 
 class MailWatcher:
-    def __init__(self, settings: EmailSettings, vault: CredentialVault | None = None):
+    def __init__(self, settings: MailboxSettings, vault: CredentialVault | None = None):
         self.settings = settings
         self.vault = vault
 
@@ -97,6 +99,11 @@ class MailWatcher:
                 newest = max(uids, default=0)
                 if last_uid <= 0:
                     return [], newest
+                _, upcoming = imap.response("UIDNEXT")
+                following = upcoming[0] if upcoming else None
+                if isinstance(following, bytes) and following.isdigit():
+                    if int(following) <= last_uid:
+                        return [], newest  # the server numbered the mailbox anew
                 fresh = sorted(u for u in uids if u > last_uid)[:MAX_PER_LOOK]
                 out: list[NewMail] = []
                 for uid in fresh:
@@ -116,6 +123,10 @@ class MailWatcher:
                             subject=_decode(msg.get("Subject")),
                             date=str(msg.get("Date", "")),
                             body=body,
+                            bulk=bool(msg.get("List-Unsubscribe")),
+                            attachments=any(
+                                p.get_content_disposition() == "attachment" for p in msg.walk()
+                            ),
                         )
                     )
                 # the mark: the last UID of this batch when there was one (what came after it

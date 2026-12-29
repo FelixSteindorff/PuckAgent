@@ -23,6 +23,7 @@
     GET  /api/files  GET /api/files/{path}  POST /api/files/upload?name=  (body: the bytes)
     GET|PUT /api/settings
     GET  /api/connections                 model, email, browser, MCP servers, vault names
+    POST /api/connections/email/mailboxes  DELETE …/{name}   more mailboxes than the first
     PUT  /api/connections/llm|embeddings|email|browser|calendar   POST /api/connections/llm|embeddings|email|calendar/test
     PUT  /api/connections/gui             the hands' model (a protocol or a catalogue id, as for llm)   POST /api/connections/gui/test
     GET|PUT /api/connections/image|video  where pictures and clips come from: provider (a catalogue id), model, base_url, api_key
@@ -246,11 +247,17 @@ class ReminderPatch(BaseModel):
 
 
 class TriggerBody(BaseModel):
-    kind: str = Field(pattern="^(mail|event|hook|device)$")
-    text: str = Field(min_length=1, max_length=2000)
+    kind: str = Field(pattern="^(mail|event|watch|hook|device)$")
+    text: str = Field(default="", max_length=4000)  # may be empty for `watch`: the usual one
+    language: str = Field(default="", max_length=40)
     match: str = Field(default="", max_length=200)
     lead_minutes: int = Field(default=30, ge=0, le=1440)
     thread: str = ""
+
+
+class TriggerPatch(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=4000)
+    match: str | None = Field(default=None, max_length=200)
 
 
 class MemoryBody(BaseModel):
@@ -389,6 +396,19 @@ class EmailBody(BaseModel):
     smtp_host: str | None = None
     smtp_port: int | None = Field(default=None, ge=1, le=65535)
     smtp_starttls: bool | None = None
+
+
+class MailboxBody(BaseModel):
+    """A mailbox besides the first one; the same name again changes it."""
+
+    name: str = Field(min_length=1, max_length=60, pattern=r"^[^/\x00-\x1f]+$")
+    address: str
+    password: str | None = None
+    imap_host: str
+    imap_port: int = Field(default=993, ge=1, le=65535)
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_starttls: bool = True
 
 
 class BrowserBody(BaseModel):
@@ -956,6 +976,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
                 match=body.match,
                 lead_minutes=body.lead_minutes,
                 thread=body.thread,
+                language=body.language,
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -973,6 +994,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
         what = {
             "mail": "A test: you pressed Run now, as if a matching mail had just arrived (none did)",
             "event": "A test: you pressed Run now, as if a matching event were about to start",
+            "watch": "A test: you pressed Run now, as if mail had arrived or an event had changed (nothing did)",
             "hook": "A test: you pressed Run now, as if the webhook had been called (empty body)",
             "device": "A test: you pressed Run now, as if the device had just come online (it did not)",
         }.get(item.kind, "A test: you pressed Run now")
@@ -985,6 +1007,17 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         return (fired or item).to_dict()
+
+    @app.patch("/api/triggers/{trigger_id}", dependencies=dep)
+    async def change_trigger(trigger_id: str, body: TriggerPatch) -> dict[str, Any]:
+        """Another instruction, or other words to look for."""
+        try:
+            item = svc.update_trigger(trigger_id, body.text, body.match)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if item is None:
+            raise HTTPException(404, "no such active trigger")
+        return item.to_dict()
 
     @app.delete("/api/triggers/{trigger_id}", dependencies=dep)
     async def cancel_trigger(trigger_id: str) -> dict[str, Any]:
@@ -1283,6 +1316,21 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     @app.post("/api/connections/email/test", dependencies=dep)
     async def test_email() -> dict[str, Any]:
         return await conn.test_email()
+
+    @app.post("/api/connections/email/mailboxes", dependencies=dep)
+    async def post_mailbox(body: MailboxBody) -> dict[str, Any]:
+        try:
+            view = conn.set_mailbox(body.model_dump(exclude_none=True))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {**view, "test": await conn.test_email(" ".join(body.name.split()))}
+
+    @app.delete("/api/connections/email/mailboxes/{name}", dependencies=dep)
+    async def delete_mailbox(name: str) -> dict[str, Any]:
+        view = conn.remove_mailbox(name)
+        if view is None:
+            raise HTTPException(404, "no such mailbox")
+        return view
 
     @app.put("/api/connections/gui", dependencies=dep)
     async def set_gui(body: GuiBody) -> dict[str, Any]:

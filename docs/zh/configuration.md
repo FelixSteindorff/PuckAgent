@@ -334,9 +334,16 @@ smtp_starttls = true
 address       = "{{vault:EMAIL_ADDRESS}}"
 password      = "{{vault:EMAIL_PASSWORD}}"
 scrub_secrets = true   # remove one-time codes and reset links before the model reads a mail
+
+[[connectors.email.more]]          # more mailboxes; one section each
+name      = "Work"
+imap_host = "imap.example.com"
+smtp_host = "smtp.example.com"
+address   = "{{vault:WORK_ADDRESS}}"
+password  = "{{vault:WORK_PASSWORD}}"
 ```
 
-用 `nanomuse vault set EMAIL_ADDRESS`、`nanomuse vault set EMAIL_PASSWORD` 保存邮箱地址和密码。调用 `read_emails` 后，对话会标为「已污染」，表示其中已包含私密数据，后续外发操作需要相应检查。`send_email` 默认列在 `always_ask_tools`，每次发送都需要审批。
+用 `nanomuse vault set EMAIL_ADDRESS`、`nanomuse vault set EMAIL_PASSWORD` 保存邮箱地址和密码。网页应用可在「连接 → 邮件 → 更多邮箱」中添加其他邮箱。未指定邮箱时，`read_emails` 读取全部邮箱，`send_email` 使用第一个邮箱，审批卡片会显示发件邮箱。调用 `read_emails` 后，对话会标为「已污染」，表示其中已包含私密数据，后续外发操作需要相应检查。`send_email` 默认列在 `always_ask_tools`，每次发送都需要审批。
 
 ### 日历 {#calendar}
 
@@ -433,13 +440,17 @@ AI/ML API 的成功响应必须明确表示运行已完成，并包含结果列�
 
 ```toml
 [triggers]
-mail_poll_minutes = 5    # how often the inbox is looked at while a mail trigger is active
-hook_min_seconds  = 10   # deliveries to one webhook closer together than this get HTTP 429
+mail_poll_minutes     = 5    # how often a mailbox is looked at if its server cannot announce new mail
+calendar_poll_seconds = 30   # how often a calendar account is asked whether anything changed
+watch_wait_seconds    = 20   # how long a `watch` trigger waits for more, so that one run covers it all
+hook_min_seconds      = 10   # deliveries to one webhook closer together than this get HTTP 429
 ```
 
-自行监视某些内容（例如多个邮箱）的程序可以向 webhook 发送 JSON，立即唤醒 Puck：`{"title": "…", "text": "…", "key": "…", "private": true}`。只有 `text` 必填；同一 `key` 不会重复触发，`private` 标记个人数据。
+有 `mail` 或 `watch` 触发器时，运行时会与每个邮箱保持连接（IMAP IDLE），新邮件会立即被发现。日历账户（CalDAV）每隔 `calendar_poll_seconds` 检查一次，每个日历只需一个简短请求；链接日历在每次获取时（`refresh_minutes`）比较。
 
-邮件触发器需要[邮件连接器](#email)，日程触发器需要[日历](#calendar)，触发器记录保存在 `<data_dir>/triggers.db`。
+自行监视某些内容（例如传感器或快递服务）的程序可以向 webhook 发送 JSON，立即唤醒 Puck：`{"title": "…", "text": "…", "key": "…", "private": true}`。只有 `text` 必填；同一 `key` 不会重复触发，`private` 标记个人数据。
+
+邮件触发器需要[邮件连接器](#email)，日程触发器需要[日历](#calendar)，`watch` 需要其中之一，触发器记录保存在 `<data_dir>/triggers.db`。
 
 ### 浏览器 {#browser}
 

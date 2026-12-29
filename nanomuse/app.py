@@ -459,7 +459,7 @@ class NanoMuseApp:
                 Forget(store=self.memory, docs=self.docs),
                 ProfileDoc(docs=self.docs),
             )
-        if s.connectors.email.enabled:
+        if s.connectors.email.mailboxes():
             tools.add(
                 ReadEmails(settings=s.connectors.email, vault=self.vault),
                 SendEmail(settings=s.connectors.email, vault=self.vault, book=self.contacts),
@@ -600,11 +600,14 @@ class NanoMuseApp:
 
     def trigger_kinds(self) -> dict[str, bool]:
         """Which trigger kinds have their connector: mail needs the mailbox, event the
-        calendar, device a Cloud account with this computer joining the hub."""
+        calendar, watch either of them, device a Cloud account with this computer joining the hub."""
         s = self.settings
+        mail = bool(s.connectors.email.mailboxes())
+        calendar = bool(s.connectors.calendar.enabled and s.connectors.calendar.feeds)
         return {
-            "mail": bool(s.connectors.email.enabled and s.connectors.email.imap_host),
-            "event": bool(s.connectors.calendar.enabled and s.connectors.calendar.feeds),
+            "mail": mail,
+            "event": calendar,
+            "watch": mail or calendar,
             "hook": True,
             "device": bool(s.hub.enabled and self.cloud_signed_in()),
         }

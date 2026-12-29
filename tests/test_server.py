@@ -3337,6 +3337,7 @@ def test_triggers_start_work_from_mail_events_and_webhooks(
     assert view["items"] == [] and view["available"] == {
         "mail": False,
         "event": False,
+        "watch": False,
         "hook": True,
         "device": False,
     }
@@ -3568,6 +3569,8 @@ def test_triggers_start_work_from_mail_events_and_webhooks(
     for t_id in (day_lead["id"], short_lead["id"]):
         client.delete(f"/api/triggers/{t_id}")
 
+    # the loop that watches mailboxes and calendars is stopped: this test does the looking
+    client.portal.call(lambda: service.arrivals.stop() and None)
     # --- mail, with the inbox stubbed --------------------------------------------------------
     settings.connectors.email.enabled = True
     settings.connectors.email.imap_host = "imap.example.com"
@@ -3624,7 +3627,7 @@ def test_triggers_start_work_from_mail_events_and_webhooks(
     client.portal.call(lambda: asyncio.get_event_loop().create_task(service._poll_mail()))
     time.sleep(0.2)
     assert looks == [0]
-    service._mail_polled_at = None  # a new trigger (or the clock) makes it look again
+    service._mail_polled.clear()  # a new trigger (or the clock) makes it look again
     llm.script.append(
         LLMResponse(
             content="The landlord wants 3% more from October; I drafted a reply asking for the index."
@@ -4480,3 +4483,74 @@ def test_default_followup_notification_requires_existing_enabled_subscription(se
     service._notify_due_followup(now)
     service._notify_due_followup(now)
     assert len(sent) == 1 and "Private appointment" not in str(sent)
+
+
+def test_watch_trigger_and_further_mailboxes(server, settings: Settings, monkeypatch):
+    from nanomuse.config import apply_app_settings, load_app_settings
+    from nanomuse.server.connections import Connections
+    from nanomuse.triggers import NewMail
+    from nanomuse.triggers.mail import MailWatcher
+
+    client, service, llm = server
+    client.portal.call(lambda: service.arrivals.stop() and None)
+    settings.triggers.watch_wait_seconds = 0
+
+    async def fake_test(self, name=""):  # noqa: ANN001, ANN202
+        return {"ok": True}
+
+    monkeypatch.setattr(Connections, "test_email", fake_test)
+    assert client.post("/api/triggers", json={"kind": "watch"}).status_code == 400
+    box = {"name": "Work", "address": "me@two.example", "imap_host": "imap.two"}
+    url = "/api/connections/email/mailboxes"
+    assert client.post(url, json=box).status_code == 400  # no password
+    view = client.post(url, json={**box, "password": "secret-pw"}).json()
+    assert [b["name"] for b in view["more"]] == ["Work"] and view["test"]["ok"]
+    assert "secret-pw" not in json.dumps(view)
+    client.post(url, json={**box, "name": "Home", "address": "me@one.example", "password": "p"})
+    # changed without the password: the one in the vault stays
+    client.post(url, json={**box, "smtp_host": "smtp.two"}).raise_for_status()
+    assert client.post(url, json={**box, "name": "work!", "password": "p"}).status_code == 400
+    assert "read_emails" in service.app.tools and "send_email" in service.app.tools
+    fresh = Settings()
+    apply_app_settings(fresh, load_app_settings(service.data_dir))
+    assert [b.name for b in fresh.connectors.email.mailboxes()] == ["Work", "Home"]
+
+    watch = client.post("/api/triggers", json={"kind": "watch", "language": "de"}).json()
+    assert watch["text"].startswith("Neue Mails") and watch["thread"] != "main"
+    assert client.post("/api/triggers", json={"kind": "watch"}).status_code == 400  # already on
+    patched = client.patch(f"/api/triggers/{watch['id']}", json={"text": "Only bills."}).json()
+    assert patched["text"] == "Only bills."
+    assert client.patch("/api/triggers/t_nope", json={"text": "x"}).status_code == 404
+
+    async def look(self, last_uid: int):  # noqa: ANN001, ANN202
+        if last_uid == 0:
+            return [], 7
+        return [NewMail(8, "Practice <p@x.example>", "Call back", "", "please")], 8
+
+    monkeypatch.setattr(MailWatcher, "look", look)
+    call = client.portal.call
+    call(service._poll_mail)
+    assert service.arrivals._waiting() == []  # the first look only sets the mark
+    service._mail_polled.clear()
+    call(service._poll_mail)
+    # the same UID in two mailboxes is two mails
+    assert len(service.arrivals._waiting()) == 2
+    llm.script.append(LLMResponse(content="[quiet] No bills."))
+    call(service.arrivals.hand_over)
+    wait_idle(service, watch["thread"])
+    said = events_of(client, watch["thread"], "assistant")[-1]
+    assert said["about"] == "2 new mails" and said["quiet"] is True
+    sent = [m for m in llm.calls[-1]["messages"] if m.role == "user"][-1].content
+    assert "“Work”" in sent and "“Home”" in sent and "Only bills." in sent
+    assert service.app.sentinel.tainted_for(watch["thread"])
+
+    # off and on again: the same chat
+    client.delete(f"/api/triggers/{watch['id']}").raise_for_status()
+    again = client.post("/api/triggers", json={"kind": "watch", "language": "en"}).json()
+    assert again["thread"] == watch["thread"] and again["text"].startswith("New mail")
+    client.delete(f"/api/triggers/{again['id']}").raise_for_status()
+
+    assert client.delete(f"{url}/Nobody").status_code == 404
+    client.delete(f"{url}/Home").raise_for_status()
+    assert client.delete(f"{url}/Work").json()["more"] == []
+    assert "read_emails" not in service.app.tools

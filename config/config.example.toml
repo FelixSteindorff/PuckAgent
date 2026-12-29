@@ -181,6 +181,13 @@ smtp_starttls = true
 address = "{{vault:EMAIL_ADDRESS}}"
 password = "{{vault:EMAIL_PASSWORD}}"
 scrub_secrets = true     # strip one-time codes / reset links before the model reads mail
+# More mailboxes, one section each:
+# [[connectors.email.more]]
+# name = "Work"
+# imap_host = "imap.example.com"
+# smtp_host = "smtp.example.com"
+# address = "{{vault:WORK_ADDRESS}}"
+# password = "{{vault:WORK_PASSWORD}}"
 
 [connectors.calendar]
 enabled = false

@@ -25,8 +25,14 @@ import httpx
 from nanomuse.calendar.ics import _escape, _fold, make_ics, unescape, unfold
 from nanomuse.private import keep_private
 
-DAV = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav"}
-XMLNS = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"'
+DAV = {
+    "d": "DAV:",
+    "c": "urn:ietf:params:xml:ns:caldav",
+    "s": "http://calendarserver.org/ns/",
+}
+XMLNS = (
+    'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:s="http://calendarserver.org/ns/"'
+)
 MAX_BYTES = 16 * 1024 * 1024
 KEEP_CHANGES = 50
 BACK, AHEAD = timedelta(days=120), timedelta(days=400)
@@ -143,10 +149,14 @@ def _same_house(a: str, b: str) -> bool:
     x, y = urlsplit(a), urlsplit(b)
     if x.scheme != y.scheme:
         return False
-    if x.netloc == y.netloc:
+    # iCloud names the usual port in its answers (p42-caldav.icloud.com:443)
+    usual = {"https": 443, "http": 80}.get(x.scheme)
+    if (x.port or usual) != (y.port or usual):
+        return False
+    if x.hostname == y.hostname:
         return True
     one, two = (x.hostname or "").split("."), (y.hostname or "").split(".")
-    return len(one) > 2 and len(two) > 2 and one[1:] == two[1:] and x.port == y.port
+    return len(one) > 2 and len(two) > 2 and one[1:] == two[1:]
 
 
 @dataclass
@@ -157,6 +167,7 @@ class CalDavAccount:
     password: str
     changes_file: Path | None = None
     transport: httpx.AsyncBaseTransport | None = None
+    own_changes: dict[str, float] = field(default_factory=dict)  # uid → when changed from here
     _collections: list[Collection] = field(default_factory=list)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -265,6 +276,22 @@ class CalDavAccount:
                     out.append(Item(href, row.findtext(".//d:getetag", "", DAV), text))
         return out
 
+    async def stamp(self) -> str:
+        """A value that differs once anything in the account changed; one short request per
+        calendar, so it can be asked twice a minute."""
+        marks = []
+        for collection in await self.collections():
+            _, tree = await self._find(collection.url, "<s:getctag/><d:sync-token/>")
+            mark = tree.findtext(".//s:getctag", "", DAV) or tree.findtext(
+                ".//d:sync-token", "", DAV
+            )
+            if not mark:  # an old server: the versions of all its events
+                _, tree = await self._find(collection.url, "<d:getetag/>", "1")
+                rows = tree.findall("d:response", DAV)
+                mark = " ".join(sorted(r.findtext(".//d:getetag", "", DAV) or "" for r in rows))
+            marks.append(f"{collection.url} {mark}")
+        return hashlib.sha256("\n".join(marks).encode()).hexdigest()
+
     async def read(self) -> str:
         texts = [item.text.strip() for item in await self.items()]
         return "\r\n".join(texts) or "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
@@ -297,6 +324,7 @@ class CalDavAccount:
         async with self._lock:
             await self._put(url, text, **{"If-None-Match": "*"})
             self._remember(f"added “{title}”", url, None)
+            self.own_changes[uid] = time.time()
         return target.name
 
     async def change(
@@ -308,6 +336,7 @@ class CalDavAccount:
         async with self._lock:
             await self._put(item.url, edit_ics(item.text, new, times), **_match(item))
             self._remember(f"changed “{item.title}”", item.url, item.text)
+            self.own_changes[item.uid] = time.time()
         return item
 
     async def delete(self, wanted: str) -> Item:
@@ -316,6 +345,7 @@ class CalDavAccount:
             answer = await self._call("DELETE", item.url, **_match(item))
             _check(answer)
             self._remember(f"deleted “{item.title}”", item.url, item.text)
+            self.own_changes[item.uid] = time.time()
         return item
 
     @property
@@ -337,6 +367,12 @@ class CalDavAccount:
             else:
                 await self._put(last["url"], last["before"])
             self._store(changes[:-1])
+            uid = (
+                _property(last["before"], "UID")
+                if last["before"]
+                else str(last["url"]).rsplit("/", 1)[-1].removesuffix(".ics")
+            )
+            self.own_changes[uid] = time.time()
             return str(last["what"])
 
     async def _put(self, url: str, text: str, **headers: str) -> None:

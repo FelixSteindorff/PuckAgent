@@ -624,6 +624,20 @@ const zhCN: Record<string, string> = {
 
   // triggers
   "When something happens": "当某事发生时",
+  "More mailboxes": "更多邮箱",
+  "Add a mailbox": "添加邮箱",
+  "Remove {name}": "移除 {name}",
+  "What you call this mailbox, such as Work. Empty: its address.": "你对这个邮箱的称呼，例如“工作”。留空则用地址。",
+  "Stored encrypted in the vault.": "加密保存在保险库中。",
+  "new mail or a changed event matching “{match}”": "与“{match}”匹配的新邮件或日程变动",
+  "new mail or a changed event": "新邮件或日程变动",
+  "React to mail and events as they happen": "邮件和日程一有变化就响应",
+  "{name} goes through each new mail and each changed event, does what can be taken back, and tells you only what matters. Quiet hours apply.": "{name} 会查看每封新邮件和每个变动的日程，直接处理可以撤销的事，只告诉你重要的内容。遵守免打扰时段。",
+  "Connect a mailbox or a calendar under Connections first.": "请先在“连接”中添加邮箱或日历。",
+  "Instruction": "指令",
+  "Change the instruction": "修改指令",
+  "New mail is noticed at once.": "新邮件会立即被发现。",
+  "Name": "名字",
   "mail matching “{match}”": "匹配“{match}”的邮件",
   "any new mail": "任何新邮件",
   "events matching “{match}”": "匹配“{match}”的日程",
@@ -699,7 +713,6 @@ const zhCN: Record<string, string> = {
   // ── Settings ──────────────────────────────────────────────────────────────────────
   You: "你",
   "Its name and look, how careful it is, how often it speaks up.": "名字和形象，有多谨慎，多主动。",
-  Name: "名字",
   Avatar: "头像",
   "What it calls you": "它怎么称呼你",
   "Safety · Sentinel": "安全 · Sentinel",

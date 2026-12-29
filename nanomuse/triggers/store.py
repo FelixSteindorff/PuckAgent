@@ -13,7 +13,14 @@ Three kinds:
   is ``lead_minutes`` from starting.
 - ``hook`` — ``POST /api/hooks/<id>?key=<secret>``; the request body is the context.
 
-and a fourth, told apart only by who reports it:
+another that goes with the first two:
+
+- ``watch`` — any new mail and any change in a calendar (an event added, moved, called off or
+  deleted) whose words contain ``match`` (empty: everything), as it happens. What comes in
+  together is one run, nothing is handed over during the quiet hours, and the instruction
+  usually leaves it to the agent what is worth telling.
+
+and one more, told apart only by who reports it:
 
 - ``device`` — a device of the account comes online (the hub's ``devices`` frame), its
   name or kind containing every word of ``match`` (empty: any device). This computer
@@ -35,7 +42,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-KINDS = ("mail", "event", "hook", "device")
+KINDS = ("mail", "event", "watch", "hook", "device")
 STATUSES = ("active", "cancelled")
 MAX_LEAD_MINUTES = 24 * 60
 
@@ -85,7 +92,7 @@ def arrivals(
 @dataclass
 class Trigger:
     id: str
-    kind: str  # mail | event | hook | device
+    kind: str  # mail | event | watch | hook | device
     match: str  # words to look for; for a hook, the name shown next to its URL
     text: str  # what to do when it fires
     thread: str
@@ -118,6 +125,9 @@ class Trigger:
         if self.kind == "event":
             what = f"events matching “{self.match}”" if self.match else "any event"
             return f"{self.lead_minutes} min before {what}"
+        if self.kind == "watch":
+            what = "new mail or a changed event"
+            return f"{what} matching “{self.match}”" if self.match else what
         if self.kind == "device":
             who = f"device “{self.match}”" if self.match else "any device"
             return f"{who} coming online"
@@ -219,6 +229,21 @@ class TriggerStore:
         )
         self._conn.commit()
         return trigger
+
+    def update(
+        self, trigger_id: str, text: str | None = None, match: str | None = None
+    ) -> Trigger | None:
+        """Change an active trigger's instruction or its words; everything else stays."""
+        item = self.get(trigger_id)
+        if item is None or item.status != "active":
+            return None
+        text = item.text if text is None else text.strip()
+        if not text:
+            raise ValueError("what should happen when it fires?")
+        match = item.match if match is None else " ".join(match.split())
+        self._conn.execute("UPDATE triggers SET text=?, match=? WHERE id=?", (text, match, item.id))
+        self._conn.commit()
+        return self.get(trigger_id)
 
     def cancel(self, trigger_id: str) -> Trigger | None:
         item = self.get(trigger_id)

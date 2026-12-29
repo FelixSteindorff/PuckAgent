@@ -151,6 +151,8 @@ async def test_a_change_made_elsewhere_is_not_overwritten(server: Server):
 
 def test_only_a_sibling_host_gets_the_password():
     assert _same_house("https://caldav.icloud.com", "https://p42-caldav.icloud.com/1/")
+    assert _same_house("https://caldav.icloud.com", "https://p42-caldav.icloud.com:443/1/")
+    assert not _same_house("https://caldav.icloud.com", "https://p42-caldav.icloud.com:8443/")
     assert not _same_house("https://caldav.icloud.com", "http://caldav.icloud.com/")
     assert not _same_house("https://caldav.icloud.com", "https://icloud.com.evil.org/")
     assert not _same_house("https://example.org", "https://other.org/")

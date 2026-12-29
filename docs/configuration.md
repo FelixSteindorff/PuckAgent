@@ -305,9 +305,16 @@ smtp_starttls = true
 address       = "{{vault:EMAIL_ADDRESS}}"
 password      = "{{vault:EMAIL_PASSWORD}}"
 scrub_secrets = true   # remove one-time codes and reset links before the model reads a mail
+
+[[connectors.email.more]]          # more mailboxes; one section each
+name      = "Work"
+imap_host = "imap.example.com"
+smtp_host = "smtp.example.com"
+address   = "{{vault:WORK_ADDRESS}}"
+password  = "{{vault:WORK_PASSWORD}}"
 ```
 
-Store the values with `nanomuse vault set EMAIL_ADDRESS` and `nanomuse vault set EMAIL_PASSWORD`. `read_emails` marks the conversation as tainted; `send_email` is in `always_ask_tools` by default.
+Store the values with `nanomuse vault set EMAIL_ADDRESS` and `nanomuse vault set EMAIL_PASSWORD`. The web app stores further mailboxes under *Connections → Email → More mailboxes*. `read_emails` goes through all of them unless one is named, and `send_email` uses the first unless another is named; the approval card shows which. `read_emails` marks the conversation as tainted; `send_email` is in `always_ask_tools` by default.
 
 ### Calendar
 
@@ -394,17 +401,21 @@ The Sentinel treats a configured search service as a destination you chose. If t
 
 ## `[triggers]`
 
-Triggers are standing instructions that start work when something happens: a mail arrives, a calendar event is about to start, a program calls a webhook (see [the app](app.md#triggers)). They are set in chat or under *Upcoming*, not in the config file; this section only tunes how they are watched.
+Triggers are standing instructions that start work when something happens: a mail arrives, a calendar event is about to start, anything at all changes in mail or calendar, a program calls a webhook (see [the app](app.md#triggers)). They are set in chat or under *Upcoming*, not in the config file; this section only tunes how they are watched.
 
 ```toml
 [triggers]
-mail_poll_minutes = 5    # how often the inbox is looked at while a mail trigger is active
-hook_min_seconds  = 10   # deliveries to one webhook closer together than this get HTTP 429
+mail_poll_minutes     = 5    # how often a mailbox is looked at if its server cannot announce new mail
+calendar_poll_seconds = 30   # how often a calendar account is asked whether anything changed
+watch_wait_seconds    = 20   # how long a `watch` trigger waits for more, so that one run covers it all
+hook_min_seconds      = 10   # deliveries to one webhook closer together than this get HTTP 429
 ```
 
-A program that watches something itself, such as several mailboxes, can report at once by sending JSON to a webhook: `{"title": "…", "text": "…", "key": "…", "private": true}`. Only `text` is needed; the same `key` never fires twice, and `private` marks personal data for [taint tracking](sentinel.md#taint-tracking).
+While a `mail` or `watch` trigger is active, the runtime keeps a connection open to each mailbox (IMAP IDLE), so new mail is noticed at once. Calendar accounts (CalDAV) are asked every `calendar_poll_seconds` with one short request per calendar; calendars by link are compared whenever they are fetched (`refresh_minutes`).
 
-Mail triggers need the [email connector](#email); event triggers need a [calendar](#calendar). Triggers live in `<data_dir>/triggers.db`.
+A program that watches something itself, such as a sensor or a parcel service, can report at once by sending JSON to a webhook: `{"title": "…", "text": "…", "key": "…", "private": true}`. Only `text` is needed; the same `key` never fires twice, and `private` marks personal data for [taint tracking](sentinel.md#taint-tracking).
+
+Mail triggers need the [email connector](#email); event triggers need a [calendar](#calendar); `watch` needs either. Triggers live in `<data_dir>/triggers.db`.
 
 ### Browser
 

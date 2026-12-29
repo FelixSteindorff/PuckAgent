@@ -65,7 +65,7 @@ import {
 } from "../models";
 import { CATALOGUE, catalogueIdFor, coversLine, editionFor, invalidateProviders, presetFor, providerName, regionOf, unavailableLine, type Capability } from "../providers";
 import { modelSees, orderPresets } from "../region";
-import type { Contact, ConnectionsData, CustomEndpoint, ProviderPreset, SharedConnector, TestResult } from "../types";
+import type { Contact, ConnectionsData, CustomEndpoint, MailboxView, ProviderPreset, SharedConnector, TestResult } from "../types";
 import { cx, relativeTime } from "../util";
 
 /** the runtime's preset for the account's model, present in `providers` while signed in */
@@ -2360,7 +2360,133 @@ export function EmailCard({
           })}
         />
       )}
+      {!compact && e.more && (e.configured || e.more.length > 0) && <MoreMailboxes boxes={e.more} onChange={onChange} />}
     </Card>
+  );
+}
+
+/** Every mailbox besides the first: the list, and one form to add another. */
+function MoreMailboxes({ boxes, onChange }: { boxes: MailboxView[]; onChange: () => void }) {
+  const { toast } = useStore();
+  const t = useT();
+  const empty = { name: "", address: "", password: "", imap_host: "", imap_port: 993, smtp_host: "", smtp_port: 587, smtp_starttls: true };
+  const [form, setForm] = useState<typeof empty | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [test, setTest] = useState<TestResult | null>(null);
+  const set = (part: Partial<typeof empty>) => setForm((f) => f && { ...f, ...part });
+
+  const save = async () => {
+    if (!form) return;
+    setBusy(true);
+    setTest(null);
+    try {
+      const saved = await api.saveMailbox({ ...form, name: form.name.trim() || form.address.trim(), password: form.password.trim() });
+      setTest(saved.test);
+      toast(saved.test.ok ? t("Email connected") : t("Saved, but the test failed"));
+      if (saved.test.ok) setForm(null);
+      onChange();
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (name: string) => {
+    setBusy(true);
+    try {
+      await api.removeMailbox(name);
+      setTest(null);
+      onChange();
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="border-t border-border pt-3 space-y-2" aria-label={t("More mailboxes")}>
+      <h3 className="text-[13.5px] font-medium">{t("More mailboxes")}</h3>
+      {boxes.length > 0 && (
+        <ul className="space-y-1.5">
+          {boxes.map((b) => (
+            <li key={b.name} className="flex items-center gap-2 rounded-2xl bg-surface-2/60 px-3 py-2 text-[13.5px]">
+              <span className="min-w-0 flex-1 truncate">{b.name === b.address ? b.name : `${b.name} · ${b.address}`}</span>
+              {b.from_app && (
+                <button type="button" disabled={busy} onClick={() => void remove(b.name)} className="text-[13px] text-muted disabled:opacity-50" aria-label={t("Remove {name}", { name: b.name })}>
+                  {t("Remove")}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {form ? (
+        <form
+          className="space-y-2"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            void save();
+          }}
+        >
+          <Field label={t("Provider")}>
+            <div className="flex flex-wrap gap-1.5">
+              {MAIL_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={form.imap_host === p.imap}
+                  onClick={() => set({ imap_host: p.imap, imap_port: 993, smtp_host: p.smtp, smtp_port: p.port, smtp_starttls: p.starttls })}
+                  className={cx("rounded-full px-3 py-1.5 text-[13px] border", form.imap_host === p.imap ? "border-accent bg-accent/10 text-accent font-medium" : "border-border text-muted")}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field label={t("Name")} hint={t("What you call this mailbox, such as Work. Empty: its address.")}>
+            <input value={form.name} onChange={(ev) => set({ name: ev.target.value })} className={inputCls} autoComplete="off" />
+          </Field>
+          <Field label={t("Address")}>
+            <input value={form.address} onChange={(ev) => set({ address: ev.target.value })} className={inputCls} placeholder="you@example.com" inputMode="email" autoComplete="off" />
+          </Field>
+          <Field label={t("Password")} hint={t("Stored encrypted in the vault.")}>
+            <input type="password" value={form.password} onChange={(ev) => set({ password: ev.target.value })} className={inputCls} placeholder={t("app password")} autoComplete="off" />
+          </Field>
+          <div className="grid grid-cols-[1fr_84px] gap-2">
+            <Field label={t("IMAP server")}>
+              <input value={form.imap_host} onChange={(ev) => set({ imap_host: ev.target.value })} className={inputCls} placeholder="imap.example.com" />
+            </Field>
+            <Field label={t("Port")}>
+              <input type="number" value={form.imap_port} onChange={(ev) => set({ imap_port: Number(ev.target.value) })} className={inputCls} />
+            </Field>
+            <Field label={t("SMTP server")}>
+              <input value={form.smtp_host} onChange={(ev) => set({ smtp_host: ev.target.value })} className={inputCls} placeholder="smtp.example.com" />
+            </Field>
+            <Field label={t("Port")}>
+              <input type="number" value={form.smtp_port} onChange={(ev) => set({ smtp_port: Number(ev.target.value) })} className={inputCls} />
+            </Field>
+          </div>
+          <label className="flex items-center gap-2 text-[13.5px]">
+            <input type="checkbox" checked={form.smtp_starttls} onChange={(ev) => set({ smtp_starttls: ev.target.checked })} className="accent-[var(--om-accent)]" />{" "}
+            {t("STARTTLS for SMTP (off for port 465)")}
+          </label>
+          <div className="flex gap-2 pt-1">
+            <button type="submit" disabled={busy || !form.address.trim() || !form.password.trim() || !form.imap_host.trim()} className={primaryBtn}>
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <Plug size={16} />} {t("Connect")}
+            </button>
+            <button type="button" disabled={busy} onClick={() => setForm(null)} className={secondaryBtn}>
+              {t("Cancel")}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" onClick={() => { setTest(null); setForm(empty); }} className={secondaryBtn}>
+          {t("Add a mailbox")}
+        </button>
+      )}
+      {test && <TestLine result={test} okText={t("Signed in · {n} messages in the inbox", { n: test.inbox ?? "?" })} />}
+    </section>
   );
 }
 

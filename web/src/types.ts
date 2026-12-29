@@ -1179,6 +1179,8 @@ export interface ConnectionsData {
     smtp_port: number;
     smtp_starttls: boolean;
     password_set: boolean;
+    /** Mailboxes besides the first one (absent from older runtimes). */
+    more?: MailboxView[];
   };
   browser: { enabled: boolean; available: boolean };
   /** Operating the phone through its screen (the GUI agent) and the operator's model. */
@@ -1489,7 +1491,20 @@ export interface UpcomingData {
   busy: boolean;
 }
 
-export type TriggerKind = "mail" | "event" | "hook" | "device";
+/** A further mailbox; its password stays in the vault. */
+export interface MailboxView {
+  name: string;
+  address: string;
+  imap_host: string;
+  imap_port: number;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_starttls: boolean;
+  /** false: written in config.toml, so the app cannot remove it */
+  from_app: boolean;
+}
+
+export type TriggerKind = "mail" | "event" | "watch" | "hook" | "device";
 export type TriggerStatus = "active" | "cancelled";
 
 export interface Trigger {
@@ -1520,6 +1535,8 @@ export interface TriggersData {
   mail_checked_at: string | null;
   mail_error: string;
   mail_poll_minutes: number;
+  /** Every mail server announces new mail by itself, so nothing waits for the next look. */
+  mail_live?: boolean;
 }
 
 export type ReminderKind = "remind" | "task";

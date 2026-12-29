@@ -36,7 +36,13 @@ from nanomuse.background import spawn
 from nanomuse.bridge.server import Bridge
 from nanomuse.cloud import CLOUD_KEY, DEFAULT_CHAT_MODEL, CloudError, model_url
 from nanomuse.coding.service import CodingService
-from nanomuse.config import SENTINEL_MODES, UNATTENDED_MODES, LLMSettings, Settings
+from nanomuse.config import (
+    SENTINEL_MODES,
+    UNATTENDED_MODES,
+    LLMSettings,
+    MailboxSettings,
+    Settings,
+)
 from nanomuse.goals import Goal
 from nanomuse.goals.shadow import (
     is_host_alive as _is_shadow_host_alive,
@@ -60,6 +66,7 @@ from nanomuse.reminders import Reminder
 from nanomuse.schema import Attachment, Message
 from nanomuse.sentinel.grants import normalize_scope
 from nanomuse.server import firstrun, preparations
+from nanomuse.server.arrivals import Arrivals
 from nanomuse.server.connections import Connections, check_base_url
 from nanomuse.server.context_watch import ContextWatch
 from nanomuse.server.events import (
@@ -91,6 +98,7 @@ from nanomuse.tools.reminder_tools import Reminders
 from nanomuse.tools.terminate import NO_SUMMARY
 from nanomuse.tools.trigger_tools import Triggers
 from nanomuse.triggers import MailWatcher, Trigger, matches
+from nanomuse.triggers.mail import MAX_PER_LOOK
 
 IDEAS_PROMPT = """You are {name}, the user's personal agent. Based on what you know about them, propose {n} concrete, genuinely useful things you could do for them right now. Prefer tasks you can actually complete with your tools (research, comparisons, planning, drafting, tracking, reminders, organising files, advancing their goals).
 
@@ -490,10 +498,12 @@ class MuseService:
         # chats whose running background pass has written to the Feed
         self._posted: set[str] = set()
         self.app.tools.add(FeedPost(write=self.add_feed_post, similar=self.similar_feed_posts))
-        self._mail_polled_at: float | None = None
+        # mailbox (its mark) → when it was last looked at
+        self._mail_polled: dict[str, float] = {}
         self._fired_pruned_at: float | None = None
         self.mail_checked_at: str | None = None
         self.mail_watch_error = ""
+        self._mail_errors: dict[str, str] = {}
         self._watch_triggers()
         self.connections = Connections(self)
         # this computer on the hub: the Cloud account, the other devices, their side chats
@@ -544,6 +554,7 @@ class MuseService:
         self._wake = asyncio.Event()
         self._announced_wake: str | None = None
         self.context_watch = ContextWatch(self)
+        self.arrivals = Arrivals(self)
         self._load_threads()
 
     def phone_view(self) -> dict[str, Any]:
@@ -581,6 +592,7 @@ class MuseService:
         await self._step("cloud account and hub", self.hub.start(), 30)
         self.sync.start()
         self._scheduler = asyncio.create_task(self._goal_scheduler(), name="goal-scheduler")
+        self.arrivals.start()
         self.starting = ""
         logger.info(
             "MuseService started ({} threads, {:.1f}s)",
@@ -613,6 +625,9 @@ class MuseService:
         elif scheduler is not None:
             scheduler.cancel()
         self._scheduler = None
+        arrivals = self.arrivals.stop()
+        if arrivals is not None and not arrivals.done() and arrivals.get_loop() is loop:
+            workers.append(arrivals)
         review_task = self.context_watch.task
         if review_task is not None and not review_task.done():
             review_task.cancel()
@@ -2427,10 +2442,12 @@ class MuseService:
             tool.thread_of = current_thread.get
             tool.on_change = self._triggers_changed
             tool.available = self.app.trigger_kinds
+            tool.watch_text = lambda: prompts.watch_text(self.feed_language())
             tool.base_url = self.base_url()
 
     def _triggers_changed(self) -> None:
-        self._mail_polled_at = None  # look at the inbox on the next tick
+        self._mail_polled.clear()  # look at the inbox on the next tick
+        self.arrivals._wake.set()
         self.bus.publish({"kind": "triggers"})
 
     def base_url(self) -> str:
@@ -2445,7 +2462,13 @@ class MuseService:
         return f"{self.base_url()}/api/hooks/{trigger.id}?key={trigger.secret}"
 
     def create_trigger(
-        self, kind: str, text: str, match: str = "", lead_minutes: int = 30, thread: str = ""
+        self,
+        kind: str,
+        text: str,
+        match: str = "",
+        lead_minutes: int = 30,
+        thread: str = "",
+        language: str = "",
     ) -> Trigger:
         have = self.app.trigger_kinds()
         if not have.get(kind, True):
@@ -2453,13 +2476,41 @@ class MuseService:
                 {
                     "mail": "connect a mailbox first",
                     "event": "add a calendar first",
+                    "watch": "connect a mailbox or a calendar first",
                     "device": "join the hub first",
                 }.get(kind, "that trigger kind needs a connector")
             )
+        if kind == "watch":
+            if any(t.match == match.strip() for t in self.app.triggers.active("watch")):
+                raise ValueError("this is already on")
+            text = text.strip() or prompts.watch_text(
+                self._reply_language() or language or self.feed_language()
+            )
+            thread = thread or self._watch_thread()
         item = self.app.triggers.create(
             kind, text, match=match, lead_minutes=lead_minutes, thread=thread or MAIN_THREAD
         )
         self._triggers_changed()
+        return item
+
+    def _reply_language(self) -> str:
+        fixed = str(self.settings.agent.language or "")
+        return "" if fixed == "auto" else fixed
+
+    def _watch_thread(self) -> str:
+        """The chat a ``watch`` trigger works in: the one it had before, else a new one, so
+        that every newsletter does not pass through the main chat."""
+        for old in reversed(self.app.triggers.list(None, "watch")):
+            if old.thread != MAIN_THREAD and old.thread in self.threads:
+                return old.thread
+        return self.create_thread(self._push_words("Mail and calendar", "Mail und Termine")).id
+
+    def update_trigger(
+        self, trigger_id: str, text: str | None = None, match: str | None = None
+    ) -> Trigger | None:
+        item = self.app.triggers.update(trigger_id, text, match)
+        if item is not None:
+            self.bus.publish({"kind": "triggers"})
         return item
 
     def cancel_trigger(self, trigger_id: str) -> Trigger | None:
@@ -2494,6 +2545,7 @@ class MuseService:
         prefix = {
             "mail": "New mail: ",
             "event": "Coming up: ",
+            "watch": "",
             "hook": "Webhook: ",
             "device": "Device online: ",
         }[item.kind]
@@ -2589,13 +2641,13 @@ class MuseService:
         )
         return fired or item
 
-    def _mail_mark(self) -> str:
+    def _mail_mark(self, box: MailboxSettings | None = None) -> str:
         """The meta key of the inbox high-water mark: one per mailbox, so a changed account
         starts fresh instead of replaying by UID. The mailbox is named by a hash of the host
         and the address: the address lives in the vault, and a key in the triggers database
         is not where it gets written out in clear. A mark written by an earlier version
         under the address itself is moved to the hashed key on the way."""
-        email = self.settings.connectors.email
+        email = box or self.settings.connectors.email
         account = self.app.vault.resolve(email.address, strict=False) or email.address
         digest = hashlib.sha256(f"{email.imap_host}\n{account}".encode()).hexdigest()[:24]
         mark = f"mail_uid:{email.imap_host}:{digest}"
@@ -2610,46 +2662,65 @@ class MuseService:
         return mark
 
     async def _poll_mail(self) -> None:
-        """Look at the inbox for the mail triggers, every ``mail_poll_minutes`` while at
-        least one is active. Each new mail is offered to every mail trigger; a trigger
-        fires once per mail."""
-        triggers = self.app.triggers.active("mail")
-        if not triggers:
-            return
-        email = self.settings.connectors.email
-        watcher = MailWatcher(email, vault=self.app.vault)
-        if not watcher.configured:
-            return
-        now = time.monotonic()
-        every = max(1, self.settings.triggers.mail_poll_minutes) * 60
-        if self._mail_polled_at is not None and now - self._mail_polled_at < every:
-            return
-        self._mail_polled_at = now
+        """Look at the mailboxes for the mail and watch triggers: each every
+        ``mail_poll_minutes`` while at least one is active, and at once when its bell rang
+        (:mod:`nanomuse.server.arrivals`). Each new mail is offered to every such trigger; a
+        trigger fires once per mail."""
         store = self.app.triggers
-        mark = self._mail_mark()
-        last = int(store.get_meta(mark, "0") or 0)
-        try:
-            fresh, newest = await watcher.look(last)
-        except (RuntimeError, OSError) as exc:
-            self.mail_watch_error = str(exc)[:200]
-            logger.warning("mail triggers: {}", exc)
+        triggers = store.active("mail") + store.active("watch")
+        boxes = self.settings.connectors.email.mailboxes()
+        if not triggers or not boxes:
             return
-        self.mail_watch_error = ""
-        self.mail_checked_at = now_iso()
-        # the deliveries first, the high-water mark after: a crash between the two reads
-        # the same mails again, and a mail's key never fires twice (fire_trigger); the
-        # other order would skip a matching mail for good
-        for mail in fresh:
-            for trig in triggers:
-                if matches(trig.match, mail.sender, mail.subject):
+        every = max(1, self.settings.triggers.mail_poll_minutes) * 60
+        errors: dict[str, str] = {}
+        looked = False
+        for box in boxes:
+            mark, now = self._mail_mark(box), time.monotonic()
+            if mark in self._mail_polled and now - self._mail_polled[mark] < every:
+                continue
+            self._mail_polled[mark] = now
+            looked = True
+            last = int(store.get_meta(mark, "0") or 0)
+            name = box.name or self.app.vault.resolve(box.address, strict=False)
+            try:
+                fresh, newest = await MailWatcher(box, vault=self.app.vault).look(last)
+            except (RuntimeError, OSError) as exc:
+                errors[mark] = (f"{name}: " if len(boxes) > 1 else "") + str(exc)[:200]
+                logger.warning("mail triggers: {}", exc)
+                continue
+            errors[mark] = ""
+            self.mail_checked_at = now_iso()
+            # the deliveries first, the high-water mark after: a crash between the two reads
+            # the same mails again, and a mail's key never fires twice (fire_trigger); the
+            # other order would skip a matching mail for good
+            first = box is self.settings.connectors.email
+            for mail in fresh:
+                # the first mailbox keeps the bare UID as its key, as it was before there
+                # could be several
+                key = mail.key if first else f"{mark.rsplit(':', 1)[-1]}:{mail.key}"
+                for trig in triggers:
+                    if not matches(trig.match, mail.sender, mail.subject):
+                        continue
+                    if trig.kind == "watch":
+                        self.arrivals.mail(trig, name if len(boxes) > 1 else "", mail, key)
+                        continue
                     self.fire_trigger(
                         trig.id,
                         what=f"New mail from {mail.sender}: {mail.subject or '(no subject)'}",
                         context=mail.render(),
-                        key=mail.key,
+                        key=key,
                         title=mail.subject or mail.sender,
                     )
-        store.set_meta(mark, str(newest))
+            store.set_meta(mark, str(newest))
+            if len(fresh) >= MAX_PER_LOOK:
+                self._mail_polled.pop(mark, None)  # a burst: the rest with the next tick
+        if not looked:
+            return
+        known = {self._mail_mark(b) for b in boxes}
+        self._mail_errors = {
+            m: e for m, e in {**self._mail_errors, **errors}.items() if e and m in known
+        }
+        self.mail_watch_error = "; ".join(self._mail_errors.values())
         self.bus.publish({"kind": "triggers"})
 
     def _run_event_triggers(self) -> None:
@@ -2705,7 +2776,7 @@ class MuseService:
         available = self.app.trigger_kinds()
         mail_error = self.mail_watch_error
         if not available["mail"] and any(
-            t.kind == "mail" and t.status == "active" for t in self.app.triggers.list("active")
+            t.kind == "mail" for t in self.app.triggers.list("active")
         ):
             mail_error = "no mailbox is connected"
         return {
@@ -2713,6 +2784,8 @@ class MuseService:
             "available": available,
             "mail_checked_at": self.mail_checked_at,
             "mail_error": mail_error,
+            "mail_live": bool(self.arrivals.bells)
+            and all(b.live for b in self.arrivals.bells.values()),
             "mail_poll_minutes": self.settings.triggers.mail_poll_minutes,
         }
 
@@ -2757,7 +2830,6 @@ class MuseService:
                 self._run_due_check_ins()
                 await self._refresh_calendar()
                 self._run_event_triggers()
-                await self._poll_mail()
                 await self._count_phones()
                 self._prune_fired()
                 self._announce_wake()
@@ -4108,7 +4180,7 @@ class MuseService:
                 "workspace": str(s.agent.workspace),
             },
             "connectors": {
-                "email": s.connectors.email.enabled,
+                "email": bool(s.connectors.email.mailboxes()),
                 "calendar": s.connectors.calendar.enabled and bool(s.connectors.calendar.feeds),
                 "contacts": s.connectors.contacts.enabled and self.app.contacts.configured,
                 "browser": s.browser.enabled,

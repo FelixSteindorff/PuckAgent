@@ -62,6 +62,7 @@ class Event:
     transparent: bool = False
     sequence: int = 0
     revision_time: datetime | None = None
+    organizer: str = ""  # who invited; empty for one's own events
 
     @property
     def duration(self) -> timedelta:
@@ -280,6 +281,10 @@ def _event(
         except ValueError:
             pass
     text = lambda key: unescape(fields[key][1]).strip() if key in fields else ""  # noqa: E731
+    organizer = ""
+    if "ORGANIZER" in fields:
+        who, address = fields["ORGANIZER"]
+        organizer = who.get("CN", "").strip('" ') or re.sub(r"(?i)^mailto:", "", address.strip())
     return Event(
         uid=text("UID") or f"{start.isoformat()}-{text('SUMMARY')}",
         summary=text("SUMMARY") or "(untitled)",
@@ -297,6 +302,7 @@ def _event(
         sequence=sequence,
         revision_time=revision_time,
         transparent=text("TRANSP").upper() == "TRANSPARENT",
+        organizer=organizer,
     )
 
 

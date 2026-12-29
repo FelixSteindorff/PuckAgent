@@ -1109,7 +1109,7 @@ def triggers_list(
 
 @triggers_app.command("add")
 def triggers_add(
-    kind: Annotated[str, typer.Argument(help="mail | event | hook | device")],
+    kind: Annotated[str, typer.Argument(help="mail | event | watch | hook | device")],
     text: Annotated[str, typer.Argument(help="What to do each time it fires")],
     config: ConfigOpt = None,
     match: Annotated[
@@ -1127,11 +1127,17 @@ def triggers_add(
     from nanomuse.triggers import TriggerStore
 
     s = _settings(config)
-    if kind == "mail" and not (s.connectors.email.enabled and s.connectors.email.imap_host):
+    if kind == "mail" and not s.connectors.email.mailboxes():
         console.print("[red]the email connector is not set up (connectors.email)[/red]")
         raise typer.Exit(1)
     if kind == "event" and not (s.connectors.calendar.enabled and s.connectors.calendar.feeds):
         console.print("[red]no calendar feed is set up (connectors.calendar)[/red]")
+        raise typer.Exit(1)
+    if kind == "watch" and not (
+        s.connectors.email.mailboxes()
+        or (s.connectors.calendar.enabled and s.connectors.calendar.feeds)
+    ):
+        console.print("[red]connect a mailbox or a calendar first[/red]")
         raise typer.Exit(1)
     if kind == "device":
         if not s.hub.enabled:
@@ -1957,8 +1963,8 @@ async def _doctor(settings: Settings, check_model: bool) -> None:
         email = settings.connectors.email
         line(
             None,
-            f"email: {'on' if email.enabled else 'off'}"
-            + (f" · {email.imap_host} / {email.smtp_host}" if email.enabled else ""),
+            f"email: {'on' if email.mailboxes() else 'off'}"
+            + "".join(f" · {b.imap_host} / {b.smtp_host}" for b in email.mailboxes()),
         )
         cal = settings.connectors.calendar
         if cal.enabled and cal.feeds:

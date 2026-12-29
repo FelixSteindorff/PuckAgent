@@ -336,9 +336,11 @@ export const api = {
     request<Reminder>(`/api/reminders/${id}`, { method: "PATCH", body: JSON.stringify({ paused }) }),
   cancelReminder: (id: string) => request<Reminder>(`/api/reminders/${id}`, { method: "DELETE" }),
   triggers: () => request<TriggersData>("/api/triggers"),
-  createTrigger: (body: { kind: TriggerKind; text: string; match?: string; lead_minutes?: number; thread?: string }) =>
+  createTrigger: (body: { kind: TriggerKind; text: string; match?: string; lead_minutes?: number; thread?: string; language?: string }) =>
     request<Trigger>("/api/triggers", { method: "POST", body: JSON.stringify(body) }),
   fireTrigger: (id: string) => request<Trigger>(`/api/triggers/${id}/fire`, { method: "POST" }),
+  changeTrigger: (id: string, body: { text?: string; match?: string }) =>
+    request<Trigger>(`/api/triggers/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   cancelTrigger: (id: string) => request<Trigger>(`/api/triggers/${id}`, { method: "DELETE" }),
   files: (limit = 300) => request<FileInfo[]>(`/api/files?limit=${limit}`),
   /** Raw contents of a workspace file, fetched with the token in a header (never in a URL). */
@@ -453,6 +455,10 @@ export const api = {
   setEmail: (body: Record<string, unknown>) =>
     request<ConnectionsData["email"]>("/api/connections/email", { method: "PUT", body: JSON.stringify(body) }),
   disconnectEmail: () => request<ConnectionsData["email"]>("/api/connections/email", { method: "DELETE" }),
+  saveMailbox: (body: Record<string, unknown>) =>
+    request<ConnectionsData["email"] & { test: TestResult }>("/api/connections/email/mailboxes", { method: "POST", body: JSON.stringify(body) }),
+  removeMailbox: (name: string) =>
+    request<ConnectionsData["email"]>(`/api/connections/email/mailboxes/${encodeURIComponent(name)}`, { method: "DELETE" }),
   testEmail: () => request<TestResult>("/api/connections/email/test", { method: "POST" }),
   calendar: () => request<CalendarData>("/api/calendar"),
   setCalendar: (body: Record<string, unknown>) =>

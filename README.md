@@ -35,9 +35,11 @@ It asks for your e-mail address, the model and, if you have one, a domain. At th
 
 In the web app under Settings, Connections:
 
-- **Mail:** address and app-specific password. Gmail, Outlook, iCloud, GMX, WEB.DE, T-Online, mailbox.org and Fastmail are filled in for you. Sending asks first.
+- **Mail:** address and app-specific password, for as many mailboxes as you like. Gmail, Outlook, iCloud, GMX, WEB.DE, T-Online, mailbox.org and Fastmail are filled in for you. Sending asks first.
 - **Calendar:** an account on iCloud, Nextcloud, Fastmail, GMX, WEB.DE, mailbox.org or any other CalDAV server, to read, add, change and delete events; the last changes can be taken back. Or a private link, read only.
 - **Everything else:** as an MCP server.
+
+Under Upcoming there is a switch *React to mail and events as they happen*. With it on, Puck goes through each new mail and each changed event within about a minute, does what can be taken back, and tells you only what matters. You can change the instruction it follows.
 
 Notifications reach a browser when the web app runs over HTTPS, and the iPhone app when your server has a key from Apple ([how](server/README.md#notifications-on-the-iphone)).
 
@@ -53,7 +55,6 @@ In every app, enter the server address first, then sign in with your e-mail addr
 ## Not there yet
 
 - A public test version of the iPhone app. For now you build it yourself.
-- Being woken by a new mail or a changed event the moment it happens. For now Puck looks at its own mailbox every five minutes; a program of yours can already wake it at once through a webhook.
 - Ready-made downloads. For now you build the apps yourself.
 
 ## Take part

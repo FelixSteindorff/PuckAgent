@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from nanomuse.prompts import watch_text
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.tools.base import BaseTool, CallAssessment
 from nanomuse.triggers.store import TriggerStore
@@ -17,7 +18,9 @@ class Triggers(BaseTool):
         "`reminders`, which fire at a time. Kinds: kind=`mail`, a new mail whose sender or "
         "subject contains every word of `match` arrives (empty match: any mail); kind=`event`, "
         "a calendar event whose title or place contains every word of `match` is `lead_minutes` "
-        "(default 30) from starting; kind=`hook`, a program calls the trigger's webhook URL "
+        "(default 30) from starting; kind=`watch`, any new mail and any event added, moved, "
+        "called off or deleted, as it happens (`match` narrows it; without `text` a sensible "
+        "standing instruction is used: tell the user only what matters); kind=`hook`, a program calls the trigger's webhook URL "
         "(`match` is just a name for it; the URL with its key is in the result and in the app); "
         "kind=`device`, a device of the account comes online, its name or kind containing every "
         "word of `match` (empty: any device; this computer does not announce itself). "
@@ -31,7 +34,7 @@ class Triggers(BaseTool):
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": ["create", "list", "cancel"]},
-            "kind": {"type": "string", "enum": ["mail", "event", "hook", "device"]},
+            "kind": {"type": "string", "enum": ["mail", "event", "watch", "hook", "device"]},
             "match": {
                 "type": "string",
                 "description": (
@@ -59,10 +62,13 @@ class Triggers(BaseTool):
     on_change: Callable[[], None] | None = None
     # the app's URL, so a new hook can be shown with its address ("" in the CLI)
     base_url: str = ""
+    # the instruction of a `watch` trigger that was given none
+    watch_text: Callable[[], str] = lambda: watch_text("en")
     # which kinds have their connector: {"mail": bool, "event": bool, "device": bool}
     available: Callable[[], dict[str, bool]] = lambda: {
         "mail": True,
         "event": True,
+        "watch": True,
         "hook": True,
         "device": True,
     }
@@ -96,10 +102,12 @@ class Triggers(BaseTool):
     ) -> ToolResult:
         try:
             if action == "create":
+                if kind == "watch" and not text:
+                    text = self.watch_text()
                 if not text:
                     return ToolResult.fail("`text` is required")
                 if not kind:
-                    return ToolResult.fail("`kind` is required: mail, event, hook or device")
+                    return ToolResult.fail("`kind` is required: mail, event, watch, hook or device")
                 have = self.available()
                 if kind == "mail" and not have.get("mail", False):
                     return ToolResult.fail(
@@ -109,6 +117,14 @@ class Triggers(BaseTool):
                     return ToolResult.fail(
                         "the calendar connector is not set up; the user adds a calendar under Connections first"
                     )
+                if kind == "watch":
+                    if not have.get("watch", False):
+                        return ToolResult.fail(
+                            "neither a mailbox nor a calendar is connected; the user connects "
+                            "one under Connections first"
+                        )
+                    if any(t.match == (match or "").strip() for t in self.store.active("watch")):
+                        return ToolResult.fail("this is already on; see `list`")
                 if kind == "device" and not have.get("device", False):
                     return ToolResult.fail(
                         "this computer is not on the hub, so no device can be watched; "
@@ -144,9 +160,15 @@ class Triggers(BaseTool):
                         "arrival, with the device's name as context. The devices already online "
                         "when the app started do not fire."
                     )
+                elif item.kind == "watch":
+                    out += (
+                        "\nIt fires within about a minute of a mail or a change, with what came "
+                        "in together as one run; what is there already is not replayed."
+                    )
                 else:
                     out += (
-                        "\nThe inbox is looked at every few minutes from now on; mail that "
+                        "\nNew mail is noticed at once, or within a few minutes where the mail server cannot "
+                        "announce it; mail that "
                         "arrived before now is not replayed."
                     )
                 return ToolResult(output=out)

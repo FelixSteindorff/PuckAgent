@@ -311,7 +311,9 @@ class ContextWatch:
         old_cursor = state.get("cursor", {})
         cursor = old_cursor
         mail_unavailable = False
-        if state.get("mail") and state["mail"] == bindings[0]:
+        # a `watch` trigger already goes through all mail and events as they come: not twice
+        watched = any(not t.match for t in svc.app.triggers.active("watch"))
+        if not watched and state.get("mail") and state["mail"] == bindings[0]:
             try:
                 new_mail, cursor = await context_sources.mail_samples(
                     MailWatcher(svc.settings.connectors.email, vault=svc.app.vault), old_cursor
@@ -335,7 +337,7 @@ class ContextWatch:
         calendars = svc.app.calendar
         selected_feeds = (
             {feed.name for feed in calendars.settings.feeds}
-            if (state.get("calendar") and state["calendar"] == bindings[1])
+            if (not watched and state.get("calendar") and state["calendar"] == bindings[1])
             else set()
         )
         fresh_feeds = {

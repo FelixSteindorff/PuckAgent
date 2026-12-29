@@ -364,8 +364,11 @@ class MemorySettings(BaseModel):
         return v.rstrip("/")
 
 
-class EmailSettings(BaseModel):
-    enabled: bool = False
+class MailboxSettings(BaseModel):
+    """One mailbox. ``name`` is what the person calls it; empty, it goes by its address."""
+
+    name: str = ""
+    enabled: bool = True
     imap_host: str = ""
     imap_port: int = 993
     smtp_host: str = ""
@@ -373,10 +376,23 @@ class EmailSettings(BaseModel):
     smtp_starttls: bool = True
     # Values may be vault placeholders such as "{{vault:EMAIL_PASSWORD}}" — the model
     # never sees them; the Sentinel resolves them right before the connector runs.
-    address: str = "{{vault:EMAIL_ADDRESS}}"
-    password: str = "{{vault:EMAIL_PASSWORD}}"
+    address: str = ""
+    password: str = ""
     # Strip one-time passcodes / password-reset links before the model reads a mail.
     scrub_secrets: bool = True
+
+
+class EmailSettings(MailboxSettings):
+    enabled: bool = False
+    address: str = "{{vault:EMAIL_ADDRESS}}"
+    password: str = "{{vault:EMAIL_PASSWORD}}"
+    # Further mailboxes, each with a name of its own.
+    more: list[MailboxSettings] = Field(default_factory=list)
+
+    def mailboxes(self) -> list[MailboxSettings]:
+        """Every mailbox that is connected, the first one first (mail is sent from it
+        unless another is named)."""
+        return [m for m in (self, *self.more) if m.enabled and m.imap_host]
 
 
 class CalendarFeedSettings(BaseModel):
@@ -482,10 +498,16 @@ class SandboxSettings(BaseModel):
 class TriggerSettings(BaseModel):
     """Triggers start work from the world: new mail, an event about to start, a webhook."""
 
-    # How often the inbox is looked at while a mail trigger is active.
+    # How often the inbox is looked at while a mail trigger is active, if the mail server
+    # cannot say by itself that something arrived (IMAP IDLE; nearly every one can).
     mail_poll_minutes: int = 5
     # Deliveries to one webhook closer together than this are refused (HTTP 429).
     hook_min_seconds: int = 10
+    # How often a calendar account is asked whether anything changed, while a `watch`
+    # trigger is active. Calendars by link follow `refresh_minutes`.
+    calendar_poll_seconds: int = 30
+    # A `watch` trigger waits this long for more to arrive, so that one run covers it all.
+    watch_wait_seconds: int = 20
 
 
 class BrowserSettings(BaseModel):
@@ -1137,6 +1159,17 @@ def apply_app_settings(settings: Settings, data: dict[str, Any]) -> None:
         for key in ("enabled", "imap_host", "imap_port", "smtp_host", "smtp_port", "smtp_starttls"):
             if key in email and email[key] is not None:
                 setattr(settings.connectors.email, key, email[key])
+        if isinstance(email.get("more"), list):
+            boxes = []
+            for raw_box in email["more"]:
+                try:
+                    boxes.append(MailboxSettings.model_validate(raw_box))
+                except ValueError:
+                    continue
+            # as with the calendar feeds: the app's come last and win on the same name
+            taken = {b.name for b in boxes}
+            mail = settings.connectors.email
+            mail.more = [b for b in mail.more if b.name not in taken] + boxes
     if calendar := data.get("calendar"):
         cal = settings.connectors.calendar
         if "enabled" in calendar and calendar["enabled"] is not None:

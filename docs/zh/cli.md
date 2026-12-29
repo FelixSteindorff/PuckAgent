@@ -100,6 +100,7 @@ nanomuse reminders cancel r_1a2b3c
 nanomuse triggers list [--all]                                                   # --all includes cancelled ones
 nanomuse triggers add mail  "Summarise it and draft a reply" --match "landlord"   # a new mail whose sender/subject has every word
 nanomuse triggers add event "Put together a one-page brief"  --match "review" --lead 30   # 30 min before a matching event
+nanomuse triggers add watch "Tell me only what matters"                         # any new mail, any changed event, as it happens
 nanomuse triggers add hook  "Check that the site is up"      --match "deploy"    # prints the URL to POST to
 nanomuse triggers add device "Say the phone is back"         --match "pixel"     # a device of the account comes online
 nanomuse triggers cancel t_1a2b3c

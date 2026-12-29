@@ -85,9 +85,10 @@ nanomuse serve --port 9000 --no-qr
 
 关机或睡眠错过的执行时间只补做一次。例如每日例程错过三天，恢复后只执行一次，再按下个时间继续。定时任务不会插入正在运行的对话，而是等待并作为独立一轮执行。
 
-<a id="triggers"></a>**触发器：当某事发生时**。触发器由外部事件启动任务。可以在聊天中说房东回信后总结并起草回复、标题含 *review* 的会议前半小时准备简报、部署脚本调用后检查网站，也可在日程 → 当某事发生时添加。支持四类：
+<a id="triggers"></a>**触发器：当某事发生时**。触发器由外部事件启动任务。可以在聊天中说房东回信后总结并起草回复、标题含 *review* 的会议前半小时准备简报、部署脚本调用后检查网站，也可在日程 → 当某事发生时添加。支持五类：
 
-- 新邮件：发件人或主题包含全部指定词时触发。有此触发器时每五分钟查邮箱，首次连接不重放旧邮件。
+- 邮件和日程一有变化（`watch`）：任一邮箱收到新邮件，或日程被添加、移动、取消、删除时触发。打开「邮件和日程一有变化就响应」开关即可，附带可修改的现成指令。在单独的聊天中执行，同时到达的内容合并为一次运行，免打扰时段内等待。
+- 新邮件：发件人或主题包含全部指定词时触发。邮件服务器支持时立即发现，否则每五分钟检查，首次连接不重放旧邮件。
 - 日程开始前：匹配标题或地点的事件在 N 分钟后开始时触发。
 - webhook：外部系统主动发请求的通知接口，使用带 key 的 URL。CI 自动构建任务、家庭自动化或 cron 定时命令中的 `curl` 等可发送 `POST`，请求正文作为任务背景。
 - 设备上线：同账号设备上线，名称或类型包含全部指定词时触发。本机不作为自己的上线事件，启动时已经在线的设备也不算新上线。
@@ -266,6 +267,7 @@ Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以�
 | PUT | `/api/connections/search` `{provider, api_key, base_url}` | 设置搜索服务，`provider` 支持 duckduckgo/brave/tavily/serply/you/parallel/keenable/specstream/aimlapi/webrouter/searxng。`api_key` 提供时存为 `SEARCH_API_KEY`，`""` 移除，省略时保留同一服务商的 key。切换服务商后需要重新填写对应的 key。`base_url` 指定 SearXNG 实例。下次搜索生效。 |
 | POST | `/api/connections/search/test` | 仅测试当前搜索服务，不启用回退。返回 `{ok, provider, results, first, ms}` 或 `{ok: false, error}`。 |
 | PUT / DELETE | `/api/connections/email` | 保存 `{address, password, imap_host, imap_port, smtp_host, smtp_port, smtp_starttls, enabled}`，地址和密码放入保险库；或断开并移除凭据。 |
+| POST / DELETE | `/api/connections/email/mailboxes` · `/{name}` | 添加或修改其他邮箱 `{name, address, password, imap_host, imap_port, smtp_host, smtp_port, smtp_starttls}` 并测试；或移除。 |
 | POST | `/api/connections/email/test` | 分别验证 IMAP 和 SMTP 登录，返回 `{ok, inbox}` 或 `{ok: false, error}`。 |
 | PUT | `/api/connections/calendar` `{enabled, day_start, day_end, refresh_minutes}` | 设置日历工作时间和刷新间隔，时间格式错误返回 400。 |
 | POST · DELETE | `/api/connections/calendar/feeds` `{name, url}` · `/api/connections/calendar/feeds/{name}` | 新增或替换日历源，链接以 `CALENDAR_<NAME>` 存保险库并立即读取，`error` 说明失败原因；或移除从 App 添加的日历源。 |

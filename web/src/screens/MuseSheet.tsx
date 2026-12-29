@@ -29,6 +29,7 @@ import { Avatar } from "../components/Avatar";
 import { AvatarShareSheet } from "../components/AvatarShareSheet";
 import { ApprovalCard, RiskBadge, grantSubject, scopeLabel, toolIcon } from "../components/Cards";
 import { onStopRequested } from "../components/Feedback";
+import { Toggle } from "../components/Form";
 import { LoadError } from "../components/LoadError";
 import { Sheet } from "../components/Sheet";
 import { SentinelReviewSettings } from "../components/SentinelReviewSettings";
@@ -671,7 +672,7 @@ function ReminderForm({ onDone, onCancel }: { onDone: () => void; onCancel: () =
 }
 
 // ------------------------------------------------------------------ triggers
-const TRIGGER_ICON: Record<TriggerKind, typeof Mail> = { mail: Mail, event: CalendarClock, hook: Webhook, device: Smartphone };
+const TRIGGER_ICON: Record<TriggerKind, typeof Mail> = { mail: Mail, event: CalendarClock, watch: Bell, hook: Webhook, device: Smartphone };
 
 /** The condition in words, for the list and the confirmation line of the form. */
 export function describeTrigger(tr: Pick<Trigger, "kind" | "match" | "lead_minutes">, t: (k: string, v?: Record<string, string | number>) => string): string {
@@ -680,6 +681,7 @@ export function describeTrigger(tr: Pick<Trigger, "kind" | "match" | "lead_minut
     const what = tr.match ? t("events matching “{match}”", { match: tr.match }) : t("any event");
     return t("{n} min before {what}", { n: tr.lead_minutes, what });
   }
+  if (tr.kind === "watch") return tr.match ? t("new mail or a changed event matching “{match}”", { match: tr.match }) : t("new mail or a changed event");
   if (tr.kind === "device") return tr.match ? t("device “{match}” coming online", { match: tr.match }) : t("any device coming online");
   return tr.match ? t("webhook “{match}”", { match: tr.match }) : t("webhook");
 }
@@ -690,7 +692,35 @@ function TriggersSection({ data, name, onChange }: { data: TriggersData; name: s
   const [busy, setBusy] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const active = data.items.filter((r) => r.status === "active");
-  const watching = active.some((r) => r.kind === "mail");
+  const watching = active.some((r) => r.kind === "mail" || (r.kind === "watch" && data.available.mail));
+  const watch = active.find((r) => r.kind === "watch" && !r.match);
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+
+  const setWatch = async (on: boolean) => {
+    setBusy("watch");
+    try {
+      if (on) await api.createTrigger({ kind: "watch", text: "", language: navigator.language });
+      else if (watch) await api.cancelTrigger(watch.id);
+      onChange();
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const saveText = async () => {
+    if (!editing?.text.trim()) return;
+    setBusy(editing.id);
+    try {
+      await api.changeTrigger(editing.id, { text: editing.text.trim() });
+      setEditing(null);
+      onChange();
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const cancel = async (r: Trigger) => {
     setBusy(r.id);
@@ -735,6 +765,21 @@ function TriggersSection({ data, name, onChange }: { data: TriggersData; name: s
           </button>
         )}
       </div>
+      {"watch" in data.available && (
+        <div className="mb-2">
+          <Toggle
+            label={t("React to mail and events as they happen")}
+            hint={
+              data.available.watch
+                ? t("{name} goes through each new mail and each changed event, does what can be taken back, and tells you only what matters. Quiet hours apply.", { name })
+                : t("Connect a mailbox or a calendar under Connections first.")
+            }
+            checked={!!watch}
+            onChange={(on) => void setWatch(on)}
+            disabled={busy !== null || (!watch && !data.available.watch)}
+          />
+        </div>
+      )}
       {adding && (
         <TriggerForm
           available={data.available}
@@ -758,8 +803,34 @@ function TriggersSection({ data, name, onChange }: { data: TriggersData; name: s
                 <Icon size={15} className="text-muted shrink-0 mt-[3px]" />
                 <div className="min-w-0 flex-1">
                   <div className="text-[13.5px] font-medium">{describeTrigger(r, t)}</div>
-                  <div className="text-[12px] leading-snug text-fg/80 line-clamp-2">{r.text}</div>
+                  {editing?.id === r.id ? (
+                    <div className="space-y-1.5 py-1">
+                      <textarea
+                        value={editing.text}
+                        onChange={(e) => setEditing({ id: r.id, text: e.target.value })}
+                        aria-label={t("Instruction")}
+                        rows={8}
+                        maxLength={4000}
+                        className="w-full rounded-xl bg-surface border border-border px-3 py-2 text-[13px] outline-none focus:border-accent"
+                      />
+                      <div className="flex gap-2">
+                        <button type="button" onClick={() => void saveText()} disabled={busy !== null || !editing.text.trim()} className="rounded-full bg-accent px-3 py-1 text-[12.5px] font-medium text-accent-fg disabled:opacity-50">
+                          {t("Save")}
+                        </button>
+                        <button type="button" onClick={() => setEditing(null)} className="rounded-full px-3 py-1 text-[12.5px] text-muted">
+                          {t("Cancel")}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-[12px] leading-snug text-fg/80 line-clamp-2">{r.text}</div>
+                  )}
                   <div className="text-[11.5px] text-muted flex flex-wrap items-center gap-x-1.5">
+                    {editing?.id !== r.id && "watch" in data.available && (
+                      <button type="button" onClick={() => setEditing({ id: r.id, text: r.text })} className="text-accent font-medium">
+                        {t("Change the instruction")}
+                      </button>
+                    )}
                     {r.fired > 0 ? (
                       <span>
                         {t("fired {n}×", { n: r.fired })}
@@ -802,7 +873,9 @@ function TriggersSection({ data, name, onChange }: { data: TriggersData; name: s
         <div className={cx("mt-1.5 text-[12px]", data.mail_error ? "text-rose-600 dark:text-rose-300" : "text-muted")}>
           {data.mail_error
             ? t("The inbox could not be read: {error}", { error: data.mail_error })
-            : data.mail_checked_at
+            : data.mail_live
+              ? t("New mail is noticed at once.")
+              : data.mail_checked_at
               ? t("Inbox checked {when}; {name} looks every {n} min.", { when: relativeTime(data.mail_checked_at), name, n: data.mail_poll_minutes })
               : t("{name} will look at the inbox shortly, then every {n} min.", { name, n: data.mail_poll_minutes })}
         </div>
