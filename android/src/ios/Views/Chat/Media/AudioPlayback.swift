@@ -254,6 +254,8 @@ struct AudioPiPCapsule: View {
             if player.isPiPActive && !player.showFullPreview {
                 let current = position ?? defaultPosition(in: geo.size)
                 capsuleContent
+                    .accessibilityElement(children: .contain) // nanoMuse: read last, after the app under it
+                    .accessibilitySortPriority(PuckReading.floating) // nanoMuse:
                     .position(
                         x: current.x + dragOffset.width,
                         y: current.y + dragOffset.height

@@ -754,7 +754,7 @@ struct ChatMessageRow: View {
     private var resumeBanner: some View {
         HStack(alignment: .center, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "pause.circle.fill")
+                Image(systemName: "pause.circle.fill").accessibilityHidden(true)
                     .font(.caption)
                     .foregroundStyle(.orange)
                 Text("Interrupted — tap Resume to continue")

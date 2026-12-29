@@ -22,6 +22,9 @@ struct PuckStrip: Equatable {
     var bottom: CGFloat = 0
     /// The free length between the two.
     var length: CGFloat = .infinity
+    /// Room for the side menu beside the content (unfolded): its button stands at the content's
+    /// top left, on the side the menu comes from, and only the other one stays in the strip.
+    var wide = false
 
     /// The height of one tab, so the two header buttons and the five tabs fit under each other.
     func tabHeight(_ full: CGFloat, tabs: Int) -> CGFloat {
@@ -33,11 +36,22 @@ private struct PuckStripKey: EnvironmentKey {
     static let defaultValue: PuckStrip? = nil
 }
 
+private struct PuckMenuBesideKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// nil on every device without the strip: the buttons stay in the corners.
     var puckStrip: PuckStrip? {
         get { self[PuckStripKey.self] }
         set { self[PuckStripKey.self] = newValue }
+    }
+
+    /// The side menu stands beside the content and has the button that closes it; the header's own
+    /// button is not drawn then.
+    var puckMenuBeside: Bool {
+        get { self[PuckMenuBesideKey.self] }
+        set { self[PuckMenuBesideKey.self] = newValue }
     }
 }
 
@@ -84,17 +98,26 @@ struct PuckStripProbe: UIViewRepresentable {
     }
 }
 
-/// A header's two buttons: in the top corners, or one under the other in the strip.
+/// A header's two buttons: in the top corners, or one under the other in the strip. On a wide
+/// window with a strip the menu's button keeps its corner.
 struct PuckHeaderTools<Leading: View, Trailing: View>: View {
     @ViewBuilder var leading: () -> Leading
     @ViewBuilder var trailing: () -> Trailing
     @Environment(\.puckStrip) private var strip
+    @Environment(\.puckMenuBeside) private var menuBeside
 
     var body: some View {
         if let strip {
-            VStack(spacing: 0) {
+            if strip.wide, !menuBeside {
                 leading()
-                trailing()
+                    .padding(.leading, 14)
+                    .padding(.top, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilitySortPriority(PuckReading.menuButton)
+            }
+            VStack(spacing: 0) {
+                if !strip.wide { leading().accessibilitySortPriority(PuckReading.menuButton) }
+                trailing().accessibilitySortPriority(PuckReading.moreButton)
             }
             .frame(width: strip.width)
             .offset(x: strip.edge == .trailing ? strip.width : -strip.width, y: strip.top)
@@ -102,12 +125,100 @@ struct PuckHeaderTools<Leading: View, Trailing: View>: View {
             .frame(height: 0, alignment: .top)
         } else {
             HStack(alignment: .top) {
-                leading()
+                if !menuBeside { leading().accessibilitySortPriority(PuckReading.menuButton) }
                 Spacer(minLength: 0)
-                trailing()
+                trailing().accessibilitySortPriority(PuckReading.moreButton)
             }
             .padding(.horizontal, 14)
             .padding(.top, 10)
+        }
+    }
+}
+
+// MARK: - The order VoiceOver reads in
+
+/// What comes first for VoiceOver, wherever it stands on the screen: the menu's button, the other
+/// header button, the agent, the page or the conversation, the message field, the tabs.
+enum PuckReading {
+    /// The side menu where it stands beside the content.
+    static let menu: Double = 40
+    static let menuButton: Double = 30
+    static let moreButton: Double = 20
+    static let header: Double = 10
+    static let content: Double = 5
+    static let composer: Double = 0
+    static let tabs: Double = -10
+    static let floating: Double = -20
+}
+
+/// One group for VoiceOver with its place in the order; one link in a view's type, not two.
+struct PuckReadingGroup: ViewModifier {
+    var priority: Double = 0
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .contain)
+            .accessibilitySortPriority(priority)
+    }
+}
+
+/// Takes the chat off the screen while a room is shown, without taking it down: a stream goes on
+/// and the place in the conversation stays. The chat is a navigation stack, a UIKit view that
+/// SwiftUI's own `opacity` and `accessibilityHidden` leave in VoiceOver's reach, so VoiceOver went
+/// through the hidden chat before it came to the room.
+@MainActor
+final class PuckChatCurtain: ObservableObject {
+    private weak var stack: UINavigationController?
+    private var closed = false
+
+    func found(_ controller: UINavigationController?) {
+        guard let controller else { return }
+        stack = controller
+        apply()
+    }
+
+    func set(closed: Bool) {
+        self.closed = closed
+        apply()
+    }
+
+    private func apply() {
+        guard let view = stack?.view else { return }
+        if closed { view.endEditing(true) }
+        view.isHidden = closed
+        view.accessibilityElementsHidden = closed
+    }
+}
+
+/// Finds the navigation stack it stands in, for `PuckChatCurtain`.
+struct PuckStackFinder: UIViewControllerRepresentable {
+    var onFound: (UINavigationController?) -> Void
+
+    func makeUIViewController(context: Context) -> Finder {
+        let finder = Finder()
+        finder.onFound = onFound
+        return finder
+    }
+
+    func updateUIViewController(_ finder: Finder, context: Context) { finder.onFound = onFound }
+
+    final class Finder: UIViewController {
+        var onFound: ((UINavigationController?) -> Void)?
+
+        override func loadView() {
+            view = UIView()
+            view.isUserInteractionEnabled = false
+            view.isAccessibilityElement = false
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            onFound?(navigationController)
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            onFound?(navigationController)
         }
     }
 }

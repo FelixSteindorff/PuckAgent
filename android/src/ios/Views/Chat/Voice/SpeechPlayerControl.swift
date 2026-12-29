@@ -95,6 +95,7 @@ struct SpeechPlayerControl: View {
         ZStack(alignment: .bottomTrailing) {
             if isActive && expanded {
                 Color.black.opacity(0.001)
+                    .accessibilityHidden(true) // nanoMuse:
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -104,6 +105,8 @@ struct SpeechPlayerControl: View {
             }
             if isActive {
                 control
+                    .accessibilityElement(children: .contain) // nanoMuse: read last, after the app under it
+                    .accessibilitySortPriority(PuckReading.floating) // nanoMuse:
                     .padding(.trailing, 16)
                     .padding(.bottom, Self.restingBottomGap)
                     .background(
@@ -152,7 +155,9 @@ struct SpeechPlayerControl: View {
         let bottom = Self.safeAreaBottomInset()
         let w = capsuleSize.width, h = capsuleSize.height
         let maxY = screen.maxY - bottom - Self.restingBottomGap + dragOffset.height
-        let maxX = screen.maxX - 16 + dragOffset.width
+        // nanoMuse: less the strip an iPhone Duo keeps free at its side: the capsule rests beside it,
+        // over the send button, which this frame has to know to lift it off
+        let maxX = screen.maxX - Self.safeAreaRightInset() - 16 + dragOffset.width
         return CGRect(x: maxX - w, y: maxY - h, width: w, height: h)
     }
 
@@ -377,6 +382,11 @@ struct SpeechPlayerControl: View {
             .compactMap { ($0 as? UIWindowScene)?.keyWindow }
             .first?.safeAreaInsets.top ?? 47
     }
+    private static func safeAreaRightInset() -> CGFloat { // nanoMuse:
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first?.safeAreaInsets.right ?? 0
+    }
     private static func safeAreaBottomInset() -> CGFloat {
         UIApplication.shared.connectedScenes
             .compactMap { ($0 as? UIWindowScene)?.keyWindow }
@@ -485,6 +495,14 @@ struct SpeechPlayerControl: View {
         // Single-tap always EXPANDS to the controls.
         .onTapGesture { setExpanded(true); bumpIdle() }
         .highPriorityGesture(dragGesture)
+        // nanoMuse: one button for VoiceOver, not the picture of a speaker
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(AppLocalized("Read replies")))
+        .accessibilityValue(Text(state.isMuted ? AppLocalized("On, muted") : AppLocalized("On")))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { setExpanded(true); bumpIdle() }
+        .accessibilityAction(named: Text(state.isMuted ? AppLocalized("Unmute") : AppLocalized("Mute"))) { state.isMuted.toggle() }
+        .accessibilityAction(named: Text(AppLocalized("Turn off"))) { state.disable() }
     }
 
 
@@ -500,6 +518,7 @@ struct SpeechPlayerControl: View {
                 speakerGlyph(size: 15, ring: 28).frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(state.isMuted ? AppLocalized("Unmute") : AppLocalized("Mute"))) // nanoMuse:
 
             // Model chip (tap to switch the TTS model).
             Button {
@@ -520,6 +539,8 @@ struct SpeechPlayerControl: View {
                 .frame(maxWidth: 130)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(AppLocalized("Voice"))) // nanoMuse:
+            .accessibilityValue(Text(modelLabel)) // nanoMuse:
 
             // Speed chip (tap to cycle 1×→1.25×→1.5×→2×).
             Button {
@@ -536,6 +557,8 @@ struct SpeechPlayerControl: View {
                     .background(Capsule().fill(Color.secondary.opacity(0.15)))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(AppLocalized("Speed"))) // nanoMuse:
+            .accessibilityValue(Text(Self.speedLabel(state.speechSpeed))) // nanoMuse:
 
             // Close (turn read-replies off).
             Button {
@@ -547,6 +570,7 @@ struct SpeechPlayerControl: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(AppLocalized("Turn off"))) // nanoMuse:
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -567,6 +591,8 @@ struct SpeechPlayerControl: View {
         let token = idleCollapseToken
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleCollapseSeconds) {
             guard token == idleCollapseToken, expanded else { return }
+            // nanoMuse: with VoiceOver the way to the last control takes longer than the timer
+            guard !UIAccessibility.isVoiceOverRunning else { bumpIdle(); return }
             setExpanded(false)
         }
     }

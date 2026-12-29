@@ -622,7 +622,7 @@ private struct BridgedAssistantFooterV3: View {
     private var resumeBanner: some View {
         HStack(alignment: .center, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "pause.circle.fill").font(.caption).foregroundStyle(.orange)
+                Image(systemName: "pause.circle.fill").accessibilityHidden(true).font(.caption).foregroundStyle(.orange)
                 Text(AppLocalized("Interrupted — tap Resume to continue")).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()

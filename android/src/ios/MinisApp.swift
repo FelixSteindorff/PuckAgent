@@ -198,6 +198,8 @@ struct MinisApp: App {
                     .overlay(alignment: .top) {
                         BackgroundInterruptionBanner()
                     }
+                    .accessibilityElement(children: .contain) // nanoMuse: VoiceOver: the app first, then what floats over it
+                    .accessibilitySortPriority(PuckReading.content) // nanoMuse:
                 AudioPiPCapsule()
                 // Global read-replies capsule — a SINGLE app-root instance driven by
                 // VoiceOutputState, so it persists across chat → home (no per-session

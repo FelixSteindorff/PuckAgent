@@ -235,9 +235,12 @@ struct NanoMuseMuseHeader<Leading: View, Trailing: View>: View {
                 .zIndex(1)
             }
             .padding(.top, 6)
+            .accessibilityElement(children: .contain)
+            .accessibilitySortPriority(PuckReading.header)
             PuckHeaderTools(leading: leading, trailing: trailing)
                 .zIndex(2)
         }
+        .accessibilityElement(children: .contain)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity)
     }

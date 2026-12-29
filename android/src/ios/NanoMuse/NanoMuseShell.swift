@@ -384,6 +384,11 @@ struct NanoMuseHomeView: View {
     @State private var tab: NanoMuseTab = .chat
     @State private var libraryGeneration = 0
     @State private var drawerOpen = false
+    /// Beside the content the menu stays as the person left it, also over a fold and a restart.
+    @AppStorage("puck.menu.beside") private var menuBeside = false
+    /// VoiceOver moves into the menu when the person opened it, not when it was still open.
+    @State private var menuTakesFocus = false
+    @StateObject private var curtain = PuckChatCurtain()
     @State private var chatPath: [String] = []
     /// The Muse header's measured height over the main chat (`nmTopOverlay`), without the status bar.
     @State private var chatHeaderHeight: CGFloat = 0
@@ -422,11 +427,20 @@ struct NanoMuseHomeView: View {
         if !menuDocked { drawerOpen = false }
     }
 
+    private func toggleMenu() {
+        menuTakesFocus = !drawerOpen
+        drawerOpen.toggle()
+        guard menuDocked else { return }
+        menuBeside = drawerOpen
+        if !drawerOpen { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+    }
+
     private var strip: PuckStrip? {
         barEdge.map { edge in
             let top = max(0, stripEnds.top - stripSafe.top)
             let bottom = max(0, stripEnds.bottom - stripSafe.bottom)
-            return PuckStrip(edge: edge, width: stripWidth, top: top, bottom: bottom, length: stripHeight - top - bottom)
+            return PuckStrip(edge: edge, width: stripWidth, top: top, bottom: bottom, length: stripHeight - top - bottom,
+                              wide: menuDocked)
         }
     }
 
@@ -487,6 +501,7 @@ struct NanoMuseHomeView: View {
                     .opacity(tab == .chat ? 1 : 0)
                     .allowsHitTesting(tab == .chat)
                     .accessibilityHidden(tab != .chat)
+                    .nmOnChange(of: tab) { curtain.set(closed: $0 != .chat) }
                 if tab != .chat {
                     roomLayer
                         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -498,13 +513,18 @@ struct NanoMuseHomeView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.15), value: tab)
+            .accessibilityElement(children: .contain)
+            .accessibilitySortPriority(PuckReading.content)
             if !bottomBarHidden {
                 if let barEdge {
                     NanoMuseRail(edge: barEdge) { bottomBar(vertical: true) }
                         .padding(.bottom, strip?.bottom ?? 0)
+                        .accessibilityElement(children: .contain)
+                        .accessibilitySortPriority(PuckReading.tabs)
                         .transition(.opacity)
                 } else {
                     bottomBar(vertical: false)
+                        .accessibilitySortPriority(PuckReading.tabs)
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -516,6 +536,8 @@ struct NanoMuseHomeView: View {
             NanoMuseDrawer(
                 isOpen: $drawerOpen,
                 docked: docked,
+                takesFocus: menuTakesFocus,
+                onToggle: { toggleMenu() },
                 windowWidth: windowWidth,
                 tab: $tab,
                 agentName: agentName,
@@ -549,6 +571,8 @@ struct NanoMuseHomeView: View {
             if drawerOpen && menuDocked {
                 menu(docked: true)
                     .frame(width: PuckMenu.width(in: windowWidth, docked: true))
+                    .accessibilityElement(children: .contain)
+                    .accessibilitySortPriority(PuckReading.menu)
                     .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                 NanoMuseTones.hairline
                     .frame(width: 1)
@@ -556,9 +580,12 @@ struct NanoMuseHomeView: View {
                     .accessibilityHidden(true)
             }
             roomsAndDrawer
+                .accessibilityElement(children: .contain)
+                .accessibilitySortPriority(PuckReading.content)
                 .accessibilityHidden(menuCovers)
         }
         .environment(\.puckStrip, strip)
+        .environment(\.puckMenuBeside, drawerOpen && menuDocked)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: drawerOpen)
         .overlay {
             if !menuDocked { menu(docked: false) }
@@ -586,6 +613,11 @@ struct NanoMuseHomeView: View {
         stripHeight = size.height
         // Too narrow for both now: a menu that stood beside the content does not jump over it.
         if windowWidth >= PuckMenu.dockFrom, window < PuckMenu.dockFrom { drawerOpen = false }
+        // Unfolded, or turned to where there is room: the menu is back if it stood there before.
+        if windowWidth < PuckMenu.dockFrom, window >= PuckMenu.dockFrom, menuBeside, barEdge != .leading {
+            menuTakesFocus = false
+            drawerOpen = true
+        }
         windowWidth = window
         stripWidth = max(side, NanoMuseRail<EmptyView>.minimumWidth)
     }
@@ -961,7 +993,8 @@ struct NanoMuseHomeView: View {
             .background(ChatColors.background.ignoresSafeArea())
             // Android: a swipe in from the leading edge opens the drawer on the Chat tab; here too,
             // on the main chat (a pushed side chat keeps the system's back swipe).
-            .background(NanoMuseEdgeSwipe(enabled: tab == .chat && chatPath.isEmpty && !drawerOpen) { drawerOpen = true })
+            .background(NanoMuseEdgeSwipe(enabled: tab == .chat && chatPath.isEmpty && !drawerOpen) { toggleMenu() })
+            .background(PuckStackFinder { curtain.found($0) })
             .nmRenameAlert(rename)
             // The system bar stays out of the main chat; side chats pushed from here keep theirs.
             .toolbar(.hidden, for: .navigationBar)
@@ -986,7 +1019,7 @@ struct NanoMuseHomeView: View {
     /// The round hamburger: the drawer with the side chats.
     private var drawerDisc: some View {
         NanoMuseRoundButton(symbol: "equal", label: AppLocalized("Chats and settings")) {
-            drawerOpen.toggle()
+            toggleMenu()
         }
     }
 
@@ -1122,7 +1155,7 @@ struct NanoMuseHomeView: View {
 
     /// What the rooms need for their Muse header.
     private var chrome: NanoMuseRoomChrome {
-        NanoMuseRoomChrome(liveId: main.liveId, name: agentName, hasMainSession: !main.isDraft && main.chatId != nil, onMenu: { drawerOpen.toggle() })
+        NanoMuseRoomChrome(liveId: main.liveId, name: agentName, hasMainSession: !main.isDraft && main.chatId != nil, onMenu: { toggleMenu() })
     }
 
     /// "Create a goal › Health": the opener goes to the main chat; the model takes it from there (GoalFlow).
@@ -1538,6 +1571,9 @@ struct NanoMuseDrawer: View {
     @Binding var isOpen: Bool
     /// Beside the content instead of over it: it stays open while the person moves about.
     var docked: Bool
+    /// The person has just opened it: VoiceOver goes to its first line.
+    var takesFocus: Bool
+    var onToggle: () -> Void
     var windowWidth: CGFloat
     @Binding var tab: NanoMuseTab
     var agentName: String
@@ -1623,6 +1659,7 @@ struct NanoMuseDrawer: View {
     /// The list is fresh and VoiceOver starts at the menu's name.
     private func opened() {
         refresh()
+        guard takesFocus else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { titleFocused = true }
     }
 
@@ -1690,13 +1727,19 @@ struct NanoMuseDrawer: View {
     private func panel(width: CGFloat) -> some View {
                 List {
                     plain {
-                        Text(agentName)
-                            .font(.system(size: NanoMuseHeaderMetrics.capped(nameSize, base: 24), weight: .bold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 14)
-                            .padding(.top, 14)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityFocused($titleFocused)
+                        HStack(spacing: 0) {
+                            if docked {
+                                NanoMuseRoundButton(symbol: "equal", label: AppLocalized("Close the side menu"), action: onToggle)
+                                    .padding(.leading, 6)
+                            }
+                            Text(agentName)
+                                .font(.system(size: NanoMuseHeaderMetrics.capped(nameSize, base: 24), weight: .bold))
+                                .lineLimit(1)
+                                .padding(.horizontal, docked ? 6 : 14)
+                                .accessibilityAddTraits(.isHeader)
+                                .accessibilityFocused($titleFocused)
+                        }
+                        .padding(.top, docked ? 10 : 14)
                     }
                     plain { PuckMenuHeading(title: AppLocalized("Tabs")) }
                     ForEach(NanoMuseTab.allCases.filter { $0 != .library }) { item in plain { tabRow(item) } }

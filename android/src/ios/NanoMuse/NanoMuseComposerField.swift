@@ -82,6 +82,8 @@ struct NanoMuseComposerField: View {
             .textFieldStyle(.plain)
             .submitLabel(UserDefaults.standard.integer(forKey: "returnKeyBehavior") == 1 ? .send : .return)
             .lineLimit(1...lineCap)
+            // empty, VoiceOver reads the placeholder; with a draft in it the field still has a name
+            .accessibilityLabel(Text(text.isEmpty ? "" : placeholder))
         if let fixedHeight {
             base.frame(height: fixedHeight, alignment: .top)
         } else {

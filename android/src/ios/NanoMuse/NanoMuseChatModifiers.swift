@@ -112,13 +112,23 @@ struct NanoMuseComposerHost: ViewModifier {
 
     func body(content: Content) -> some View {
         ZStack(alignment: .bottom) {
+            // VoiceOver: the conversation, then the field under it
             content
+                .modifier(PuckReadingGroup(priority: PuckReading.content))
             fadeLayer
+            lowerLayer
+        }
+        .modifier(PuckReadingGroup())
+    }
+
+    private var lowerLayer: AnyView {
+        AnyView(
             VStack(spacing: 0) {
                 popup
                 columnLayer
             }
-        }
+            .modifier(PuckReadingGroup(priority: PuckReading.composer))
+        )
     }
 
     private var columnLayer: AnyView {
@@ -144,6 +154,7 @@ struct NanoMuseComposerHost: ViewModifier {
             .opacity(fade ? 1 : 0)
             .animation(.easeInOut(duration: 0.25), value: fade)
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
         )
     }
 }

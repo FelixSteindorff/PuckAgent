@@ -24,6 +24,7 @@ struct NanoMuseEmptyState: View {
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: symbol)
+                .accessibilityHidden(true)
                 .font(.system(size: 40, weight: .light))
                 .foregroundStyle(.secondary)
                 .padding(.bottom, 4)
@@ -365,6 +366,7 @@ struct NanoMuseLibraryRoom: View {
     var chrome: NanoMuseRoomChrome
     var sessionId: String?
 
+    @Environment(\.puckStrip) private var strip
     @State private var entries: [NanoMuseLibraryEntry] = []
     @State private var segment = NanoMuseLibraryEntry.Kind.artifact
     @State private var missingSpace = false
@@ -381,8 +383,14 @@ struct NanoMuseLibraryRoom: View {
             // Android: the Library's ••• menu — shared folders, the chat's files, then the shared rows.
             NanoMuseRoomHeader(chrome: chrome) {
                 HStack(spacing: 8) {
-                    NanoMuseRoundButton(symbol: "arrow.clockwise", label: AppLocalized("Refresh")) { Task { await refresh() } }
+                    // the strip of an iPhone Duo is one button wide: there it is the menu's first entry
+                    if strip == nil {
+                        NanoMuseRoundButton(symbol: "arrow.clockwise", label: AppLocalized("Refresh")) { Task { await refresh() } }
+                    }
                     NanoMuseRoomMenu(chrome: chrome) {
+                        if strip != nil {
+                            Button { Task { await refresh() } } label: { Label(AppLocalized("Refresh"), systemImage: "arrow.clockwise") }
+                        }
                         Button { chrome.open("sharedFolders") } label: { Label(AppLocalized("Shared folders"), systemImage: "folder.badge.person.crop") }
                         if chrome.hasMainSession {
                             Button { chrome.open("chatFiles") } label: { Label(AppLocalized("Browse Chat Files"), systemImage: "folder") }

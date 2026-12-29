@@ -14,7 +14,10 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 - The iPhone app asks once after signing in whether the server may notify it, and the runtime knows a new phone at once instead of within five minutes.
 - Puck has its own icon and logo in every app. The iPhone app's light and dark icons are now icon sets, so Apple no longer reports missing sizes; the two "Legacy" icons are gone.
 - The iPhone app has a calmer look: light blue bubbles for you and grey ones for Puck, a two-row message field, outline tab glyphs and round buttons. The side menu lists the tabs, connectors, devices and side chats, with settings, search and new chat at its foot; on a wide window it stands beside the chat.
-- On an iPhone Duo the menu and options buttons stand in the strip at the side with the tabs, clear of the clock and the camera whichever way the phone is held.
+- On an iPhone Duo the menu and options buttons stand in the strip at the side with the tabs, clear of the clock and the camera whichever way the phone is held. In the Library, *Refresh* is in the menu there: the strip is one button wide.
+- iPhone and iPad: on Feed, Ideas, Goals and Library the chat is really off the screen. VoiceOver used to go through the hidden chat before it came to the page.
+- iPhone and iPad: VoiceOver reads each page in one order: the menu button, the options, the agent, the page or the conversation, the message field, the tabs. The read-aloud button comes last, has a name and actions, and no longer lies on the send button of an iPhone Duo.
+- On an unfolded iPhone Duo the menu button stands at the top left, where the side menu opens. Beside the content the menu has its own button to hide it and stays as you left it, also over folding and a restart.
 - VoiceOver no longer calls the Goals tab selected when it is not.
 - Mail with the sign-in codes comes in German and English and carries the name Puck.
 
