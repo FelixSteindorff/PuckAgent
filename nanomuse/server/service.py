@@ -341,6 +341,20 @@ class Profile:
         return p
 
 
+def _is_hook_note(data: Any) -> bool:
+    """Whether a webhook's JSON is a note written for Puck: ``text`` and, if wanted, a
+    ``title`` for the Feed, a ``key`` that never fires twice, and ``private`` for personal
+    data. Anything else is some program's own payload and is shown to the agent as it came."""
+    return (
+        isinstance(data, dict)
+        and data.keys() <= {"text", "title", "key", "private"}
+        and isinstance(data.get("text"), str)
+        and isinstance(data.get("title", ""), str)
+        and isinstance(data.get("key", ""), str)
+        and isinstance(data.get("private", False), bool)
+    )
+
+
 def _parse_quiet_hours(value: str) -> tuple[int, int] | None:
     m = _QUIET_HOURS_RE.match(value.strip()) if value else None
     if not m:
@@ -2455,12 +2469,20 @@ class MuseService:
         return item
 
     def fire_trigger(
-        self, trigger_id: str, what: str, context: str = "", key: str = "", title: str = ""
+        self,
+        trigger_id: str,
+        what: str,
+        context: str = "",
+        key: str = "",
+        title: str = "",
+        label: str = "",
+        private: bool = False,
     ) -> Trigger | None:
         """Hand a trigger to the agent now, with what happened as context, in the chat it
         was set from. ``key`` names the occurrence (a mail's UID, an event's start, a
         delivery id): the same key never fires twice, so this returns None the second time.
-        ``title`` is the short form for the Feed (the subject, the event, the hook's name)."""
+        ``title`` is the short form for the Feed (the subject, the event, the hook's name);
+        ``label`` replaces the whole heading, kind included."""
         item = self.app.triggers.get(trigger_id)
         if item is None:
             raise KeyError(trigger_id)
@@ -2477,7 +2499,7 @@ class MuseService:
         }[item.kind]
         context = context.strip()[:6000]
         block = f"{_fence(context)}\n{context}\n{_fence(context)}\n\n" if context else ""
-        if item.kind != "hook":
+        if item.kind != "hook" or private:
             # the mail or the event is the user's private data: from here on, sending
             # anything to a host that is not allowlisted is an approval
             self.app.sentinel.taint(thread)
@@ -2490,7 +2512,7 @@ class MuseService:
             text=prompts.TRIGGER_PROMPT.format(
                 now=now, what=what, context=block, text=item.text, quiet=prompts.QUIET_MARKER
             ),
-            label=prefix + _short(title or item.match or what),
+            label=_short(label) if label else prefix + _short(title or item.match or what),
         )
         if delivery is None:
             return None
@@ -2542,16 +2564,28 @@ class MuseService:
         if accepted is not None and time.monotonic() - accepted < gap:
             raise RuntimeError("too soon after the last delivery")
         self._hook_accepted[item.id] = time.monotonic()
-        body = body.strip()
+        body, title, once, private = body.strip(), "", "", False
         if content_type.startswith("application/json") and body:
             try:
-                body = json.dumps(json.loads(body), indent=2, ensure_ascii=False)
+                data = json.loads(body)
             except ValueError:
                 pass
+            else:
+                if _is_hook_note(data):
+                    body, title = data["text"].strip(), data.get("title", "").strip()
+                    once, private = data.get("key", "").strip()[:200], data.get("private", False)
+                else:
+                    body = json.dumps(data, indent=2, ensure_ascii=False)
         name = item.match or item.id
         what = f"Webhook “{name}” was called" + (" with:" if body else " (empty body).")
         fired = self.fire_trigger(
-            item.id, what=what, context=body, key=f"hook:{new_id()}", title=name
+            item.id,
+            what=what,
+            context=body,
+            key=f"hook:{once or new_id()}",
+            title=title or name,
+            label=title,
+            private=private,
         )
         return fired or item
 

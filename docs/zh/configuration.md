@@ -437,6 +437,8 @@ mail_poll_minutes = 5    # how often the inbox is looked at while a mail trigger
 hook_min_seconds  = 10   # deliveries to one webhook closer together than this get HTTP 429
 ```
 
+自行监视某些内容（例如多个邮箱）的程序可以向 webhook 发送 JSON，立即唤醒 Puck：`{"title": "…", "text": "…", "key": "…", "private": true}`。只有 `text` 必填；同一 `key` 不会重复触发，`private` 标记个人数据。
+
 邮件触发器需要[邮件连接器](#email)，日程触发器需要[日历](#calendar)，触发器记录保存在 `<data_dir>/triggers.db`。
 
 ### 浏览器 {#browser}

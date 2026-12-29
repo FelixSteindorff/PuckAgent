@@ -402,6 +402,8 @@ mail_poll_minutes = 5    # how often the inbox is looked at while a mail trigger
 hook_min_seconds  = 10   # deliveries to one webhook closer together than this get HTTP 429
 ```
 
+A program that watches something itself, such as several mailboxes, can report at once by sending JSON to a webhook: `{"title": "…", "text": "…", "key": "…", "private": true}`. Only `text` is needed; the same `key` never fires twice, and `private` marks personal data for [taint tracking](sentinel.md#taint-tracking).
+
 Mail triggers need the [email connector](#email); event triggers need a [calendar](#calendar). Triggers live in `<data_dir>/triggers.db`.
 
 ### Browser

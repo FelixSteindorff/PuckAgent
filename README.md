@@ -53,7 +53,7 @@ In every app, enter the server address first, then sign in with your e-mail addr
 ## Not there yet
 
 - A public test version of the iPhone app. For now you build it yourself.
-- Being woken by a new mail or a changed event the moment it happens. For now Puck looks regularly.
+- Being woken by a new mail or a changed event the moment it happens. For now Puck looks at its own mailbox every five minutes; a program of yours can already wake it at once through a webhook.
 - Ready-made downloads. For now you build the apps yourself.
 
 ## Take part

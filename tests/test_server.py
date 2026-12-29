@@ -3447,6 +3447,27 @@ def test_triggers_start_work_from_mail_events_and_webhooks(
     ]
     assert codes == [200, 429, 429]
     wait_idle(service, side["id"])
+    # a note for Puck: its title names the entry, private data taints the chat, the same
+    # key never fires twice, and an instruction that leaves it open may stay quiet
+    note = {"title": "Mail: insurance", "text": "Please call back", "key": "m1", "private": True}
+    url = f"/api/hooks/{hook['id']}?key={hook['secret']}"
+    pushes = len(pushed)
+    fired = client.get("/api/triggers").json()["items"][0]["fired"]
+    for _ in range(2):
+        service.app.triggers._conn.execute(
+            "UPDATE triggers SET last_fired_at='' WHERE id=?", (hook["id"],)
+        )
+        service._hook_accepted.clear()
+        llm.script[:] = [LLMResponse(content="[quiet] Nothing to do.")]
+        assert plain.post(url, json=note).status_code == 200
+        wait_idle(service, side["id"])
+    assert client.get("/api/triggers").json()["items"][0]["fired"] == fired + 1
+    assert service.app.sentinel.tainted_for(side["id"]) and len(pushed) == pushes
+    notice = [e for e in events_of(client, side["id"], "notice") if e.get("source") == "trigger"]
+    assert notice[-1]["text"] == "Mail: insurance"
+    sent = [m for m in llm.calls[-1]["messages"] if m.role == "user"][-1].content
+    assert "Please call back" in sent and '"key"' not in sent
+    llm.script.clear()
 
     # --- an event trigger against a calendar file ---------------------------------------
     now = datetime.now().astimezone()
