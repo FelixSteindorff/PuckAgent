@@ -13,6 +13,9 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 - A routine started by hand ahead of its time still runs at its time. Before, that one run used up the next one and the routine stood still for good.
 - The iPhone app asks once after signing in whether the server may notify it, and the runtime knows a new phone at once instead of within five minutes.
 - Puck has its own icon and logo in every app. The iPhone app's light and dark icons are now icon sets, so Apple no longer reports missing sizes; the two "Legacy" icons are gone.
+- The iPhone app has a calmer look: light blue bubbles for you and grey ones for Puck, a two-row message field, outline tab glyphs and round buttons. The side menu lists the tabs, connectors, devices and side chats, with settings, search and new chat at its foot; on a wide window it stands beside the chat.
+- On an iPhone Duo the menu and options buttons stand in the strip at the side with the tabs, clear of the clock and the camera whichever way the phone is held.
+- VoiceOver no longer calls the Goals tab selected when it is not.
 - Mail with the sign-in codes comes in German and English and carries the name Puck.
 
 ### Cloud

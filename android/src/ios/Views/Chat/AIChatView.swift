@@ -3634,7 +3634,6 @@ struct AIChatView: View {
                     .padding(.top, 8) // nanoMuse:
             } // nanoMuse:
             NanoMuseComposerPill( // nanoMuse:
-                hasContent: hasMovableShareContent, // nanoMuse: text or an attachment
                 isProcessing: vm.isProcessing, // nanoMuse:
                 canSend: canSend, // nanoMuse:
                 canEnqueue: canEnqueue, // nanoMuse:
@@ -4878,7 +4877,7 @@ struct AIChatView: View {
 /// fill and BOTH shadows byte-for-byte, including the dark-mode-only top shadow
 /// that lifts the bar off the message list.
 private struct ComposerSurface: ViewModifier {
-    /// nanoMuse: Muse's pill in the shell — a flat grey capsule, no shadow (Android: MuseTones.bubble, 26 dp).
+    /// nanoMuse: Muse's composer in the shell — a white card with a hairline and a soft shadow.
     var pill = false // nanoMuse:
 
     private var shape: RoundedRectangle {
@@ -4888,9 +4887,10 @@ private struct ComposerSurface: ViewModifier {
     func body(content: Content) -> some View {
         if pill { // nanoMuse:
             content // nanoMuse:
-                .background(shape.fill(NanoMuseTones.bubble)) // nanoMuse:
+                .background(shape.fill(NanoMuseTones.composer)) // nanoMuse:
                 .clipShape(shape) // nanoMuse:
-                .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 2) // nanoMuse: soft shadow matching Android
+                .overlay(shape.strokeBorder(NanoMuseTones.hairline, lineWidth: 1)) // nanoMuse:
+                .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 3) // nanoMuse:
         } else if #available(iOS 26.0, *) {
             content
                 .glassEffect(.regular, in: shape)

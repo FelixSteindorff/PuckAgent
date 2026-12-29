@@ -51,22 +51,13 @@ enum NanoMuseTab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .chat: return "bubble.left"
-        case .feed: return "doc.text"
+        case .feed: return "newspaper"
         case .ideas: return "lightbulb"
         case .goals: return "checkmark.square"
         case .library: return "square.grid.2x2"
         }
     }
 
-    var selectedSymbol: String {
-        switch self {
-        case .chat: return "bubble.left.fill"
-        case .feed: return "doc.text.fill"
-        case .ideas: return "lightbulb.fill"
-        case .goals: return "checkmark.square.fill"
-        case .library: return "square.grid.2x2.fill"
-        }
-    }
 }
 
 // MARK: - Root
@@ -413,6 +404,31 @@ struct NanoMuseHomeView: View {
     /// iPhone Duo: the side the tabs stand on; nil everywhere else.
     @Environment(\.nmBarEdge) private var barEdge
 
+    /// The clock and the camera in the strip on an iPhone Duo, measured (PuckStripProbe).
+    @State private var stripEnds = PuckStripEnds()
+    @State private var stripSafe = EdgeInsets()
+    @State private var stripHeight: CGFloat = 0
+    @State private var stripWidth: CGFloat = NanoMuseRail<EmptyView>.minimumWidth
+    @State private var windowWidth: CGFloat = 0
+    @State private var showConnectors = false
+
+    /// The menu stands beside the content where there is room, but not next to a strip on its side.
+    private var menuDocked: Bool { windowWidth >= PuckMenu.dockFrom && barEdge != .leading }
+    /// The menu lies over the content.
+    private var menuCovers: Bool { drawerOpen && !menuDocked }
+
+    private func closeMenu() {
+        if !menuDocked { drawerOpen = false }
+    }
+
+    private var strip: PuckStrip? {
+        barEdge.map { edge in
+            let top = max(0, stripEnds.top - stripSafe.top)
+            let bottom = max(0, stripEnds.bottom - stripSafe.bottom)
+            return PuckStrip(edge: edge, width: stripWidth, top: top, bottom: bottom, length: stripHeight - top - bottom)
+        }
+    }
+
     /// What the pill takes from the bottom of the rooms and the chat: nothing at the side.
     private var bottomBarHeight: CGFloat { bottomBarHidden || barEdge != nil ? 0 : NanoMuseBottomBar.height }
 
@@ -437,7 +453,7 @@ struct NanoMuseHomeView: View {
     }
 
     private var visibleMainChat: String? {
-        guard tab == .chat, chatPath.isEmpty, !drawerOpen, !showClassic, !showNanoMuseSettings,
+        guard tab == .chat, chatPath.isEmpty, !menuCovers, !showClassic, !showNanoMuseSettings,
               !showCoding, !showRoutines, editingRoutine == nil, !showDevices, !chooseChatDestination,
               !showSystemFiles, !showSharedFolders, !showChatFiles, !main.isDraft else { return nil }
         return main.chatId
@@ -484,6 +500,7 @@ struct NanoMuseHomeView: View {
             if !bottomBarHidden {
                 if let barEdge {
                     NanoMuseRail(edge: barEdge) { bottomBar(vertical: true) }
+                        .padding(.bottom, strip?.bottom ?? 0)
                         .transition(.opacity)
                 } else {
                     bottomBar(vertical: false)
@@ -492,9 +509,14 @@ struct NanoMuseHomeView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: bottomBarHidden)
-        .overlay {
+    }
+
+    private func menu(docked: Bool) -> some View {
             NanoMuseDrawer(
                 isOpen: $drawerOpen,
+                docked: docked,
+                windowWidth: windowWidth,
+                tab: $tab,
                 agentName: agentName,
                 currentId: chatPath.last ?? main.chatId,
                 mainId: main.chatId,
@@ -513,15 +535,62 @@ struct NanoMuseHomeView: View {
                 },
                 onDevices: { showDevices = true },
                 onCoding: { showCoding = true },
+                onConnectors: { showConnectors = true },
                 onSystemFiles: { showSystemFiles = true },
                 onAllChats: { showClassic = true },
                 onSettings: { showNanoMuseSettings = true }
             )
+    }
+
+    /// The rooms, with the menu beside them on a wide window and over them on a narrow one.
+    private var home: some View {
+        HStack(spacing: 0) {
+            if drawerOpen && menuDocked {
+                menu(docked: true)
+                    .frame(width: PuckMenu.width(in: windowWidth, docked: true))
+                    .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
+                NanoMuseTones.hairline
+                    .frame(width: 1)
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
+            }
+            roomsAndDrawer
+                .accessibilityHidden(menuCovers)
+        }
+        .environment(\.puckStrip, strip)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: drawerOpen)
+        .overlay {
+            if !menuDocked { menu(docked: false) }
+        }
+        .background {
+            GeometryReader { geo in
+                PuckStripProbe { stripEnds = $0 }
+                    .ignoresSafeArea()
+                    .onAppear { measure(geo.size, geo.safeAreaInsets) }
+                    .nmOnChange(of: geo.size) { measure($0, geo.safeAreaInsets) }
+                    // Turned from one side to the other the size stays and only the insets change.
+                    .nmOnChange(of: geo.safeAreaInsets) { measure(geo.size, $0) }
+            }
         }
     }
 
+    private func measure(_ size: CGSize, _ safe: EdgeInsets) {
+        // The keyboard takes from the safe area too; the strip keeps its length then.
+        guard !keyboard.visible else { return }
+        let window = size.width + safe.leading + safe.trailing
+        // Only the strip's side has an inset. Which one is not asked of `barEdge`: turned over, the
+        // insets can come before it.
+        let side = max(safe.leading, safe.trailing)
+        stripSafe = safe
+        stripHeight = size.height
+        // Too narrow for both now: a menu that stood beside the content does not jump over it.
+        if windowWidth >= PuckMenu.dockFrom, window < PuckMenu.dockFrom { drawerOpen = false }
+        windowWidth = window
+        stripWidth = max(side, NanoMuseRail<EmptyView>.minimumWidth)
+    }
+
     var body: some View {
-        roomsAndDrawer
+        home
         .nanoMuseStudioPresenter(enabled: !showClassic)
         .nanoMuseAgentPagePresenter(
             enabled: !showClassic,
@@ -544,6 +613,9 @@ struct NanoMuseHomeView: View {
         }
         .sheet(isPresented: $showSystemFiles) {
             NanoMusePageSheet(title: AppLocalized("System files")) { NanoMuseSystemFilesView() }
+        }
+        .sheet(isPresented: $showConnectors) {
+            NanoMusePageSheet(title: AppLocalized("Connectors")) { NanoMuseConnectorsView() }
         }
         .sheet(isPresented: $showSharedFolders) {
             NanoMusePageSheet(title: AppLocalized("Shared Folders")) { SharedFoldersSettingsView() }
@@ -615,7 +687,7 @@ struct NanoMuseHomeView: View {
         .nmOnChange(of: hub.connected) { _ in deviceChats.load() }
         .nmOnChange(of: browserHandOver.pending) { pending in
             guard pending != nil else { return }
-            drawerOpen = false
+            closeMenu()
             showNanoMuseSettings = false
             showDevices = false
             showCoding = false
@@ -686,7 +758,7 @@ struct NanoMuseHomeView: View {
             // screen, is the one to listen. Aimed at it by id, so a side chat pushed over it
             // does not take the press; the id follows once the main chat has resolved.
             guard let request, request.session == nil else { return }
-            drawerOpen = false
+            closeMenu()
             tab = .chat
             chatPath.removeAll()
             if let id = main.chatId { NanoMuseVoicePrompt.shared.aim(at: id) }
@@ -703,7 +775,7 @@ struct NanoMuseHomeView: View {
     private func consumeShareIntoChatIfNeeded() {
         guard !showClassic else { return }
         guard shareCoordinator.hasPendingShare || SharedContainerStore.loadPendingShare() != nil else { return }
-        drawerOpen = false
+        closeMenu()
         showNanoMuseSettings = false
         showCoding = false
         showRoutines = false
@@ -782,21 +854,21 @@ struct NanoMuseHomeView: View {
             showSharedFolders = false
             showChatFiles = false
             chatPath.removeAll()
-            drawerOpen = false
+            closeMenu()
             tab = .chat
         } else if deadlineAlerts.takeTap() {
-            drawerOpen = false
+            closeMenu()
             tab = .feed
         } else if let next = serverPush.takeDestination() {
-            drawerOpen = false
+            closeMenu()
             showNanoMuseSettings = false
             tab = next
         }
     }
 
     private func openSideChat(_ id: String) {
-        let closingOverlay = drawerOpen || chooseChatDestination || showDevices || showNanoMuseSettings
-        drawerOpen = false
+        let closingOverlay = menuCovers || chooseChatDestination || showDevices || showNanoMuseSettings
+        closeMenu()
         tab = .chat
         if id == main.chatId {
             chatPath.removeAll()
@@ -911,8 +983,8 @@ struct NanoMuseHomeView: View {
 
     /// The round hamburger: the drawer with the side chats.
     private var drawerDisc: some View {
-        NanoMuseRoundButton(symbol: "line.3.horizontal", label: AppLocalized("Chats and settings")) {
-            drawerOpen = true
+        NanoMuseRoundButton(symbol: "equal", label: AppLocalized("Chats and settings")) {
+            drawerOpen.toggle()
         }
     }
 
@@ -1047,7 +1119,7 @@ struct NanoMuseHomeView: View {
 
     /// What the rooms need for their Muse header.
     private var chrome: NanoMuseRoomChrome {
-        NanoMuseRoomChrome(liveId: main.liveId, name: agentName, hasMainSession: !main.isDraft && main.chatId != nil, onMenu: { drawerOpen = true })
+        NanoMuseRoomChrome(liveId: main.liveId, name: agentName, hasMainSession: !main.isDraft && main.chatId != nil, onMenu: { drawerOpen.toggle() })
     }
 
     /// "Create a goal › Health": the opener goes to the main chat; the model takes it from there (GoalFlow).
@@ -1137,7 +1209,7 @@ enum NanoMuseColumn {
     /// The composer pill and the bottom bar on a regular width: the column less its margins.
     static var pillWidth: CGFloat { width - margin * 2 }
     /// The agent's reply pill on a regular width, the web console's `wide:max-w-[600px]`; on a
-    /// compact one it stays 340 pt, as Android's NmAssistantBubble.
+    /// compact one it takes the row but for `agentPillGap`, so a phone held sideways uses its width.
     static let agentPillWidth: CGFloat = 600
 
     /// The width of a pill for a size class: the column's on a regular width, `fallback` on a
@@ -1146,9 +1218,12 @@ enum NanoMuseColumn {
         sizeClass == .regular ? pillWidth : fallback
     }
 
+    /// What stays free beside the agent's longest reply on a compact width.
+    static let agentPillGap: CGFloat = 22
+
     /// The agent's reply pill for a size class.
     static func agentPillWidth(for sizeClass: UserInterfaceSizeClass?) -> CGFloat {
-        sizeClass == .regular ? agentPillWidth : 340
+        sizeClass == .regular ? agentPillWidth : .infinity
     }
 }
 
@@ -1156,8 +1231,8 @@ enum NanoMuseColumn {
 
 /// Android's MuseBottomBar: a floating frosted-glass pill a little above the bottom edge, five
 /// glyphs and no labels. The pill is `.ultraThinMaterial` under the shell's surface tone at 55
-/// percent, with a 1 pt hairline; the current tab shows its filled glyph on a soft indicator
-/// capsule that springs across to the tab tapped next, the others stay outlined and muted. The
+/// percent, with a 1 pt hairline; the current tab stands on a grey indicator
+/// capsule that springs across to the tab tapped next. The
 /// pill is as wide as the composer above it (the same 16 pt margins): capped at 420 pt on a
 /// compact width, the column's width on a regular one (NanoMuseColumn).
 struct NanoMuseBottomBar: View {
@@ -1166,6 +1241,7 @@ struct NanoMuseBottomBar: View {
     /// iPhone Duo: one column in the strip at the side (`NanoMuseRail`).
     var vertical = false
     @Namespace private var indicator
+    @Environment(\.puckStrip) private var strip
     /// Reduce Motion on: the indicator moves to the tapped tab without the spring.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Regular on an iPad: the pill takes the column's width, the composer's.
@@ -1174,6 +1250,8 @@ struct NanoMuseBottomBar: View {
     /// The indicator capsule behind the selected glyph, centred in its slot; the five slots share
     /// the pill's width equally.
     static let tabSize = CGSize(width: 60, height: 46)
+    /// In the strip the five stand a little closer: it is only as tall as the phone is wide.
+    static let columnTabSize = CGSize(width: 40, height: 42)
     /// The pill's padding above and below the slots.
     static let pillPadding: CGFloat = 6
     /// Between the pill and the bottom safe area.
@@ -1194,9 +1272,9 @@ struct NanoMuseBottomBar: View {
     }
 
     private var column: some View {
-        VStack(spacing: 2) { slots }
-            .padding(Self.pillPadding)
-            .modifier(NanoMuseBarGlass(shape: RoundedRectangle(cornerRadius: 32, style: .continuous)))
+        VStack(spacing: 0) { slots }
+            .padding(2)
+            .modifier(NanoMuseBarGlass(shape: Capsule()))
             .animation(reduceMotion ? nil : Animation.spring(response: 0.35, dampingFraction: 0.8), value: selected)
             .accessibilityElement(children: .contain)
             .modifier(NanoMuseTabBarTrait())
@@ -1219,23 +1297,16 @@ struct NanoMuseBottomBar: View {
     private var slots: some View {
             ForEach(NanoMuseTab.allCases) { tab in
                 let isSelected = selected == tab
+                let size = vertical ? Self.columnTabSize : Self.tabSize
                 Button {
                     onPick(tab)
                 } label: {
-                    Group {
-                        if tab == .library {
-                            NanoMuseCategoryShape(filled: isSelected)
-                                .fill(style: FillStyle(eoFill: true))
-                                .frame(width: 24, height: 24)
-                        } else {
-                            Image(systemName: isSelected ? tab.selectedSymbol : tab.symbol)
-                                .font(.system(size: 22, weight: isSelected ? .semibold : .regular))
-                        }
-                    }
-                    .foregroundStyle(isSelected ? NanoMuseTones.tabIndicatorGlyph : Color.secondary)
-                    // The capsule keeps its 60 by 46 (narrower only when the slot is).
-                    .frame(maxWidth: Self.tabSize.width)
-                    .frame(height: Self.tabSize.height)
+                    NanoMuseTabGlyph(tab: tab)
+                    .font(.system(size: vertical ? 19 : 22, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(NanoMuseTones.tabIndicatorGlyph)
+                    // The capsule keeps its size (narrower only when the slot is).
+                    .frame(maxWidth: size.width)
+                    .frame(height: vertical ? strip?.tabHeight(size.height, tabs: NanoMuseTab.allCases.count) ?? size.height : size.height)
                     .background {
                         if isSelected {
                             Capsule()
@@ -1243,6 +1314,8 @@ struct NanoMuseBottomBar: View {
                                 .matchedGeometryEffect(id: "indicator", in: indicator)
                         }
                     }
+                    // Held down with a large text size, the bar names the tab in the middle of the screen.
+                    .accessibilityShowsLargeContentViewer { Text(tab.title) }
                     // The slot: an equal share of the pill, all of it tappable.
                     .frame(maxWidth: vertical ? nil : .infinity)
                     .contentShape(Rectangle())
@@ -1250,7 +1323,24 @@ struct NanoMuseBottomBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(tab.title))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                // SwiftUI reads the goals' checkmark glyph as "selected".
+                .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
             }
+    }
+}
+
+/// A tab's outline glyph, in the bar and in the menu.
+struct NanoMuseTabGlyph: View {
+    var tab: NanoMuseTab
+
+    var body: some View {
+        if tab == .library {
+            NanoMuseCategoryShape(filled: false)
+                .fill(style: FillStyle(eoFill: true))
+                .frame(width: 22, height: 22)
+        } else {
+            Image(systemName: tab.symbol)
+        }
     }
 }
 
@@ -1350,7 +1440,7 @@ struct NanoMuseRoomHeader<Trailing: View>: View {
             name: chrome.name,
             onFace: { NotificationCenter.default.post(name: .nanoMuseOpenAgentPage, object: chrome.liveId) },
             leading: {
-                NanoMuseRoundButton(symbol: "line.3.horizontal", label: AppLocalized("Chats and settings"), action: chrome.onMenu)
+                NanoMuseRoundButton(symbol: "equal", label: AppLocalized("Chats and settings"), action: chrome.onMenu)
             },
             trailing: trailing
         )
@@ -1438,12 +1528,15 @@ struct NanoMusePageSheet<Content: View>: View {
 
 // MARK: - Drawer
 
-/// The side drawer (Android: SideChatDrawer): the agent's name, the main
-/// chat, Devices and Coding agents, the side chats with the archive glyph
-/// to the full list, and a bottom strip — settings · system files · search
-/// · new side chat.
+/// The side menu: the agent's name, the tabs by name, the pages that have no tab, the side
+/// chats, and floating at the foot settings, search and a new side chat. It stands beside the
+/// content on a wide window and lies over it on a narrow one.
 struct NanoMuseDrawer: View {
     @Binding var isOpen: Bool
+    /// Beside the content instead of over it: it stays open while the person moves about.
+    var docked: Bool
+    var windowWidth: CGFloat
+    @Binding var tab: NanoMuseTab
     var agentName: String
     var currentId: String?
     var mainId: String?
@@ -1455,6 +1548,7 @@ struct NanoMuseDrawer: View {
     var onPinMain: (String) -> Void
     var onDevices: () -> Void
     var onCoding: () -> Void
+    var onConnectors: () -> Void
     var onSystemFiles: () -> Void
     var onAllChats: () -> Void
     var onSettings: () -> Void
@@ -1470,46 +1564,63 @@ struct NanoMuseDrawer: View {
     @State private var deviceChatSaveError = false
     /// Reduce Motion on: the panel fades in instead of sliding in from the edge.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AccessibilityFocusState private var titleFocused: Bool
     /// The agent's name follows Dynamic Type, capped as the header's lines are (NanoMuseHeaderMetrics).
     @ScaledMetric(relativeTo: .title2) private var nameSize: CGFloat = 24
 
-    /// The panel's width: most of the window, at most 320 pt. Measured from the window the
-    /// drawer is in rather than the screen, so an iPad window narrower than the screen (Stage
-    /// Manager, Split View) gets a drawer that fits it.
-    private func width(in container: CGFloat) -> CGFloat { min(320, container * 0.82) }
-
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                if isOpen {
-                    Color.black.opacity(0.35)
-                        .ignoresSafeArea()
-                        .onTapGesture { close() }
-                        .transition(.opacity)
-                    panel(width: width(in: geo.size.width))
-                        .frame(width: width(in: geo.size.width))
-                        .offset(x: min(0, dragOffset))
-                        .transition(reduceMotion ? .opacity : .move(edge: .leading))
-                        .gesture(
-                            DragGesture()
-                                .onChanged { v in dragOffset = v.translation.width }
-                                .onEnded { v in
-                                    if v.translation.width < -60 { close() }
-                                    dragOffset = 0
-                                }
-                        )
-                }
+        Group {
+            if docked {
+                panel(width: PuckMenu.width(in: windowWidth, docked: true))
+                    .onAppear { opened() }
+            } else {
+                overContent
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        }
-        .allowsHitTesting(isOpen)
-        .animation(.easeInOut(duration: 0.22), value: isOpen)
-        .nmOnChange(of: isOpen) { open in
-            if open { refresh() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .sessionDidUpdate).throttle(for: .seconds(1), scheduler: RunLoop.main, latest: true)) { _ in
             if isOpen { refresh() }
         }
+    }
+
+    private var overContent: some View {
+        let width = PuckMenu.width(in: windowWidth, docked: false)
+        return ZStack(alignment: .leading) {
+            if isOpen {
+                Color.black.opacity(0.35)
+                    .ignoresSafeArea()
+                    .onTapGesture { close() }
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+                panel(width: width)
+                    .frame(width: width)
+                    .offset(x: min(0, dragOffset))
+                    // VoiceOver stays in the menu until it closes; the two-finger Z closes it.
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape) { close() }
+                    .transition(reduceMotion ? .opacity : .move(edge: .leading))
+                    .gesture(
+                        DragGesture()
+                            .onChanged { v in dragOffset = v.translation.width }
+                            .onEnded { v in
+                                if v.translation.width < -60 { close() }
+                                dragOffset = 0
+                            }
+                    )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .allowsHitTesting(isOpen)
+        .animation(.easeInOut(duration: 0.22), value: isOpen)
+        .nmOnChange(of: isOpen) { open in
+            if open { opened() } else { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+        }
+    }
+
+    /// The list is fresh and VoiceOver starts at the menu's name.
+    private func opened() {
+        refresh()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { titleFocused = true }
     }
 
     /// The side chats: everything but the main chat, the search applied.
@@ -1548,57 +1659,70 @@ struct NanoMuseDrawer: View {
         hub.others.filter { $0.online && $0.isComputer && ($0.actions.isEmpty || $0.actions.contains("coding.sessions")) }.count
     }
 
+    /// One plain row of the menu's list.
+    private func plain<Row: View>(@ViewBuilder _ row: () -> Row) -> some View {
+        row()
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
+    private func tabRow(_ item: NanoMuseTab) -> some View {
+        PuckMenuRow(title: item == .chat ? AppLocalized("Main chat") : item.title,
+                    selected: item == tab && (item != .chat || mainSelected)) {
+            NanoMuseTabGlyph(tab: item)
+        } action: {
+            close()
+            if item == .chat { onOpenMain() } else { tab = item }
+        }
+    }
+
+    private func pageRow(_ title: String, symbol: String, value: String? = nil, open: @escaping () -> Void) -> some View {
+        PuckMenuRow(title: title, value: value) { Image(systemName: symbol) } action: {
+            close()
+            open()
+        }
+    }
+
     private func panel(width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(agentName)
-                .font(.system(size: NanoMuseHeaderMetrics.capped(nameSize, base: 24), weight: .bold))
-                .lineLimit(1)
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-                .padding(.bottom, 14)
-
-            fixedRow(AppLocalized("Main chat"), symbol: "house", selected: mainSelected) {
-                close()
-                onOpenMain()
-            }
-            fixedRow(AppLocalized("Devices"), symbol: "laptopcomputer.and.iphone", value: devicesLine) {
-                close()
-                onDevices()
-            }
-            // Android: the row shows once a computer that can list coding agents is online, with their count.
-            if codingComputers > 0 {
-                fixedRow(AppLocalized("Coding agents"), symbol: "terminal", value: "\(codingComputers)") {
-                    close()
-                    onCoding()
-                }
-            }
-
-            HStack {
-                Text(AppLocalized("Side chats"))
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(.leading, 20)
-            .padding(.trailing, 10)
-            .padding(.top, 14)
-
-            if filtered.isEmpty && filteredDeviceChats.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Image(systemName: "bubble.left.and.bubble.right")
-                        .font(.system(size: 22))
-                        .foregroundStyle(.secondary)
-                    Text(AppLocalized("Start a side chat"))
-                        .font(.body.weight(.medium))
-                    Text(AppLocalized("Side chats are an optional way to keep conversations organised by topic."))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
-                Spacer(minLength: 0)
-            } else {
                 List {
+                    plain {
+                        Text(agentName)
+                            .font(.system(size: NanoMuseHeaderMetrics.capped(nameSize, base: 24), weight: .bold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 14)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityFocused($titleFocused)
+                    }
+                    plain { PuckMenuHeading(title: AppLocalized("Tabs")) }
+                    ForEach(NanoMuseTab.allCases.filter { $0 != .library }) { item in plain { tabRow(item) } }
+                    plain { PuckMenuDivider() }
+                    plain { PuckMenuHeading(title: AppLocalized("More")) }
+                    plain { tabRow(.library) }
+                    plain { pageRow(AppLocalized("Connectors"), symbol: "powerplug", open: onConnectors) }
+                    plain { pageRow(AppLocalized("Devices"), symbol: "laptopcomputer.and.iphone", value: devicesLine, open: onDevices) }
+                    // Android: the row shows once a computer that can list coding agents is online, with their count.
+                    if codingComputers > 0 {
+                        plain { pageRow(AppLocalized("Coding agents"), symbol: "terminal", value: "\(codingComputers)", open: onCoding) }
+                    }
+                    plain { pageRow(AppLocalized("System files"), symbol: "doc.text", open: onSystemFiles) }
+                    plain { PuckMenuDivider() }
+                    plain { PuckMenuHeading(title: AppLocalized("Side chats")) }
+                    if filtered.isEmpty && filteredDeviceChats.isEmpty {
+                        plain {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(AppLocalized("Start a side chat"))
+                                    .font(.body.weight(.medium))
+                                Text(AppLocalized("Side chats are an optional way to keep conversations organised by topic."))
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
                     deviceChatRows
                     ForEach(filtered) { session in
                         Button {
@@ -1607,7 +1731,12 @@ struct NanoMuseDrawer: View {
                         } label: {
                             row(session)
                         }
-                        .listRowBackground(session.id == currentId ? NanoMuseTones.fill : Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .fill(session.id == currentId ? NanoMuseTones.tabIndicator : Color.clear)
+                                .padding(.horizontal, 6)
+                        )
                         .contextMenu {
                             Button {
                                 close()
@@ -1640,7 +1769,11 @@ struct NanoMuseDrawer: View {
                     }
                 }
                 .listStyle(.plain)
+                .environment(\.defaultMinListRowHeight, 0)
                 .scrollContentBackground(.hidden)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    PuckMenuFoot(query: $query, onSettings: { close(); onSettings() }, onNewChat: { close(); onNewChat() })
+                }
                 .nmRenameAlert(rename)
                 .alert(AppLocalized("Delete chat"), isPresented: Binding(get: { deleteCandidate != nil }, set: { if !$0 { deleteCandidate = nil } })) {
                     Button(AppLocalized("Cancel"), role: .cancel) {}
@@ -1654,38 +1787,6 @@ struct NanoMuseDrawer: View {
                 } message: {
                     Text(AppLocalized("The chat and its messages are removed from this device. With sync on, the other devices remove it too."))
                 }
-            }
-
-            Divider()
-            HStack(spacing: 4) {
-                stripButton(symbol: "gearshape", label: AppLocalized("Settings")) {
-                    close()
-                    onSettings()
-                }
-                stripButton(symbol: "doc.text", label: AppLocalized("System files")) {
-                    close()
-                    onSystemFiles()
-                }
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
-                    TextField(AppLocalized("Search"), text: $query)
-                        .font(.subheadline)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(NanoMuseTones.fill, in: Capsule())
-                stripButton(symbol: "square.and.pencil", label: AppLocalized("New side chat")) {
-                    close()
-                    onNewChat()
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-        }
         .background(NanoMuseTones.surface.ignoresSafeArea())
         .alert(AppLocalized("Delete chat"), isPresented: Binding(
             get: { deleteDeviceChat != nil }, set: { if !$0 { deleteDeviceChat = nil } }
@@ -1741,43 +1842,6 @@ struct NanoMuseDrawer: View {
         }
     }
 
-    private func fixedRow(_ title: String, symbol: String, value: String? = nil, selected: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.system(size: 17))
-                    .frame(width: 24)
-                Text(title)
-                    .font(.body)
-                Spacer()
-                if let value {
-                    Text(value)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 11)
-            .background(selected ? NanoMuseTones.fill : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func stripButton(symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 18))
-                .foregroundStyle(.primary)
-                .frame(width: 40, height: 36)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(label))
-    }
-
     private func row(_ session: ChatSession) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
@@ -1803,7 +1867,7 @@ struct NanoMuseDrawer: View {
     }
 
     private func close() {
-        isOpen = false
+        if !docked { isOpen = false }
     }
 
     private func refresh() {

@@ -147,7 +147,7 @@ private struct UserBubbleSurface: ViewModifier {
                         .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
                         .foregroundStyle(ChatColors.secondaryText.opacity(0.5))
                 )
-        } else if NanoMuseShellPrefs.shell { // nanoMuse: Muse's user pill: the ink colour, black in light and white in dark, 18 pt, no glass (Android: ChatColors.userBubble)
+        } else if NanoMuseShellPrefs.shell { // nanoMuse: Muse's user pill: a light blue, a deep one in the dark, 18 pt, no glass
             content.background(shape.fill(NanoMuseTones.ink)) // nanoMuse:
         } else if #available(iOS 26.0, *) {
             content.glassEffect(.regular, in: shape)
@@ -399,7 +399,7 @@ struct ChatMessageRow: View {
                     HStack(spacing: 6) {
                         Text(userDisplayText)
                             .font(.system(size: FontSettings.shared.scaledMessage(16.5)))
-                            // nanoMuse: on the ink pill the text takes the canvas colour (white on black in light, black on white in dark); a queued line keeps upstream's grey (Android: ChatColors.onUserBubble)
+                            // nanoMuse: the pill's own text colour; a queued line keeps upstream's grey
                             .foregroundStyle(message.isQueued ? ChatColors.secondaryText : (NanoMuseShellPrefs.shell ? NanoMuseTones.onInk : ChatColors.primaryText)) // nanoMuse:
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)

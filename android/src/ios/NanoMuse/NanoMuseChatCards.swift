@@ -90,7 +90,8 @@ struct NanoMuseChatCardsHost: View {
 
 /// Muse's transcript: the agent's prose sits in a pill a shade off the canvas
 /// (Android: NmAssistantBubble, ChatColors.assistantBubble, radius 20, at most
-/// 340 wide; 600 on a regular width, inside the iPad's column, NanoMuseColumn),
+/// the row's width less a small gap; 600 on a regular width, inside the iPad's column,
+/// NanoMuseColumn),
 /// in the theme's text colour; a block that is a code fence, a table or raw HTML
 /// stays bare, as does everything in the classic layout.
 struct NanoMuseAssistantBubble: ViewModifier {
@@ -110,9 +111,10 @@ struct NanoMuseAssistantBubble: ViewModifier {
         if NanoMuseShellPrefs.shell && !Self.isBare(content) {
             view
                 .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .padding(.vertical, 10)
                 .background(NanoMuseTones.agentPill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .frame(maxWidth: NanoMuseColumn.agentPillWidth(for: sizeClass), alignment: .leading)
+                .padding(.trailing, sizeClass == .regular ? 0 : NanoMuseColumn.agentPillGap)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             view

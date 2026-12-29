@@ -117,10 +117,10 @@ struct NanoMuseFullscreenComposerView: View {
                     } label: {
                         ZStack {
                             Circle()
-                                .fill(actionEnabled ? NanoMuseTones.ink : NanoMuseTones.ink.opacity(scheme == .dark ? 0.15 : 0.08))
+                                .fill(actionEnabled ? NanoMuseTones.ink : NanoMuseTones.inkOff)
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(actionEnabled ? NanoMuseTones.onInk : Color.primary.opacity(0.4))
+                                .foregroundStyle(actionEnabled ? NanoMuseTones.onInk : Color.secondary)
                         }
                         .frame(width: 30, height: 30)
                     }

@@ -5,6 +5,7 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -88,13 +89,10 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         python-version: ["3.11", "3.12", "3.13"]
-        include:
-          # GitHub had no arm64 Mac free for eight runs in a row; a job nobody picks up fails the run.
-          - os: macos-15-intel
-            python-version: "3.12"
-          - os: windows-latest
-            python-version: "3.12"
-            experimental: true
+        # The Mac joins on a tag, when started by hand, or with the repository variable MACOS_CI=1:
+        # GitHub had no Mac free for this repository in run after run, and a job nobody picks up
+        # fails the whole run.
+        include: ${{ fromJSON((github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || vars.MACOS_CI == '1') && '[{"os":"macos-15-intel","python-version":"3.12"},{"os":"windows-latest","python-version":"3.12","experimental":true}]' || '[{"os":"windows-latest","python-version":"3.12","experimental":true}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.RUN == 'true' || (runner.os == 'macOS' && needs.changes.outputs.mac_helper == 'true')

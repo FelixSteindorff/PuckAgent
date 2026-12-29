@@ -86,7 +86,7 @@ struct NanoMuseFlowLayout: Layout {
 
 // MARK: - Round button
 
-/// Muse's corner disc: white, one glyph, a soft shadow (a hairline in the dark).
+/// Muse's corner disc: white, one glyph, a hairline and a soft shadow.
 struct NanoMuseRoundDisc: View {
     var symbol: String
     var badge: Bool = false
@@ -98,8 +98,8 @@ struct NanoMuseRoundDisc: View {
         ZStack(alignment: .topTrailing) {
             Circle()
                 .fill(NanoMuseTones.surface)
-                .overlay(Circle().strokeBorder(NanoMuseTones.hairline, lineWidth: scheme == .dark ? 1 : 0))
-                .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.14), radius: 3, y: 1)
+                .overlay(Circle().strokeBorder(NanoMuseTones.hairline, lineWidth: 1))
+                .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.06), radius: 4, y: 2)
                 .overlay(
                     Image(systemName: symbol)
                         .font(.system(size: size * 0.41, weight: .medium))
@@ -153,7 +153,7 @@ struct NanoMuseNamePill: View {
     var body: some View {
         VStack(spacing: 2) {
             Text(name)
-                .font(.system(size: NanoMuseHeaderMetrics.capped(nameSize, base: 14)))
+                .font(.system(size: NanoMuseHeaderMetrics.capped(nameSize, base: 14), weight: .semibold))
                 .foregroundStyle(Color.primary)
                 .lineLimit(1)
             if let status, !status.isEmpty {
@@ -166,8 +166,13 @@ struct NanoMuseNamePill: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
-        .background(NanoMuseTones.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: .black.opacity(0.14), radius: 2, y: 1)
+        .background {
+            let tag = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            tag.fill(.ultraThinMaterial)
+            tag.fill(NanoMuseTones.surface.opacity(0.7))
+            tag.strokeBorder(NanoMuseTones.hairline, lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
         .frame(maxWidth: 260)
         .animation(.easeInOut(duration: 0.2), value: status)
     }
@@ -229,16 +234,10 @@ struct NanoMuseMuseHeader<Leading: View, Trailing: View>: View {
                 .padding(.top, disc == nil ? 0 : -nmPillOverlap)
                 .zIndex(1)
             }
-            HStack(alignment: .top) {
-                leading()
-                Spacer(minLength: 0)
-                trailing()
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 4)
-            .zIndex(2)
+            .padding(.top, 6)
+            PuckHeaderTools(leading: leading, trailing: trailing)
+                .zIndex(2)
         }
-        .padding(.top, 6)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity)
     }

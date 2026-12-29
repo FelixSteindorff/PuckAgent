@@ -136,10 +136,10 @@ struct NanoMuseComposerHost: ViewModifier {
     private var fadeLayer: AnyView {
         AnyView(
             NanoMuseComposerVignette(
-                composerHeight: min(columnHeight, 62),
+                composerHeight: min(columnHeight, 96),
                 bottomGap: overlay > 0 ? 8 : 0
             )
-            .frame(height: Self.fadeHeight + min(columnHeight, 62))
+            .frame(height: Self.fadeHeight + min(columnHeight, 96))
             .padding(.bottom, overlay)
             .opacity(fade ? 1 : 0)
             .animation(.easeInOut(duration: 0.25), value: fade)

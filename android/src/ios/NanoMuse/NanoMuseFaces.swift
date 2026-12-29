@@ -926,18 +926,19 @@ enum NanoMuseTones {
     static let hairline = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.227, green: 0.227, blue: 0.235, alpha: 1) : UIColor(red: 0.898, green: 0.898, blue: 0.918, alpha: 1) })
     static let canvas = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(red: 0.953, green: 0.953, blue: 0.961, alpha: 1) })
     static let action = Color(red: 0.039, green: 0.4, blue: 0.894)
-    /// The chat's ink (Android's `ChatColors.userBubble` and `sendButton` since #331): your
-    /// message pill, the send disc and the scroll-to-latest disc. Black on the white canvas in
-    /// light, white on the black canvas in dark; `onInk` is what sits on it, the canvas colour.
-    static let ink = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .white : .black })
-    static let onInk = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .black : .white })
-    /// The agent's message pill, a shade off the canvas (Android's `ChatColors.assistantBubble`:
-    /// #F2F2F7 in light, #1C1C1E in dark). The composer pill keeps `bubble`.
-    static let agentPill = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.11, green: 0.11, blue: 0.118, alpha: 1) : UIColor(red: 0.949, green: 0.949, blue: 0.969, alpha: 1) })
-    /// The pill bar's indicator disc and the glyph on it: the same ink as the chat, black with
-    /// a white glyph in light and white with a black glyph in dark, as Android's MuseBottomBar.
-    static let tabIndicator = ink
-    static let tabIndicatorGlyph = onInk
+    /// Your message pill, the send disc and the scroll-to-latest disc: a light blue under black
+    /// text, a deep blue under white text in the dark. `onInk` is what sits on it.
+    static let ink = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.118, green: 0.243, blue: 0.392, alpha: 1) : UIColor(red: 0.749, green: 0.855, blue: 0.984, alpha: 1) })
+    static let onInk = Color(uiColor: .label)
+    /// The send disc while there is nothing to send.
+    static let inkOff = fill
+    /// The agent's message pill, a shade off the canvas.
+    static let agentPill = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.149, green: 0.149, blue: 0.161, alpha: 1) : UIColor(red: 0.910, green: 0.914, blue: 0.922, alpha: 1) })
+    /// The composer: the canvas itself, held together by a hairline and a soft shadow.
+    static let composer = surface
+    /// The tab on screen and the menu's row on screen: a quiet grey under the same outline glyph.
+    static let tabIndicator = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.227, green: 0.227, blue: 0.243, alpha: 1) : UIColor(red: 0.898, green: 0.898, blue: 0.910, alpha: 1) })
+    static let tabIndicatorGlyph = Color(uiColor: .label)
 }
 
 /// Whether the UI runs in Chinese right now (the in-app override wins).
