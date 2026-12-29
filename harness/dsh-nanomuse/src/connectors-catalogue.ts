@@ -222,6 +222,48 @@ export const CATALOGUE: CatalogueEntry[] = [
     about: { en: 'Listings, orders and the developer documentation.', zh: '商品、订单与开发者文档。' } },
 ]
 
+/**
+ * Services people run themselves. The always-on server connects to them (they live in its network);
+ * the desktop and the phones do not list them. Two ways in: the service has an MCP endpoint of its
+ * own (`path` below its address, a bearer token), or a published Node program speaks for it, which
+ * the server installs at exactly this version and starts without access to anything but its folder.
+ * Before raising a version, read what changed in the package.
+ */
+export interface SelfHostedEntry {
+  id: string
+  name: string
+  about: { en: string; zh: string }
+  /** The page that says how to switch it on. */
+  docs: string
+  /** Where the key is made. */
+  where: string
+  /** An address as people type it. */
+  example: string
+  path?: string
+  /** The tools to offer the model, when the server has many more than an assistant needs. */
+  tools?: string[]
+  npm?: { package: string; version: string; main: string; env: { address: string; key: string; extra?: Record<string, string> } }
+}
+
+export const SELF_HOSTED: SelfHostedEntry[] = [
+  { id: 'home-assistant', name: 'Home Assistant', path: '/api/mcp', example: 'http://homeassistant.local:8123', docs: 'https://www.home-assistant.io/integrations/mcp_server/', where: 'Add the integration “Model Context Protocol Server”, then Profile → Security → Long-lived access tokens',
+    about: { en: 'Your home: read states and switch what you expose to assistants.', zh: '你的家：读取状态，并控制你开放给助手的设备。' } },
+  { id: 'opentodo', name: 'OpenTodo', path: '/mcp', example: 'https://todo.example.org', docs: 'https://github.com/OpenTodoApp/OpenTodo/blob/main/docs/mcp.md', where: 'Settings → AI → AI apps: allow AI apps to connect, then create a token there',
+    about: { en: 'Your tasks and projects; it makes changes only with a token that allows them.', zh: '你的任务与项目；只有令牌允许时才会修改。' } },
+  { id: 'paperless', name: 'Paperless-ngx', example: 'http://192.168.1.10:8000', docs: 'https://github.com/baruchiro/paperless-mcp', where: 'Your name at the top right → My Profile → API token',
+    npm: { package: '@baruchiro/paperless-mcp', version: '2.3.1', main: 'build/index.js', env: { address: 'PAPERLESS_URL', key: 'PAPERLESS_API_KEY' } },
+    tools: ['search_documents', 'query_documents', 'get_document', 'get_document_content', 'post_document', 'update_document', 'list_tags', 'create_tag', 'list_correspondents', 'create_correspondent', 'list_document_types', 'create_document_type'],
+    about: { en: 'Find, read and file your scanned documents.', zh: '查找、阅读和整理你扫描的文档。' } },
+  { id: 'audiobookshelf', name: 'Audiobookshelf', example: 'http://192.168.1.10:13378', docs: 'https://github.com/ni-c/audiobookshelf-mcp', where: 'Settings → Users → API Keys (Audiobookshelf 2.26 or newer)',
+    npm: { package: 'audiobookshelf-mcp', version: '0.4.0', main: 'dist/index.js', env: { address: 'AUDIOBOOKSHELF_URL', key: 'AUDIOBOOKSHELF_API_KEY', extra: { AUDIOBOOKSHELF_ALLOW_TOOLS: 'essential' } } },
+    about: { en: 'Your audiobooks and podcasts, and where you stopped listening.', zh: '你的有声书与播客，以及上次听到哪里。' } },
+  { id: 'miniflux', name: 'Miniflux', example: 'http://192.168.1.10:8080', docs: 'https://github.com/tan-yong-sheng/miniflux-mcp', where: 'Settings → API Keys',
+    npm: { package: 'miniflux-mcp', version: '0.0.12', main: 'dist/server.js', env: { address: 'MINIFLUX_BASE_URL', key: 'MINIFLUX_TOKEN' } },
+    about: { en: 'Your feeds and their articles, read only.', zh: '你的订阅源与文章，只读。' } },
+  { id: 'emby', name: 'Emby', path: '/mcp', example: 'http://192.168.1.10:8080', docs: 'https://github.com/mattoddie/emby-mcp', where: 'Emby needs the companion container emby-mcp; the address and the token are the ones you gave that container',
+    about: { en: 'Your films and series: what is new, unwatched or playing.', zh: '你的影片与剧集：新增、未看与正在播放。' } },
+]
+
 export const CATEGORY_ORDER: Category[] = ['work', 'talk', 'files', 'dev', 'data', 'design', 'money', 'search', 'misc']
 
 export function catalogueEntry(id: string, savedUrl?: string): CatalogueEntry | undefined {

@@ -20,7 +20,7 @@
     GET  /api/upcoming                    next background pass and the goals in line
     POST /api/tick                        run the scheduler's pass now (the phone's alarm)
     GET  /api/calendar (?days&refresh=1)  today's and tomorrow's events from the calendar feeds
-    GET  /api/files  GET /api/files/{path}  POST /api/files/upload?name=  (body: the bytes)
+    GET  /api/spaces  GET /api/files  GET /api/files/{path}  POST /api/files/upload?name=  (body: the bytes)
     GET|PUT /api/settings
     GET  /api/connections                 model, email, browser, MCP servers, vault names
     POST /api/connections/email/mailboxes  DELETE …/{name}   more mailboxes than the first
@@ -74,11 +74,12 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel, Field
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from pydantic import Base64Bytes, BaseModel, Field, ValidationError
 
 from nanomuse.avatar.studio import StudioError
 from nanomuse.bridge.server import BridgeError
@@ -90,12 +91,14 @@ from nanomuse.hub.client import HubError
 from nanomuse.hub.provider_sync import CHATGPT_SHARE_KEY
 from nanomuse.llm.chatgpt import ChatGPTError
 from nanomuse.llm.chatgpt_proxy import bearer_check, build_router
+from nanomuse.llm.vision import file_mime
 from nanomuse.logger import logger
 from nanomuse.server import data_export, tickets
 from nanomuse.server.channels_api import install_channels
 from nanomuse.server.events import MAIN_THREAD
 from nanomuse.server.model_roles import build_router as build_model_router
 from nanomuse.server.service import MuseService, goal_to_dict
+from nanomuse.server.spaces import scan_spaces, valid_space_name
 from nanomuse.server.update import UpdateCheck
 
 if TYPE_CHECKING:
@@ -118,6 +121,7 @@ ARTIFACT_CSP = (
     "base-uri 'none'"
 )
 # Said to a client that still puts the token in the URL (taken until 0.1.32).
+SIGN_IN_COOKIE = "puck_connector"
 LEGACY_TOKEN_MESSAGE = (
     "the token no longer travels in the URL: send it as 'Authorization: Bearer …' "
     "(or as the socket's first frame); update the app, or pair again with a #token= link"
@@ -139,6 +143,29 @@ class SendBody(BaseModel):
 
 class ThreadBody(BaseModel):
     title: str = ""
+
+
+class ImportFile(BaseModel):
+    name: str = Field(max_length=300)
+    data: Base64Bytes
+
+
+class ImportBody(BaseModel):
+    origin: str = Field(default="", max_length=60)
+    text: str = ""
+    files: list[ImportFile] = Field(default=[], max_length=200)
+
+
+class ImportPick(BaseModel):
+    ids: list[str]
+
+
+class InterestLevelBody(BaseModel):
+    level: int | None = Field(default=None, ge=1, le=5)
+
+
+class InterestBody(InterestLevelBody):
+    topic: str = Field(min_length=1, max_length=200)
 
 
 class FeedbackBody(BaseModel):
@@ -211,6 +238,9 @@ class GoalBody(BaseModel):
     category: str = ""
     due: str = ""
     check_in: str = ""
+    done_when: str = Field(default="", max_length=300)
+    waiting_for: str = Field(default="", max_length=300)
+    recheck: str = ""
 
 
 class GoalPatch(BaseModel):
@@ -219,12 +249,15 @@ class GoalPatch(BaseModel):
     step_index: int | None = None
     step_status: str | None = None
     step_note: str | None = None
-    # the goal's own fields; "" clears due / check_in
+    # the goal's own fields; "" clears all but the title
     title: str | None = Field(default=None, max_length=200)
     description: str | None = None
     category: str | None = None
     due: str | None = None
     check_in: str | None = None
+    done_when: str | None = Field(default=None, max_length=300)
+    waiting_for: str | None = Field(default=None, max_length=300)
+    recheck: str | None = None
 
 
 class StepBody(BaseModel):
@@ -375,7 +408,7 @@ class EmbeddingsBody(BaseModel):
 
 class SearchBody(BaseModel):
     # duckduckgo | brave | tavily | serply | you | parallel | keenable | specstream | aimlapi
-    # | webrouter | searxng
+    # | searchapi | webrouter | searxng
     provider: str | None = None
     api_key: str | None = None  # into the vault; "" removes it; None keeps it
     base_url: str | None = None  # SearXNG instance
@@ -463,6 +496,15 @@ class MCPBody(BaseModel):
     risk: str = "moderate"
     egress: bool = True
     reads_private_data: bool = False
+
+
+class ConnectorBody(BaseModel):
+    """What one entry of the catalogue asks for; which fields matter depends on the entry."""
+
+    address: str = Field(default="", max_length=500)
+    key: str = Field(default="", max_length=10_000, repr=False)
+    client_id: str = Field(default="", max_length=500)
+    client_secret: str = Field(default="", max_length=2_000, repr=False)
 
 
 class SecretBody(BaseModel):
@@ -819,6 +861,9 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
                 category=body.category,
                 due=body.due,
                 check_in=body.check_in,
+                done_when=body.done_when,
+                waiting_for=body.waiting_for,
+                recheck=body.recheck,
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -840,18 +885,17 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
                 store.append_note(goal_id, body.note)
             if body.step_index is not None and (body.step_status or body.step_note is not None):
                 store.update_step(goal_id, body.step_index, body.step_status, body.step_note)
-            if any(
-                v is not None
-                for v in (body.title, body.description, body.category, body.due, body.check_in)
-            ):
-                store.update(
-                    goal_id,
-                    title=body.title,
-                    description=body.description,
-                    category=body.category,
-                    due=body.due,
-                    check_in=body.check_in,
-                )
+            store.update(
+                goal_id,
+                title=body.title,
+                description=body.description,
+                category=body.category,
+                due=body.due,
+                check_in=body.check_in,
+                done_when=body.done_when,
+                waiting_for=body.waiting_for,
+                recheck=body.recheck,
+            )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         svc.bus.publish({"kind": "goals"})
@@ -1073,9 +1117,67 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.delete("/api/memory/{memory_id}", dependencies=dep)
     async def forget_memory(memory_id: str) -> dict[str, Any]:
-        if svc.app.memory is None or not svc.app.memory.forget(memory_id):
+        if not svc.forget_memory(memory_id):
             raise HTTPException(404, "no such memory")
-        svc.bus.publish({"kind": "memory"})
+        return {"ok": True}
+
+    @app.get("/api/interests", dependencies=dep)
+    async def interests() -> list[dict[str, Any]]:
+        """What the person cares about, most important first, with the evidence."""
+        return svc.interests_view()
+
+    @app.post("/api/interests", dependencies=dep)
+    async def add_interest(body: InterestBody) -> dict[str, Any]:
+        try:
+            return svc.add_interest(body.topic, body.level)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.put("/api/interests/{memory_id}", dependencies=dep)
+    async def set_interest(memory_id: str, body: InterestLevelBody) -> dict[str, Any]:
+        """``level`` 1 (not interested) to 5 (very important); null leaves it to the evidence."""
+        view = svc.set_interest(memory_id, body.level)
+        if view is None:
+            raise HTTPException(404, "no such interest")
+        return view
+
+    # Moving in from another assistant: read, look over, pick. See nanomuse/importer.py.
+    @app.get("/api/import", dependencies=dep)
+    async def import_state() -> dict[str, Any]:
+        """``status`` none, reading (with ``done``/``total``), ready (with ``items``), failed."""
+        return svc.imports.view() if svc.imports is not None else {"status": "none"}
+
+    @app.post("/api/import", dependencies=dep)
+    async def import_read(request: Request) -> dict[str, Any]:
+        limit = 32 * 1024 * 1024
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > limit:
+                raise HTTPException(413, "the files are too large (24 MB max)")
+        try:
+            body = ImportBody.model_validate_json(bytes(raw))
+        except ValidationError as exc:
+            raise HTTPException(400, "expected {origin, text, files}") from exc
+        try:
+            return svc.import_start(body.origin, body.text, [(f.name, f.data) for f in body.files])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/import/apply", dependencies=dep)
+    async def import_apply(body: ImportPick) -> dict[str, int]:
+        """Take over the picked proposals; the rest is dropped."""
+        try:
+            return svc.import_apply(body.ids)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.delete("/api/import", dependencies=dep)
+    async def import_discard() -> dict[str, Any]:
+        if svc.imports is not None:
+            svc.imports.discard()
         return {"ok": True}
 
     @app.post("/api/memory/tidy", dependencies=dep)
@@ -1965,6 +2067,56 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             raise HTTPException(404, "no such server (servers from config.toml are removed there)")
         return {"ok": True}
 
+    @app.get("/api/connectors", dependencies=dep)
+    async def connectors_list() -> dict[str, Any]:
+        return conn.connectors_view()
+
+    @app.post("/api/connectors/{connector_id}", dependencies=dep)
+    async def connect_service(
+        connector_id: str, body: ConnectorBody, request: Request, response: Response
+    ) -> dict[str, Any]:
+        # only the browser that starts a sign-in can finish it
+        session = request.cookies.get(SIGN_IN_COOKIE) or secrets.token_urlsafe(24)
+        origin = request.headers.get("origin", "")
+        try:
+            out = await conn.connect_service(
+                connector_id, **body.model_dump(), origin=origin, session=session
+            )
+        except KeyError as exc:
+            raise HTTPException(404, "no such connector") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - whatever the vendor's sign-in answered
+            logger.warning("connector {}: {}", connector_id, exc)
+            raise HTTPException(502, f"The service did not let us sign in: {exc}") from exc
+        if "sign_in" in out:
+            response.set_cookie(
+                SIGN_IN_COOKIE,
+                session,
+                max_age=1800,
+                path="/api/connectors",
+                httponly=True,
+                samesite="lax",
+                secure=origin.startswith("https://"),
+            )
+        return out
+
+    @app.get("/api/connectors/oauth/callback", include_in_schema=False)
+    @app.get("/api/connectors/oauth/{issuer}/callback", include_in_schema=False)
+    async def connector_callback(request: Request, issuer: str = "") -> RedirectResponse:
+        """The vendor sends the browser back here. Without the app's token, so it takes the
+        cookie of the browser that started and the state only the vendor was given."""
+        session = request.cookies.get(SIGN_IN_COOKIE)
+        done = ""
+        if session:
+            try:
+                done = await conn.finish_sign_in(str(request.url), session)
+            except Exception as exc:  # noqa: BLE001 - the person sees that it failed and retries
+                logger.warning("connector sign-in: {}", exc)
+        return RedirectResponse(f"/?connector={quote(done) if done else 'failed'}#connections", 303)
+
     @app.get("/api/vault", dependencies=dep)
     async def vault_names() -> list[str]:
         return svc.app.vault.names()
@@ -2210,6 +2362,10 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     async def upcoming() -> dict[str, Any]:
         return svc.upcoming()
 
+    @app.get("/api/spaces", dependencies=dep)
+    def list_spaces() -> list[dict[str, Any]]:
+        return scan_spaces(svc.workspace())
+
     @app.get("/api/files", dependencies=dep)
     async def list_files(limit: int = Query(200, ge=1, le=2000)) -> list[dict[str, Any]]:
         return svc.list_files(limit)
@@ -2270,7 +2426,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             raise HTTPException(403, str(exc)) from exc
         if not target.is_file():
             raise HTTPException(404, "no such file")
-        media, _ = mimetypes.guess_type(str(target))
+        media = file_mime(target)
         if media is None or target.suffix.lower() in (
             ".md",
             ".txt",
@@ -2290,6 +2446,10 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             # let it exfiltrate through a self-navigation, which CSP cannot reliably block.
             headers["Content-Security-Policy"] = ARTIFACT_CSP
             headers["Referrer-Policy"] = "no-referrer"
+        # A space is edited in place. Reopening even an old page must read its latest bytes.
+        match path.split("/"):
+            case ["spaces", name, "index.html"] if valid_space_name(name):
+                headers["Cache-Control"] = "private, no-store"
         # ``filename=`` lets Starlette write the Content-Disposition header itself, which
         # encodes a name that is not ASCII (报告.txt) instead of failing on it.
         return FileResponse(

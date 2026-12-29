@@ -42,6 +42,7 @@ import { api } from "../api";
 import { OWN_KEY_DOCS, takePresetHint } from "../components/AllowanceWays";
 import { PageBar } from "../components/BackBar";
 import { ChatGptSignIn } from "../components/ChatGptSignIn";
+import { ConnectorsCard } from "../components/ConnectorsCard";
 import { CloudCard } from "../components/CloudCard";
 import { Card, inputCls, primaryBtn, secondaryBtn, Toggle } from "../components/Form";
 import { ModelPicker } from "../components/ModelPicker";
@@ -128,6 +129,7 @@ export function ConnectionsScreen() {
             <ContactsCard data={data} onChange={load} />
             <BrowserCard data={data} onChange={load} />
             <PhoneCard data={data} onChange={load} />
+            <ConnectorsCard added={data.mcp.map((m) => m.name)} onChange={load} />
             <MCPCard data={data} onChange={load} />
             <VaultCard data={data} onChange={load} />
           </>

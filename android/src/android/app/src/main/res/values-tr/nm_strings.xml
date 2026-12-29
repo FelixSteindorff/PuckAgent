@@ -149,6 +149,9 @@
     <!-- Library tab -->
     <string name="nm_library_artifacts">Çıktılar</string>
     <string name="nm_library_media">Medya</string>
+    <string name="nm_library_spaces">Alanlar</string>
+    <string name="nm_library_empty_spaces_body">Yeniden açmak istediğin bir sayfa için benden bir alan oluşturmamı iste.</string>
+    <string name="nm_library_space_unavailable">Bu alan artık kullanılamıyor.</string>
     <string name="nm_library_empty_artifacts_title">Henüz bir şey oluşturulmadı</string>
     <string name="nm_library_empty_artifacts_body">Senin için yazdığım belgeler, tablolar ve sayfalar burada görünecek.</string>
     <string name="nm_library_empty_media_title">Henüz medya yok</string>
@@ -1542,6 +1545,8 @@
     <string name="nm_sync_media_sub">Varsayılan olarak açıktır. Sohbetlerdeki fotoğrafları, ekran görüntülerini ve ses ya da video dosyalarını cihazlar arasında eşitler. Yalnızca metin ve dosya adlarını eşitlemek için kapatın.</string>
     <string name="nm_sync_media_title">Görselleri ve medyayı eşitle</string>
     <string name="nm_wait_relay_retrying">Model meşgul, otomatik yeniden deneniyor (%1$d sn)…</string>
+    <string name="nm_group_fallback_default">İstek sınırına ulaşıldığında, hizmet meşgul olduğunda veya ağ ya da sunucu hatası oluştuğunda sonraki modeli dene. Mümkünse önce mevcut modeli yeniden dene.</string>
+    <string name="nm_group_fallback_always">Kimlik doğrulama hataları dahil her hatada sonraki modeli dene. Mümkünse önce mevcut modeli yeniden dene.</string>
     <string name="nm_wait_retrying">Model meşgul, otomatik yeniden deneniyor (%1$d/%2$d)…</string>
     <string name="nm_wait_retrying_countdown">Model meşgul, %3$d sn sonra yeniden deneniyor (%1$d/%2$d)…</string>
     <string name="nm_version_downloading">Güncelleme indiriliyor (%1$d%%)…</string>

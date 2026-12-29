@@ -88,6 +88,15 @@ export function ordinal(n: number): string {
   return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`;
 }
 
+/** "Waiting for the insurer's reply · looks again on 2 Jan" */
+export function waitingLabel(goal: { waiting_for: string; recheck: string }): string {
+  if (!goal.waiting_for) return "";
+  const waiting = t("Waiting for: {what}", { what: goal.waiting_for });
+  if (!goal.recheck) return waiting;
+  const date = new Date(`${goal.recheck}T00:00:00`).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" });
+  return `${waiting} · ${t("looks again on {date}", { date })}`;
+}
+
 export function dueLabel(due: string, overdue: boolean): string {
   if (!due) return "";
   const d = new Date(`${due}T00:00:00`);

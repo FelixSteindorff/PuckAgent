@@ -1,9 +1,7 @@
-Neu in dieser Fassung:
-- Puck hat ein eigenes Icon: ein helles P auf Mitternachtsblau mit einem bernsteinfarbenen Punkt.
-- Der Startbildschirm sagt jetzt klar, dass Puck einen eigenen Server oder einen API-Schlüssel braucht.
-- Mitteilungen: Puck meldet sich auf dem Sperrbildschirm, wenn er etwas für dich hat oder eine Freigabe braucht. Einschalten unter Einstellungen, Mitteilungen vom Server.
-- Der Name Puck steht jetzt überall.
+Neue Gestaltung:
+- Seitenleiste mit Tabs, Konnektoren, Geräten und Nebenchats, unten Einstellungen, Suche und neuer Chat. Auf breiten Bildschirmen steht sie neben dem Chat.
+- Hellblaue und graue Nachrichtenblasen, Eingabefeld mit zwei Zeilen.
+- iPhone Duo: Menü und Optionen stehen im seitlichen Streifen über den Tabs.
+- VoiceOver nennt den Tab Ziele nur noch ausgewählt, wenn er es ist.
 
-Bitte testen:
-- Mitteilungen einschalten und „Probe senden“.
-- Eine Mitteilung antippen: Sie sollte die passende Stelle öffnen.
+Bitte ausprobieren: Menü öffnen und schließen, Tabs wechseln, eine Nachricht schreiben, das iPhone drehen, alles auch mit VoiceOver.

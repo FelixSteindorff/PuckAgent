@@ -4,7 +4,7 @@
  * its state in words and one menu; Edit opens a form of plain, labelled fields.
  */
 import { createElement as h, useState, type FormEvent, type ReactNode } from 'react'
-import type { ServerGoal, ServerPlan, ServerRoutine } from '../server-plan.ts'
+import type { ServerGoal, ServerInterest, ServerPlan, ServerRoutine } from '../server-plan.ts'
 import { failureText, type Translate } from './api.ts'
 import type { Words } from './locales.ts'
 import { roomsCall } from './rooms.ts'
@@ -53,9 +53,10 @@ export function ServerPlanSection({ t, plan, lang, onFail }: { t: Translate; pla
 
   const goalRow = (goal: ServerGoal) => {
     const paused = goal.status === 'paused'
-    return row(goal.id, goal.title, [paused ? t('serverPlanPaused') : '', goal.progress, goal.next, goal.due, goal.note].filter(Boolean).join(' · '),
+    return row(goal.id, goal.title, [paused ? t('serverPlanPaused') : '', goal.waitingFor ? `${t('planWaitingFor')}: ${goal.waitingFor}${goal.recheck ? `, ${t('planRecheck')} ${goal.recheck}` : ''}` : '', goal.progress, goal.waitingFor ? '' : goal.next, goal.due, goal.note].filter(Boolean).join(' · '),
       writable ? h(MoreButton, { label: `${t('more')}: ${goal.title}`, size: 28, items: [
         { id: 'edit', label: t('planEdit'), onSelect: () => setEditing({ goal }) },
+        ...(goal.waitingFor ? [{ id: 'arrived', label: t('planArrived'), onSelect: () => act({ op: 'goal_change', id: goal.id, waiting_for: '' }) }] : []),
         ...(paused ? [] : [{ id: 'run', label: t('planWorkNow'), onSelect: () => act({ op: 'goal_run', id: goal.id }, t('planWorking')) }]),
         { id: 'pause', label: t(paused ? 'planResume' : 'planPause'), onSelect: () => act({ op: 'goal_change', id: goal.id, status: paused ? 'active' : 'paused' }) },
         { id: 'done', label: t('goalMarkDone'), onSelect: () => act({ op: 'goal_change', id: goal.id, status: 'done' }) },
@@ -79,8 +80,29 @@ export function ServerPlanSection({ t, plan, lang, onFail }: { t: Translate; pla
     h('ul', { style: { listStyle: 'none', margin: 0, padding: 0 } }, plan.goals.map(goalRow), plan.routines.map(routineRow)),
     h('p', { className: 'nm-sheet-fine', role: 'status' }, said),
     writable ? h('button', { type: 'button', className: 'nm-pill nm-pill-ghost nm-pill-sm', onClick: () => setEditing({ routine: undefined }) }, t('planNewRoutine')) : null,
+    plan.interests ? h(InterestList, { t, interests: plan.interests, writable, act }) : null,
     editing && 'goal' in editing ? h(GoalForm, { key: editing.goal.id, t, lang, goal: editing.goal, onClose: () => setEditing(undefined) }) : null,
     editing && 'routine' in editing ? h(RoutineForm, { key: editing.routine?.id ?? 'new', t, lang, routine: editing.routine, onClose: () => setEditing(undefined) }) : null)
+}
+
+const LEVELS: [number, Words][] = [[5, 'interestVery'], [4, 'interestImportant'], [3, 'interestYes'], [2, 'interestLittle'], [1, 'interestNo']]
+
+/** What matters to the person, as the server ranks it; a level they choose stays. */
+function InterestList({ t, interests, writable, act }: { t: Translate; interests: ServerInterest[]; writable: boolean; act(body: Record<string, unknown>): void }): ReactNode {
+  const [topic, setTopic] = useState('')
+  const words = (level: number) => t(LEVELS.find(([n]) => n === level)?.[1] ?? 'interestLittle')
+  return h('div', { role: 'group', 'aria-labelledby': 'nm-interests' },
+    h('h2', { id: 'nm-interests', className: 'nm-room-h2' }, t('interests')),
+    h('p', { className: 'nm-sheet-fine' }, t('interestsWhy')),
+    h('ul', { style: { listStyle: 'none', margin: 0, padding: 0 } }, interests.map((i) => h('li', { key: i.id, className: 'nm-goal' },
+      h('div', { className: 'nm-goal-main' }, h('div', { className: 'nm-goal-title' }, i.topic), writable ? null : h('div', { className: 'nm-goal-sub' }, words(i.level))),
+      writable ? h('select', { className: 'nm-field', 'aria-label': `${t('interestLevel')}: ${i.topic}`, value: i.chosen ? String(i.level) : '0', onChange: (e: FormEvent<HTMLSelectElement>) => act({ op: 'interest_level', id: i.id, level: Number(e.currentTarget.value) }) },
+        h('option', { value: '0' }, i.chosen ? t('interestAuto') : `${t('interestAuto')}: ${words(i.level)}`),
+        LEVELS.map(([level, key]) => h('option', { key: level, value: String(level) }, t(key)))) : null,
+      writable ? h('button', { type: 'button', className: 'nm-pill nm-pill-ghost nm-pill-sm', 'aria-label': `${t('goalDelete')}: ${i.topic}`, onClick: () => act({ op: 'interest_delete', id: i.id }) }, t('goalDelete')) : null))),
+    writable ? h('form', { className: 'nm-sheet-actions', onSubmit: (e: FormEvent) => { e.preventDefault(); if (topic.trim()) { act({ op: 'interest_new', topic: topic.trim() }); setTopic('') } } },
+      h('input', { className: 'nm-field', value: topic, maxLength: 90, 'aria-label': t('interestNew'), placeholder: t('interestNew'), onChange: (e: FormEvent<HTMLInputElement>) => setTopic(e.currentTarget.value) }),
+      h('button', { type: 'submit', className: 'nm-pill nm-pill-sm', disabled: !topic.trim() }, t('interestAdd'))) : null)
 }
 
 function CadenceFields({ t, lang, label, value, none, onChange }: { t: Translate; lang: string; label: string; value: Cadence; none: 'planNever' | 'planOnce'; onChange(next: Cadence): void }): ReactNode {
@@ -120,6 +142,9 @@ function GoalForm({ t, lang, goal, onClose }: { t: Translate; lang: string; goal
   const [about, setAbout] = useState(goal.about)
   const [due, setDue] = useState(goal.due)
   const [cadence, setCadence] = useState(() => readCadence(goal.checkIn))
+  const [doneWhen, setDoneWhen] = useState(goal.doneWhen)
+  const [waitingFor, setWaitingFor] = useState(goal.waitingFor)
+  const [recheck, setRecheck] = useState(goal.recheck)
   const [step, setStep] = useState('')
   const [failure, setFailure] = useState<string>()
   const toggle = (index: number, done: boolean) => { change({ op: 'goal_change', id: goal.id, step_index: index, step_status: done ? 'done' : 'pending' }).catch((err: unknown) => setFailure(failureText(t, err))) }
@@ -128,7 +153,8 @@ function GoalForm({ t, lang, goal, onClose }: { t: Translate; lang: string; goal
     const checkIn = writeCadence(cadence)
     return {
       op: 'goal_change', id: goal.id, ...(title.trim() !== goal.title ? { title } : {}), ...(about !== goal.about ? { description: about } : {}),
-      ...(due !== goal.due ? { due } : {}), ...(checkIn !== goal.checkIn ? { check_in: checkIn } : {}), ...(step.trim() ? { step_new: step.trim() } : {}),
+      ...(due !== goal.due ? { due } : {}), ...(checkIn !== goal.checkIn ? { check_in: checkIn } : {}),
+      ...(doneWhen.trim() !== goal.doneWhen ? { done_when: doneWhen.trim() } : {}), ...(waitingFor.trim() !== goal.waitingFor ? { waiting_for: waitingFor.trim() } : {}), ...(waitingFor.trim() && recheck && recheck !== goal.recheck ? { recheck } : {}), ...(step.trim() ? { step_new: step.trim() } : {}),
     }
   }
   return h(EditSheet, { t, title: t('planEditGoal'), ready: Boolean(title.trim()), body, onClose },
@@ -136,6 +162,9 @@ function GoalForm({ t, lang, goal, onClose }: { t: Translate; lang: string; goal
     h('label', null, t('planAbout'), h('textarea', { className: 'nm-textarea', rows: 5, maxLength: 4000, value: about, onChange: (e: FormEvent<HTMLTextAreaElement>) => setAbout(e.currentTarget.value) })),
     h('label', null, t('goalDueDate'), ' ', h('input', { className: 'nm-field', type: 'date', value: due, onChange: (e: FormEvent<HTMLInputElement>) => setDue(e.currentTarget.value) })),
     h(CadenceFields, { t, lang, label: t('planReport'), value: cadence, none: 'planNever', onChange: setCadence }),
+    h('label', null, t('planDoneWhen'), h('input', { className: 'nm-field', value: doneWhen, maxLength: 300, onChange: (e: FormEvent<HTMLInputElement>) => setDoneWhen(e.currentTarget.value) })),
+    h('label', null, t('planWaitingFor'), h('input', { className: 'nm-field', value: waitingFor, maxLength: 300, onChange: (e: FormEvent<HTMLInputElement>) => setWaitingFor(e.currentTarget.value) })),
+    waitingFor.trim() ? h('label', null, t('planRecheck'), ' ', h('input', { className: 'nm-field', type: 'date', value: recheck, onChange: (e: FormEvent<HTMLInputElement>) => setRecheck(e.currentTarget.value) })) : null,
     goal.steps.length ? h('fieldset', null, h('legend', null, t('planSteps')),
       goal.steps.map((s) => h('label', { key: s.index, className: 'nm-feed-routine' },
         h('input', { type: 'checkbox', checked: ticked[s.index] ?? s.done, onChange: (e: FormEvent<HTMLInputElement>) => { const done = e.currentTarget.checked; setTicked((all) => ({ ...all, [s.index]: done })); toggle(s.index, done) } }), s.title))) : null,

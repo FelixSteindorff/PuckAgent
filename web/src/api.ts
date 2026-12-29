@@ -27,6 +27,9 @@ import type {
   HubView,
   IdeasData,
   MediaSlotData,
+  ConnectorCatalogue,
+  ImportState,
+  Interest,
   MemoryChange,
   MemoryItem,
   NudgesView,
@@ -298,6 +301,15 @@ export const api = {
   addMemory: (content: string, category: string) =>
     request<MemoryItem>("/api/memory", json({ content, category })),
   forgetMemory: (id: string) => request<{ ok: boolean }>(`/api/memory/${id}`, { method: "DELETE" }),
+  interests: () => request<Interest[]>("/api/interests"),
+  addInterest: (topic: string) => request<Interest>("/api/interests", json({ topic })),
+  importState: () => request<ImportState>("/api/import"),
+  importRead: (body: { origin: string; text: string; files: { name: string; data: string }[] }) =>
+    request<ImportState>("/api/import", json(body)),
+  importApply: (ids: string[]) => request<Record<string, number>>("/api/import/apply", json({ ids })),
+  importDiscard: () => request<{ ok: boolean }>("/api/import", { method: "DELETE" }),
+  setInterest: (id: string, level: number | null) =>
+    request<Interest>(`/api/interests/${id}`, { ...json({ level }), method: "PUT" }),
   tidyMemory: () => request<TidyReport>("/api/memory/tidy", { method: "POST" }),
   memoryChanges: (limit = 30) => request<MemoryChange[]>(`/api/memory/changes?limit=${limit}`),
   restoreMemoryChange: (id: string) =>
@@ -342,6 +354,7 @@ export const api = {
   changeTrigger: (id: string, body: { text?: string; match?: string }) =>
     request<Trigger>(`/api/triggers/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   cancelTrigger: (id: string) => request<Trigger>(`/api/triggers/${id}`, { method: "DELETE" }),
+  spaces: () => request<FileInfo[]>("/api/spaces"),
   files: (limit = 300) => request<FileInfo[]>(`/api/files?limit=${limit}`),
   /** Raw contents of a workspace file, fetched with the token in a header (never in a URL). */
   fileText: async (path: string): Promise<string> => {
@@ -501,6 +514,9 @@ export const api = {
     request<MediaSlotData>(`/api/connections/${slot}`, { method: "PUT", body: JSON.stringify(body) }),
   setBrowser: (enabled: boolean) =>
     request<ConnectionsData["browser"]>("/api/connections/browser", { method: "PUT", body: JSON.stringify({ enabled }) }),
+  connectors: () => request<ConnectorCatalogue>("/api/connectors"),
+  connect: (id: string, body: { address?: string; key?: string; client_id?: string; client_secret?: string }) =>
+    request<{ connected?: string; sign_in?: string }>(`/api/connectors/${encodeURIComponent(id)}`, json(body)),
   addMCP: (body: Record<string, unknown>) => request<ConnectionsData>("/api/connections/mcp", json(body)),
   removeMCP: (name: string) =>
     request<{ ok: boolean }>(`/api/connections/mcp/${encodeURIComponent(name)}`, { method: "DELETE" }),

@@ -125,3 +125,20 @@ def test_the_web_app_pauses_a_routine(world):
     r = ask.client.patch(f"/api/reminders/{rid}", json={"paused": True}, headers=auth)
     assert r.json()["status"] == "paused"
     assert [x["id"] for x in ask.client.get("/api/reminders", headers=auth).json()] == [rid]
+
+
+def test_interests_are_ranked_and_corrected_from_a_device(world):
+    svc, ask = world
+    assert svc.sync is not None and svc.interests_view() == []
+    iid = ask("interest_new", topic="Night trains")["id"]
+    row = ask("interest_level", id=iid, level=5)["plan"]["interests"][0]
+    assert (row["topic"], row["level"], row["chosen"]) == ("Night trains", 5, True)
+    row = ask("interest_level", id=iid, level=0)["plan"]["interests"][0]
+    assert (row["level"], row["chosen"]) == (3, False)
+    ask("interest_new", 400, topic=" ")
+    ask("interest_level", 400, id=iid, level=9)
+    ask("interest_level", 410, id="m_none", level=2)
+    fact = svc.app.memory.add("Lives by the sea", "profile")
+    ask("interest_delete", id=fact.id)  # not an interest: stays
+    assert svc.app.memory.get(fact.id) is not None
+    assert ask("interest_delete", id=iid)["plan"]["interests"] == []

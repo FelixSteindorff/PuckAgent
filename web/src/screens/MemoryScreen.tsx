@@ -2,10 +2,12 @@ import { Brain, Loader2, Plus, Sparkles, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { PageBar } from "../components/BackBar";
+import { ImportCard } from "../components/ImportCard";
+import { Interests } from "../components/Interests";
 import { LoadError } from "../components/LoadError";
 import { useT } from "../i18n";
 import { useStore } from "../store";
-import type { MemoryChange, MemoryItem } from "../types";
+import type { Interest, MemoryChange, MemoryItem } from "../types";
 import { relativeTime } from "../util";
 
 const CATEGORIES = ["profile", "preference", "people", "routine", "constraint", "general"];
@@ -17,6 +19,7 @@ export function MemoryScreen() {
   const [items, setItems] = useState<MemoryItem[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [changes, setChanges] = useState<MemoryChange[]>([]);
+  const [interests, setInterests] = useState<Interest[]>([]);
   const [content, setContent] = useState("");
   const [category, setCategory] = useState("profile");
   const [adding, setAdding] = useState(false);
@@ -31,11 +34,12 @@ export function MemoryScreen() {
   const load = () => {
     if (!active.current) return Promise.resolve();
     const mine = ++loadGen.current;
-    return Promise.all([api.memory(), api.memoryChanges()])
-      .then(([nextItems, nextChanges]) => {
+    return Promise.all([api.memory(), api.memoryChanges(), api.interests()])
+      .then(([nextItems, nextChanges, nextInterests]) => {
         if (loadGen.current !== mine) return;
         setItems(nextItems);
         setChanges(nextChanges);
+        setInterests(nextInterests);
         setLoadError(null);
       })
       .catch((e: Error) => {
@@ -56,7 +60,10 @@ export function MemoryScreen() {
 
   const grouped = useMemo(() => {
     const map = new Map<string, MemoryItem[]>();
-    for (const m of items ?? []) map.set(m.category, [...(map.get(m.category) ?? []), m]);
+    for (const m of items ?? []) {
+      if (m.category === "interest") continue; // these have their own list, with their rank
+      map.set(m.category, [...(map.get(m.category) ?? []), m]);
+    }
     return [...map.entries()].sort((a, b) => b[1].length - a[1].length);
   }, [items]);
 
@@ -199,6 +206,8 @@ export function MemoryScreen() {
           </div>
         )}
 
+        {items !== null && <Interests items={interests} name={name} onChange={load} onError={toast} />}
+
         {grouped.map(([cat, list]) => (
           <section key={cat}>
             <div className="px-1 mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted">
@@ -222,6 +231,8 @@ export function MemoryScreen() {
             </ul>
           </section>
         ))}
+
+        {items !== null && <ImportCard name={name} onDone={load} onError={toast} />}
 
         {changes.length > 0 && (
           <section>

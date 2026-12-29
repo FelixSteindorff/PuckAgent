@@ -63,7 +63,7 @@ async def test_plan_goes_out_once_per_change(tmp_path: Path) -> None:
         reminders=ReminderStore(tmp_path / "r.db"),
     )
     hub = SimpleNamespace(
-        svc=SimpleNamespace(app=app, roles=SimpleNamespace(on=True)),
+        svc=SimpleNamespace(app=app, roles=SimpleNamespace(on=True), interests_view=lambda: []),
         cloud=Cloud(),
         device_id="d",
         signed_in=True,

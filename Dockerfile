@@ -7,6 +7,9 @@
 # With a browser (Chromium + Playwright, ~400 MB more; the browser tool is on):
 #   docker build --build-arg WITH_BROWSER=1 -t nanomuse:browser .
 #
+# Node runs the small programs some connectors are made of (nanomuse/connectors.py)
+FROM node:24-slim AS node
+
 FROM python:3.12-slim
 LABEL org.opencontainers.image.licenses="GPL-3.0-or-later" \
       org.opencontainers.image.source="https://github.com/nano-muse/nanoMuse"
@@ -30,6 +33,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN useradd --create-home --uid 1000 muse \
  && mkdir -p /data /workspace /app/config \
  && chown -R muse:muse /data /workspace /app
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && npm --version
 
 WORKDIR /app
 COPY --chown=muse:muse pyproject.toml README.md LICENSE ./

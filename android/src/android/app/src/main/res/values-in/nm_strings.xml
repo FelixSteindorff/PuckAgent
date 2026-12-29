@@ -146,6 +146,9 @@
     <!-- Library tab -->
     <string name="nm_library_artifacts">Artefak</string>
     <string name="nm_library_media">Media</string>
+    <string name="nm_library_spaces">Ruang</string>
+    <string name="nm_library_empty_spaces_body">Minta saya membuat ruang untuk halaman yang ingin Anda buka lagi.</string>
+    <string name="nm_library_space_unavailable">Ruang ini sudah tidak tersedia.</string>
     <string name="nm_library_empty_artifacts_title">Belum ada yang dibuat</string>
     <string name="nm_library_empty_artifacts_body">Dokumen, tabel dan halaman yang kutulis untukmu akan muncul di sini.</string>
     <string name="nm_library_empty_media_title">Belum ada media</string>
@@ -1538,6 +1541,8 @@
     <string name="nm_sync_media_sub">Aktif secara default. Menyinkronkan foto, tangkapan layar, serta media audio dan video di obrolan antarperangkat. Nonaktifkan untuk menyinkronkan teks dan nama file saja.</string>
     <string name="nm_sync_media_title">Sinkronkan gambar dan media</string>
     <string name="nm_wait_relay_retrying">Model sibuk, mencoba ulang otomatis (%1$d dtk)…</string>
+    <string name="nm_group_fallback_default">Coba model berikutnya jika batas permintaan tercapai, layanan sibuk, atau terjadi kesalahan jaringan atau server. Jika memungkinkan, coba lagi model saat ini terlebih dahulu.</string>
+    <string name="nm_group_fallback_always">Coba model berikutnya jika terjadi kesalahan apa pun, termasuk kegagalan autentikasi. Jika memungkinkan, coba lagi model saat ini terlebih dahulu.</string>
     <string name="nm_wait_retrying">Model sibuk, mencoba ulang otomatis (%1$d/%2$d)…</string>
     <string name="nm_wait_retrying_countdown">Model sibuk, mencoba ulang dalam %3$d dtk (%1$d/%2$d)…</string>
     <string name="nm_version_downloading">Mengunduh pembaruan (%1$d%%)…</string>

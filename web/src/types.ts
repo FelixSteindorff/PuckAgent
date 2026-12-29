@@ -780,6 +780,12 @@ export interface Goal {
   check_in: string;
   next_check_in: string | null;
   proposal: GoalProposal | null;
+  /** How to tell the goal is reached, or "". */
+  done_when: string;
+  /** Who or what it is waiting for, or "". */
+  waiting_for: string;
+  /** Day to look again while waiting, YYYY-MM-DD, or "". */
+  recheck: string;
   created_at: string;
   updated_at: string;
   progress: { done: number; total: number };
@@ -795,6 +801,69 @@ export interface MemoryItem {
   source: string;
   /** set when the line was rewritten or is the result of a merge */
   updated_at?: string;
+}
+
+/** A service of the connectors catalogue (nanomuse/connectors.json). */
+export interface ConnectorEntry {
+  id: string;
+  name: string;
+  category?: string;
+  about: { en: string; zh: string };
+  docs: string;
+  /** how it lets the server in; missing for a service of the person's own */
+  auth?: { kind: "oauth" | "key" | "none" | "auto"; where?: string; clientIdRequired?: boolean; clientSecretRequired?: boolean; developer?: string };
+  /** where the key is made and what an address looks like, for a service of the person's own */
+  where?: string;
+  example?: string;
+  npm?: { package: string; version: string };
+}
+
+export interface ConnectorCatalogue {
+  categories: string[];
+  connectors: ConnectorEntry[];
+  selfHosted: ConnectorEntry[];
+  /** names of the MCP servers this runtime has */
+  added: string[];
+  sign_in: boolean;
+  programs: boolean;
+}
+
+/** Something another assistant knew, proposed for taking over. See nanomuse/importer.py. */
+export interface ImportItem {
+  id: string;
+  kind: "fact" | "interest" | "goal";
+  text: string;
+  source: string;
+  /** the agent knows this already, so it is not picked at first */
+  known: boolean;
+  category?: string;
+  level?: number;
+  signals?: { at: string; kind: string; note: string }[];
+  note?: string;
+  waiting_for?: string;
+  due?: string;
+}
+
+export interface ImportState {
+  status: "none" | "reading" | "ready" | "failed";
+  error?: string;
+  done?: number;
+  total?: number;
+  items?: ImportItem[];
+  unread?: string[];
+  left_out?: string[];
+}
+
+/** A memory of the category "interest", with its rank and the evidence for it. */
+export interface Interest {
+  id: string;
+  topic: string;
+  /** 1 (not interested) to 5 (very important) */
+  level: number;
+  /** the person set the level; otherwise it follows from the signals */
+  chosen: boolean;
+  last_at: string;
+  signals: { at: string; kind: string; note: string }[];
 }
 
 /** One entry of the memory log: a tidy-up merge or drop, a forget, or an update the agent made. Undoable. */
@@ -1152,6 +1221,7 @@ export interface ConnectionsData {
       | "keenable"
       | "specstream"
       | "aimlapi"
+      | "searchapi"
       | "webrouter"
       | "searxng";
     /** SearXNG instance */

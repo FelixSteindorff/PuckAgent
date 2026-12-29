@@ -20,18 +20,34 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 
 ### Cloud
 
+- Fixed profile documents such as `USER.md` missing on other devices. Uploading a different copy without a revision now reports a conflict. For #1169.
+- Fixed a missing chat record on Windows when two accounts sent the same picture at once.
+
 ### Runtime
 
+- Added moving in from another assistant (*Memory → Move in from another assistant*): hand over an OpenClaw workspace as a ZIP, a memory export, text files or pasted notes. The model lists facts, interests with their evidence and open matters; you pick what is taken over. Credentials are removed before the model reads anything.
+- Added the connectors catalogue to the server and the web app (*Connections → Connectors*): the 78 services of the apps, with sign-in at the vendor, and services you host yourself: Home Assistant, OpenTodo, Paperless-ngx, Audiobookshelf, Miniflux and Emby. The Docker image now contains Node.js for the open programs some of them need.
+- Goals can wait: *Waiting for* names who or what a goal is waiting for and the day to look again, and the background passes leave it alone until then. *Done when* says how to tell it is reached. On the web, the desktop app and the iPhone.
+- Added interests: what you care about, ranked, with the evidence for each, under *Memory → What matters to you* and over `/api/interests`. They are learned once a day from your messages, thumbs and likes, can be corrected, and steer what the agent brings up. The desktop app and the iPhone show and change them too.
 - Added provider sync to the runtime: a provider with your own key now reaches the web console from the phone and desktop apps, and back.
 - Added *Models for all devices* to the web console, the desktop plugin and the iPhone app, over `GET`/`PUT /v1/me/models/roles` on a relay with `CLOUD_MODEL_ROLES=1`.
 - Goals and routines belong to the account's always-on server and can be made, changed, paused and deleted from the web, desktop and iPhone apps (`POST /v1/me/plan` on the relay). What a device kept to itself moves over by itself; a routine can stay on the iPhone. Several goals now share the background interval, each gets its turn.
 - iPhone: with VoiceOver a chat message is one element ("You: …") with its actions in the rotor, and a double tap opens it in parts.
 - Added one choice of model for the chat and one for background work (`GET`/`PUT /api/models/roles`), served to every device at `/models/v1`. The config file's model answers when the chosen one does not.
 - Added sharing of one ChatGPT sign-in: with `[server] share_url` set, the runtime offers it to the account's other devices as a provider with a key of its own.
+- Clarified where to set up Telegram and how external programs can talk to the Python runtime. For #1161.
 - Fixed Telegram's missing typing indicator for plain text replies, including replies sent all at once. For #1139.
+- Fixed a task reporting success when a tool in the same reply had failed. The model now sees the failure and decides again before the task ends.
+- Fixed step-limit summaries that came back empty or were cut off before they began. A cut-off summary gets one more try, and its usage and audit entry are now saved like any other reply.
+- Fixed summaries without tools sending native tool messages to models that use prompt-based tool calling.
+- Fixed a task ending early when a model returned empty replies between working steps. Only two empty replies in a row end the task now, and a goal run that ends without an answer is recorded as failed.
+- Fixed a repeated request in a new message being treated as a loop because of calls from earlier turns.
+- Fixed an answer being replaced by "Task finished with status" when the model wrote it beside a `terminate` call without a summary.
 - Added fixed request headers for remote MCP servers. Streamable HTTP and SSE now send them only to the configured origin. `config show` masks the values, and older Python clients prompt for an upgrade if they cannot enforce that limit.
 - Fixed removed or replaced MCP servers keeping old tools connected after a restart or when setup was still in progress.
 - Added Hopscotch as an optional chat provider for your own key, with `z-ai/glm-5.3` as the default.
+- Added Ainestra Cloud as an optional chat provider for your own key, with `deepseek-v4-pro` as the default.
+- Added HaryAI as an optional chat provider for your own key, with `deepseek-flash` as the default. Requests go through HaryAI, a third-party gateway.
 - Changed the MartLLM default to `deepseek/deepseek-v4.1-flash` after `openai/gpt-5.4-mini` disappeared from its model list. Existing model choices and key destinations stayed the same.
 - Fixed follow-up messages failing after a step-limit summary requested a tool. An interrupted summary no longer tells the next turn to stop using tools.
 - Puck reacts to mail and events as they happen: a switch under *Upcoming* (trigger kind `watch`) goes through every new mail and every event added, moved, called off or deleted, bundles what comes in together, waits during the quiet hours and tells only what matters. The instruction can be changed.
@@ -41,21 +57,28 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 - Fixed the mail test for servers without STARTTLS (port 465).
 - A webhook takes a note as JSON (`title`, `text`, `key`, `private`), so a program that watches mail or a calendar can wake Puck at once. A trigger whose instruction says "only if it matters" may now stay quiet.
 - Added calendar accounts (CalDAV: iCloud, Nextcloud, Fastmail, GMX, WEB.DE, mailbox.org and others). The `calendar` tool can add, change and delete events there and take its last changes back; deleting asks first. Feeds by link stay read only.
+- Added SearchApi as an optional source of Google results with your own key. The connection test and web search both reject incomplete replies. DuckDuckGo remains the default.
 
 ### Web
 
 - Added the calendar account to Connections, and mail presets for GMX, WEB.DE, T-Online and mailbox.org.
+- Fixed previews and model requests using the wrong image type when an attachment had a misleading file name. Unreadable pictures no longer block the other attachments.
 - Added masked request header fields for remote MCP servers in Connections. Values stay in the vault and only header names appear after saving.
 - Added Japanese (日本語) to the web console and its built-in Ideas list. Auto now picks the first supported language in the browser's list, including English.
+- Added **Library → Spaces** on the web, Android and iPhone. Pages at `spaces/<name>/index.html` reopen in their original workspace, with the most recently edited pages first. Switching accounts on the phone clears the previous account’s list and preview. For #957.
 
 ### Desktop
 
+- Fixed desktop chat rejecting a PNG, JPEG, GIF or WebP image labeled as another of these formats. This also covered images picked or dropped without a type and older attachments uploaded during sync. For #1155.
 - Fixed pictures sent from the desktop showing up as file names on phones even with media sync on. For #1144.
 - Added Japanese (日本語) to the desktop plugin under Settings → General → Language. The Ideas list and its prompts now follow that choice even when the system uses another language.
 - Moved the Asana connector on desktop, Android and iPhone to Asana MCP v2. Old connections now prompt for a new sign-in using your own Asana MCP app's client ID and secret. For #1138.
+- Fixed nanoMuse waiting two minutes and failing to open on Windows when only the uninstaller was missing or empty.
+- Fixed a Windows startup failure during updates. The installer now checks the installed files and retries an incomplete copy before launching nanoMuse.
 
 ### Android
 
+- Corrected the format of mislabeled or resized chat images when sending and syncing them.
 - Fixed native Gemini image requests failing with HTTP 400 when the model rejected the text output limit. For #1131.
 - Moved side chats waiting for approval to the top of the Muse drawer. Added the current step and synced device name to active chats, keeping both private for protected chats and their goals. For #531.
 - Fixed `android-a11y-cli status` to report the accessibility service and overlay permission separately. For #1106.
@@ -64,16 +87,21 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 - Standardized read-only permission checks across six phone tools and distinguished missing Android permissions from tool restrictions. For #1111.
 - Fixed a timed-out or cancelled shell command blocking later commands in the same chat or mixing its output into their results. Long scripts no longer keep executing later lines because the input pipe is full. For #1134.
 - Added a warning in Appearance and the voice picker when Android has no visible speech engine. `android-speak` now distinguishes missing engines from ones that have not started.
+- Replaced four outdated ElevenLabs presets on Android and iPhone with voices saved in your account. Kept manually added voice IDs. For #1172.
 - Fixed Gemini tool calls failing with a missing `thought_signature` error on model ids without `gemini-3` in the name, such as Gemini 4 or a rerouted Gemini 2.5.
+- Corrected the fallback descriptions in Model Groups and explained when a busy model is retried on Android and desktop. For #1160.
 - Returned nanoMuse Cloud's WizShot web form and its HTTPS input requirements when `nanomuse-media video` is used on that model, instead of accepting a local path and ending in a generic `video_failed`.
 - Added a Japanese Ideas list and translated the Enter key label in the hands overlay as エンター.
 - Added a photo picker and preview under Settings → Avatar. Each account keeps its own photo on this phone, and the synced avatar stays unchanged. For #1100.
 - Kept the previous avatar clip if saving its replacement failed and explained how to retry. For #1100.
+- Opened Android device chats full screen, kept draft edits across sends and let you follow progress or stop a task after the other device accepted it.
+- Kept a late device-chat draft load from replacing new typing, saved the last edit when the chat closed, and kept a locally saved reply visible when the device went offline before the next poll.
 - Added animated GIF support for custom avatar clips (default and per-mood) in the avatar studio and profile menu, keeping the 15-second and 30 MB limits and refusing static or corrupted GIFs. For #1047.
 - Fixed **Background screen setup** staying on the connecting step after a connection timed out or was interrupted, including after the pairing was revoked in Android. **Pair again** and **Forget this pairing** now stay available while it connects. For #1124.
 
 ### iOS
 
+- Fixed mislabeled pictures in chat history and after resizing or syncing an attachment.
 - Omitted the text output limit when requesting images through the native Gemini provider. For #1131.
 - Fixed the server check accepting an unrelated web page as a relay. The sign-in sheet now includes the port and shows the HTTP status for otherwise unexplained client errors.
 - Fixed the sign-in screen keeping the previous server's settings, code and resend timer after switching servers. For #1109.

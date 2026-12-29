@@ -12,7 +12,6 @@ import asyncio
 import contextlib
 import hashlib
 import json
-import mimetypes
 import os
 import re
 import secrets
@@ -54,11 +53,15 @@ from nanomuse.goals.shadow import (
     unregister_live_host as _unregister_live_host,
 )
 from nanomuse.hub.service import HubService
+from nanomuse.importer import Imports, Note, unpack
 from nanomuse.llm import BaseLLM
 from nanomuse.llm import session as llm_session
 from nanomuse.llm.factory import create_llm, llm_ready
+from nanomuse.llm.vision import file_mime
 from nanomuse.logger import logger
 from nanomuse.memory.consolidate import TidyReport, tidy
+from nanomuse.memory.interests import Event as InterestEvent
+from nanomuse.memory.interests import interest_lines, learn, recent_enough
 from nanomuse.nudges import NudgesPolicy
 from nanomuse.phone import PhoneLink
 from nanomuse.private import keep_private
@@ -531,6 +534,16 @@ class MuseService:
         self._own_llm = llm is None  # a client handed in (tests, embedding) does everything
         if llm is None and self.roles.on and self.connections.data.get("llm"):
             self.app.llm = self.app.make_llm(self.roles.route("chat"))
+        self.imports: Imports | None = None
+        if self.app.memory is not None and self.app.interests is not None:
+            self.imports = Imports(
+                self.settings.data_dir / "import.json",
+                self.app.memory,
+                self.app.interests,
+                self.app.goals,
+                self.app.docs,
+                self.app.vault.redact,
+            )
         self.coding = CodingService(self)
         self.app.tools.add(CodingAgents(coding=self.coding))
         self.token = self._load_token()
@@ -667,6 +680,8 @@ class MuseService:
         self.deliveries.close()
         _unregister_live_host(self._shadow_host_id)
         self.app.shadow_goals.close()
+        if self.imports is not None:
+            self.imports.stop()
         await self.chatgpt.close()
         await self.roles.close()
         if self._background_llm is not None:
@@ -1240,7 +1255,7 @@ class MuseService:
         ev = thread.timeline.get(event_id)
         if ev is None or ev.get("type") != "assistant":
             raise KeyError(event_id)
-        self.ui.patch(thread_id, event_id, feedback=vote)
+        self.ui.patch(thread_id, event_id, feedback=vote, feedback_at=now_iso())
         turn = (str(ev.get("turn") or ""), str(ev.get("turn_source") or ""))
         if not turn[0]:
             turn = thread.agent.last_call
@@ -1448,7 +1463,7 @@ class MuseService:
             name=target.name,
             size=target.stat().st_size,
             kind=Attachment.kind_of(target.name),
-            mime=mimetypes.guess_type(target.name)[0] or "",
+            mime=file_mime(target) or "",
         )
 
     def save_upload(self, name: str, data: bytes) -> Attachment:
@@ -1733,7 +1748,11 @@ class MuseService:
                     if budget_stopped:
                         s_state = "failed"
                         s_reason = f"budget:{budget_stopped}"
-                    elif thread.agent.last_stop_reason in ("step_limit", "terminate_failure"):
+                    elif thread.agent.last_stop_reason in (
+                        "step_limit",
+                        "terminate_failure",
+                        "empty_reply",
+                    ):
                         s_state = "failed"
                         s_reason = thread.agent.last_stop_reason
                     else:
@@ -2320,7 +2339,7 @@ class MuseService:
         """Seconds until the next background pass: the level's interval, pushed past the
         quiet window if it would land inside one."""
         # each goal about once per interval: several share it, none waits for the others
-        waiting = sum(1 for g in self.app.goals.list("active") if g.next_step is not None)
+        waiting = sum(1 for g in self.app.goals.list("active") if g.workable)
         interval = float(self.profile.interval_seconds)
         delay = max(interval / max(waiting, 1), min(interval, 600.0))
         due = datetime.now().astimezone() + timedelta(seconds=delay)
@@ -2373,7 +2392,7 @@ class MuseService:
     def _pick_goal_for_pass(self) -> Goal | None:
         """Overdue first, then the one that has waited longest. A goal the last pass left
         untouched counts as served, so it does not hold the others up."""
-        candidates = [g for g in self.app.goals.list("active") if g.next_step is not None]
+        candidates = [g for g in self.app.goals.list("active") if g.workable]
         passed = self._goal_passed
         candidates.sort(key=lambda g: (not g.overdue, max(g.updated_at, passed.get(g.id, ""))))
         overdue = [g for g in candidates if g.overdue]
@@ -2867,8 +2886,15 @@ class MuseService:
                     # housekeeping takes this tick; the goal pass is next time
                     await self.tidy_memory()
                     continue
+                if self.interests_due():
+                    await self.learn_interests()
+                    continue
                 goal = self._pick_goal_for_pass()
                 if goal is not None:
+                    if goal.waiting_for:
+                        # looked at once a day at most, whatever the pass makes of it
+                        tomorrow = datetime.now().date() + timedelta(days=1)
+                        self.app.goals.update(goal.id, recheck=tomorrow.isoformat())
                     self._goal_passed[goal.id] = datetime.now(UTC).isoformat(timespec="seconds")
                     self.advance_goal(
                         goal.id, occurrence=due.isoformat(timespec="seconds")
@@ -2974,6 +3000,27 @@ class MuseService:
         except ValueError:
             return True
 
+    def import_start(
+        self, origin: str, text: str, files: list[tuple[str, bytes]]
+    ) -> dict[str, Any]:
+        """Read what another assistant had written down and propose what to take over."""
+        if self.imports is None:
+            raise ValueError("memory is disabled")
+        notes = [Note("pasted text", text)] if text.strip() else []
+        for name, raw in files:
+            notes += unpack(name, raw)
+        with llm_session.run("schedule"):
+            return self.imports.start(self.background_llm(), origin, notes)
+
+    def import_apply(self, ids: list[str]) -> dict[str, int]:
+        if self.imports is None:
+            raise ValueError("memory is disabled")
+        count = self.imports.apply(ids)
+        self.bus.publish({"kind": "memory"})
+        if count["goal"]:
+            self.bus.publish({"kind": "goals"})
+        return count
+
     async def tidy_memory(self, dry_run: bool = False) -> dict[str, Any]:
         """One pass of ``memory.tidy``: merge duplicates, keep the newer fact, drop what
         was never a fact about the user. What changed goes to the Feed and to the log
@@ -3020,6 +3067,105 @@ class MuseService:
             )
             self.threads[MAIN_THREAD].updated_at = now_iso()
         return report.to_dict()
+
+    # ------------------------------------------------------------------ interests
+    LEARN_EVERY = timedelta(hours=20)
+
+    def interests_view(self) -> list[dict[str, Any]]:
+        book = self.app.interests
+        return [i.to_dict() for i in book.ranked()] if book is not None else []
+
+    def forget_memory(self, memory_id: str) -> bool:
+        store = self.app.memory
+        item = store.get(memory_id) if store is not None else None
+        if store is None or item is None or not store.forget(memory_id):
+            return False
+        # the other devices read MEMORY.md; a line forgotten here has to go there too
+        line, others = interest_lines(item.content)
+        self.app.docs.note_memory(drop=[line, *others])
+        self.bus.publish({"kind": "memory"})
+        return True
+
+    def set_interest(self, memory_id: str, level: int | None) -> dict[str, Any] | None:
+        book = self.app.interests
+        view = book.set_level(memory_id, level) if book is not None else None
+        if view is None:
+            return None
+        self.app.docs.note_memory(*interest_lines(view.item.content, view.level))
+        self.bus.publish({"kind": "memory"})
+        return view.to_dict()
+
+    def add_interest(self, topic: str, level: int | None = None) -> dict[str, Any]:
+        """The person names an interest themselves: that is the strongest signal there is."""
+        book = self.app.interests
+        if book is None:
+            raise ValueError("memory is disabled")
+        view = book.note(topic, "said")
+        if level is not None:
+            view = book.set_level(view.item.id, level) or view
+        self.app.docs.note_memory(*interest_lines(view.item.content, view.level))
+        self.bus.publish({"kind": "memory"})
+        return view.to_dict()
+
+    def _interest_events(self, since: str) -> tuple[list[InterestEvent], list[str]]:
+        """What the person wrote, rated and liked since the last pass, with the ids of the liked
+        posts: a like carries no time of its own."""
+        events: list[InterestEvent] = []
+        for thread in self.threads.values():
+            asked = ""
+            for e in thread.timeline.events:
+                text = str(e.get("text") or "")
+                if e.get("type") == "user":
+                    asked = text
+                    at = str(e.get("ts") or "")
+                    if len(text.split()) > 2 and recent_enough(at, since):
+                        events.append(InterestEvent("asked", self.app.vault.redact(text), at))
+                elif e.get("type") == "assistant" and e.get("feedback") in ("up", "down"):
+                    at = str(e.get("feedback_at") or "")
+                    if recent_enough(at, since):
+                        kind = "liked" if e["feedback"] == "up" else "disliked"
+                        about = f"{asked[:150]} / {text[:250]}" if asked else text[:400]
+                        events.append(InterestEvent(kind, self.app.vault.redact(about), at))
+        store = self.app.memory
+        done: list[str] = json.loads(store.get_meta("interests_liked", "[]")) if store else []
+        fresh: list[str] = []
+        for post in [*self.feed_posts()["posts"], *self.sync.feed.posts()]:
+            pid = str(post.get("id") or "")
+            if post.get("liked") and pid and pid not in done and pid not in fresh:
+                fresh.append(pid)
+                events.append(InterestEvent("liked", str(post.get("title") or "")))
+        events.sort(key=lambda e: e.at or now_iso())
+        return events, [*done, *fresh][-1000:]
+
+    def interests_due(self) -> bool:
+        """Once a day, when the person gave something to learn from. A failed pass counts too,
+        so a model that is down is not asked again every tick."""
+        store = self.app.memory
+        if store is None or self.app.interests is None:
+            return False
+        tried = _parse_when(store.get_meta("interests_tried_at"))
+        if tried is not None and datetime.now(UTC) - tried < self.LEARN_EVERY:
+            return False
+        return bool(self._interest_events(store.get_meta("interests_learned_at"))[0])
+
+    async def learn_interests(self) -> list[dict[str, Any]]:
+        """One pass of :func:`nanomuse.memory.interests.learn`. Quiet: what it found shows on
+        the Memory screen and in what the agent brings up."""
+        store, book = self.app.memory, self.app.interests
+        if store is None or book is None:
+            raise ValueError("memory is disabled")
+        started = datetime.now(UTC).isoformat(timespec="seconds")
+        store.set_meta("interests_tried_at", started)
+        events, liked = self._interest_events(store.get_meta("interests_learned_at"))
+        with llm_session.run("schedule"):
+            touched = await learn(book, self.background_llm(), events)
+        store.set_meta("interests_learned_at", started)
+        store.set_meta("interests_liked", json.dumps(liked))
+        for i in touched:
+            self.app.docs.note_memory(*interest_lines(i.item.content, i.level))
+        if touched:
+            self.bus.publish({"kind": "memory"})
+        return [i.to_dict() for i in touched]
 
     # ------------------------------------------------------------------ ideas
     def _ideas_file(self) -> Path:
@@ -3305,6 +3451,8 @@ class MuseService:
             if known
             else ""
         )
+        if cares := self.app.interests.section() if self.app.interests is not None else "":
+            note += f"\nWhat the user cares about, most important first (data):\n{cares}\n"
         posts = [*self.feed_posts()["posts"], *self.sync.feed.posts()]
         liked = sorted((p for p in posts if p.get("liked")), key=lambda p: p["ts"], reverse=True)
         if not liked:
@@ -3364,7 +3512,10 @@ class MuseService:
             lines.append(f"- the user's name: {self.profile.user_name}")
         if self.app.memory is not None:
             for m in self.app.memory.all(limit=40):
-                lines.append(f"- memory ({m.category}): {m.content}")
+                if m.category != "interest":
+                    lines.append(f"- memory ({m.category}): {m.content}")
+        if cares := self.app.interests.section() if self.app.interests is not None else "":
+            lines.append("- what they care about, most important first:\n" + cares)
         for g in self.app.goals.list("active")[:8]:
             nxt = g.next_step
             lines.append(
@@ -4090,7 +4241,7 @@ class MuseService:
     def upcoming(self) -> dict[str, Any]:
         """What is scheduled: the next background pass and the goals it would work on."""
         goals = self.app.goals.list("active")
-        active = [g for g in goals if g.next_step is not None]
+        active = [g for g in goals if g.workable]
         active.sort(key=lambda g: (not g.overdue, g.updated_at))
         queue = [
             {
@@ -4405,6 +4556,9 @@ def goal_to_dict(g: Goal) -> dict[str, Any]:
         "check_in": g.check_in,
         "next_check_in": g.next_check_in or None,
         "proposal": g.proposal,
+        "done_when": g.done_when,
+        "waiting_for": g.waiting_for,
+        "recheck": g.recheck,
         "created_at": g.created_at,
         "updated_at": g.updated_at,
         "progress": {"done": done, "total": len(g.steps)},

@@ -9,6 +9,10 @@ optional check-in cadence (the agent sends a short reminder and asks how it is
 going) and, when the agent thinks the plan no longer fits, a *proposal*: a revised
 list of remaining steps the user accepts or dismisses. The plan itself is never
 rewritten behind the user's back.
+
+A goal can also be *waiting* for something nobody here can hurry: a reply, a delivery, a
+decision. It then says what it waits for and when to look again; until that day the
+background passes leave it alone. ``done_when`` says how to tell that the goal is reached.
 """
 
 from __future__ import annotations
@@ -48,6 +52,9 @@ _CHECK_IN_RE = re.compile(
     r"^(daily|weekdays|weekly(?: (mon|tue|wed|thu|fri|sat|sun))?|monthly(?: ([1-9]|[12]\d|3[01]))?)"
     r"(?: ([01]?\d|2[0-3]):([0-5]\d))?$"
 )
+
+
+RECHECK_DAYS = 3  # how long a goal waits when nobody named a day
 
 
 def _now() -> str:
@@ -133,6 +140,12 @@ class Goal:
     next_check_in: str = ""
     # a plan change the agent suggested and the user has not answered yet
     proposal: dict | None = None
+    # how to tell that the goal is reached, in a sentence; "" when the steps say it all
+    done_when: str = ""
+    # who or what the goal is waiting for; "" when it can go on
+    waiting_for: str = ""
+    # ISO date to look again while waiting; "" when it is not
+    recheck: str = ""
 
     @property
     def next_step(self) -> Step | None:
@@ -150,6 +163,17 @@ class Goal:
     def overdue(self) -> bool:
         d = parse_due(self.due)
         return bool(d and d < date.today() and self.status == "active")
+
+    @property
+    def held(self) -> bool:
+        """Waiting, and the day to look again has not come."""
+        d = parse_due(self.recheck)
+        return bool(self.waiting_for and d and d > date.today())
+
+    @property
+    def workable(self) -> bool:
+        """Something for a background pass: an open step, or a wait whose day has come."""
+        return not self.held and (self.next_step is not None or bool(self.waiting_for))
 
     def render(self, with_notes: bool = True) -> str:
         icons = {
@@ -169,6 +193,10 @@ class Goal:
         lines = [f"Goal {self.id}: {self.title}  ({', '.join(meta)})"]
         if self.description:
             lines.append(f"  {self.description}")
+        if self.done_when:
+            lines.append(f"  done when: {self.done_when}")
+        if self.waiting_for:
+            lines.append(f"  waiting for: {self.waiting_for} (look again on {self.recheck})")
         for s in self.steps:
             extra = f"  · {s.note}" if s.note else ""
             lines.append(f"  {icons.get(s.status, '[ ]')} {s.idx}. {s.title}{extra}")
@@ -223,6 +251,9 @@ class GoalStore:
             ("check_in", "TEXT NOT NULL DEFAULT ''"),
             ("next_check_in", "TEXT NOT NULL DEFAULT ''"),
             ("proposal", "TEXT NOT NULL DEFAULT ''"),
+            ("done_when", "TEXT NOT NULL DEFAULT ''"),
+            ("waiting_for", "TEXT NOT NULL DEFAULT ''"),
+            ("recheck", "TEXT NOT NULL DEFAULT ''"),
         ):
             if column not in have:
                 self._conn.execute(f"ALTER TABLE goals ADD COLUMN {column} {decl}")
@@ -240,6 +271,9 @@ class GoalStore:
         category: str = "",
         due: str = "",
         check_in: str = "",
+        done_when: str = "",
+        waiting_for: str = "",
+        recheck: str = "",
     ) -> Goal:
         title = title.strip()
         if not title:
@@ -247,12 +281,14 @@ class GoalStore:
         category = _clean_category(category)
         due = _clean_due(due)
         check_in = _clean_check_in(check_in)
+        waiting_for = _one_line(waiting_for)
         gid = "g_" + uuid.uuid4().hex[:6]
         now = _now()
         nxt = next_check_in(check_in) if check_in else None
         self._conn.execute(
             "INSERT INTO goals (id,title,description,status,notes,created_at,updated_at,"
-            "category,due,check_in,next_check_in,proposal) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "category,due,check_in,next_check_in,proposal,done_when,waiting_for,recheck) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 gid,
                 title,
@@ -266,6 +302,9 @@ class GoalStore:
                 check_in,
                 nxt.astimezone(UTC).isoformat(timespec="seconds") if nxt else "",
                 "",
+                _one_line(done_when),
+                waiting_for,
+                _recheck(recheck) if waiting_for else "",
             ),
         )
         for i, step in enumerate(steps or [], start=1):
@@ -314,6 +353,9 @@ class GoalStore:
             check_in=row["check_in"],
             next_check_in=row["next_check_in"],
             proposal=proposal,
+            done_when=row["done_when"],
+            waiting_for=row["waiting_for"],
+            recheck=row["recheck"],
         )
 
     def list(self, status: str | None = None, category: str | None = None) -> list[Goal]:
@@ -337,8 +379,12 @@ class GoalStore:
         category: str | None = None,
         due: str | None = None,
         check_in: str | None = None,
+        done_when: str | None = None,
+        waiting_for: str | None = None,
+        recheck: str | None = None,
     ) -> Goal | None:
-        """Change the goal's own fields (not its steps). ``""`` clears due / check_in."""
+        """Change the goal's own fields (not its steps). ``""`` clears due / check_in /
+        done_when / waiting_for; a goal that stops waiting has no day to look again."""
         goal = self.get(goal_id)
         if not goal:
             return None
@@ -357,6 +403,14 @@ class GoalStore:
             fields["next_check_in"] = (
                 nxt.astimezone(UTC).isoformat(timespec="seconds") if nxt else ""
             )
+        if done_when is not None:
+            fields["done_when"] = _one_line(done_when)
+        if waiting_for is not None:
+            fields["waiting_for"] = _one_line(waiting_for)
+        waits = fields.get("waiting_for", goal.waiting_for)
+        if waiting_for is not None or recheck is not None:
+            same = waits == goal.waiting_for
+            fields["recheck"] = _recheck(recheck or (goal.recheck if same else "")) if waits else ""
         if not fields:
             return goal
         fields["updated_at"] = _now()
@@ -648,6 +702,18 @@ def _clean_category(value: str) -> str:
 def _clean_due(value: str) -> str:
     d = parse_due(value or "")
     return d.isoformat() if d else ""
+
+
+def _one_line(value: str, limit: int = 300) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def _recheck(value: str) -> str:
+    """The day to look again. A wait always has one, so that nothing is forgotten."""
+    d = parse_due(value)
+    if value and d is None:
+        raise ValueError("recheck must be a date, YYYY-MM-DD")
+    return (d or date.today() + timedelta(days=RECHECK_DAYS)).isoformat()
 
 
 def _clean_check_in(value: str) -> str:

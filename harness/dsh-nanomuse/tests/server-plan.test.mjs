@@ -12,6 +12,14 @@ test('the plan document is read defensively', () => {
   for (const bad of ['', '{', '[]', 'null', '{"goals":5}']) assert.deepEqual(parseServerPlan(bad), { goals: [], routines: [] })
 })
 
+test('waiting goals and interests come along, an older server has neither', () => {
+  const plan = parseServerPlan(JSON.stringify({ goals: [{ id: 'g1', title: 'Refund', waiting_for: 'a reply', recheck: '2027-01-02', done_when: 'Money is back' }], interests: [{ id: 'm1', topic: 'Night trains', level: 9, chosen: true }, { topic: '' }] }))
+  const { waitingFor, recheck, doneWhen } = plan.goals[0]
+  assert.deepEqual({ waitingFor, recheck, doneWhen }, { waitingFor: 'a reply', recheck: '2027-01-02', doneWhen: 'Money is back' })
+  assert.deepEqual(plan.interests, [{ id: 'm1', topic: 'Night trains', level: 5, chosen: true }])
+  assert.equal(parseServerPlan('{"goals":[{"title":"x"}]}').interests, undefined)
+})
+
 test('a connector tool that sends is asked about, a draft is not', () => {
   for (const name of ['mcp__quellen__mail_senden', 'mcp__gmail__send_email', 'mcp__x__send']) assert.ok(sendsInTheirName(name), name)
   for (const name of ['mcp__quellen__mail_entwurf', 'mcp__quellen__mail_liste', 'mcp__nanomuse__send', 'bash', 'mcp__x__sender_list']) assert.ok(!sendsInTheirName(name), name)

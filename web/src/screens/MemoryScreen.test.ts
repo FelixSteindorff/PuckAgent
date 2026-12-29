@@ -61,6 +61,7 @@ beforeEach(() => {
   store.state = { profile: null, memoryVersion: 0 };
   store.toast.mockClear();
   vi.spyOn(api, "memory").mockResolvedValue([]);
+  vi.spyOn(api, "interests").mockResolvedValue([]);
   vi.spyOn(api, "memoryChanges").mockResolvedValue([forgetChange]);
 });
 
@@ -176,5 +177,32 @@ describe("MemoryScreen reload race", () => {
     expect(renderedText()).toContain("Newer snapshot sentence");
     expect(renderedText()).not.toContain("Older snapshot sentence");
     expect(api.memory).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("MemoryScreen interests", () => {
+  const jazz = {
+    id: "m_jazz",
+    topic: "Jazz piano",
+    level: 3,
+    chosen: false,
+    last_at: "2026-10-21T12:00:00Z",
+    signals: [{ at: "2026-10-21T12:00:00Z", kind: "liked", note: "A new trio record" }],
+  };
+
+  it("ranks, explains and changes an interest, apart from the other memories", async () => {
+    vi.mocked(api.interests).mockResolvedValue([jazz]);
+    vi.mocked(api.memory).mockResolvedValue([
+      { id: "m_jazz", content: "Jazz piano", category: "interest", created_at: jazz.last_at, source: "agent" },
+    ]);
+    const set = vi.spyOn(api, "setInterest").mockResolvedValue({ ...jazz, level: 5, chosen: true });
+    await act(async () => { screen = create(createElement(MemoryScreen)); });
+    expect(renderedText().match(/Jazz piano/g)).toHaveLength(1);
+    expect(renderedText()).toContain("A new trio record");
+    const select = screen.root.findByProps({ "aria-label": "How much Jazz piano matters" });
+    await act(async () => { select.props.onChange({ target: { value: "5" } }); });
+    expect(set).toHaveBeenCalledWith("m_jazz", 5);
+    await act(async () => { select.props.onChange({ target: { value: "" } }); });
+    expect(set).toHaveBeenLastCalledWith("m_jazz", null);
   });
 });

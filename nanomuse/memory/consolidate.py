@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from nanomuse.llm.base import BaseLLM
+from nanomuse.memory.interests import CATEGORY as INTEREST
 from nanomuse.memory.store import MemoryChange, MemoryItem, MemoryStore, tokenize
 from nanomuse.schema import Message
 
@@ -218,6 +219,10 @@ def plan(items: list[MemoryItem], reply: str) -> tuple[list[dict[str, Any]], lis
             if len(ids) < 2 or not content:
                 skipped.append(f"merge of {raw.get('ids')}: needs two known ids and a line")
                 continue
+            kinds = {by_id[i].category == INTEREST for i in ids}
+            if len(kinds) > 1:
+                skipped.append(f"merge of {ids}: an interest and a plain fact stay apart")
+                continue
             if any(i in touched for i in ids):
                 skipped.append(f"merge of {ids}: a line is already in another change")
                 continue
@@ -235,7 +240,9 @@ def plan(items: list[MemoryItem], reply: str) -> tuple[list[dict[str, Any]], lis
                     "op": "merge",
                     "items": sources,
                     "content": content,
-                    "category": str(raw.get("category") or "").strip() or sources[0].category,
+                    "category": INTEREST
+                    if kinds == {True}
+                    else str(raw.get("category") or "").strip() or sources[0].category,
                 }
             )
         elif op == "drop":
@@ -249,6 +256,9 @@ def plan(items: list[MemoryItem], reply: str) -> tuple[list[dict[str, Any]], lis
                 continue
             if item.source == "user":
                 skipped.append(f"drop {mid}: the user wrote it")
+                continue
+            if item.category == INTEREST:
+                skipped.append(f"drop {mid}: an interest fades by itself")
                 continue
             if removed + 1 > budget:
                 skipped.append(f"drop {mid}: {BUDGET_NOTE}")

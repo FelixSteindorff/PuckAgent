@@ -25,6 +25,7 @@ from nanomuse.config import (
     ReviewSettings,
     Settings,
 )
+from nanomuse.connectors import SignIns
 from nanomuse.contacts import ContactBook
 from nanomuse.goals import Goal, GoalStore
 from nanomuse.goals.contracts import collect_workspace_evidence
@@ -38,7 +39,7 @@ from nanomuse.goals.shadow import (
 from nanomuse.llm import BaseLLM, catalogue, create_llm
 from nanomuse.llm.catalogue import Provider
 from nanomuse.logger import logger, setup_logging
-from nanomuse.memory import Embedder, MemoryIndex, MemoryStore
+from nanomuse.memory import Embedder, Interests, MemoryIndex, MemoryStore
 from nanomuse.persona_docs import PersonaDocStore
 from nanomuse.phone import PhoneLink
 from nanomuse.phone.operator import AUTO_LANGUAGE, COMPUTER, PhoneOperator
@@ -57,6 +58,7 @@ from nanomuse.tools import (
     Files,
     Forget,
     Goals,
+    InterestTool,
     MCPManager,
     ProfileDoc,
     PythonExecute,
@@ -102,6 +104,7 @@ class NanoMuseApp:
 
         self.vault = CredentialVault(settings.vault_file, settings.vault_key_file)
         self.memory = MemoryStore(settings.memory_db) if settings.memory.enabled else None
+        self.interests = Interests(self.memory) if self.memory is not None else None
         self.embedder: Embedder | None = None
         self.attach_embedder()
         self.goals = GoalStore(settings.goals_db)
@@ -161,11 +164,13 @@ class NanoMuseApp:
         mcp_servers = list(settings.mcp.servers)
         if self.device is not None and self.device.has_host:
             mcp_servers.append(device_mcp_server(self.device))
+        self.sign_ins = SignIns(settings.data_dir, self.vault)
         self.mcp = (
             MCPManager(
                 mcp_servers,
                 resolve=lambda v: self.vault.resolve(v, strict=False),
                 redact=self.vault.redact,
+                auth=self.sign_ins.auth,
             )
             if mcp_servers
             else None
@@ -457,6 +462,7 @@ class NanoMuseApp:
                 Remember(store=self.memory, docs=self.docs),
                 Recall(store=self.memory),
                 Forget(store=self.memory, docs=self.docs),
+                InterestTool(book=Interests(self.memory), docs=self.docs),
                 ProfileDoc(docs=self.docs),
             )
         if s.connectors.email.mailboxes():
@@ -714,7 +720,7 @@ class NanoMuseApp:
             if budget_stopped:
                 outcome = "failed"
                 stop_reason = f"budget:{budget_stopped}"
-            elif self.agent.last_stop_reason in ("step_limit", "terminate_failure"):
+            elif self.agent.last_stop_reason in ("step_limit", "terminate_failure", "empty_reply"):
                 outcome = "failed"
                 stop_reason = self.agent.last_stop_reason
             else:

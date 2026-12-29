@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from nanomuse.memory import MemoryStore
+from nanomuse.memory import Interests, MemoryStore
+from nanomuse.memory.interests import LEVELS, WEIGHTS, interest_lines
 from nanomuse.persona_docs import DOC_NAMES, PersonaDocStore
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.tools.base import BaseTool, CallAssessment, int_arg
@@ -160,7 +161,8 @@ class Forget(BaseTool):
                 return ToolResult(output=f"No memory with id {memory_id}.")
             self.store.forget(memory_id)
             if self.docs is not None:
-                self.docs.note_memory(drop=[item.content])
+                line, others = interest_lines(item.content)
+                self.docs.note_memory(drop=[line, *others])
             return ToolResult(
                 output=(
                     f"Forgot {item.id}: {item.content}. "
@@ -254,4 +256,78 @@ class ProfileDoc(BaseTool):
             return ToolResult.fail(str(exc))
 
 
-__all__ = ["Forget", "ProfileDoc", "Recall", "Remember"]
+class InterestTool(BaseTool):
+    name: str = "interests"
+    description: str = (
+        "What the user cares about, ranked, with the evidence for it. action=list shows it. "
+        "action=note records evidence for a lasting interest (`topic`, concrete; `kind`: said, "
+        "asked, used, liked or disliked; `why`: a few words on what they did), for instance when "
+        "their listening history or library shows one. Not for errands or one-off questions, and "
+        "never for health, religion, politics, money or other people. action=level sets how "
+        "important one is (`id`, `level` 1 not interested to 5 very important, 0 automatic), only "
+        "when the user said so. To delete one, use `forget` with its id."
+    )
+    parameters: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["list", "note", "level"]},
+            "topic": {"type": "string"},
+            "kind": {"type": "string", "enum": list(WEIGHTS)},
+            "why": {"type": "string"},
+            "id": {"type": "string"},
+            "level": {"type": "integer"},
+        },
+        "required": ["action"],
+    }
+    risk: RiskLevel = RiskLevel.SAFE
+    reads_private_data: bool = True
+    book: Interests
+    docs: PersonaDocStore | None = None
+
+    def assess(self, args: dict[str, Any]) -> CallAssessment:
+        a = super().assess(args)
+        action = str(args.get("action") or "list")
+        if action != "list":
+            a.risk = RiskLevel.MODERATE
+        a.summary = f"interests {action}: {_short(args.get('topic') or args.get('id'))}".rstrip(
+            ": "
+        )
+        return a
+
+    async def execute(
+        self,
+        action: str = "list",
+        topic: str = "",
+        kind: str = "asked",
+        why: str = "",
+        id: str = "",  # noqa: A002 - the name the model sees
+        level: int = 0,
+        **_: Any,
+    ) -> ToolResult:
+        try:
+            if action == "note":
+                view = self.book.note(topic, kind or "asked", why)
+                if self.docs is not None:
+                    self.docs.note_memory(*interest_lines(view.item.content, view.level))
+                return ToolResult(output=f"Noted: {view.render()}")
+            if action == "level":
+                changed = self.book.set_level(id, int_arg(level, 0, 0, 5) or None)
+                if changed is None:
+                    return ToolResult.fail(f"no interest with id {id}")
+                if self.docs is not None:
+                    self.docs.note_memory(*interest_lines(changed.item.content, changed.level))
+                return ToolResult(output=f"Set: {changed.render()}")
+        except ValueError as exc:
+            return ToolResult.fail(str(exc))
+        ranked = self.book.ranked()
+        if not ranked:
+            return ToolResult(output="No interests known yet.")
+        lines = []
+        for i in ranked:
+            seen = "; ".join(f"{s.at[:10]} {s.kind}: {s.note}" for s in i.signals[:2])
+            word = LEVELS[i.level] + (", set by the user" if i.chosen else "")
+            lines.append(f"[{i.item.id}] {i.item.content}, {word}" + (f" ({seen})" if seen else ""))
+        return ToolResult(output="\n".join(lines))
+
+
+__all__ = ["Forget", "InterestTool", "ProfileDoc", "Recall", "Remember"]

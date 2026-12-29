@@ -20,6 +20,11 @@ export interface ServerGoal {
   due: string
   /** `daily 09:00`, `weekly mon 08:00`, …; '' for none. */
   checkIn: string
+  /** How to tell the goal is reached; '' when the steps say it. */
+  doneWhen: string
+  /** Who or what it is waiting for, and the day to look again; '' when it can go on. */
+  waitingFor: string
+  recheck: string
   note: string
   steps: ServerStep[]
 }
@@ -33,7 +38,18 @@ export interface ServerRoutine {
   paused: boolean
 }
 
+/** What the person cares about, ranked: 1 (not interested) to 5 (very important). */
+export interface ServerInterest {
+  id: string
+  topic: string
+  level: number
+  /** The person set the level; otherwise it follows from what they ask, like and dislike. */
+  chosen: boolean
+}
+
 export interface ServerPlan {
+  /** Missing from a runtime that does not keep interests. */
+  interests?: ServerInterest[]
   goals: ServerGoal[]
   routines: ServerRoutine[]
   /** An always-on runtime wrote the document: it also writes the Feed, so the other devices do not. */
@@ -58,12 +74,13 @@ export function parseServerPlan(content: string): ServerPlan {
   return {
     ...(Array.isArray(raw.goals) ? { present: true } : {}),
     ...(raw.writable === true ? { writable: true } : {}),
+    ...(Array.isArray(raw.interests) ? { interests: rows(raw.interests).filter((i) => text(i.topic, 1)).map((i) => ({ id: text(i.id, 80), topic: text(i.topic, 200), level: Math.min(5, Math.max(1, Number(i.level) || 2)), chosen: i.chosen === true })) } : {}),
     goals: rows(raw.goals).filter((g) => text(g.title, 1)).map((g) => {
       const progress = text(g.progress, 12)
       return {
         id: text(g.id, 80), title: text(g.title, 200), about: text(g.about, 2000), status: text(g.status, 20),
         progress: /\/0$/.test(progress) ? '' : progress, next: text(g.next, 200), due: text(g.due, 20),
-        checkIn: text(g.check_in, 40), note: text(g.note, 300),
+        checkIn: text(g.check_in, 40), doneWhen: text(g.done_when, 300), waitingFor: text(g.waiting_for, 300), recheck: text(g.recheck, 20), note: text(g.note, 300),
         steps: rows(g.steps, 20).map((s) => ({ index: Number(s.index) || 0, title: text(s.title, 200), done: s.status === 'done' || s.status === 'skipped' })),
       }
     }),

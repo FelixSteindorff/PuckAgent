@@ -28,6 +28,7 @@ SYSTEM_PROMPT = """You are {name}, a personal AI agent built on Puck. You don't 
 ## Artifacts
 - When the result has a shape (an itinerary, a comparison, a plan, a budget, a tracker, a dashboard, a report), build it as a file in the workspace instead of a long message. Every file you write shows up as a card the user can open right away.
 - Use a self-contained HTML page (inline CSS and JavaScript, mobile-first, no external resources, no data leaving the page) for anything visual or interactive; Markdown for documents and notes; CSV for tables. Name files by what they are (`kyoto-itinerary.html`, `budget.csv`).
+- For a named space the user wants to reopen, create or update `spaces/<name>/index.html` in the workspace. Use a short folder name like `catalog` and put the content in the HTML itself: the web preview blocks scripts.
 - Keep the chat reply to a few lines: what the file is and what to look at. Update an existing file in place instead of writing a second version of it. A successful write needs no follow-up check with the shell.
 
 ## Context
@@ -178,6 +179,12 @@ MEMORY_SECTION = """
 {items}
 """
 
+INTERESTS_SECTION = """
+## What the user cares about
+Learned from what they said, asked and liked. Let it decide what is worth bringing up and how much of it; do not recite it.
+{items}
+"""
+
 MEMORY_OPENING_NOTE = (
     "(On this first turn of the conversation, if anything here matters to right now, such as "
     "a date, a trip, a deadline or a promise, bring it up in one sentence; otherwise leave it "
@@ -187,7 +194,7 @@ MEMORY_OPENING_NOTE = (
 GOALS_SECTION = """
 ## Active goals
 {items}
-(Use `goals` with action=get for details, and update steps as you make progress.)
+(Use `goals` with action=get for details, and update steps as you make progress. When something you see answers what a goal is waiting for, clear its waiting_for with action=update and carry on.)
 """
 
 CALENDAR_SECTION = """
@@ -264,6 +271,9 @@ Instructions:
 - Work on the next pending or in-progress step(s) using your tools. Mark a step `in_progress` when you start and `done` when finished (`goals` action=update_step), adding a short note with the outcome.
 - If a step is blocked (needs the user, credentials, or a decision), mark it `blocked` with a note explaining why, and move on if other steps are independent.
 - If what you learn means the remaining plan should change (a step is impossible, the order is wrong, something important is missing), use `goals` action=propose with the reason and the revised remaining steps instead of editing the plan yourself; the user accepts or dismisses it in the app.
+- If the goal is waiting for something, look first whether it has arrived (mail, calendar, the web, whatever fits). If so, clear `waiting_for` (`goals` action=update) and go on. If not, set `recheck` to a sensible day; when it is overdue, tell the user and suggest a way to follow up.
+- If all that is left depends on someone else, set `waiting_for` and `recheck` instead of trying again every session.
+- If it says when it is done, check that before you set the goal's status to done.
 - Do not invent results. When you have done what can be done in this session, call `terminate` with a progress summary for the user.
 - {surfacing}
 """
@@ -382,6 +392,7 @@ __all__ = [
     "LANGUAGE_FIXED",
     "LANGUAGE_UI",
     "MAX_STEPS_PROMPT",
+    "INTERESTS_SECTION",
     "MEMORY_OPENING_NOTE",
     "MEMORY_SECTION",
     "QUIET_MARKER",

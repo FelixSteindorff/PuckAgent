@@ -1,9 +1,7 @@
-New in this version:
-- Puck has an icon of its own: a light P on midnight blue with an amber dot.
-- The first screen now says clearly that Puck needs a server of your own or an API key.
-- Notifications: Puck reaches you on the lock screen when it has something for you or needs an approval. Turn it on under Settings, Notifications from the server.
-- The name Puck is used everywhere.
+New look:
+- A side menu with tabs, connectors, devices and side chats; settings, search and new chat at its foot. On wide screens it stands beside the chat.
+- Light blue and grey message bubbles, a two-row message field.
+- iPhone Duo: menu and options stand in the strip at the side, above the tabs.
+- VoiceOver calls the Goals tab selected only when it is.
 
-Please test:
-- Turn notifications on and tap "Send a test".
-- Tap a notification: it should open the right place.
+Please try: opening and closing the menu, changing tabs, writing a message, turning the phone, and all of it with VoiceOver.

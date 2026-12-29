@@ -25,6 +25,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from nanomuse.memory.interests import CATEGORY as INTEREST
+from nanomuse.memory.interests import SCHEMA as INTEREST_SCHEMA
+from nanomuse.memory.interests import carry_over
+
 if TYPE_CHECKING:
     from nanomuse.memory.embeddings import MemoryIndex
 
@@ -154,6 +158,7 @@ class MemoryStore:
             )
             """
         )
+        self._conn.executescript(INTEREST_SCHEMA)
         self._conn.commit()
 
     def close(self) -> None:
@@ -243,7 +248,8 @@ class MemoryStore:
 
     def _recent(self, limit: int = 1000) -> list[MemoryItem]:
         rows = self._conn.execute(
-            "SELECT * FROM memories WHERE category <> 'approval_feedback' "
+            # interests have a ranked section of their own in the prompt
+            "SELECT * FROM memories WHERE category NOT IN ('approval_feedback', 'interest') "
             "ORDER BY COALESCE(NULLIF(updated_at, ''), created_at) DESC, rowid DESC LIMIT ?",
             (limit,),
         ).fetchall()
@@ -297,6 +303,8 @@ class MemoryStore:
     def clear(self) -> int:
         cur = self._conn.execute("DELETE FROM memories")
         self._conn.execute("DELETE FROM memory_vectors")
+        self._conn.execute("DELETE FROM interest_signals")
+        self._conn.execute("DELETE FROM interest_levels")
         self._conn.commit()
         return cur.rowcount
 
@@ -453,6 +461,7 @@ class MemoryStore:
             self._conn.execute("DELETE FROM memories WHERE id = ?", (m.id,))
         self._forget_vectors([m.id for m in before])
         self._insert(after)
+        carry_over(self._conn, [m.id for m in before if m.category == INTEREST], after.id)
         change = self._log(action, before, after, reason)
         self._conn.commit()
         return change

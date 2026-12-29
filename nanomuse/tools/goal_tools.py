@@ -13,16 +13,18 @@ class Goals(BaseTool):
     name: str = "goals"
     description: str = (
         "Manage the user's long-term goals and their step-by-step plans (persisted across sessions). "
-        "Actions: `create` (title, description, steps[], category, due, check_in), "
+        "Actions: `create` (title, description, steps[], category, due, check_in, done_when, waiting_for, recheck), "
         "`list` (status, category optional), `get` (goal_id), "
-        "`update` (goal_id + any of title, description, category, due, check_in; '' clears), "
+        "`update` (goal_id + any of title, description, category, due, check_in, done_when, waiting_for, recheck; '' clears), "
         "`update_step` (goal_id, step_index, status, note), `add_step` (goal_id, title), "
         "`propose` (goal_id, note=why, steps=revised remaining steps; the user accepts or dismisses "
         "in the app; never silently rewrite a plan), "
         "`set_status` (goal_id, status: active|paused|done|cancelled), `note` (goal_id, note). "
         "Create a goal whenever the user gives you a multi-step or long-running objective, then "
         "keep steps up to date as you work. Pick the category and, if the user gave one, the "
-        "target date; offer a check-in cadence when a goal is a habit or needs regular nudges."
+        "target date; offer a check-in cadence when a goal is a habit or needs regular nudges. "
+        "When only someone else can move it on (a reply, a delivery, a decision), set `waiting_for` "
+        "and `recheck`; it then rests until that day. Clear `waiting_for` as soon as it arrived."
     )
     parameters: dict[str, Any] = {
         "type": "object",
@@ -57,6 +59,15 @@ class Goals(BaseTool):
                     "'monthly 1 09:00' (local time), or '' for none."
                 ),
             },
+            "done_when": {
+                "type": "string",
+                "description": "How to tell the goal is reached, in one checkable sentence.",
+            },
+            "waiting_for": {
+                "type": "string",
+                "description": "Who or what it is waiting for, e.g. 'the insurer's reply'.",
+            },
+            "recheck": {"type": "string", "description": "Day to look again, YYYY-MM-DD."},
             "step_index": {"type": "integer", "description": "1-based step number."},
             "status": {
                 "type": "string",
@@ -89,7 +100,12 @@ class Goals(BaseTool):
         elif action == "update":
             a.risk = RiskLevel.MODERATE
             changed = [
-                k for k in ("title", "description", "category", "due", "check_in") if k in args
+                k
+                for k in (
+                    *("title", "description", "category", "due", "check_in"),
+                    *("done_when", "waiting_for", "recheck"),
+                )
+                if k in args
             ]
             detail = f"{gid}: {', '.join(changed)}"
         elif action == "set_status":
@@ -110,6 +126,9 @@ class Goals(BaseTool):
         category: str | None = None,
         due: str | None = None,
         check_in: str | None = None,
+        done_when: str | None = None,
+        waiting_for: str | None = None,
+        recheck: str | None = None,
         step_index: int | None = None,
         status: str | None = None,
         note: str | None = None,
@@ -131,6 +150,9 @@ class Goals(BaseTool):
                     category=category or "",
                     due=due or "",
                     check_in=check_in or "",
+                    done_when=done_when or "",
+                    waiting_for=waiting_for or "",
+                    recheck=recheck or "",
                 )
                 return ToolResult(output=f"Created goal.\n{goal.render()}")
             if action == "list":
@@ -152,6 +174,9 @@ class Goals(BaseTool):
                         category=category,
                         due=due,
                         check_in=check_in,
+                        done_when=done_when,
+                        waiting_for=waiting_for,
+                        recheck=recheck,
                     )
                 )
             if action == "update_step":

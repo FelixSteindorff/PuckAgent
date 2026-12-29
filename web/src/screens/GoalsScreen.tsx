@@ -24,7 +24,7 @@ import { Sheet } from "../components/Sheet";
 import { StarNudgeOnce } from "../components/StarNudge";
 import { TabHeader } from "../components/TabHeader";
 import { useT } from "../i18n";
-import { CADENCES, CATEGORIES, WEEKDAYS, categoryOf, describeCadence, dueLabel, joinCadence, ordinal, splitCadence, weekdayName } from "../goals";
+import { CADENCES, CATEGORIES, WEEKDAYS, categoryOf, describeCadence, dueLabel, joinCadence, ordinal, splitCadence, waitingLabel, weekdayName } from "../goals";
 import { useStore } from "../store";
 import type { Goal, GoalCategory, GoalStep } from "../types";
 import { cx, relativeTime, timeShort } from "../util";
@@ -223,7 +223,7 @@ function GoalRow({ goal, onOpen, onToggle }: { goal: Goal; onOpen: () => void; o
   const done = goal.status === "done";
   const pct = goal.progress.total ? Math.round((goal.progress.done / goal.progress.total) * 100) : 0;
   const due = dueLabel(goal.due, goal.overdue);
-  const subtitle = goal.next_step ? t("Next: {step}", { step: goal.next_step }) : goal.description || "";
+  const subtitle = !done && goal.waiting_for ? waitingLabel(goal) : goal.next_step ? t("Next: {step}", { step: goal.next_step }) : goal.description || "";
   const cadence =
     goal.status === "paused"
       ? t("Paused")
@@ -378,6 +378,27 @@ function CadencePicker({ value, onChange }: { value: string; onChange: (spec: st
   );
 }
 
+/** A line of text that saves when the field is left or Enter is pressed. */
+function TextSetting({ label, value, onSave }: { label: string; value: string; onSave: (value: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <label className="block text-[12px] font-semibold uppercase tracking-wide text-muted">
+      {label}
+      <input
+        value={draft}
+        maxLength={300}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => draft.trim() !== value && onSave(draft.trim())}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
+        }}
+        className="mt-1.5 w-full rounded-xl bg-surface px-2.5 py-1.5 text-[13.5px] font-normal normal-case tracking-normal text-fg outline-none focus:ring-2 focus:ring-accent/40"
+      />
+    </label>
+  );
+}
+
 function GoalDetail({
   goal,
   onClose,
@@ -474,6 +495,15 @@ function GoalDetail({
         <div className="space-y-4">
           {goal.proposal && <ProposalCard goal={goal} onChanged={onChanged} onOpen={() => undefined} />}
           {goal.description && <p className="text-[14px] text-muted leading-snug">{goal.description}</p>}
+          {goal.done_when && <p className="text-[14px] leading-snug">{t("Done when: {what}", { what: goal.done_when })}</p>}
+          {goal.waiting_for && (
+            <div className="flex items-center gap-3 rounded-2xl bg-surface-2/60 px-3.5 py-2.5">
+              <p className="min-w-0 flex-1 text-[14px] leading-snug break-words">{waitingLabel(goal)}</p>
+              <button type="button" onClick={() => void patch({ waiting_for: "" })} className="shrink-0 rounded-xl bg-surface px-2.5 py-1.5 text-[13px] font-medium text-accent">
+                {t("It arrived")}
+              </button>
+            </div>
+          )}
 
           {/* category · due · reminders */}
           <div className="rounded-2xl bg-surface-2/60 px-3.5 py-3">
@@ -514,6 +544,14 @@ function GoalDetail({
                   <div className="text-[12px] font-semibold uppercase tracking-wide text-muted mb-1.5">{t("Reminders from {name}", { name })}</div>
                   <CadencePicker value={goal.check_in} onChange={(spec) => void patch({ check_in: spec })} />
                 </div>
+                <TextSetting key={`done-${goal.id}`} label={t("Done when")} value={goal.done_when} onSave={(v) => void patch({ done_when: v })} />
+                <TextSetting key={`wait-${goal.id}`} label={t("Waiting for")} value={goal.waiting_for} onSave={(v) => void patch({ waiting_for: v })} />
+                {goal.waiting_for && (
+                  <label className="flex items-center gap-2 text-[13.5px]">
+                    {t("Look again on")}
+                    <input type="date" value={goal.recheck} onChange={(e) => e.target.value && void patch({ recheck: e.target.value })} className="rounded-xl bg-surface px-2.5 py-1.5 text-[13.5px] outline-none" />
+                  </label>
+                )}
                 <button type="button" onClick={() => setEditing(false)} className="text-[12.5px] text-accent font-medium">
                   {t("Done")}
                 </button>

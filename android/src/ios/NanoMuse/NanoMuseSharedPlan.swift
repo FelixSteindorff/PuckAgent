@@ -170,6 +170,8 @@ struct NanoMuseServerPlanSection: View {
     @State private var editingRoutine: NanoMuseServerPlan.Routine?
     @State private var deleting: Removal?
     @State private var failure: String?
+    @State private var naming = false
+    @State private var topic = ""
 
     private struct Removal {
         let op: String
@@ -208,6 +210,7 @@ struct NanoMuseServerPlanSection: View {
                     .buttonStyle(.bordered)
                     .tint(NanoMuseTones.action)
                 }
+                if let interests = store.plan.interests { interestList(interests) }
             }
             .sheet(item: $editingGoal) { NanoMuseServerGoalEditor(goal: $0) }
             .sheet(item: $editingRoutine) { NanoMuseServerRoutineEditor(routine: $0) }
@@ -224,6 +227,44 @@ struct NanoMuseServerPlanSection: View {
         }
     }
 
+    @ViewBuilder
+    private func interestList(_ interests: [NanoMuseServerPlan.Interest]) -> some View {
+        Text(AppLocalized("What matters to you")).font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 16)
+        Text(AppLocalized("Learned from what you ask, like and dislike. What ranks high is brought up more often. Set a level yourself and it stays."))
+            .font(.subheadline).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(interests) { interest in
+                row(symbol: "heart", kind: AppLocalized("Interest"), title: interest.topic, detail: interest.detail, open: nil, acts: acts(interest))
+            }
+        }
+        if store.writable {
+            Button(AppLocalized("New interest")) { topic = ""; naming = true }
+                .buttonStyle(.bordered)
+                .tint(NanoMuseTones.action)
+                .alert(AppLocalized("New interest"), isPresented: $naming) {
+                    TextField(AppLocalized("Topic"), text: $topic)
+                    Button(AppLocalized("Add")) {
+                        let named = topic.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !named.isEmpty { change(["op": "interest_new", "topic": named], said: AppLocalized("Saved for all devices")) }
+                    }
+                    Button(AppLocalized("Cancel"), role: .cancel) {}
+                }
+        }
+    }
+
+    private func acts(_ interest: NanoMuseServerPlan.Interest) -> [Act] {
+        var all = NanoMuseServerPlan.Interest.levels.map { level in
+            Act(title: NanoMuseServerPlan.Interest.words(level), symbol: interest.chosen == true && interest.level == level ? "checkmark" : "circle") {
+                change(["op": "interest_level", "id": interest.id, "level": level], said: NanoMuseServerPlan.Interest.words(level))
+            }
+        }
+        if interest.chosen == true {
+            all.append(Act(title: AppLocalized("Automatic"), symbol: "wand.and.stars") { change(["op": "interest_level", "id": interest.id, "level": 0], said: AppLocalized("Automatic")) })
+        }
+        all.append(Act(title: AppLocalized("Delete"), symbol: "trash", destructive: true) { deleting = Removal(op: "interest_delete", id: interest.id, title: interest.topic) })
+        return all
+    }
+
     private func change(_ body: [String: Any], said: String) {
         Task { @MainActor in
             do {
@@ -235,6 +276,9 @@ struct NanoMuseServerPlanSection: View {
 
     private func acts(_ goal: NanoMuseServerPlan.Goal) -> [Act] {
         var all = [Act(title: AppLocalized("Edit"), symbol: "pencil") { editingGoal = goal }]
+        if !(goal.waiting_for ?? "").isEmpty {
+            all.append(Act(title: AppLocalized("It arrived"), symbol: "tray.and.arrow.down") { change(["op": "goal_change", "id": goal.id, "waiting_for": ""], said: AppLocalized("Goes on")) })
+        }
         if !goal.paused {
             all.append(Act(title: AppLocalized("Work on it now"), symbol: "play") { change(["op": "goal_run", "id": goal.id], said: AppLocalized("The server is on it")) })
         }
@@ -259,7 +303,7 @@ struct NanoMuseServerPlanSection: View {
     }
 
     @ViewBuilder
-    private func row(symbol: String, kind: String, title: String, detail: String, open: @escaping () -> Void, acts: [Act]) -> some View {
+    private func row(symbol: String, kind: String, title: String, detail: String, open: (() -> Void)?, acts: [Act]) -> some View {
         let writable = store.writable
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(NanoMuseTones.action).frame(width: 24)
@@ -280,12 +324,12 @@ struct NanoMuseServerPlanSection: View {
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())
-        .onTapGesture { if writable { open() } }
+        .onTapGesture { if writable { open?() } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(kind): \(title)"))
         .accessibilityValue(Text(detail))
-        .accessibilityAddTraits(writable ? .isButton : [])
-        .accessibilityAction { if writable { open() } }
+        .accessibilityAddTraits(writable && open != nil ? .isButton : [])
+        .accessibilityAction { if writable { open?() } }
         .nanoMuseRotorActions(writable ? acts.map { NanoMuseMessageAction(title: $0.title, run: $0.run) } : [])
     }
 }
@@ -380,6 +424,9 @@ struct NanoMuseServerGoalEditor: View {
     @State private var due: Date
     @State private var cadence: NanoMuseCadence
     @State private var done: Set<Int>
+    @State private var doneWhen: String
+    @State private var waitingFor: String
+    @State private var recheck: Date
     @State private var newStep = ""
     @State private var stepFailure: String?
 
@@ -391,6 +438,9 @@ struct NanoMuseServerGoalEditor: View {
         _hasDue = State(initialValue: date != nil)
         _due = State(initialValue: date ?? Date())
         _cadence = State(initialValue: NanoMuseCadence(spec: goal.check_in ?? ""))
+        _doneWhen = State(initialValue: goal.done_when ?? "")
+        _waitingFor = State(initialValue: goal.waiting_for ?? "")
+        _recheck = State(initialValue: NanoMuseGoalDeadline.date(goal.recheck) ?? Date().addingTimeInterval(3 * 86400))
         _done = State(initialValue: Set((goal.steps ?? []).filter(\.done).map(\.index)))
     }
 
@@ -405,6 +455,13 @@ struct NanoMuseServerGoalEditor: View {
                 if hasDue { DatePicker(AppLocalized("Date"), selection: $due, displayedComponents: .date) }
                 NanoMuseCadenceFields(title: AppLocalized("Tells you how it is going"), none: AppLocalized("Never"), cadence: $cadence)
             }
+            Section {
+                TextField(AppLocalized("Done when"), text: $doneWhen, axis: .vertical)
+                TextField(AppLocalized("Waiting for"), text: $waitingFor, axis: .vertical)
+                if !waitingFor.trimmingCharacters(in: .whitespaces).isEmpty {
+                    DatePicker(AppLocalized("Look again on"), selection: $recheck, displayedComponents: .date)
+                }
+            } footer: { Text(AppLocalized("While it waits for someone, the server leaves the goal alone until that day.")) }
             Section(AppLocalized("Steps")) {
                 ForEach(goal.steps ?? []) { step in
                     Toggle(step.title, isOn: Binding(get: { done.contains(step.index) }, set: { tick(step, $0) })).tint(NanoMuseTones.action)
@@ -435,6 +492,11 @@ struct NanoMuseServerGoalEditor: View {
         let until = hasDue ? NanoMuseGoalDeadline.key(due) : ""
         if until != goal.due ?? "" { body["due"] = until }
         if cadence.spec != goal.check_in ?? "" { body["check_in"] = cadence.spec }
+        if doneWhen != goal.done_when ?? "" { body["done_when"] = doneWhen }
+        let waits = waitingFor.trimmingCharacters(in: .whitespacesAndNewlines)
+        if waits != goal.waiting_for ?? "" { body["waiting_for"] = waits }
+        let again = waits.isEmpty ? "" : NanoMuseGoalDeadline.key(recheck)
+        if !again.isEmpty, again != goal.recheck ?? "" { body["recheck"] = again }
         let step = newStep.trimmingCharacters(in: .whitespacesAndNewlines)
         if !step.isEmpty { body["step_new"] = step }
         return body

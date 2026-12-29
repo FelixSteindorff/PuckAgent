@@ -59,6 +59,8 @@ nanomuse serve --port 9000 --no-qr
 
 *附件*。点击「+」或粘贴可添加照片和文件，来源为相机、相册或手机文件。每条最多十个，每文件默认 25 MB，由 `server.max_upload_mb` 控制。选中后立即上传，显示为可移除的缩略图或附件标签，也可以只发送附件。文件存入工作区 `attachments/<date>/`，因此也会出现在资源库，并能被工具读取。消息会向智能体列明文件及类型。
 
+预览和发送 PNG、JPEG、GIF 或 WebP 图片时，网页版按文件内容识别格式。例如，名为 `photo.jpg` 的 PNG 图片仍按 PNG 处理。图片无法读取时，发给模型的消息会注明跳过了哪张图。
+
 `llm.vision = auto` 会尝试将图片作为图像输入。接口拒绝时，例如 DeepSeek 或多数纯文本模型，此后只发送文字，并提示一次。图片仍保留为文件，智能体知道名称，但会明确说看不到，不猜测内容。`off` 从不发送图像，`on` 始终按图像发送。手机照片编码前缩至 1568 px，因此 10 MB 原图的图像调用成本与缩小后的图片相同。PDF、电子表格和文档通过 `files` 读取，PDF 按页提取文字；扫描 PDF 没有文字层时会说明。点击聊天图片或文件标签可打开。
 
 *浏览器视图*。调用浏览器工具时，聊天显示浏览器卡片，包含每步后的网页图片、标题、URL 和操作说明，例如打开 example.com 或点击登录。运行期间实时更新，结束后保留。点击卡片可放大，「接管」允许在画面点击、向当前输入框输入、按 Enter 或打开 URL；「交还」后，智能体会了解用户操作并继续。登录时，智能体在表单前交接，由你输入密码，密码直接给网站，不经过模型。
@@ -77,6 +79,8 @@ nanomuse serve --port 9000 --no-qr
 
 - *目标日期*：卡片显示「5 天后到期」或「原定 9 月 12 日到期」。后台选择任务时优先逾期目标，并告知模型。
 - *跟进*：例如每天 08:00、工作日 07:30、每周一 09:00、每月 1 日。到时只发短消息，说明目标、下一小步并询问进度，不执行任务。用户主动设置的跟进在所有主动性档位有效，但会避开免打扰时段。「日程」显示后续安排。
+- *等待*：只有别人才能推动目标时（回信、送货、决定），目标会写明在等谁或什么，以及哪天再看。在那之前后台不会处理它；到了那天，智能体检查是否已经到了，没有就另选日期或告诉你。未指定日期时三天后再看。「已经到了」让目标立即继续。智能体会自行设置（`waiting_for`、`recheck`），你也可在「编辑」中修改。
+- *完成条件*：用一句话说明怎样算达成。智能体把目标标为完成前会先核对。
 - *计划变更*：模型发现计划不合适时，先提出剩余步骤的新方案和理由，不直接修改。提案卡片出现在目标页顶部及目标详情。「采用 nanoMuse 的计划」保留已完成步骤，替换剩余部分；「保留我的计划」维持原样。两种选择都会留下备注。
 
 **提醒和例程**。你可以在聊天中要求，例如六点提醒打电话、每工作日 07:30 提供天气，也可从「日程」添加。提醒只在指定时间向原聊天发一条短消息；例程会使用工具执行任务，例如读收件箱、检查网页或运行脚本，再汇报。周期格式为 `daily 08:00`、`weekdays 07:30`、`weekly mon 09:00`、`monthly 1 09:00`。用户明确设置的时间不受主动性或免打扰影响，聊天繁忙时排队等待，不会丢弃。已触发项在「最近完成」保留一周。终端可用 `nanomuse reminders list | add | cancel`。
@@ -99,6 +103,12 @@ hub 自动重连时，设备触发器会保留上次观察到的在线状态。�
 
 **资源库**。列出工作区全部文件，最新在前，支持搜索和按页面、文档、图片、数据、代码筛选。页面可实时查看，Markdown 格式化显示，CSV 变为表格，图片和 PDF 内嵌展示。智能体生成的页面在沙箱 iframe（隔离的嵌入页面）中运行，采用 opaque origin，即不共享主页面身份，不能读取访问令牌或调用 API。HTML 和 SVG 响应还带严格的内容安全策略。页面可以使用内联样式，也可以显示 data 或 blob 影音内容，但不能运行脚本、发起网络请求、提交表单、嵌入页面、启动 worker 或打开弹窗。
 
+**资源库 → 空间**。试着告诉智能体「帮我建一个叫 `catalog` 的空间，放我的商品目录」。它会把页面写到工作区的 `spaces/catalog/index.html`。离开聊天后，点「catalog」就能重新打开。要改价格，回到原来的对话里说，智能体就能接着改同一个文件。
+
+列表会查找 `spaces/<name>/index.html`，跳过空文件和符号链接。文件夹名以字母、汉字等文字或数字开头，中间可以有空格，也可以用下划线和连字符。
+
+iPhone 和 Android 显示当前可见对话中最近修改的 600 个空间。切换账号时，已打开的空间预览会关闭，列表会刷新。不同对话可以有同名空间，点开后通过 `minis://workspace/spaces/<name>/index.html` 进入各自的工作区。网页版使用运行时的工作区和上面介绍的沙箱预览。空间不共享状态，也不跨设备同步。
+
 **形象**。聊天顶部的龙下方显示当前聊天状态：正在做什么，或等待你回答。各状态图位于 `web/public/avatars/dragon-*.webp`，待命时静候，工作时戴耳机在小电脑前输入，等待时看水晶球，完成时抱星星，工具失败或拒绝时出现汗滴。点击形象也会有回应。[形象工作室](avatar.md)绘制的面孔使用相同状态；设置中可换成整体呼吸、摇摆或跳动的 emoji。Android 还可用自己的短视频作形象，仅保留在该手机，见 [avatar.md](avatar.md#your-own-clip)。开启 `prefers-reduced-motion` 后全部动画停止。
 
 「聊天」标签角标汇总各处待审批数。点击形象打开状态面板，显示大形象、同一状态说明、当前模型和哨兵模式。运行中显示「停止」，点击会结束任务，关闭本聊天待处理卡片，对话仍可继续。面板包括：
@@ -108,6 +118,7 @@ hub 自动重连时，设备触发器会保留上次观察到的在线状态。�
 - 「权限」：哨兵模式及所有可撤销的长期授权，也可以开启[模型观察](sentinel.md#optional-model-observations)，在「活动」中查看审核建议。
 - 「日程」：后台工作开关、下次执行时间、排队目标、目标检查、提醒、例程和「当某事发生时」触发器，提供「+ 添加」「现在运行」和取消。webhook 的复制 URL 按钮是唯一显示 key 的位置，创建它的聊天只写地址和请求头。
 - 「记忆」：按类别显示全部记忆，支持手动添加。「忘掉」会删除，模型不再读到该项，并在「最近的改动」保留原文。每轮按关键词选取相关记忆；连接 → 按含义召回配置 embedding（将文字转换为可比较向量）接口后，也能按语义匹配。例如写邮件给房东，可以找到房东姓名，即使两句话没有共同词。「整理」可手动执行，智能体也会每新增八行或每周自动执行，主动性「关闭」时除外。相同事实合并、变化事实留新版、非个人事实的一次性请求删除。模型只提案，nanoMuse 检查合并不增加原文没有的词、不删除用户亲写内容，每次最多移除记忆库五分之一。「最近的改动」列出合并、删除、更新和遗忘，保留旧文并支持「撤销」。产生修改的整理会显示在动态。
+  顶部的「你在意的事」列出你的兴趣，最重要的在前。每天最多一次，有新内容时，nanoMuse 会查看你在聊天中写的话、点过赞或踩的回复和喜欢的动态，并记录它们分别对应哪项兴趣；「原因」显示这些依据。排序由依据决定：点踩会减分，越旧的依据影响越小。你自己选择的程度会一直保留，直到改回「自动」。「不感兴趣」表示不要再提这个话题，智能体不会自行这样决定。排序会进入提示词，影响智能体寻找什么、在动态中放什么。智能体也可以用 `interests` 工具记录兴趣，例如根据你连接的资料库或收听记录。健康、宗教、政治和金钱不会记录。
 - 「技能」：保存周回顾、旅行规划、收件箱处理等任务步骤，见[技能](#skills)。
 - 「连接」：管理模型和外部服务，以下说明各配置卡片。
 - 「设置」：名称、形象、颜色、性格、如何称呼你；哨兵模式，平衡为 `ask`、谨慎为 `strict`、放手为 `auto`；命令是否在[沙箱](sentinel.md#the-sandbox)运行；主动性、跟进间隔和免打扰，见[后台工作](#background-work)；通知；Android 旧版「保持运行」的电池、悬浮窗、闹钟权限、重启自启和日志导出，见 [archive/android-python-line.md](../archive/android-python-line.md#keeping-it-running)；「显示思考过程」、应用语言、回复语言。版本信息始终显示已安装版本和最新版本，如「最新版 0.1.x，你已经在用了」「0.1.x 已发布 · 更新」「没能检查到最新版本 · 现在检查」。先查 `nanomuse.cn/dl/index.json`，再查 GitHub。
@@ -118,9 +129,11 @@ hub 自动重连时，设备触发器会保留上次观察到的在线状态。�
 
 **按含义召回**通过兼容 OpenAI 的 `/embeddings` 查找语义相关记忆。选「自动」时，有向量接口就用聊天模型接口，没有则只按关键词；也可明确开启、关闭或指定另一接口。例如 DeepSeek 没有此接口时，可搭配 Ollama `qwen3-embedding:0.6b`。key 名为 `EMBEDDINGS_API_KEY`，模型留空采用接口默认。「测试」先调用一次，成功后立即为全部记忆建立索引，并显示数量。
 
-**网页搜索**支持无需配置但可能受抓取限速影响的 DuckDuckGo；带 key 的 Brave Search、Tavily、Serply、SpecStream、AI/ML API；可不带 key 的 You.com，未带时每天 100 次；Parallel，不带 key 免费但限额较低；Keenable，不带 key 每小时 1,000 次；装好可选依赖后无需 key 的 WebRouter，依次尝试多家免 key 服务；以及指定 URL 的 SearXNG。搜索 key 存为 `SEARCH_API_KEY`。「测试」显示服务商、结果数和耗时，搜索失败时会说明并退回 DuckDuckGo。
+**网页搜索**支持无需配置但可能受抓取限速影响的 DuckDuckGo；带 key 的 Brave Search、Tavily、Serply、SpecStream、AI/ML API、SearchApi；可不带 key 的 You.com，未带时每天 100 次；Parallel，不带 key 免费但限额较低；Keenable，不带 key 每小时 1,000 次；装好可选依赖后无需 key 的 WebRouter，依次尝试多家免 key 服务；以及指定 URL 的 SearXNG。搜索 key 存为 `SEARCH_API_KEY`。「测试」显示服务商、结果数和耗时，搜索失败时会说明并退回 DuckDuckGo。
 
 **邮件**提供常见服务商预设，填写地址、应用专用密码和 IMAP / SMTP 收发服务器，凭据名为 `EMAIL_ADDRESS`、`EMAIL_PASSWORD`。「连接」验证两种协议均能登录，「断开」移除凭据与工具。**日历**可填私密 `.ics` 链接或文件、工作时间并「重新读取」，链接存为 `CALENDAR_<NAME>`。今日日程显示在动态，起草日程通过「加入日历」添加。**联系人**支持 `.vcf` 上传、文件路径或链接，链接存为 `CONTACTS_<NAME>`，可查看数量并搜索；「我的联系人」由智能体根据聊天补充。
+
+**连接器**：一键连接的服务目录。「自家运行」列出你自己托管的服务（Home Assistant、OpenTodo、Paperless-ngx、Audiobookshelf、Miniflux、Emby）：填写地址和密钥即可。对 Paperless-ngx、Audiobookshelf 和 Miniflux，服务器会安装固定版本的小型开源程序并自行运行；安装时不执行 npm 脚本，环境中没有你的其他密钥，只能读取自己的文件夹，需要 Node.js 24（Docker 镜像已包含）。其余服务与手机和桌面应用相同：有的需要密钥，多数需要在服务商处登录，此时请通过 `https://`（或 `localhost`）打开网页应用。令牌加密保存在密钥库旁。
 
 **浏览器**提供开关，缺少 Playwright 时提示安装。**MCP 服务器**可添加 stdio 标准输入输出命令或 URL，选择工具风险并移除。填写 URL 后，点「添加请求头」可输入名称和值，输入时会遮住值。来自 `config.toml` 的服务器只能查看。**保险库**可添加或删除机密条目，接口只返回名称，不返回真实值。
 
@@ -222,13 +235,17 @@ Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以�
 | POST | `/api/approvals/{id}` `{approved, scope, reason}` | 提交审批决定。`scope` 必须来自卡片 `grant_options`，可为 `once`、`conversation`、`session`、`24h`、`always`；旧值 `task` 仍视为 `conversation`。 |
 | DELETE | `/api/approvals` | 清除全部已授予权限。 |
 | DELETE | `/api/approvals/grants/{key}` | 按 `/api/activity` 返回的 `key` 撤销单项授权，例如 `shell:git`。 |
-| GET / POST | `/api/goals[?status=&category=]` | 读取目标；或创建 `{title, description, steps[], category, due (YYYY-MM-DD), check_in ("daily 08:00", "weekdays 07:30", "weekly mon 09:00", "monthly 1 09:00")}`。 |
-| GET / PATCH / DELETE | `/api/goals/{id}` | 获取目标；修改 `{status, note, step_index (1-based), step_status, step_note, title, description, category, due, check_in}`；或删除目标。`step_index` 从 1 起，`""` 可清除 due / check_in。 |
+| GET / POST | `/api/goals[?status=&category=]` | 读取目标；或创建 `{title, description, steps[], category, due (YYYY-MM-DD), check_in ("daily 08:00", "weekdays 07:30", "weekly mon 09:00", "monthly 1 09:00"), done_when, waiting_for, recheck (YYYY-MM-DD)}`。 |
+| GET / PATCH / DELETE | `/api/goals/{id}` | 获取目标；修改 `{status, note, step_index (1-based), step_status, step_note, title, description, category, due, check_in, done_when, waiting_for, recheck}`；或删除目标。`step_index` 从 1 起，`""` 可清除标题以外的字段。 |
 | POST | `/api/goals/{id}/steps` `{title}` | 用 `{title}` 为目标追加步骤。 |
 | POST | `/api/goals/{id}/advance` | 立即对该目标执行一轮后台推进。 |
 | POST | `/api/goals/{id}/check-in` | 立即发送该目标的跟进提醒。 |
 | POST / DELETE | `/api/goals/{id}/proposal/accept`、`/api/goals/{id}/proposal` | 接受智能体建议的计划修订；或撤销该提议。 |
 | GET / POST | `/api/memory` · DELETE `/api/memory/{id}` | 获取记忆列表；以 `{content, category}` 添加；或删除指定记忆。 |
+| GET / POST | `/api/interests` | 按重要程度列出兴趣，含 `level`、`chosen` 和 `signals`；或以 `{topic, level?}` 添加。 |
+| PUT | `/api/interests/{id}` `{level}` | 1（不感兴趣）到 5（非常重要）；null 恢复自动。用 `DELETE /api/memory/{id}` 删除。 |
+| GET / POST / DELETE | `/api/import` | 从其他助手迁入：状态与清单 / 提交 `{origin, text, files: [{name, data}]}`（base64）/ 放弃 |
+| POST | `/api/import/apply` `{ids}` | 接收所选条目，见[迁移](migration.md) |
 | POST | `/api/memory/tidy`（`?dry_run=1`） | 立即整理记忆，报告已合并、已移除内容；带 `?dry_run=1` 时仅报告预计改动。 |
 | GET | `/api/memory/changes` · POST `/api/memory/changes/{id}/restore` | 按最新在前读取合并、删除、更新和遗忘日志；或恢复某次改动。 |
 | GET | `/api/ideas?refresh=1` | 获取已有建议，或按参数重新生成。 |
@@ -251,9 +268,12 @@ Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以�
 | GET / POST | `/api/triggers` | 列出触发器及各类型连接器是否可用；或创建 `{kind (mail · event · hook · device), text, match, lead_minutes, thread}`。hook 类型返回其 `url`。 |
 | POST / DELETE | `/api/triggers/{id}/fire`、`/api/triggers/{id}` | 通过样例事件立即执行触发器；或取消它。 |
 | POST | `/api/hooks/{id}?key=` | 接收 webhook，无需 App 令牌，以 key 验证，也接受 `X-Hook-Key`。请求体最多 64 KB，JSON 会格式化后作为任务背景。如果 JSON 只含 `text`，以及可选的 `title`（显示在动态中）、`key`（同一 key 不会重复触发）和 `private`（`true` 表示个人数据，会标记该对话），则按一条通知读取。ID 或 key 错误都返回 404；已取消返回 409；请求过密返回 429。 |
+| GET | `/api/spaces` | 列出工作区的空间，最新在前，返回文件夹名和 `index.html` 的路径、大小及修改时间。 |
 | GET | `/api/files` · `/api/files/{path}?download=1` | 列出或读取工作区文件。HTML、SVG 响应在沙箱中运行，并通过内容安全策略限制为自包含内容。 |
 | GET | `/api/data/export` | 以 ZIP 导出智能体数据，见 [parity.md](parity.md#open-for-a-decision-the-next-next-list) 备注 37。包含配置档案、侧栏各房间、联系人、授权、`threads/`、`sessions/`、数据目录技能、上传联系人、手机与电脑轨迹、定时投递、nudges 和逐项说明的 README。不含 `vault.enc`、`vault.key`、`server_token`、`push-vapid.json`、设置文件、`logs/`、`workspace/`。数据根若为符号链接或 Windows 联接，先解析一次并固定目标；其内符号链接、硬链接、Windows 重解析点、读取时改变的文件和超过 64 MB 的文件会跳过。数据库通过运行时已打开的连接执行 SQLite 在线备份，包含已提交 WAL 事务，不重新打开源路径。缺少活跃存储、未提交事务、数据库忙碌或过大时跳过，并写入 ZIP README。备份最多重试五秒，临时输出在响应前移除。ZIP 时间戳限制于 1980-2107 年，其他文件通过已验证句柄读取，父目录同时固定。作为附件返回，并附 `Cache-Control: private, no-store`。 |
 | GET / PUT | `/api/settings` | 获取或修改 `{profile{name (≤ 20), avatar, emoji, color, tagline (≤ 60), tone, communication, style, user_name, proactive, goal_interval_minutes}, sentinel_mode, sentinel_review{mode, provider, model, base_url, api_key}, show_thinking, language}`。审核模式为 `off` 或 `observe`。读取结果另含 `onboarded`、`llm_ready` 和 `sentinel.review`，只返回 `has_api_key`，不返回审核 key。 |
+| GET | `/api/connectors` | 连接器目录：`{categories, connectors[], selfHosted[], added[], sign_in, programs}` |
+| POST | `/api/connectors/{id}` `{address?, key?, client_id?, client_secret?}` | 连接其中一项：返回 `{connected}`；需要登录时返回 `{sign_in}`，即要打开的服务商页面，之后回到 `/api/connectors/oauth/…/callback`。 |
 | GET | `/api/connections` | 获取模型、服务商预设、邮件、浏览器、MCP、保险库名称和 `onboarded`。模型含 `key_source`，值为 vault · config · missing · none，引用接口列表时带 `endpoint`。`endpoints` 列出自定义 OpenAI 兼容接口 `{id, label, base_url, key_source, models, slots}`，不含 key。MCP 包含 `connected`、`tools`、`from_app`。 |
 | PUT | `/api/connections/llm` `{provider, model, base_url, tool_mode, api_key}` 或 `{endpoint, model, tool_mode}` | 更换聊天模型。提供 `api_key` 时存保险库，`""` 表示不使用 key，省略则保留。`endpoint` 引用列表中的接口地址和它自己的 key。在全部对话立即生效。地址包含 `user:pass@` 返回 400，凭据应放入 `api_key`；`/api/llm/models`、`/api/connections/gui`、`/image`、`/video` 和接口列表同样拒绝这种地址。 |
 | POST | `/api/connections/llm/test` | 向模型发送简短测试，返回 `{ok, reply, ms}` 或 `{ok: false, error}`。 |
@@ -264,7 +284,7 @@ Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以�
 | POST | `/api/connections/endpoints/{id}/models` | 重新请求并保存接口模型。成功返回条目及 `source: "live"`；失败沿用原列表，并返回 `"kept"` 和 `error`。 |
 | PUT | `/api/connections/embeddings` `{mode, model, base_url, api_key}` | 配置语义记忆检索。`mode` 为 auto/on/off；`base_url: ""` 使用聊天模型接口；`model: ""` 使用接口默认；`api_key` 提供时存为 `EMBEDDINGS_API_KEY`，`""` 沿用模型 key，省略不改。立即重建向量化客户端。 |
 | POST | `/api/connections/embeddings/test` | 测试一次向量化调用，成功后为全部记忆索引。返回 `{ok, model, dims, indexed, ms}` 或 `{ok: false, error}`。 |
-| PUT | `/api/connections/search` `{provider, api_key, base_url}` | 设置搜索服务，`provider` 支持 duckduckgo/brave/tavily/serply/you/parallel/keenable/specstream/aimlapi/webrouter/searxng。`api_key` 提供时存为 `SEARCH_API_KEY`，`""` 移除，省略时保留同一服务商的 key。切换服务商后需要重新填写对应的 key。`base_url` 指定 SearXNG 实例。下次搜索生效。 |
+| PUT | `/api/connections/search` `{provider, api_key, base_url}` | 设置搜索服务，`provider` 支持 duckduckgo/brave/tavily/serply/you/parallel/keenable/specstream/aimlapi/searchapi/webrouter/searxng。`api_key` 提供时存为 `SEARCH_API_KEY`，`""` 移除，省略时保留同一服务商的 key。切换服务商后需要重新填写对应的 key。`base_url` 指定 SearXNG 实例。下次搜索生效。 |
 | POST | `/api/connections/search/test` | 仅测试当前搜索服务，不启用回退。返回 `{ok, provider, results, first, ms}` 或 `{ok: false, error}`。 |
 | PUT / DELETE | `/api/connections/email` | 保存 `{address, password, imap_host, imap_port, smtp_host, smtp_port, smtp_starttls, enabled}`，地址和密码放入保险库；或断开并移除凭据。 |
 | POST / DELETE | `/api/connections/email/mailboxes` · `/{name}` | 添加或修改其他邮箱 `{name, address, password, imap_host, imap_port, smtp_host, smtp_port, smtp_starttls}` 并测试；或移除。 |

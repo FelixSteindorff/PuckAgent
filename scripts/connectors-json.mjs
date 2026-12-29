@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Writes the connectors catalogue the desktop keeps in TypeScript
 // (harness/dsh-nanomuse/src/connectors-catalogue.ts) as JSON for the clients that cannot
-// import it — the Android app reads it from its assets, the iPhone app from its bundle.
+// import it: the Android app reads it from its assets, the iPhone app from its bundle, the
+// runtime (nanomuse/connectors.py) from its package.
 // Run after editing the catalogue:
 //
 //   node scripts/connectors-json.mjs          # write
@@ -14,16 +15,19 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const source = resolve(root, 'harness/dsh-nanomuse/src/connectors-catalogue.ts')
-const targets = [
+const phones = [
   resolve(root, 'android/src/android/app/src/main/assets/nanomuse/connectors.json'),
   resolve(root, 'android/src/ios/NanoMuse/Resources/connectors.json'),
 ]
 
-const { CATALOGUE, CATEGORY_ORDER } = await import(pathToFileURL(source).href)
-const json = JSON.stringify({ categories: CATEGORY_ORDER, connectors: CATALOGUE }, null, 2) + '\n'
+const { CATALOGUE, CATEGORY_ORDER, SELF_HOSTED } = await import(pathToFileURL(source).href)
+const phone = JSON.stringify({ categories: CATEGORY_ORDER, connectors: CATALOGUE }, null, 2) + '\n'
+// the always-on server also reaches what the person hosts themselves
+const runtime = JSON.stringify({ categories: CATEGORY_ORDER, connectors: CATALOGUE, selfHosted: SELF_HOSTED }, null, 2) + '\n'
+const targets = [...phones.map((path) => [path, phone]), [resolve(root, 'nanomuse/connectors.json'), runtime]]
 
 let stale = false
-for (const target of targets) {
+for (const [target, json] of targets) {
   if (process.argv.includes('--check')) {
     let current = ''
     try { current = readFileSync(target, 'utf8') } catch { /* missing counts as stale */ }

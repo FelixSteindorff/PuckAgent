@@ -33,14 +33,23 @@ final class NanoMuseServerPlan: ObservableObject {
         var next: String?
         var due: String?
         var check_in: String?
+        var done_when: String?
+        var waiting_for: String?
+        /// The day the server looks again while the goal is waiting.
+        var recheck: String?
         var note: String?
         var steps: [Step]?
 
         var paused: Bool { status == "paused" }
+        var waiting: String {
+            guard let what = waiting_for, !what.isEmpty else { return "" }
+            let again = NanoMuseGoalDeadline.date(recheck).map { ", " + String(format: AppLocalized("looks again %@"), $0.formatted(date: .abbreviated, time: .omitted)) } ?? ""
+            return String(format: AppLocalized("Waiting for: %@"), what) + again
+        }
         var detail: String {
             let count = (progress ?? "").hasSuffix("/0") ? "" : (progress ?? "")
             let until = NanoMuseGoalDeadline.date(due).map { String(format: AppLocalized("Due %@"), $0.formatted(date: .abbreviated, time: .omitted)) } ?? ""
-            return [paused ? AppLocalized("Paused") : "", count, next ?? "", until, note ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            return [paused ? AppLocalized("Paused") : "", waiting, count, waiting.isEmpty ? next ?? "" : "", until, note ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }
 
@@ -65,9 +74,35 @@ final class NanoMuseServerPlan: ObservableObject {
         }
     }
 
+    /// What the person cares about, as the server ranks it.
+    struct Interest: Decodable, Identifiable, Equatable {
+        let id: String
+        let topic: String
+        var level: Int
+        /// The person set the level; otherwise it follows from what they ask, like and dislike.
+        var chosen: Bool?
+        var why: String?
+
+        static let levels = [5, 4, 3, 2, 1]
+        static func words(_ level: Int) -> String {
+            switch level {
+            case 5: return AppLocalized("Very important")
+            case 4: return AppLocalized("Important")
+            case 3: return AppLocalized("Interested")
+            case 2: return AppLocalized("A little")
+            default: return AppLocalized("Not interested")
+            }
+        }
+        var detail: String {
+            [Self.words(level), chosen == true ? AppLocalized("set by you") : "", why ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+    }
+
     struct Plan: Decodable, Equatable {
         var goals: [Goal] = []
         var routines: [Routine] = []
+        /// nil from a server that does not know interests yet.
+        var interests: [Interest]?
         /// The server takes changes from the account's devices: new goals and routines go there.
         var writable: Bool?
     }

@@ -146,6 +146,9 @@
     <!-- Library tab -->
     <string name="nm_library_artifacts">ผลงาน</string>
     <string name="nm_library_media">สื่อ</string>
+    <string name="nm_library_spaces">พื้นที่</string>
+    <string name="nm_library_empty_spaces_body">ขอให้ฉันสร้างพื้นที่สำหรับหน้าที่คุณอยากเปิดอีกครั้ง</string>
+    <string name="nm_library_space_unavailable">พื้นที่นี้ไม่พร้อมใช้งานแล้ว</string>
     <string name="nm_library_empty_artifacts_title">ยังไม่มีอะไรที่สร้างไว้</string>
     <string name="nm_library_empty_artifacts_body">เอกสาร ตาราง และหน้าเว็บที่ฉันเขียนให้คุณจะแสดงที่นี่</string>
     <string name="nm_library_empty_media_title">ยังไม่มีสื่อ</string>
@@ -1538,6 +1541,8 @@
     <string name="nm_sync_media_sub">เปิดไว้เป็นค่าเริ่มต้น ซิงก์รูปภาพ ภาพหน้าจอ และไฟล์เสียงหรือวิดีโอในแชตระหว่างอุปกรณ์ ปิดเพื่อซิงก์เฉพาะข้อความและชื่อไฟล์</string>
     <string name="nm_sync_media_title">ซิงก์รูปภาพและไฟล์สื่อ</string>
     <string name="nm_wait_relay_retrying">โมเดลไม่ว่าง กำลังลองใหม่อัตโนมัติ (%1$d วินาที)…</string>
+    <string name="nm_group_fallback_default">ลองโมเดลถัดไปเมื่อถึงขีดจำกัดคำขอ บริการไม่ว่าง หรือเกิดข้อผิดพลาดของเครือข่ายหรือเซิร์ฟเวอร์ หากทำได้ ให้ลองโมเดลปัจจุบันอีกครั้งก่อน</string>
+    <string name="nm_group_fallback_always">ลองโมเดลถัดไปเมื่อเกิดข้อผิดพลาดใด ๆ รวมถึงเมื่อยืนยันตัวตนไม่สำเร็จ หากทำได้ ให้ลองโมเดลปัจจุบันอีกครั้งก่อน</string>
     <string name="nm_wait_retrying">โมเดลไม่ว่าง กำลังลองใหม่อัตโนมัติ (%1$d/%2$d)…</string>
     <string name="nm_wait_retrying_countdown">โมเดลไม่ว่าง จะลองใหม่อัตโนมัติใน %3$d วินาที (%1$d/%2$d)…</string>
     <string name="nm_version_downloading">กำลังดาวน์โหลดอัปเดต (%1$d%%)…</string>

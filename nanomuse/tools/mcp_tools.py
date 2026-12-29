@@ -164,8 +164,10 @@ class MCPManager:
         servers: list[MCPServerSettings],
         resolve: Callable[[Any], Any] | None = None,
         redact: Callable[[str], str] | None = None,
+        auth: Callable[[str], Any] | None = None,
     ):
         self.servers = servers
+        self._auth = auth
         self._resolve = resolve
         self._redact = redact
         self._sessions: dict[str, tuple[asyncio.Task[None], asyncio.Future[asyncio.Event]]] = {}
@@ -245,6 +247,8 @@ class MCPManager:
     async def _serve(self, cfg: MCPServerSettings, ready: asyncio.Future[asyncio.Event]) -> None:
         resolved = self._resolved(cfg)
         attempts = ["streamable", "sse"] if resolved.url else ["stdio"]
+        if resolved.auth == "oauth":
+            attempts = ["streamable"]  # whoever signs people in speaks the current transport
         for transport in attempts:
             stack = AsyncExitStack()
             try:
@@ -290,7 +294,8 @@ class MCPManager:
         Returns whether the tools were added."""
         existing = {tool.name: f"{tool.server}.{tool.original_name}" for tool in self.tools}
         names: dict[str, str] = {}
-        for remote in listed.tools:
+        offered = [t for t in listed.tools if not cfg.only_tools or t.name in cfg.only_tools]
+        for remote in offered:
             safe = _safe_name(cfg.name, remote.name)
             original = f"{cfg.name}.{remote.name}"
             other = names.get(safe) or existing.get(safe)
@@ -305,7 +310,7 @@ class MCPManager:
                 )
                 return False
             names[safe] = original
-        for t in listed.tools:
+        for t in offered:
             schema = _attr(t, "input_schema", "inputSchema") or {
                 "type": "object",
                 "properties": {},
@@ -361,6 +366,17 @@ class MCPManager:
             if any(PLACEHOLDER_RE.search(value) for value in cfg.headers.values()):
                 raise ValueError("an MCP request header refers to a missing vault entry")
             options = {"headers": cfg.headers, "httpx_client_factory": partial(_header_client, url)}
+        if cfg.auth == "oauth":
+            if self._auth is None:
+                raise ValueError("signing in to MCP servers is not available here")
+            from mcp.client.streamable_http import streamable_http_client
+            from mcp.shared._httpx_utils import create_mcp_http_client
+
+            client = await stack.enter_async_context(create_mcp_http_client(auth=self._auth(url)))
+            streams = await stack.enter_async_context(
+                streamable_http_client(url, http_client=client)
+            )
+            return streams[0], streams[1]
         if transport == "streamable":
             try:
                 from mcp.client.streamable_http import streamable_http_client

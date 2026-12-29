@@ -78,7 +78,7 @@ import io.github.nanomuse.home.MainChat
 import io.github.nanomuse.hub.Device
 import io.github.nanomuse.hub.DeviceConversations
 import io.github.nanomuse.hub.Hub
-import io.github.nanomuse.ui.cloud.DeviceConversationPanel
+import io.github.nanomuse.ui.cloud.DeviceChatOverlay
 import io.github.nanomuse.ideas.Idea
 import io.github.nanomuse.ui.avatar.rememberAgentMood
 import io.github.nanomuse.ui.feed.FeedTab
@@ -586,16 +586,18 @@ fun NanoMuseHome(
                                     onAllRoutines = { navController.safeNavigate(Routes.SCHEDULED_TASKS) },
                                     bottomInset = bottom,
                                 )
-                                HomeTab.LIBRARY -> LibraryTab(
-                                    header = header,
-                                    chatRepository = chatRepository,
-                                    onPreview = { item ->
-                                        FilePreviewHolder.currentItem = item
-                                        navController.safeNavigate(Routes.FILE_PREVIEW)
-                                    },
-                                    onOpenSession = { showSession(it) },
-                                    bottomInset = bottom,
-                                )
+                                HomeTab.LIBRARY -> androidx.compose.runtime.key(currentCloudAccount, signedIn, hiddenSessions) {
+                                    LibraryTab(
+                                        header = header,
+                                        chatRepository = chatRepository,
+                                        onPreview = { item ->
+                                            FilePreviewHolder.currentItem = item
+                                            navController.safeNavigate(Routes.FILE_PREVIEW)
+                                        },
+                                        onOpenSession = { showSession(it) },
+                                        bottomInset = bottom,
+                                    )
+                                }
                                 HomeTab.CHAT -> Unit
                             }
                         }
@@ -629,11 +631,10 @@ fun NanoMuseHome(
         }
     }
     if (deviceChatId != null && phase == HomePhase.HOME) {
-        DeviceConversationPanel(
+        DeviceChatOverlay(
             devices = deviceChatTargets,
-            initialChatId = deviceChatId,
-            routeOnly = true,
-            onClose = { deviceChatId = null },
+            chatId = deviceChatId.orEmpty(),
+            onBack = { deviceChatId = null },
         )
     }
     if (newChatPickerOpen && phase == HomePhase.HOME) {

@@ -484,6 +484,9 @@ def goals_add(
     check_in: Annotated[
         str, typer.Option(help="Reminder cadence, e.g. 'daily 08:00' or 'weekly mon 09:00'")
     ] = "",
+    done_when: Annotated[str, typer.Option(help="How to tell the goal is reached")] = "",
+    waiting_for: Annotated[str, typer.Option(help="Who or what it is waiting for")] = "",
+    recheck: Annotated[str, typer.Option(help="Day to look again while waiting, YYYY-MM-DD")] = "",
 ) -> None:
     """Create a goal manually."""
     from nanomuse.goals import GoalStore
@@ -491,7 +494,15 @@ def goals_add(
     s = _settings(config)
     try:
         goal = GoalStore(s.goals_db).create(
-            title, description, step or [], category=category, due=due, check_in=check_in
+            title,
+            description,
+            step or [],
+            category=category,
+            due=due,
+            check_in=check_in,
+            done_when=done_when,
+            waiting_for=waiting_for,
+            recheck=recheck,
         )
     except ValueError as exc:
         console.print(f"[red]{exc}[/red]")

@@ -1,4 +1,4 @@
-"""The account's goals and routines, changed from any of its devices.
+"""The account's goals, routines and interests, changed from any of its devices.
 
 This runtime keeps them and carries them out. The other devices read them as the ``plan``
 document (:mod:`nanomuse.hub.docs_sync`) and change them here, through the relay: one request
@@ -17,7 +17,16 @@ if TYPE_CHECKING:
     from nanomuse.server.service import MuseService
 
 MAX_STEPS = 20
-GOAL_FIELDS = {"title": 200, "description": 4000, "category": 40, "due": 20, "check_in": 40}
+GOAL_FIELDS = {
+    "title": 200,
+    "description": 4000,
+    "category": 40,
+    "due": 20,
+    "check_in": 40,
+    "done_when": 300,
+    "waiting_for": 300,
+    "recheck": 20,
+}
 
 
 def _text(body: dict[str, Any], key: str, limit: int) -> str | None:
@@ -47,6 +56,9 @@ class SharedPlan:
                     "next": g.next_step.title if g.next_step else "",
                     "due": g.due,
                     "check_in": g.check_in,
+                    "done_when": g.done_when,
+                    "waiting_for": g.waiting_for,
+                    "recheck": g.recheck,
                     "note": _last_note(g.notes),
                     "steps": [
                         {"index": s.idx, "title": s.title[:200], "status": s.status}
@@ -68,6 +80,16 @@ class SharedPlan:
                 for status in ("active", "paused")
                 for r in app.reminders.list(status)
             ],
+            "interests": [
+                {
+                    "id": i["id"],
+                    "topic": i["topic"],
+                    "level": i["level"],
+                    "chosen": i["chosen"],
+                    "why": i["signals"][0]["note"] if i["signals"] else "",
+                }
+                for i in self.svc.interests_view()[:60]
+            ],
         }
 
     # ------------------------------------------------------------------ change
@@ -83,11 +105,15 @@ class SharedPlan:
             "routine_change": self._routine_change,
             "routine_delete": self._routine_delete,
             "routine_run": self._routine_run,
+            "interest_new": self._interest_new,
+            "interest_level": self._interest_level,
+            "interest_delete": self._interest_delete,
         }
         if op not in actions:
             raise ValueError(f"op must be one of {', '.join(actions)}")
         changed = actions[op](body)
-        self.svc.bus.publish({"kind": "goals" if op.startswith("goal") else "reminders"})
+        kinds = {"goal": "goals", "routine": "reminders", "interest": "memory"}
+        self.svc.bus.publish({"kind": kinds[op.split("_")[0]]})
         return {"id": changed, "plan": self.view()}
 
     def _goal(self, body: dict[str, Any]) -> Goal:
@@ -155,6 +181,26 @@ class SharedPlan:
 
     def _goal_run(self, body: dict[str, Any]) -> str:
         return self.svc.advance_goal(self._goal(body).id).id
+
+    def _interest_new(self, body: dict[str, Any]) -> str:
+        return str(self.svc.add_interest(_text(body, "topic", 200) or "")["id"])
+
+    def _interest_level(self, body: dict[str, Any]) -> str:
+        """``level`` 1 to 5, or 0 to leave it to the evidence."""
+        try:
+            level = int(body.get("level") or 0)
+        except (TypeError, ValueError):
+            raise ValueError("level must be a number") from None
+        view = self.svc.set_interest(str(body.get("id") or ""), level or None)
+        if view is None:
+            raise KeyError("no such interest")
+        return str(view["id"])
+
+    def _interest_delete(self, body: dict[str, Any]) -> str:
+        interest_id = str(body.get("id") or "")
+        if any(i["id"] == interest_id for i in self.svc.interests_view()):
+            self.svc.forget_memory(interest_id)
+        return interest_id
 
     def _routine(self, body: dict[str, Any]) -> Reminder:
         item = self.svc.app.reminders.get(str(body.get("id") or ""))

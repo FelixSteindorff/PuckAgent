@@ -2496,10 +2496,8 @@ class Cloud:
         return key
 
     def docs(self, caller: Caller, *, since_rev: int = 0, meta_only: bool = False) -> dict:
-        rows = self.db.account_docs(caller.account_id, since_rev=since_rev)
-        max_rev = self.db.account_docs_max_rev(caller.account_id)
         out: list[dict] = []
-        for row in rows:
+        for row in self.db.account_docs(caller.account_id, since_rev=since_rev):
             item: dict = {
                 "name": str(row["name"]),
                 "rev": int(row["rev"]),
@@ -2510,7 +2508,10 @@ class Cloud:
             if not meta_only:
                 item["content"] = str(row["content"])
             out.append(item)
-        return {"rev": max_rev, "docs": out}
+        # The rows are ordered by revision. A later write must not advance
+        # this cursor past a document the client has not received.
+        rev = out[-1]["rev"] if out else min(max(0, since_rev), self.db.account_docs_max_rev(caller.account_id))
+        return {"rev": rev, "docs": out}
 
     def put_doc(
         self,
@@ -2546,7 +2547,9 @@ class Cloud:
             normalized,
             digest,
             str(device or "")[:80],
-            base_rev=base_rev,
+            # A client that has never seen this doc may create it or replay
+            # identical content, but must reconcile an existing revision.
+            base_rev=0 if base_rev is None else base_rev,
         )
         if status == "conflict":
             raise CloudError(

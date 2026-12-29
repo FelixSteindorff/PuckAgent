@@ -12,12 +12,14 @@ from __future__ import annotations
 import asyncio
 import imaplib
 import re
+import shutil
 import smtplib
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from nanomuse import connectors
 from nanomuse.background import keep_task
 from nanomuse.cloud import DEFAULT_CHAT_MODEL as DEFAULT_CLOUD_MODEL
 from nanomuse.cloud import DEFAULT_GUI_MODEL as DEFAULT_CLOUD_GUI_MODEL
@@ -937,8 +939,8 @@ class Connections:
 
     def set_search(self, body: dict[str, Any]) -> dict[str, Any]:
         """Who answers web searches: DuckDuckGo (nothing to set), Brave, Tavily, Serply,
-        SpecStream or AI/ML API with a key, You.com, Parallel or Keenable with or without one, WebRouter
-        with its extra installed, or a SearXNG instance by URL."""
+        SpecStream, AI/ML API or SearchApi with a key, You.com, Parallel or Keenable with or without
+        one, WebRouter with its extra installed, or a SearXNG instance by URL."""
         from nanomuse.search import PROVIDERS as SEARCH_PROVIDERS
 
         web = dict(self.data.get("search") or {})
@@ -1950,6 +1952,8 @@ class Connections:
                     "risk",
                     "egress",
                     "reads_private_data",
+                    "auth",
+                    "only_tools",
                 )
             }
         )
@@ -1984,6 +1988,7 @@ class Connections:
                 [cfg],
                 resolve=lambda v: self.vault.resolve(v, strict=False),
                 redact=self.vault.redact,
+                auth=self.svc.app.sign_ins.auth,
             )
             self._mcp[cfg.name] = manager
         try:
@@ -2028,6 +2033,53 @@ class Connections:
         if cfg.url:
             self._share_connectors()
         return self.view()
+
+    # ------------------------------------------------------------------ the catalogue
+    def connectors_view(self) -> dict[str, Any]:
+        """Every service that connects with a button, and which of them this server has."""
+        listed = connectors.catalogue()
+        return {
+            **listed,
+            "added": [m.name for m in self.settings.mcp.servers],
+            "sign_in": self.svc.app.sign_ins.supported,
+            "programs": shutil.which("node") is not None and shutil.which("npm") is not None,
+        }
+
+    async def connect_service(
+        self,
+        connector_id: str,
+        *,
+        address: str = "",
+        key: str = "",
+        client_id: str = "",
+        client_secret: str = "",
+        origin: str = "",
+        session: str = "",
+    ) -> dict[str, Any]:
+        """Connect one entry of the catalogue. One that is signed in to answers with the page
+        to continue at (``sign_in``); :meth:`finish_sign_in` connects it afterwards."""
+        row = connectors.entry(connector_id)
+        body = connectors.server_body(row, address, key)
+        if "npm" in row:
+            body["command"], body["args"] = await connectors.install(
+                row, self.svc.app.settings.data_dir / "connectors"
+            )
+        if body.get("auth") == "oauth":
+            sign_ins = self.svc.app.sign_ins
+            if client_id.strip():
+                await sign_ins.register(row, client_id.strip(), client_secret.strip())
+            elif row["auth"].get("clientIdRequired") and not sign_ins.registered(row["url"]):
+                raise ValueError("This service needs the client ID of an app you create there")
+            return {"sign_in": await sign_ins.start(row, origin, session)}
+        if secret := body.pop("secret", None):
+            self.vault.set(*secret)
+        await self.add_mcp(body)
+        return {"connected": connector_id}
+
+    async def finish_sign_in(self, callback_url: str, session: str) -> str:
+        connector_id = await self.svc.app.sign_ins.finish(callback_url, session)
+        await self.add_mcp(connectors.server_body(connectors.entry(connector_id)))
+        return connector_id
 
     async def _disconnect_mcp(self, name: str) -> None:
         """Retire a session under the edit lock, leaving its saved configuration alone."""
