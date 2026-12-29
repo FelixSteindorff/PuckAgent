@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from nanomuse.cloud import CloudError
 from nanomuse.goals import GoalStore
 from nanomuse.hub.docs_sync import DocsSync
 from nanomuse.memory import MemoryStore
@@ -54,6 +55,9 @@ async def test_plan_goes_out_once_per_change(tmp_path: Path) -> None:
 
         async def _request(self, method: str, path: str, body: dict) -> dict:
             assert (method, path) == ("PUT", "/v1/me/docs/plan")
+            # as the relay does: a change has to name the revision it replaces
+            if sent and body.get("base_rev") != len(sent):
+                raise CloudError(409, "doc_conflict", "newer", {"current": {"rev": len(sent)}})
             sent.append(json.loads(body["content"]))
             return {"rev": len(sent)}
 

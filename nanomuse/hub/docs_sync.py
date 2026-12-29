@@ -289,10 +289,17 @@ class DocsSync(DocsSyncEngine):
         if text == self._plan_sent:
             return True
         self.cloud.api_key = self.hub._key()
+        body = {"content": text, "device": self.hub.device_id}
         try:
-            await self.cloud._request(
-                "PUT", "/v1/me/docs/plan", {"content": text, "device": self.hub.device_id}
-            )
+            try:
+                await self.cloud._request("PUT", "/v1/me/docs/plan", body)
+            except CloudError as exc:
+                # the relay has an earlier plan; it was this runtime's too, so it gives way
+                current = exc.extra.get("current")
+                if exc.status != 409 or not isinstance(current, dict) or not current.get("rev"):
+                    raise
+                body["base_rev"] = current["rev"]
+                await self.cloud._request("PUT", "/v1/me/docs/plan", body)
         except CloudError as exc:
             if exc.status in (400, 404, 405):  # a relay that does not know the document
                 self._plan_sent = text
