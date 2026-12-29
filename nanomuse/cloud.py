@@ -208,6 +208,13 @@ class CloudClient:
         """This device's name and look for the account (last writer wins); the new ``rev``."""
         return await self._request("PUT", "/v1/me/profile", body)
 
+    async def push_view(self) -> dict[str, Any]:
+        """The account's phones that take notifications, and whether the relay can reach them."""
+        return await self._request("GET", "/v1/me/push")
+
+    async def push_send(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._request("POST", "/v1/me/push/send", payload)
+
     async def set_contribute(self, on: bool) -> dict[str, Any]:
         """Keep (or stop keeping) this account's chat turns for the community's model."""
         return await self._request("POST", "/v1/me/contribute", {"on": on})

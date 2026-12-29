@@ -161,6 +161,7 @@ from .geo import Geo, collect_ips, group_places
 from .github_stats import GitHubCollector
 from .hub import Hub
 from .identifiers import BadIdentifier, normalize_code, parse
+from .phone_push import PhonePush
 from .record import StreamAssembler, is_sha256
 from .service import Caller, Cloud, CloudError, Usage, dumps, estimate_tokens, prompt_chars, usage_from_json
 from .stats import Stats, api_group
@@ -734,6 +735,7 @@ def create_app(
             # waited for, so no cancellation lands after the database is closed
             await asyncio.gather(rules_task, video_task, analytics_task, return_exceptions=True)
             await collector.stop()
+            await phone_push.close()
             if chat_http is not http:
                 await chat_http.aclose()
             await http.aclose()
@@ -744,6 +746,8 @@ def create_app(
     app.state.http = http
     app.state.geo = geo
     app.state.collector = collector
+    phone_push = PhonePush(settings, cloud.db)
+    app.state.phone_push = phone_push
 
     def with_places(out: dict) -> dict:
         """The admin page's answers carry addresses; this adds ``places`` — ``{ip: place}``
@@ -1095,6 +1099,30 @@ def create_app(
         if len(json.dumps(body)) > 32_768:
             raise CloudError(400, "bad_request", "Too long for one goal or routine")
         return await runtime_call("POST", "/plan", body)
+
+    @app.get("/v1/me/push")
+    async def me_push(caller: Caller = Depends(caller_dep)) -> dict:
+        """Whether this relay can notify phones, and which of the account's take notifications."""
+        return app.state.phone_push.view(caller.account_id)
+
+    @app.put("/v1/me/push/phone")
+    async def me_push_phone(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
+        return app.state.phone_push.register(caller.account_id, await _json(request))
+
+    @app.post("/v1/me/push/phone/remove")
+    async def me_push_phone_remove(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
+        body = await _json(request)
+        cloud.db.drop_phone(str(body.get("token") or "").lower(), caller.account_id)
+        return app.state.phone_push.view(caller.account_id)
+
+    @app.post("/v1/me/push/send")
+    async def me_push_send(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
+        """The account's runtime has something for the person: on every phone that takes it."""
+        return await app.state.phone_push.send(caller.account_id, await _json(request))
+
+    @app.post("/v1/push/wake")
+    async def push_wake(request: Request) -> dict:
+        return await app.state.phone_push.wake(await _json(request))
 
     @app.get("/v1/me/providers")
     async def me_providers(

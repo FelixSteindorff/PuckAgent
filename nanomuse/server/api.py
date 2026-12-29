@@ -399,6 +399,9 @@ class CalendarFeedBody(BaseModel):
     review: ConnectReviewChoice | None = None
     name: str = Field(min_length=1, max_length=40)
     url: str = Field(min_length=1, max_length=2000)
+    # with these, ``url`` is a calendar account's server
+    user: str = Field(default="", max_length=200)
+    password: str = Field(default="", max_length=500)
 
 
 class ContactsSourceBody(BaseModel):

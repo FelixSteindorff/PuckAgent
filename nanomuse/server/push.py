@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,9 @@ class PushService:
         self.private_key_pem: str = ""
         self.public_key: str = ""
         self.subscriptions: list[dict[str, Any]] = []
+        #: Hands a notification to the account's phones through the relay; None while signed out.
+        self.to_phones: Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None = None
+        self.phones = 0
         self._load()
 
     # ------------------------------------------------------------------ keys / storage
@@ -118,6 +122,11 @@ class PushService:
     @property
     def enabled(self) -> bool:
         return bool(self.public_key) and available()
+
+    @property
+    def reachable(self) -> bool:
+        """Somebody gets to see it: a browser that subscribed, or a phone."""
+        return (self.enabled and bool(self.subscriptions)) or self.phones > 0
 
     def view(self) -> dict[str, Any]:
         return {
@@ -173,7 +182,7 @@ class PushService:
         kind: str = "",
     ) -> None:
         """Queue a notification to every device. Fire-and-forget; failures are logged."""
-        if not self.enabled or not self.subscriptions:
+        if not self.reachable:
             return
         payload = {
             "title": title[:120],
@@ -184,6 +193,7 @@ class PushService:
             "kind": kind,
             "ts": datetime.now(UTC).isoformat(timespec="seconds"),
         }
+        browsers = self.enabled and bool(self.subscriptions)
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -195,7 +205,10 @@ class PushService:
             # touched on the loop, where subscribe() and unsubscribe() run too
             self._forget(await asyncio.to_thread(self._send_all, payload))
 
-        keep_task(loop.create_task(deliver()))
+        if browsers:
+            keep_task(loop.create_task(deliver()))
+        if self.phones and self.to_phones is not None:
+            keep_task(loop.create_task(self.to_phones(payload)))
 
     def _forget(self, gone: list[str]) -> None:
         """Drop the endpoints a push service reported gone (404/410)."""

@@ -450,6 +450,8 @@ class MuseService:
         )
         self.ui._timelines_provider = lambda: [(t.id, t.timeline) for t in self.threads.values()]
         self.push = PushService(settings.data_dir)
+        self.push.to_phones = self._phones_push
+        self._next_phone_count = 0.0
         self.ui.on_event = self._maybe_push
         # The phone: whichever device announces itself on the WebSocket (see nanomuse.phone).
         self.phone = PhoneLink(
@@ -2039,19 +2041,53 @@ class MuseService:
     def _push_url(thread: str) -> str:
         return "/" if thread == MAIN_THREAD else f"/?thread={thread}"
 
+    def _push_words(self, english: str, german: str) -> str:
+        return german if self.feed_language().lower().startswith(("de", "german")) else english
+
+    async def _phones_push(self, payload: dict[str, Any]) -> None:
+        """Hand a notification to the relay, which knows the account's phones."""
+        if not self.hub.signed_in:
+            return
+        self.hub.cloud.api_key = self.hub._key()
+        try:
+            answer = await self.hub.cloud.push_send(payload)
+        except CloudError as exc:
+            logger.info("push: the relay did not take it: {}", exc)
+            return
+        self.push.phones = int(answer.get("phones") or 0)
+        if answer.get("error"):
+            logger.warning("push: phones not reached: {}", str(answer["error"])[:200])
+
+    async def _count_phones(self) -> None:
+        """Every few minutes: does a phone of the account take notifications?"""
+        if time.monotonic() < self._next_phone_count:
+            return
+        self._next_phone_count = time.monotonic() + 300
+        phones = 0
+        if self.hub.signed_in:
+            self.hub.cloud.api_key = self.hub._key()
+            try:
+                view = await self.hub.cloud.push_view()
+            except CloudError as exc:
+                if exc.status != 404:  # an older relay knows no phones
+                    return  # away for a moment: keep the last count
+                view = {}
+            phones = len(view.get("phones") or []) if view.get("available") else 0
+        self.push.phones = phones
+
     def _maybe_push(self, event: dict[str, Any]) -> None:
         """Called with every persisted event: a card that needs you gets a push. Background
         results go through ``_push_background`` once the run is over, so the step-by-step
         narration never leaves the app; the service worker drops the notification anyway
         if the app is on screen."""
-        if not self.push.enabled or not self.push.subscriptions:
+        if not self.push.reachable:
             return
         kind = event.get("type")
         thread = event.get("thread") or MAIN_THREAD
         name = self.profile.name
         if kind == "approval" and event.get("status") == "pending":
             self.push.notify(
-                f"{name} needs your approval",
+                self._push_words(f"{name} needs your approval", f"{name} braucht deine Freigabe"),
                 event.get("summary") or event.get("tool") or "",
                 tag=f"approval-{event['id']}",
                 url=self._push_url(thread),
@@ -2060,7 +2096,7 @@ class MuseService:
             )
         elif kind == "question" and event.get("status") == "pending":
             self.push.notify(
-                f"{name} has a question",
+                self._push_words(f"{name} has a question", f"{name} hat eine Frage"),
                 event.get("text") or "",
                 tag=f"question-{event['id']}",
                 url=self._push_url(thread),
@@ -2070,20 +2106,22 @@ class MuseService:
 
     def _push_background(self, event: dict[str, Any]) -> None:
         """The last word of a background run (a goal pass, a check-in) worth surfacing."""
-        if not self.push.enabled or not self.push.subscriptions:
+        if not self.push.reachable:
             return
         thread = event.get("thread") or MAIN_THREAD
         name = self.profile.name
         about = str(event.get("about") or "")
         title = about.replace("Working on your goal: ", "") or name
         if about.startswith("Check-in: "):
-            title = f"{name} · check-in"
+            title = f"{name} · {self._push_words('check-in', 'Nachfrage')}"
         elif about.startswith("Reminder: "):
-            title = f"{name} · reminder"
+            title = f"{name} · {self._push_words('reminder', 'Erinnerung')}"
         elif about.startswith("Routine: "):
             title = about[len("Routine: ") :] or name
         elif about.startswith(("New mail: ", "Coming up: ", "Webhook: ")):
-            title = f"{name} · {about.split(': ', 1)[0].lower()}"
+            what = about.split(": ", 1)[0].lower()
+            german = {"new mail": "Neue Mail", "coming up": "Gleich", "webhook": "Meldung"}
+            title = f"{name} · {self._push_words(what, german[what])}"
         self.push.notify(
             title,
             _first_lines(str(event["text"])),
@@ -2686,6 +2724,7 @@ class MuseService:
                 await self._refresh_calendar()
                 self._run_event_triggers()
                 await self._poll_mail()
+                await self._count_phones()
                 self._prune_fired()
                 self._announce_wake()
                 self.context_watch.tick()
@@ -3628,7 +3667,7 @@ class MuseService:
         return out
 
     def _notify_feed(self, data: dict[str, Any], now: datetime) -> None:
-        if not self.push.enabled or not self.push.subscriptions or self.profile.in_quiet_hours(now):
+        if not self.push.reachable or self.profile.in_quiet_hours(now):
             return
         today = now.date().isoformat()
         if data.get("feed_notified_on") == today:
@@ -3640,7 +3679,7 @@ class MuseService:
             self.profile.name,
             "动态有新内容。"
             if self.feed_language().lower().startswith(("zh", "chinese"))
-            else "Your Feed has an update.",
+            else self._push_words("Your Feed has an update.", "Im Feed gibt es Neues."),
             tag="feed-posts",
             url=self._push_url(MAIN_THREAD).split("?")[0] + "?tab=feed",
             kind="background",
@@ -3778,8 +3817,7 @@ class MuseService:
     def _outreach_push(self, data: dict[str, Any], now: datetime, chinese: bool) -> None:
         notify = (
             data.get("followup_push") is True
-            and self.push.enabled
-            and self.push.subscriptions
+            and self.push.reachable
             and data.get("feed_notified_on") != now.date().isoformat()
         )
         if notify:
@@ -3790,7 +3828,10 @@ class MuseService:
                 self.profile.name,
                 "主要聊天有一条新消息。"
                 if chinese
-                else "You have a new message in your main chat.",
+                else self._push_words(
+                    "You have a new message in your main chat.",
+                    "Im Hauptchat ist eine neue Nachricht.",
+                ),
                 tag="chat-followup",
                 url="/?thread=main",
                 kind="background",
@@ -3814,7 +3855,7 @@ class MuseService:
 
     def _notify_due_followup(self, now: datetime | None = None) -> None:
         now = now or datetime.now().astimezone()
-        if not self.push.enabled or not self.push.subscriptions or not self.profile.proactive:
+        if not self.push.reachable or not self.profile.proactive:
             return
         data = self.feed_posts()
         today = now.date().isoformat()

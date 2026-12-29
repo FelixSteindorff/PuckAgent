@@ -184,6 +184,15 @@ CREATE TABLE IF NOT EXISTS account_docs (
     device        TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (account_id, name)
 );
+-- Phones that take notifications (phone_push.py): Apple's token for this app on that phone.
+CREATE TABLE IF NOT EXISTS phones (
+    token         TEXT PRIMARY KEY,
+    account_id    TEXT NOT NULL REFERENCES accounts(id),
+    environment   TEXT NOT NULL DEFAULT 'production',
+    preview       INTEGER NOT NULL DEFAULT 1,  -- 0: never put the words on the lock screen
+    device        TEXT NOT NULL DEFAULT '',
+    updated_at    INTEGER NOT NULL
+);
 -- Account-synced own-key API providers (AES-256-GCM encrypted payload per provider_id).
 -- Separate from profiles so secrets stay isolated, encrypted at rest, and deleted when turned off.
 CREATE TABLE IF NOT EXISTS account_providers (
@@ -1630,6 +1639,7 @@ class Database:
             c.execute("DELETE FROM devices WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM profiles WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM account_docs WHERE account_id=?", (account_id,))
+            c.execute("DELETE FROM phones WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM account_providers WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM sync_messages WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM sync_conversations WHERE account_id=?", (account_id,))
@@ -4346,6 +4356,33 @@ class Database:
             else:
                 cur = c.execute("DELETE FROM account_docs WHERE account_id=? AND name=?", (account_id, name))
             return int(cur.rowcount)
+
+    # -- phones that take notifications --------------------------------------------
+
+    def put_phone(self, account_id: str, token: str, environment: str, preview: bool, device: str) -> None:
+        """A token names one phone; whoever signed in there last gets its notifications."""
+        with self.tx() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO phones(token, account_id, environment, preview, device, updated_at) VALUES (?,?,?,?,?,?)",
+                (token, account_id, environment, 1 if preview else 0, device, now()),
+            )
+
+    def phones(self, account_id: str) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute("SELECT * FROM phones WHERE account_id=? ORDER BY updated_at DESC, token", (account_id,)).fetchall()
+
+    def drop_phone(self, token: str, account_id: str | None = None) -> bool:
+        with self.tx() as c:
+            cur = c.execute("DELETE FROM phones WHERE token=? AND (? IS NULL OR account_id=?)", (token, account_id, account_id))
+            return cur.rowcount > 0
+
+    def trim_phones(self, account_id: str, keep: int) -> None:
+        with self.tx() as c:
+            c.execute(
+                "DELETE FROM phones WHERE account_id=? AND token NOT IN "
+                "(SELECT token FROM phones WHERE account_id=? ORDER BY updated_at DESC LIMIT ?)",
+                (account_id, account_id, keep),
+            )
 
     # -- account own-key API providers (AES-256-GCM encrypted at rest) ------------
 

@@ -383,7 +383,10 @@ class CalendarFeedSettings(BaseModel):
     name: str
     # A private .ics link (Google, Outlook, iCloud, Fastmail, Nextcloud all have one) or a
     # local file. The link is usually the secret, so "{{vault:CALENDAR_WORK}}" works here.
+    # With a user, ``url`` is the address of a calendar account (CalDAV) that can also be written.
     url: str
+    user: str = ""
+    password: str = ""  # an app-specific password; "{{vault:NAME}}"
 
 
 class CalendarSettings(BaseModel):

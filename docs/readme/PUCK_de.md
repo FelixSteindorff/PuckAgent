@@ -15,6 +15,10 @@ sudo bash server/install.sh
 
 Das Skript fragt nach E-Mail-Adresse, Modell und, falls vorhanden, einer Domain. Am Ende nennt es den Link zur Web-App und die Serveradresse für die Apps.
 
+## Mail und Kalender
+
+In der Web-App unter Einstellungen, Verbindungen. Mail und Kalender brauchen Adresse und ein App-Passwort des Anbieters. Bekannt sind unter anderem iCloud, Gmail, GMX, WEB.DE, T-Online, mailbox.org, Fastmail und Nextcloud. Termine kann Puck lesen, anlegen, ändern und löschen, die letzten Änderungen lassen sich zurücknehmen. Vor dem Löschen und vor dem Senden fragt er.
+
 ## Apps
 
 - Linux: `release/linux-app.sh 1.0.12-1` baut die App und richtet sie für dich ein.

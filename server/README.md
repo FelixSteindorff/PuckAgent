@@ -32,6 +32,17 @@ The three `env` files hold keys. Do not share them and do not commit them.
 
 Until mail is set up, the code is in the relay's log: `sudo docker compose -f server/docker-compose.yml logs --since 5m relay | grep code`
 
+## Notifications on the iPhone
+
+Apple only takes notifications from whoever built the app. For an app you built yourself:
+
+1. In your Apple developer account under Keys, make a key for "Apple Push Notifications service" and download the `.p8` file.
+2. Save it as `server/apns/key.p8`.
+3. In `relay.env`, below "yours", set `APNS_KEY_FILE=/apns/key.p8`, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_TOPIC` (the app's bundle id), and run `install.sh` again.
+4. In the app: Settings, Background & notifications, Notifications from the server.
+
+If the app comes from somebody else, that person's relay can wake the phone: set `PUSH_GATEWAY` to its address. It only learns the phone's token and the kind of message, never a text.
+
 ## Backup
 
 Stop with `docker compose stop`, then save this folder and the volumes `puck_app-data`, `puck_app-files` and `puck_relay-data`.

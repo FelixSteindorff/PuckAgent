@@ -50,7 +50,7 @@ SKIP = ("nanomuse/server/static/", "cloud/nanomuse_cloud/console/", "android/src
         "tests/test_rebrand.py", "tests/test_readme_contributors.py")
 
 # Not part of a longer name, a path, a User-Agent ("nanoMuse-iOS/1") or a dotted key ("nanoMuse.openChat").
-WORD = r"(?:(?<![A-Za-z0-9_/.@-])|(?<=AI-)|(?<=Puck-))nanoMuse(?![A-Za-rt-z0-9_/]|s[a-z]|-(?:iOS|Android|Desktop|Web|Pool|unattended)|\.[a-z]| Computer Use| Computer(?=\"))"
+WORD = r"(?:(?<![A-Za-z0-9_/.@-])|(?<=AI-)|(?<=Puck-))nanoMuse(?![A-Za-rt-z0-9_/]|s[a-z]|-(?:\d|iOS|Android|Desktop|Web|Pool|unattended)|\.[a-z]| Computer Use| Computer(?=\"))"
 #: Folders on people's disks keep their name: join(home, 'nanoMuse'), home / "Documents" / "nanoMuse".
 FOLDER_LINE = re.compile(r"join\(|home\(?\)? /|/ [\"']Documents[\"']")
 KEEP = "\ue0ff"  # stands in for a kept name while the rules run; sources do contain real NULs
@@ -66,7 +66,7 @@ RULES = [
     (re.compile(SITE + r"/dl/v\$\{version\}/"), f"{GITHUB}/releases/download/v${{version}}/"),
     (re.compile(SITE + r"/dl/\$\{rel\.tag\}/\$\{a\.name\}"), f"{GITHUB}/releases/download/${{rel.tag}}/${{a.name}}"),
     (re.compile(SITE + r"/dl/\$\{rel\.tag\}/"), f"{GITHUB}/releases/tag/${{rel.tag}}"),
-    (re.compile(SITE + r"/dl/(v[\d.]+)/(?=[\w-])"), rf"{GITHUB}/releases/download/\1/"),
+    (re.compile(SITE + r"/dl/(v[\d.]+)/(?=[\w$-])"), rf"{GITHUB}/releases/download/\1/"),
     (re.compile(SITE + r"/dl/(v[\d.]+)/"), rf"{GITHUB}/releases/tag/\1"),
     (re.compile(SITE + r"/dl/"), f"{GITHUB}/releases/latest"),
     (re.compile(SITE + r"/(?:docs/)?(own-key|privacy|desktop|cloud|ios|self-hosting)/?(?![\w/])"), rf"{GITHUB}/blob/main/docs/\1.md"),

@@ -180,7 +180,11 @@ class SharedPlan:
     def _routine_change(self, body: dict[str, Any]) -> str:
         item = self._routine(body)
         store = self.svc.app.reminders
-        text, at, repeat = _text(body, "text", 2000), _text(body, "at", 40), _text(body, "repeat", 40)
+        text, at, repeat = (
+            _text(body, "text", 2000),
+            _text(body, "at", 40),
+            _text(body, "repeat", 40),
+        )
         if any(v is not None for v in (text, at, repeat)):
             store.update(item.id, text=text, at=at, repeat=repeat)
         if isinstance(body.get("paused"), bool):

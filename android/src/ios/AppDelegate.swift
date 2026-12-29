@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor in
             QuickActionRouter.registerShortcutItems()
         }
+        Task { @MainActor in PuckPush.shared.start() }
         logger.info("didFinishLaunching (scene-based; shortcut routing happens in SceneDelegate)")
         // In a scene-based SwiftUI app, `launchOptions[.shortcutItem]`
         // is NOT populated for cold-launch shortcuts — the item is
@@ -53,6 +54,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // `windowScene(_:performActionFor:completionHandler:)` rather
         // than the UIApplication delegate. See SceneDelegate below.
         return true
+    }
+
+    // Puck: notifications the account's server sends through Apple.
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Task { @MainActor in await PuckPush.shared.received(deviceToken) }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Task { @MainActor in PuckPush.shared.failed(error) }
     }
 
     /// Tell UIKit to instantiate our `SceneDelegate` for every window

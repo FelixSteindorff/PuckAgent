@@ -83,3 +83,4 @@ server/.env
 server/app.env
 server/relay.env
 server/config.toml
+/server/apns/

@@ -1,12 +1,12 @@
 # nanoMuse Desktop: the desktop built on DeepSeek Harness (harness/desktop, Electron), with
 # dsh and the nanoMuse bundle staged inside and the runtime for the hands bundled:
 #
-#   Windows  nanoMuse-Desktop-<v>-win-x64.exe        (NSIS installer)
+#   Windows  Puck-Desktop-<v>-win-x64.exe        (NSIS installer)
 #            + latest.yml and the .exe.blockmap      (what electron-updater reads: the
 #                                                     desktop's in-app update, from the
 #                                                     release or the download mirror)
-#   macOS    nanoMuse-Desktop-<v>-mac-arm64.dmg / -x64.dmg  (+ .zip)
-#   Linux    nanoMuse-Desktop-<v>-linux-x64.AppImage / .deb / .tar.gz, -linux-arm64.deb
+#   macOS    Puck-Desktop-<v>-mac-arm64.dmg / -x64.dmg  (+ .zip)
+#   Linux    Puck-Desktop-<v>-linux-x64.AppImage / .deb / .tar.gz, -linux-arm64.deb
 #
 # Each platform builds the bundle (harness/dsh-nanomuse: pnpm build, test, pack), stages dsh
 # next to it with npm (scripts/prepare-dsh.mjs, the platform's own native prebuilds), builds
@@ -219,8 +219,8 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
           APP_DIR: harness/desktop
-          APP_NAME: nanoMuse
-          ARTIFACT: nanoMuse-Desktop
+          APP_NAME: Puck
+          ARTIFACT: Puck-Desktop
         run: |
           npm ci
           npm run typecheck
@@ -314,17 +314,17 @@ jobs:
           gh release view "$TAG" -R "$REPO" >/dev/null
           VERSION="${TAG#v}"
           required=(
-            "nanoMuse-Desktop-$VERSION-win-x64.exe"
-            "nanoMuse-Desktop-$VERSION-win-x64.exe.blockmap"
+            "Puck-Desktop-$VERSION-win-x64.exe"
+            "Puck-Desktop-$VERSION-win-x64.exe.blockmap"
             "latest.yml"
-            "nanoMuse-Desktop-$VERSION-mac-arm64.dmg"
-            "nanoMuse-Desktop-$VERSION-mac-arm64.zip"
-            "nanoMuse-Desktop-$VERSION-mac-x64.dmg"
-            "nanoMuse-Desktop-$VERSION-mac-x64.zip"
-            "nanoMuse-Desktop-$VERSION-linux-x64.AppImage"
-            "nanoMuse-Desktop-$VERSION-linux-x64.deb"
-            "nanoMuse-Desktop-$VERSION-linux-x64.tar.gz"
-            "nanoMuse-Desktop-$VERSION-linux-arm64.deb"
+            "Puck-Desktop-$VERSION-mac-arm64.dmg"
+            "Puck-Desktop-$VERSION-mac-arm64.zip"
+            "Puck-Desktop-$VERSION-mac-x64.dmg"
+            "Puck-Desktop-$VERSION-mac-x64.zip"
+            "Puck-Desktop-$VERSION-linux-x64.AppImage"
+            "Puck-Desktop-$VERSION-linux-x64.deb"
+            "Puck-Desktop-$VERSION-linux-x64.tar.gz"
+            "Puck-Desktop-$VERSION-linux-arm64.deb"
           )
           for asset in "${required[@]}"; do
             test -f "packages/$asset" || {

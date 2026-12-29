@@ -441,6 +441,12 @@ final class ShortcutNotificationDelegate: NSObject, UNUserNotificationCenterDele
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let userInfo = response.notification.request.content.userInfo
+        if let puck = userInfo["puck"] as? [String: Any] { // Puck: sent by the account's server.
+            let url = puck["url"] as? String ?? "/"
+            DispatchQueue.main.async { PuckPush.shared.tapped(url) }
+            completionHandler()
+            return
+        }
         // nanoMuse: account-bound deadline reminders open the Feed after the app unlocks.
         if response.notification.request.identifier == NanoMuseChatOutreach.notificationID, // nanoMuse: recheck the destination after unlock.
            let info = userInfo as? [String: String] {

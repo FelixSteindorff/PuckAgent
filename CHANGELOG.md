@@ -9,6 +9,8 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 - Renamed the apps to Puck, with ids, addresses and update checks of their own. There is no default server any more.
 - Added `server/install.sh`: one command sets up the agent, its web app and the relay on a fresh Debian or Ubuntu machine.
 - Added `release/` for building the Linux and the iPhone app with your own ids.
+- Added notifications for the iPhone app that need no company in between but Apple: the runtime hands them to the account's relay, which signs in to Apple with the operator's own key (`APNS_*`). A relay without a key can pass a bare wake-up to another one (`PUSH_GATEWAY`). The text on the lock screen can be left out.
+- Mail with the sign-in codes comes in German and English and carries the name Puck.
 
 ### Cloud
 
@@ -26,9 +28,11 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 - Added Hopscotch as an optional chat provider for your own key, with `z-ai/glm-5.3` as the default.
 - Changed the MartLLM default to `deepseek/deepseek-v4.1-flash` after `openai/gpt-5.4-mini` disappeared from its model list. Existing model choices and key destinations stayed the same.
 - Fixed follow-up messages failing after a step-limit summary requested a tool. An interrupted summary no longer tells the next turn to stop using tools.
+- Added calendar accounts (CalDAV: iCloud, Nextcloud, Fastmail, GMX, WEB.DE, mailbox.org and others). The `calendar` tool can add, change and delete events there and take its last changes back; deleting asks first. Feeds by link stay read only.
 
 ### Web
 
+- Added the calendar account to Connections, and mail presets for GMX, WEB.DE, T-Online and mailbox.org.
 - Added masked request header fields for remote MCP servers in Connections. Values stay in the vault and only header names appear after saving.
 - Added Japanese (日本語) to the web console and its built-in Ideas list. Auto now picks the first supported language in the browser's list, including English.
 

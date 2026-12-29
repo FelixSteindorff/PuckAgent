@@ -889,6 +889,11 @@ DELETE /v1/me/profile       Bearer                            → 204
 GET  /v1/me/docs            Bearer  ?since_rev=0&meta=false   → {rev, docs: [{name, rev, content?, sha256, updated_at, device}]}
 PUT  /v1/me/docs/{name}     Bearer  {content, base_rev?, device?} → {name, rev, sha256, updated_at, device, changed}; 400 bad_doc_name, no_secrets_in_docs; 409 doc_conflict (with current); 413 too_large
 DELETE /v1/me/docs          Bearer                            → {deleted}; deletes all synced documents
+GET  /v1/me/push            Bearer                             → {available, phones: [{device, preview, updated_at, end}]}
+PUT  /v1/me/push/phone      Bearer  {token, environment, preview, device} → the same; an iPhone's APNs token
+POST /v1/me/push/phone/remove  Bearer  {token}                 → the same
+POST /v1/me/push/send       Bearer  {title, body, kind, tag, url, badge} → {sent, phones, error?}; kind: approval, question, background, test
+POST /v1/push/wake          -       {token, environment, kind} → {sent}; only with PUSH_GATEWAY_OPEN=1: another relay wakes a phone, without any text
 GET  /v1/me/connectors      Bearer  ?kind=phone                → {connectors: [{name, note?, url, headers?}]}; MCP servers a self-hosted relay's operator set up in the CLOUD_CONNECTORS file, by account and device kind
 DELETE /v1/me/docs/{name}   Bearer                            → {deleted}
 GET  /v1/me/models/roles    Bearer                            → which model answers the chat and which the background work; only with `CLOUD_MODEL_ROLES=1` and a runtime's `/models/v1` as `UPSTREAM_BASE`

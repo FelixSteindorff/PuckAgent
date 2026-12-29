@@ -4,6 +4,8 @@
 APP_BUNDLE_ID = io.github.felixsteindorff.puck
 APP_DISPLAY_NAME = Puck
 DEVELOPMENT_TEAM =
+// Xcode turns this into production when it exports for TestFlight or the App Store.
+APS_ENVIRONMENT = development
 
 #include? "ProviderCustomization.xcconfig"
 #include? "Local.xcconfig"

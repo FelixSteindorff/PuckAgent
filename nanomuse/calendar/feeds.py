@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from nanomuse.calendar.caldav import CalDavAccount, short_id
 from nanomuse.calendar.ics import Event, Occurrence, day_bounds, expand, parse_ics
 from nanomuse.logger import logger
 from nanomuse.private import keep_private
@@ -72,6 +73,7 @@ class CalendarFeeds:
         self.cache_file = cache_file
         self.tz: tzinfo = tz or datetime.now().astimezone().tzinfo or UTC
         self.states: dict[str, FeedState] = {}
+        self._accounts: dict[str, tuple[tuple[str, ...], CalDavAccount]] = {}
         self._lock = asyncio.Lock()
         self._load_cache()
 
@@ -135,6 +137,24 @@ class CalendarFeeds:
             url = "https://" + url[len("webcal://") :]
         return url
 
+    def accounts(self) -> list[CalDavAccount]:
+        """The feeds that are calendar accounts: these can be written."""
+        out = []
+        for feed in self.settings.feeds:
+            if not feed.user:
+                continue
+            password = feed.password
+            if self.vault is not None:
+                password = self.vault.resolve(password, strict=False)
+            key = (feed.name, feed.url, feed.user, password)
+            if feed.name not in self._accounts or self._accounts[feed.name][0] != key:
+                folder = self.cache_file.parent if self.cache_file is not None else None
+                name = f"calendar-changes-{short_id(feed.url + feed.user)}.json"
+                account = CalDavAccount(*key, changes_file=folder / name if folder else None)
+                self._accounts[feed.name] = (key, account)
+            out.append(self._accounts[feed.name][1])
+        return out
+
     async def _read(self, url: str) -> str:
         if url.startswith(("http://", "https://")):
             async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as client:
@@ -171,7 +191,8 @@ class CalendarFeeds:
                 url = ""
                 try:
                     url = self._url(feed.url)
-                    text = await self._read(url)
+                    account = next((a for a in self.accounts() if a.name == feed.name), None)
+                    text = await (account.read() if account else self._read(url))
                     if "BEGIN:VCALENDAR" not in text[:2000]:
                         raise ValueError("not an iCalendar file (no BEGIN:VCALENDAR)")
                     state.events = parse_ics(text, self.tz, calendar=feed.name)
@@ -273,6 +294,7 @@ class CalendarFeeds:
             return "(no events)"
         today = today or datetime.now(self.tz).date()
         out: list[str] = []
+        writable = {f.name for f in self.settings.feeds if f.user}
         current: date | None = None
         for o in items:
             local = o.start.astimezone(self.tz)
@@ -304,6 +326,8 @@ class CalendarFeeds:
                 bits.append(f"@ {o.location}")
             if o.calendar and len(self.settings.feeds) > 1:
                 bits.append(f"[{o.calendar}]")
+            if o.calendar in writable and o.uid:
+                bits.append(f"(id {short_id(o.uid)})")
             out.append(" ".join(bits))
         return "\n".join(out)
 

@@ -329,9 +329,17 @@ url  = "{{vault:CALENDAR_WORK}}"   # the link is the secret: nanomuse vault set 
 [[connectors.calendar.feeds]]
 name = "Family"
 url  = "~/family.ics"
+
+[[connectors.calendar.feeds]]     # a calendar account (CalDAV), read and written
+name     = "iCloud"
+url      = "https://caldav.icloud.com"
+user     = "you@example.com"
+password = "{{vault:CALENDAR_ICLOUD}}"   # an app-specific password
 ```
 
-The `calendar` tool reads (agenda, search, free time) and *drafts*: an event it proposes is written as `calendar/<date>-<title>.ics` in the workspace, and the app shows it as a card with an *Add to calendar* button. It never writes to your calendar itself. Today's and tomorrow's events are in the system prompt; the Feed shows them under *Today*. `nanomuse calendar add NAME URL` does the same as the Connections screen.
+With a `user`, `url` is the server of a calendar account. The tool then also has `add`, `change`, `delete` and `undo`; deleting asks first, and the state before each of the last changes is kept in the data directory so it can be brought back. An event changed elsewhere in the meantime is never overwritten. The start of a repeating event cannot be moved. The password goes to the configured host only, or to a sibling of it (`p42-caldav.icloud.com`), over the same scheme.
+
+The `calendar` tool reads (agenda, search, free time) and *drafts*: an event it proposes is written as `calendar/<date>-<title>.ics` in the workspace, and the app shows it as a card with an *Add to calendar* button. To a calendar given by link it never writes. Today's and tomorrow's events are in the system prompt; the Feed shows them under *Today*. `nanomuse calendar add NAME URL` does the same as the Connections screen.
 
 ### Contacts
 

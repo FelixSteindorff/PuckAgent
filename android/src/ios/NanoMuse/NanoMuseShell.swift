@@ -360,6 +360,7 @@ final class NanoMuseKeyboardWatcher: ObservableObject {
 struct NanoMuseHomeView: View {
     @ObservedObject private var outreach = NanoMuseChatOutreach.shared
     @ObservedObject private var voiceOutput = VoiceOutputState.shared
+    @ObservedObject private var serverPush = PuckPush.shared
     @ObservedObject private var deadlineAlerts = NanoMuseDeadlineNotifications.shared
     @ObservedObject private var deadlineLocks = SessionLockStore.shared
     @StateObject private var main = NanoMuseMainChat()
@@ -594,6 +595,7 @@ struct NanoMuseHomeView: View {
         .nmOnChange(of: outreach.tapRevision) { _ in openDeadlineFeedIfNeeded() }
         .nmOnChange(of: deadlineAlerts.tapVersion) { _ in openDeadlineFeedIfNeeded() }
         .nmOnChange(of: deadlineLocks.appIsLocked) { _ in openDeadlineFeedIfNeeded() }
+        .nmOnChange(of: serverPush.destination) { _ in openDeadlineFeedIfNeeded() }
         .onReceive(NotificationCenter.default.publisher(for: .nanoMuseAccountSwitched)) { _ in
             deviceChats.load()
             if let id = chatPath.last, id.hasPrefix(deviceChatPrefix),
@@ -776,6 +778,10 @@ struct NanoMuseHomeView: View {
         } else if deadlineAlerts.takeTap() {
             drawerOpen = false
             tab = .feed
+        } else if let next = serverPush.takeDestination() {
+            drawerOpen = false
+            showNanoMuseSettings = false
+            tab = next
         }
     }
 

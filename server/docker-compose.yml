@@ -24,7 +24,9 @@ services:
     restart: unless-stopped
     env_file: relay.env
     ports: ["${BIND:-0.0.0.0}:${RELAY_PORT:-8790}:8787"]
-    volumes: ["relay-data:/srv/nanomuse-cloud/data"]
+    volumes:
+      - relay-data:/srv/nanomuse-cloud/data
+      - ./apns:/apns:ro
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     pids_limit: 256

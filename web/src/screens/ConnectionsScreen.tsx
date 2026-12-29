@@ -2049,6 +2049,38 @@ const MAIL_PRESETS: Array<{
     starttls: false,
   },
   {
+    id: "gmx",
+    label: "GMX",
+    imap: "imap.gmx.net",
+    smtp: "mail.gmx.net",
+    port: 587,
+    starttls: true,
+  },
+  {
+    id: "webde",
+    label: "WEB.DE",
+    imap: "imap.web.de",
+    smtp: "smtp.web.de",
+    port: 587,
+    starttls: true,
+  },
+  {
+    id: "tonline",
+    label: "T-Online",
+    imap: "secureimap.t-online.de",
+    smtp: "securesmtp.t-online.de",
+    port: 587,
+    starttls: true,
+  },
+  {
+    id: "mailbox",
+    label: "mailbox.org",
+    imap: "imap.mailbox.org",
+    smtp: "smtp.mailbox.org",
+    port: 587,
+    starttls: true,
+  },
+  {
     id: "fastmail",
     label: "Fastmail",
     imap: "imap.fastmail.com",
@@ -2334,6 +2366,15 @@ export function EmailCard({
 
 // ------------------------------------------------------------------ calendar
 /** Where the private .ics link hides, per provider — the one thing people get stuck on. */
+const CALENDAR_ACCOUNTS: Array<{ id: string; label: string; url: string }> = [
+  { id: "icloud", label: "iCloud", url: "https://caldav.icloud.com" },
+  { id: "nextcloud", label: "Nextcloud", url: "https://YOUR-SERVER/remote.php/dav" },
+  { id: "fastmail", label: "Fastmail", url: "https://caldav.fastmail.com" },
+  { id: "gmx", label: "GMX", url: "https://caldav.gmx.net" },
+  { id: "webde", label: "WEB.DE", url: "https://caldav.web.de" },
+  { id: "mailbox", label: "mailbox.org", url: "https://dav.mailbox.org/caldav/" },
+];
+
 const CALENDAR_HINTS: Array<{ id: string; label: string; hint: string }> = [
   {
     id: "google",
@@ -2379,6 +2420,9 @@ export function CalendarCard({
   const review = useReviewOnConnect("calendar", (open || !!compact) && adding);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
+  const [kind, setKind] = useState<"account" | "link">("account");
+  const [user, setUser] = useState("");
+  const [password, setPassword] = useState("");
   const [hint, setHint] = useState<string | null>(null);
   const [dayStart, setDayStart] = useState(c.day_start);
   const [dayEnd, setDayEnd] = useState(c.day_end);
@@ -2394,7 +2438,10 @@ export function CalendarCard({
     setBusy("add");
     setTest(null);
     try {
-      const view = await api.addCalendarFeed(name.trim(), url.trim(), review.choice);
+      const view = await api.addCalendarFeed(
+        name.trim(), url.trim(), review.choice ?? undefined,
+        kind === "account" ? { user: user.trim(), password: password.trim() } : undefined,
+      );
       if (view.error) {
         toast(
           t("Added, but it could not be read: {error}", { error: view.error }),
@@ -2404,6 +2451,8 @@ export function CalendarCard({
         toast(`${t("Calendar connected")} · ${evs(feed?.events ?? 0)}`);
         setName("");
         setUrl("");
+        setUser("");
+        setPassword("");
         setAdding(false);
       }
       onChange();
@@ -2478,7 +2527,7 @@ export function CalendarCard({
     >
       <p className="text-[12.5px] text-muted -mt-1">
         {t(
-          "Reads your calendar from its private .ics link; the link stays in the vault. It never changes your calendar; an event it proposes comes as a file you add with a tap.",
+          "With a calendar account Puck reads your calendars and can add, change and delete events; the last changes can be taken back. With a private .ics link it only reads, and an event it proposes comes as a file you add with a tap.",
         )}
       </p>
       {c.feeds.length > 0 && (
@@ -2532,30 +2581,71 @@ export function CalendarCard({
       )}
       {adding ? (
         <div className="space-y-2.5 rounded-2xl border border-border/70 p-3">
-          <Field label={t("Where is the link?")}>
-            <div className="flex flex-wrap gap-1.5">
-              {CALENDAR_HINTS.map((h) => (
-                <button
-                  key={h.id}
-                  type="button"
-                  onClick={() => setHint(hint === h.id ? null : h.id)}
-                  className={cx(
-                    "rounded-full px-3 py-1.5 text-[13px] border",
-                    hint === h.id
-                      ? "border-accent bg-accent/10 text-accent font-medium"
-                      : "border-border text-muted",
-                  )}
-                >
-                  {t(h.label)}
-                </button>
-              ))}
-            </div>
-            {hint && (
-              <div className="mt-1.5 text-[11.5px] text-muted leading-snug">
-                {t(CALENDAR_HINTS.find((h) => h.id === hint)!.hint)}
+          <div role="radiogroup" aria-label={t("Kind of calendar")} className="flex flex-wrap gap-1.5">
+            {(["account", "link"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                role="radio"
+                aria-checked={kind === k}
+                onClick={() => setKind(k)}
+                className={cx(
+                  "rounded-full px-3 py-1.5 text-[13px] border",
+                  kind === k ? "border-accent bg-accent/10 text-accent font-medium" : "border-border text-muted",
+                )}
+              >
+                {k === "account" ? t("Account (read and write)") : t("Link (read only)")}
+              </button>
+            ))}
+          </div>
+          {kind === "account" ? (
+            <Field label={t("Provider")}>
+              <div className="flex flex-wrap gap-1.5">
+                {CALENDAR_ACCOUNTS.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    aria-pressed={url === a.url}
+                    onClick={() => {
+                      setUrl(a.url);
+                      if (!name.trim()) setName(a.label);
+                    }}
+                    className={cx(
+                      "rounded-full px-3 py-1.5 text-[13px] border",
+                      url === a.url ? "border-accent bg-accent/10 text-accent font-medium" : "border-border text-muted",
+                    )}
+                  >
+                    {a.label}
+                  </button>
+                ))}
               </div>
-            )}
-          </Field>
+            </Field>
+          ) : (
+            <Field label={t("Where is the link?")}>
+              <div className="flex flex-wrap gap-1.5">
+                {CALENDAR_HINTS.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    onClick={() => setHint(hint === h.id ? null : h.id)}
+                    className={cx(
+                      "rounded-full px-3 py-1.5 text-[13px] border",
+                      hint === h.id
+                        ? "border-accent bg-accent/10 text-accent font-medium"
+                        : "border-border text-muted",
+                    )}
+                  >
+                    {t(h.label)}
+                  </button>
+                ))}
+              </div>
+              {hint && (
+                <div className="mt-1.5 text-[11.5px] text-muted leading-snug">
+                  {t(CALENDAR_HINTS.find((h) => h.id === hint)!.hint)}
+                </div>
+              )}
+            </Field>
+          )}
           <Field label={t("Name")}>
             <input
               value={name}
@@ -2564,37 +2654,67 @@ export function CalendarCard({
               placeholder={t("Work")}
             />
           </Field>
-          <Field
-            label={t("Private .ics link or file path")}
-            hint={
-              t("Stored encrypted in the vault as CALENDAR_{name}.", {
-                name:
-                  name
-                    .trim()
-                    .toUpperCase()
-                    .replace(/[^A-Z0-9]+/g, "_")
-                    .replace(/^_+|_+$/g, "") || "NAME",
-              }) +
-              " " +
-              t("Puck fetches whatever address you put here, from this machine; only paste links you trust.")
-            }
-          >
-            <input
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              className={inputCls}
-              placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"
-              inputMode="url"
-              autoComplete="off"
-            />
-          </Field>
+          {kind === "account" ? (
+            <>
+              <Field label={t("Server address")}>
+                <input
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  className={inputCls}
+                  placeholder="https://caldav.icloud.com"
+                  inputMode="url"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label={t("User name")}>
+                <input value={user} onChange={(e) => setUser(e.target.value)} className={inputCls} autoComplete="off" />
+              </Field>
+              <Field
+                label={t("Password")}
+                hint={t("iCloud, Fastmail and others need an app-specific password. It is stored encrypted in the vault.")}
+              >
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className={inputCls}
+                  autoComplete="new-password"
+                />
+              </Field>
+            </>
+          ) : (
+            <Field
+              label={t("Private .ics link or file path")}
+              hint={
+                t("Stored encrypted in the vault as CALENDAR_{name}.", {
+                  name:
+                    name
+                      .trim()
+                      .toUpperCase()
+                      .replace(/[^A-Z0-9]+/g, "_")
+                      .replace(/^_+|_+$/g, "") || "NAME",
+                }) +
+                " " +
+                t("Puck fetches whatever address you put here, from this machine; only paste links you trust.")
+              }
+            >
+              <input
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                className={inputCls}
+                placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"
+                inputMode="url"
+                autoComplete="off"
+              />
+            </Field>
+          )}
           {review.choice && <Toggle label={t("Follow up on changes in my connected calendars")}
             hint={t("Your model can review upcoming events across these calendar feeds and message you about changes.")}
             checked={review.choice.enabled} onChange={review.setEnabled} disabled={busy !== null} />}
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={busy === "add" || review.loading || !name.trim() || !url.trim()}
+              disabled={busy === "add" || review.loading || !name.trim() || !url.trim() || (kind === "account" && (!user.trim() || !password.trim()))}
               onClick={() => void add()}
               className={primaryBtn}
             >

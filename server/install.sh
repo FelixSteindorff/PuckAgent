@@ -97,7 +97,12 @@ OWN="$( [ -f relay.env ] && sed "1,/^$MARK\$/d" relay.env || true)"
 # SMTP_PORT=465
 # SMTP_USER=
 # SMTP_PASSWORD=
-# SMTP_FROM="
+# SMTP_FROM=
+# Notifications on an iPhone app you built yourself, see README.md:
+# APNS_KEY_FILE=/apns/key.p8
+# APNS_KEY_ID=
+# APNS_TEAM_ID=
+# APNS_TOPIC="
 cat > relay.env <<EOF
 TZ=${ZONE:-UTC}
 PUBLIC_BASE=$SERVER
@@ -123,7 +128,7 @@ $MARK
 $OWN
 EOF
 [ -f config.toml ] || cp config.toml.example config.toml
-chmod 644 config.toml   # the container's own user reads it; it holds no keys
+mkdir -p apns; chmod 755 apns; [ ! -f apns/key.p8 ] || chown 10001 apns/key.p8; chmod 644 config.toml   # the container's own user reads it; it holds no keys
 
 say; say "Building and starting (the first time takes some minutes)…"
 docker compose up -d --build --remove-orphans

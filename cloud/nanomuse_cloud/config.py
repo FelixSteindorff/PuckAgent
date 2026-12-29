@@ -749,6 +749,14 @@ class Settings:
     # 1: the upstream is a nanoMuse runtime's /models/v1, whose choice of model the account's
     # devices may read and change (`/v1/me/models/roles`)
     model_roles: bool = field(default_factory=lambda: _env("CLOUD_MODEL_ROLES", "0") in ("1", "true", "yes"))
+    # Notifications on iPhones (phone_push.py): the operator's own APNs key, or the address of a
+    # relay that has one for the app in use. PUSH_GATEWAY_OPEN=1 lets other relays wake phones here.
+    apns_key_file: str = field(default_factory=lambda: _env("APNS_KEY_FILE", ""))
+    apns_key_id: str = field(default_factory=lambda: _env("APNS_KEY_ID", ""))
+    apns_team_id: str = field(default_factory=lambda: _env("APNS_TEAM_ID", ""))
+    apns_topic: str = field(default_factory=lambda: _env("APNS_TOPIC", ""))
+    push_gateway: str = field(default_factory=lambda: _env("PUSH_GATEWAY", ""))
+    push_gateway_open: bool = field(default_factory=lambda: _env("PUSH_GATEWAY_OPEN", "0") in ("1", "true", "yes"))
     connectors_file: str = field(default_factory=lambda: _env("CLOUD_CONNECTORS", ""))
     hub_enabled: bool = field(default_factory=lambda: _env("HUB_ENABLED", "1") not in ("0", "false", "no"))
     hub_frame_limit: int = field(default_factory=lambda: _int("HUB_FRAME_LIMIT", 16 * 1024 * 1024))

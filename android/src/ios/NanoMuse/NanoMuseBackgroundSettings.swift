@@ -27,6 +27,7 @@ struct NanoMuseBackgroundView: View {
             // What the phone really posts (NanoMuseScheduler, NanoMuseHub.notify): a routine's
             // reminder, and a note another device sent; a routine never runs in the background.
             NanoMuseCaption(text: AppLocalized("A notification is how the agent gets your attention: a routine came due and waits for you to open the app, or another of your devices sent a note through the hub."))
+            PuckPushCard(allowed: notifications == .authorized || notifications == .provisional) { await read() }
             backgroundCard
             NanoMuseCaption(text: AppLocalized("iOS pauses apps that are not on screen. With Background App Refresh on, iOS can wake the app for a moment around a routine's due time to post the reminder; the routine itself still waits for you to open the app."))
             devicesCard

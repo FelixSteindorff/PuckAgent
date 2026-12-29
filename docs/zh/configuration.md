@@ -358,7 +358,15 @@ url  = "{{vault:CALENDAR_WORK}}"   # the link is the secret: nanomuse vault set 
 [[connectors.calendar.feeds]]
 name = "Family"
 url  = "~/family.ics"
+
+[[connectors.calendar.feeds]]     # 日历账户（CalDAV），可读写
+name     = "iCloud"
+url      = "https://caldav.icloud.com"
+user     = "you@example.com"
+password = "{{vault:CALENDAR_ICLOUD}}"   # 专用密码
 ```
+
+填写 `user` 后，`url` 是日历账户的服务器，工具还可以使用 `add`、`change`、`delete` 和 `undo`；删除前会先询问，最近的更改可以撤销。
 
 `calendar` 可以读取日程、搜索、查找空闲时间，也能起草事件。草稿写入工作区的 `calendar/<date>-<title>.ics`，应用显示带「加入日历」按钮的卡片，工具本身不会直接修改日历。今天和明天的日程会加入系统提示，也显示在动态的「今天」下。`nanomuse calendar add NAME URL` 与连接页添加订阅的效果相同。
 

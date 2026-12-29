@@ -713,6 +713,7 @@ class Connections:
                 {
                     "name": f.name,
                     "from_app": f.name in app_names,
+                    "account": bool(f.user),
                     "events": status.get(f.name, {}).get("events", 0),
                     "fetched_at": status.get(f.name, {}).get("fetched_at"),
                     "error": status.get(f.name, {}).get("error", ""),
@@ -1259,12 +1260,23 @@ class Connections:
         if not _link_or_path(url):
             raise ValueError("the link must start with https:// (or be a path to an .ics file)")
         secret = _vault_name(name)
-        if self.vault.get(secret) != url:
+        user, password = (
+            str(body.get("user") or "").strip(),
+            str(body.get("password") or "").strip(),
+        )
+        entry = {"name": name, "url": f"{{{{vault:{secret}}}}}"}
+        if user:
+            if not url.startswith(("https://", "http://")):
+                raise ValueError("the server's address must start with https://")
+            if not password:
+                raise ValueError("the account needs its password, for iCloud an app-specific one")
+            entry = {"name": name, "url": url, "user": user, "password": entry["url"]}
+        if self.vault.get(secret) != (password if user else url):
             self.svc.app.calendar.states.pop(name, None)
-        self.vault.set(secret, url)
+        self.vault.set(secret, password if user else url)
         calendar = self._calendar_data()
         feeds = [f for f in calendar.get("feeds") or [] if f.get("name") != name]
-        feeds.append({"name": name, "url": f"{{{{vault:{secret}}}}}"})
+        feeds.append(entry)
         calendar["feeds"] = feeds
         calendar["enabled"] = True
         self._apply_calendar(calendar)

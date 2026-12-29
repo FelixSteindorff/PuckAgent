@@ -89,7 +89,7 @@ class ModelRoles:
         if row.get("source") == CHATGPT_PROVIDER:
             return LLMSettings(provider=CHATGPT_PROVIDER, model=row["model"], base_url=None)
         try:
-            fields = self.svc.connections.endpoints.slot_fields(str(row.get("source") or ""))
+            fields: dict[str, Any] = self.svc.connections.endpoints.slot_fields(str(row.get("source") or ""))
         except ValueError:  # removed since
             return None
         return LLMSettings(**fields, model=row["model"])
@@ -327,9 +327,7 @@ def build_router(roles: ModelRoles) -> APIRouter:
             return _error(404, "off")
         try:
             body = json.loads(await request.body())
-            return roles.choose(
-                *(str(body.get(k) or "") for k in ("role", "source", "model"))
-            )
+            return roles.choose(*(str(body.get(k) or "") for k in ("role", "source", "model")))
         except (ValueError, AttributeError) as exc:
             return _error(400, str(exc))
 

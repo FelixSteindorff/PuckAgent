@@ -549,6 +549,7 @@ enum NanoMuseCloud {
     /// chats, memory, feed, goals and face stay on the phone — put aside for its return — only
     /// with `keep` (the sign-out sheet's switch, off by default; contract C12).
     static func signOut(keep: Bool = false) async {
+        await PuckPush.shared.leave()
         NanoMuseHub.shared.stop()
         if let inst = instance, let key = ProviderKeychainHelper.loadAPIKey(instanceId: inst.id), !key.isEmpty {
             _ = try? await call("POST", "/v1/auth/sign-out", body: nil, token: key)
@@ -867,6 +868,14 @@ enum NanoMuseCloud {
             throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
         }
         return try await call(change == nil ? "GET" : "PUT", "/v1/me/models/roles", body: change, token: key)
+    }
+
+    /// Which phones take notifications (`/v1/me/push`), and the changes to it.
+    static func push(_ method: String = "GET", _ path: String = "", _ body: [String: Any]? = nil) async throws -> [String: Any] {
+        guard let key = apiKey, !key.isEmpty else {
+            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
+        }
+        return try await call(method, "/v1/me/push" + path, body: body, token: key)
     }
 
     /// One change to the goals and routines the account's server carries out

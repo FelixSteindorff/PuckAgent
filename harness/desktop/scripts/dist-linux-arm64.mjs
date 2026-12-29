@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Build the Linux ARM64 .deb package with our canonical `nanoMuse-Desktop-<version>-linux-arm64.deb`
+// Build the Linux ARM64 .deb package with our canonical `Puck-Desktop-<version>-linux-arm64.deb`
 // filename (avoiding electron-builder's default `${arch}` expansion and shell-quoting pitfalls).
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";

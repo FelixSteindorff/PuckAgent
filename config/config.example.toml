@@ -193,6 +193,12 @@ day_end = "18:00"
 # [[connectors.calendar.feeds]]
 # name = "Work"
 # url = "{{vault:CALENDAR_WORK}}"
+# A calendar account (CalDAV) can also be written: iCloud, Nextcloud, Fastmail, GMX and others.
+# [[connectors.calendar.feeds]]
+# name = "iCloud"
+# url = "https://caldav.icloud.com"
+# user = "me@example.org"
+# password = "{{vault:CALENDAR_ICLOUD}}"   # an app-specific password
 
 [connectors.contacts]
 # The address book: .vcf exports (Google Contacts, iCloud, Outlook, a phone) as files or
