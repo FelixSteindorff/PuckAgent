@@ -690,6 +690,7 @@ struct UnifiedModelPicker: View {
                 }
             } label: {
                 Image(systemName: expandedGroupIds.contains(group.id) ? "chevron.up" : "chevron.down")
+                    .accessibilityLabel(Text(expandedGroupIds.contains(group.id) ? AppLocalized("Collapse") : AppLocalized("Expand"))) // nanoMuse: an icon says nothing to VoiceOver
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                     .frame(width: 28, height: 28)
@@ -1052,6 +1053,7 @@ struct UnifiedModelPicker: View {
                         }
                     } label: {
                         Image(systemName: collapsed ? "chevron.down" : "chevron.up")
+                            .accessibilityLabel(Text(collapsed ? AppLocalized("Expand") : AppLocalized("Collapse"))) // nanoMuse: an icon says nothing to VoiceOver
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                             .frame(width: 28, height: 28)

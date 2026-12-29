@@ -496,6 +496,7 @@ struct ModelGroupDetailView: View {
                 removeMember(entryId: entryId, from: group)
             } label: {
                 Image(systemName: "trash")
+                    .accessibilityLabel(Text(AppLocalized("Remove"))) // nanoMuse: an icon says nothing to VoiceOver
                     .font(.caption)
                     .foregroundStyle(.red)
             }

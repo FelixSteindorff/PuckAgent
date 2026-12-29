@@ -51,7 +51,7 @@ internal object PermissionDiagnostics {
             val setting = if (permissions.isEmpty() || Manifest.permission.POST_NOTIFICATIONS in permissions) {
                 "Notifications"
             } else "Permissions"
-            body.put("fix", "Android Settings → Apps → nanoMuse → $setting")
+            body.put("fix", "Android Settings → Apps → Puck → $setting")
         }
         return body
     }

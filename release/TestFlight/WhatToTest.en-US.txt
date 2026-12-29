@@ -1,0 +1,7 @@
+New in this version:
+- Notifications: Puck reaches you on the lock screen when it has something for you or needs an approval. Turn it on under Settings, Notifications from the server.
+- The name Puck is used everywhere.
+
+Please test:
+- Turn notifications on and tap "Send a test".
+- Tap a notification: it should open the right place.

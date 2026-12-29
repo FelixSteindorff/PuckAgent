@@ -93,13 +93,14 @@ struct ISHTerminalView: View {
             )
         }
         .background(Color.black)
-        .navigationTitle("nanoMuse Shell")
+        .navigationTitle("Puck Shell")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if showCloseButton {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
+                            .accessibilityLabel(Text(AppLocalized("Close"))) // nanoMuse: an icon says nothing to VoiceOver
                     }
                 }
             }
@@ -108,6 +109,7 @@ struct ISHTerminalView: View {
                     viewModel.clearScreen()
                 } label: {
                     Image(systemName: "paintbrush")
+                        .accessibilityLabel(Text(AppLocalized("Clear"))) // nanoMuse: an icon says nothing to VoiceOver
                 }
             }
         }

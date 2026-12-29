@@ -198,7 +198,7 @@ struct NanoMuseHandsView: View {
             NanoMuseCard {
                 NanoMuseLinkRow(title: AppLocalized("Hands on your computers")) { NanoMuseComputersView() }
             }
-            NanoMuseCaption(text: AppLocalized("A computer with nanoMuse Desktop can operate its own apps, terminal and browser. Ask from here and the result comes back to this chat."))
+            NanoMuseCaption(text: AppLocalized("A computer with Puck Desktop can operate its own apps, terminal and browser. Ask from here and the result comes back to this chat."))
         }
     }
 

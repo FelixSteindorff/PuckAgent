@@ -149,7 +149,7 @@ test('canonical bundle/exe app identity preserves dashes in titles and prevents 
   const winGrant = [{ id: 'g2', target: 'computer_app:Google Chrome (chrome.exe)', at: 1 }]
   assert.equal(grantCovers(winGrant, 'Google Chrome (CHROME.EXE)', 's1'), true)
   assert.equal(grantCovers(winGrant, 'Google Chrome (evil.exe)', 's1'), false)
-  assert.equal(isOwnApp('nanoMuse (nanoMuse.exe)'), true)
+  assert.equal(isOwnApp('Puck (nanoMuse.exe)'), true)
 })
 
 test('the tasks a reminder starts are read from the harness framing', () => {
@@ -160,9 +160,9 @@ test('the tasks a reminder starts are read from the harness framing', () => {
   assert.deepEqual(scheduleRunIds('send [SCHEDULE REMINDER] now'), [])
 })
 
-test('the own window of nanoMuse is never an app to allow', () => {
+test('the own window of Puck is never an app to allow', () => {
   assert.equal(isOwnApp('Electron'), true)
-  assert.equal(isOwnApp('nanoMuse (io.github.nanomuse.desktop)'), true)
+  assert.equal(isOwnApp('Puck (io.github.nanomuse.desktop)'), true)
   assert.equal(isOwnApp('微信 (com.tencent.xinWeChat)'), false)
   assert.equal(isOwnApp(''), false)
 })

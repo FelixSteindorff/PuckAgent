@@ -1,5 +1,7 @@
 # Contributing
 
+**Puck in short:** issues and pull requests are welcome in English or German. Sign your commits (`git commit -s`), keep keys and private addresses out, and describe how you tested. A change that also helps nanoMuse is best sent there first. Run `python scripts/puck_brand.py --check` when you touched visible text. The rest of this page is nanoMuse's guide; its checks and conventions apply here too, its Discord and roadmap belong to that project.
+
 Open an issue or send a pull request; either one helps nanoMuse get better. Use nanoMuse for a real task, report what broke, then pick something focused. For anything larger than a fix, open an issue first so we can agree on the shape. [docs/roadmap.md](docs/roadmap.md) says where help is wanted and where to start in each area. For a quick question or to talk through an idea before writing it up, there is a [Discord](https://discord.gg/bkTySmm28X); decisions still land in issues and pull requests, where they can be found later.
 
 [AGENTS.md](AGENTS.md) is the short version of this file for coding agents and for people in a hurry: the layout, the check commands per area, and the conventions below in one screen. The two must agree; when they do not, fix both.

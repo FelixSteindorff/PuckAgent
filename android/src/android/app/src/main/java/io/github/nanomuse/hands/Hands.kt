@@ -332,7 +332,7 @@ object Hands {
         val on = enabled(context)
         val r = readiness(context)
         return buildString {
-            append("## Apps without an API — the ladder (nanoMuse)\n")
+            append("## Apps without an API — the ladder (Puck)\n")
             append("Most everyday apps here (12306, 微信, 支付宝, 美团, 淘宝, 京东…) have no API. Climb in this order and say which rung you are on before you start: ")
             append("(1) a skill, a CLI or an MCP server; (2) the page fetched with the user's login or `browser_use`; (3) the phone's own screen, last. ")
             append("A task is rarely all screen. Find the number with a command and the button with the screen. The app checks permission before acting.\n")

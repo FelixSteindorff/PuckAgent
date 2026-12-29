@@ -433,6 +433,9 @@ struct ToolCapsuleView: View {
             .onTapGesture {
                 detailBlock = block
             }
+            .accessibilityElement(children: .combine) // nanoMuse: one stop per step, opened with a double tap
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { detailBlock = block }
             .contextMenu {
                 // [T-ios-msg-contextmenu-recursion-crash] Gate the eager menu
                 // tree behind an Equatable key so this tool cell's body churn
@@ -1026,7 +1029,7 @@ struct TypingIndicator: View {
     /// `.soulMdChanged` Notification — same wiring used by `AssistantSoulName`.
     @State private var soulName: String = {
         let n = SoulStore.cachedMetadata.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return n.isEmpty ? "nanoMuse" : n
+        return n.isEmpty ? "Puck" : n
     }()
 
     var body: some View {
@@ -1044,7 +1047,7 @@ struct TypingIndicator: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .soulMdChanged)) { _ in
             let n = SoulStore.cachedMetadata.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            soulName = n.isEmpty ? "nanoMuse" : n
+            soulName = n.isEmpty ? "Puck" : n
         }
         .font(.system(size: 15, weight: .medium))
         .foregroundStyle(ChatColors.tertiaryText)
@@ -1123,6 +1126,7 @@ private struct ToolCopyButton: View {
             }
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .accessibilityLabel(Text(copied ? AppLocalized("Copied") : AppLocalized("Copy"))) // nanoMuse: an icon says nothing to VoiceOver
                 .font(.system(size: 11))
                 .frame(width: 16, height: 16)
                 .foregroundStyle(copied ? accentColor : accentColor.opacity(0.4))

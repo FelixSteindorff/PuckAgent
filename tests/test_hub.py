@@ -173,7 +173,7 @@ def test_notify_passes_untrusted_text_without_script_interpolation(
     res = actions.notify("hello\x00world", "--icon=/etc/passwd")
     assert res == {"ok": True, "shown": True}
     cmd, _ = calls.pop()
-    assert cmd == ["notify-send", "-a", "nanoMuse", "--", "--icon=/etc/passwd", "helloworld"]
+    assert cmd == ["notify-send", "-a", "Puck", "--", "--icon=/etc/passwd", "helloworld"]
 
     with pytest.raises(actions.ActionError) as exc:
         actions.notify("\x00   ")
@@ -211,7 +211,7 @@ def test_notify_preserves_literal_boundary_character(
     text = "x" * 399 + tail + "suffix"
     assert actions.notify(text, "\x00") == {"ok": True, "shown": True}
     command = calls[0]
-    assert command[-2:] == ["x" * 399 + tail, "nanoMuse"]
+    assert command[-2:] == ["x" * 399 + tail, "Puck"]
     assert "suffix" not in command[2]
     assert "x" * 399 not in command[2]
 
@@ -262,9 +262,9 @@ def test_notify_arguments_remain_literal_in_native_powershell(
 
 
 def test_cloud_urls() -> None:
-    assert hub_url("https://cloud.nanomuse.cn/") == "wss://cloud.nanomuse.cn/v1/hub"
+    assert hub_url("https://puck-server.invalid/") == "wss://puck-server.invalid/v1/hub"
     assert hub_url("http://127.0.0.1:8080") == "ws://127.0.0.1:8080/v1/hub"
-    assert model_url("https://cloud.nanomuse.cn") == "https://cloud.nanomuse.cn/v1"
+    assert model_url("https://puck-server.invalid") == "https://puck-server.invalid/v1"
     # contract C4: the chat default when offered, else the first chat model; the hands
     # default is a separate pick (the relay's `for` field, else what the id says it sees)
     assert CloudClient.recommended_model([{"id": "x"}, {"id": "deepseek-v4.1-flash"}]) == "x"
@@ -824,7 +824,7 @@ def hub_server(
     async def fake_models(self: CloudClient) -> list[dict[str, Any]]:
         return [{"id": "qwen3.8-27b"}, {"id": "other"}]
 
-    def fake_notify(text: str, title: str = "nanoMuse") -> dict[str, Any]:
+    def fake_notify(text: str, title: str = "Puck") -> dict[str, Any]:
         assert text and title
         return {"ok": True, "shown": True}
 
@@ -1023,7 +1023,7 @@ def test_hosted_sign_in_does_not_reload_an_unrelated_model(
 def test_hosted_runtime_starts_signed_in_from_the_environment(
     settings: Settings, relay: FakeRelay, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """nanoMuse Web: the gateway hands the container the account key; the runtime comes up
+    """Puck Web: the gateway hands the container the account key; the runtime comes up
     signed in, on the hub under the given name, with the relay as its model and no first run."""
     settings.server.token = "secret-token"
     settings.cloud.base_url = relay.base_url

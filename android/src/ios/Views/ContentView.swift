@@ -998,7 +998,7 @@ struct ContentView: View {
     /// Soul name shown as the sidebar title. Sourced from SOUL.md, falls
     /// back to "nanoMuse". Refreshed whenever SoulStore posts .soulMdChanged.
     @State private var soulName: String = SoulStore.cachedMetadata.name.isEmpty
-        ? "nanoMuse" : SoulStore.cachedMetadata.name
+        ? "Puck" : SoulStore.cachedMetadata.name
     /// Subtitle state shown under the "nanoMuse" sidebar title. nil hides the
     /// row; otherwise it renders as small capsules per type or a single
     /// status string. Refreshed by a 5s timer.
@@ -1256,7 +1256,7 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let wide = isIPad && geo.size.width >= compactThreshold
+            let wide = geo.size.width >= compactThreshold && (isIPad || geo.size.height >= 600) // nanoMuse: an open iPhone Duo too, never a phone lying flat
             Group {
                 if wide {
                     splitLayout
@@ -2756,7 +2756,7 @@ struct ContentView: View {
         // and can't drop a .soulMdChanged notification arriving during reconstruction.
         .onReceive(NotificationCenter.default.publisher(for: .soulMdChanged)) { _ in
             let n = SoulStore.cachedMetadata.name
-            soulName = n.isEmpty ? "nanoMuse" : n
+            soulName = n.isEmpty ? "Puck" : n
         }
     }
 
@@ -3934,7 +3934,7 @@ struct ContentView: View {
                 .padding(.bottom, 4)
 
             VStack(spacing: 8) {
-                Text("Welcome to nanoMuse")
+                Text("Welcome to Puck")
                     .font(.title2.bold())
                 Text("Your first On-Device Agent is almost ready.")
                     .font(.subheadline)
@@ -5553,7 +5553,7 @@ struct ContentView: View {
                 done += 1
                 if msg.isToolResultOnly { continue }
 
-                let role = msg.role == .user ? "User" : "nanoMuse"
+                let role = msg.role == .user ? "User" : "Puck"
                 let time = timeFmt.string(from: msg.createdAt)
                 var parts: [String] = []
                 for part in msg.parts {
@@ -7435,7 +7435,7 @@ private struct SettingsSheet: View {
                     NavigationLink {
                         NanoMuseSettingsHomeView()
                     } label: {
-                        Label("nanoMuse", systemImage: "sparkles")
+                        Label("Puck", systemImage: "sparkles")
                     }
                 }
                 } // nanoMuse:
@@ -7684,7 +7684,7 @@ private struct SettingsSheet: View {
                         AboutView()
                     } label: {
                         Label {
-                            Text("About nanoMuse")
+                            Text("About Puck")
                         } icon: {
                             Image(systemName: "info")
                                 .font(.system(size: 9))
@@ -7693,7 +7693,7 @@ private struct SettingsSheet: View {
                                 .background(.indigo, in: Circle())
                         }
                     }
-                    Link(destination: URL(string: "https://github.com/nano-muse/nanoMuse/blob/main/docs/privacy.md")!) {
+                    Link(destination: URL(string: "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/privacy.md")!) {
                         Label {
                             Text("Privacy Policy")
                         } icon: {
@@ -7915,7 +7915,7 @@ private struct SettingsSheet: View {
         components.scheme = "mailto"
         components.path = "dev@openminis.app"
         components.queryItems = [
-            URLQueryItem(name: "subject", value: "nanoMuse Feedback"),
+            URLQueryItem(name: "subject", value: "Puck Feedback"),
             URLQueryItem(name: "body", value: body),
         ]
         return components.url
@@ -7943,7 +7943,7 @@ private struct SettingsSheet: View {
         |-------|-------|
         | Platform | iOS |
         | OS Version | iOS \(iosVersion) |
-        | nanoMuse Version | \(appVersion) (build \(build)) |
+        | Puck Version | \(appVersion) (build \(build)) |
         | Device Model | \(device) |
 
         ## 🔁 Steps to Reproduce
@@ -7966,7 +7966,7 @@ private struct SettingsSheet: View {
 
         """
 
-        var components = URLComponents(string: "https://github.com/nano-muse/nanoMuse/issues/new")
+        var components = URLComponents(string: "https://github.com/FelixSteindorff/PuckAgent/issues/new")
         components?.queryItems = [
             URLQueryItem(name: "template", value: "bug_report.md"),
             URLQueryItem(name: "title", value: "[Bug] "),

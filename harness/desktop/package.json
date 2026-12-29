@@ -2,8 +2,8 @@
   "name": "nanomuse-desktop",
   "private": true,
   "version": "1.0.12",
-  "description": "nanoMuse Desktop: the nanoMuse desktop built on DeepSeek Harness. The harness's web app in a window of our own, with nanoMuse's account, face, Hands and Reach as plugins and the runtime for the hands bundled.",
-  "homepage": "https://nanomuse.cn/",
+  "description": "Puck Desktop, built on nanoMuse and DeepSeek Harness. The web app in a window of its own, with the account, face, Hands and Reach as plugins and the runtime for the hands bundled.",
+  "homepage": "https://github.com/FelixSteindorff/PuckAgent",
   "license": "GPL-3.0-or-later",
   "engines": {
     "node": ">=22"

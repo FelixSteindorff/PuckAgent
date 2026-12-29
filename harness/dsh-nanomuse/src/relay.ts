@@ -251,6 +251,35 @@ export interface RelayDocsResponse {
   docs: RelayDoc[]
 }
 
+/** One Feed entry of the account (`GET /v1/sync/feed`). */
+export interface RelayFeedEntry {
+  id: string
+  device: string
+  deviceName: string
+  kind: string
+  title: string
+  text: string
+  area: string
+  quiet: boolean
+  /** The person's like, set from any device. */
+  liked: boolean
+  /** Unix seconds. */
+  createdAt: number
+  deleted: boolean
+}
+
+/** An own entry to keep, or any entry's id to like or delete (`POST /v1/sync/feed`). */
+export interface RelayFeedPush {
+  id: string
+  kind?: 'run' | 'post'
+  title?: string
+  text?: string
+  area?: string
+  created_at?: number
+  liked?: boolean
+  deleted?: boolean
+}
+
 /** Payload sent when upserting one synced API provider (`PUT /v1/me/providers/{id}`). */
 export interface RelayProviderPayload {
   provider: string
@@ -741,6 +770,40 @@ export class Relay {
     return { rev: Number(body.rev ?? 0), docs }
   }
 
+  /** The account's Feed entries after `since`, deletions included (`GET /v1/sync/feed`). */
+  async syncFeed(apiKey: string, since = 0): Promise<{ cursor: number; more: boolean; entries: RelayFeedEntry[] }> {
+    const res = await this.fetchImpl(`${this.origin}/v1/sync/feed?since=${Math.max(0, Math.floor(since))}`, { operation: 'Relay.syncFeed', headers: this.auth(apiKey) })
+    if (!res.ok) await fail(res)
+    const body = (await res.json()) as { cursor?: unknown; more?: unknown; entries?: Record<string, unknown>[] }
+    return {
+      cursor: Number(body.cursor ?? 0),
+      more: body.more === true,
+      entries: (Array.isArray(body.entries) ? body.entries : []).map((e) => ({
+        id: String(e.id ?? ''),
+        device: String(e.device ?? ''),
+        deviceName: String(e.device_name ?? ''),
+        kind: String(e.kind ?? ''),
+        title: String(e.title ?? ''),
+        text: String(e.text ?? ''),
+        area: String(e.area ?? ''),
+        quiet: e.quiet === true,
+        liked: e.liked === true,
+        createdAt: Number(e.created_at ?? 0),
+        deleted: e.deleted === true,
+      })),
+    }
+  }
+
+  async pushSyncFeed(apiKey: string, device: string, entries: RelayFeedPush[]): Promise<void> {
+    const res = await this.fetchImpl(`${this.origin}/v1/sync/feed`, {
+      method: 'POST',
+      operation: 'Relay.pushSyncFeed',
+      headers: { ...this.auth(apiKey), ...JSON_HEADERS },
+      body: JSON.stringify({ device, entries }),
+    })
+    if (!res.ok) await fail(res)
+  }
+
   /** Upsert one synced living document (`PUT /v1/me/docs/{name}`). Throws `RelayError(409, 'doc_conflict')` on CAS mismatch. */
   async putDoc(
     apiKey: string,
@@ -836,6 +899,31 @@ export class Relay {
       rev: Number(body.rev ?? 0),
       count: Number(body.count ?? 0),
     }
+  }
+
+  /** Which model answers the chat and which the background work, on every device (`/v1/me/models/roles`); 404 on a relay without it. */
+  async modelRoles(apiKey: string, change?: { role: string; source: string; model: string }): Promise<Record<string, unknown>> {
+    const res = await this.fetchImpl(`${this.origin}/v1/me/models/roles`, {
+      operation: 'Relay.modelRoles',
+      headers: change ? { ...this.auth(apiKey), ...JSON_HEADERS } : this.auth(apiKey),
+      ...(change ? { method: 'PUT', body: JSON.stringify(change) } : {}),
+      signal: AbortSignal.timeout(25_000),
+    })
+    if (!res.ok) await fail(res)
+    return (await res.json()) as Record<string, unknown>
+  }
+
+  /** Change the goals and routines the account's runtime carries out (`POST /v1/me/plan`): `{ id, plan }`. */
+  async changePlan(apiKey: string, change: Record<string, unknown>): Promise<{ id: string; plan: Record<string, unknown> }> {
+    const res = await this.fetchImpl(`${this.origin}/v1/me/plan`, {
+      operation: 'Relay.changePlan',
+      method: 'POST',
+      headers: { ...this.auth(apiKey), ...JSON_HEADERS },
+      body: JSON.stringify(change),
+      signal: AbortSignal.timeout(25_000),
+    })
+    if (!res.ok) await fail(res)
+    return (await res.json()) as { id: string; plan: Record<string, unknown> }
   }
 
   /** Upsert one synced own-key API provider (`PUT /v1/me/providers/{id}`). */

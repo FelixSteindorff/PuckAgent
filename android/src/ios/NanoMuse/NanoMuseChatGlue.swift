@@ -75,11 +75,13 @@ extension AIChatViewModel {
         let key = nmSessionKey
         var parts: [String] = []
         if let safety = NanoMuseSafetyLevel.promptParagraph(isDirectLocalTurn: directLocalAgentTurn != nil) { parts.append(safety) }
-        if let user = NanoMuseSystemFiles.userPromptFragment() { parts.append(user) }
         if let goal = NanoMuseGoalFlow.systemAddendum(session: key) { parts.append(goal) }
         if let feed = NanoMuseFeedFlow.systemAddendum(session: key, memoryEnabled: memoryEnabled) { parts.append(feed) }
         if let addenda = NanoMuseSessionAddenda.forPrompt(session: key) { parts.append(addenda) }
         if let naming = NanoMuseFirstConversation.shared.systemAddendum(session: key) { parts.append(naming) }
+        if let plan = NanoMuseServerPlan.shared.promptFragment { parts.append(plan) }
+        // Last, next to the conversation, where a model weighs it most.
+        if let user = NanoMuseSystemFiles.userPromptFragment() { parts.append(user) }
         guard !parts.isEmpty else { return "" }
         return "\n\n" + parts.joined(separator: "\n\n")
     }

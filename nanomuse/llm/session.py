@@ -3,7 +3,7 @@
 OpenCode Go asks every client to name itself with its own user agent and to send one stable id
 per conversation in ``x-opencode-session`` (opencode.ai/docs/go, "Where can I use it?"). The
 catalogue names such a header in an entry's ``session_header``; the chat clients add it to each
-request with :func:`session_id`, and name nanoMuse with :data:`USER_AGENT`.
+request with :func:`session_id`, and name Puck with :data:`USER_AGENT`.
 
 The agent loop says which conversation it is working on with :func:`conversation`, a context
 variable, so every call made while the turn runs (the hands' model included) carries the same
@@ -11,7 +11,7 @@ id without threading it through each ``ask``. A call made outside a conversation
 test, a background summary) carries the client's own id instead, stable for as long as the
 client lives.
 
-nanoMuse Cloud wants more than the conversation (relay 0.31, docs/cloud.md "Provenance"):
+Puck Server wants more than the conversation (relay 0.31, docs/cloud.md "Provenance"):
 who started the turn (:func:`turn`: a person, a scheduled task, the feed's routine, a goal's
 check, another device through the hub), which turn of the conversation it is and which model
 call within it, and for a screen operation which task and step (:func:`trajectory`). The
@@ -90,9 +90,9 @@ def cache_key(base_url: str | None, fallback: str) -> str | None:
 
 def client_headers(extra: dict[str, str] | None, session_header: str = "") -> dict[str, str]:
     """The headers a client sends on every request: the slot's ``extra_headers``, plus
-    nanoMuse's own user agent (one the person set in ``extra_headers`` stands). Every vendor
-    is told the client's name, as the phone apps and the desktop tell it: nanoMuse Cloud
-    answers the nanoMuse clients only and would take the SDK's own string for a script, and
+    Puck's own user agent (one the person set in ``extra_headers`` stands). Every vendor
+    is told the client's name, as the phone apps and the desktop tell it: Puck Server
+    answers the Puck clients only and would take the SDK's own string for a script, and
     a vendor with a session header (OpenCode Go) asks for the name outright."""
     headers = dict(extra or {})
     if not any(k.lower() == "user-agent" for k in headers):
@@ -149,7 +149,7 @@ _last_turn: ContextVar[tuple[str, str]] = ContextVar("nanomuse_last_turn", defau
 
 #: what this runtime says of itself to the relay, set once by the hub service
 _device_id = ""
-_cloud_host = "cloud.nanomuse.cn"
+_cloud_host = "puck-server.invalid"
 
 
 def run_of(source: str) -> str:
@@ -236,7 +236,7 @@ def set_cloud_base(base_url: str) -> None:
 
 
 def is_cloud(base_url: str | None) -> bool:
-    """Whether a slot's endpoint is nanoMuse Cloud (its models, under the account's key)."""
+    """Whether a slot's endpoint is Puck Server (its models, under the account's key)."""
     return (urlparse(base_url or "").hostname or "").lower() == _cloud_host
 
 

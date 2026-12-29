@@ -642,7 +642,7 @@ private struct MinisImageView: View {
             }
         } else if let url {
             // Fall through to default async loading for non-minis URLs
-            let maxH = UIScreen.main.bounds.height / 2
+            let maxH = NanoMuseWindow.bounds.height / 2
             AsyncImage(url: url) { phase in
                 switch phase {
                 case .success(let image):
@@ -656,6 +656,8 @@ private struct MinisImageView: View {
                         .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .onTapGesture { showFullscreen = true }
+                        .accessibilityLabel(Text(AppLocalized("Image"))) // nanoMuse
+                        .accessibilityAddTraits(.isButton)
                         .fullScreenCover(isPresented: $showFullscreen) {
                             AsyncImagePreviewView(url: url)
                         }
@@ -671,7 +673,7 @@ private struct MinisImageView: View {
 
     @ViewBuilder
     private func minisImageContent(url: URL) -> some View {
-        let maxH = UIScreen.main.bounds.height / 2
+        let maxH = NanoMuseWindow.bounds.height / 2
         if let image = loadedImage {
             Image(uiImage: image)
                 .resizable()
@@ -683,6 +685,8 @@ private struct MinisImageView: View {
                 .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onTapGesture { showFullscreen = true }
+                .accessibilityLabel(Text(AppLocalized("Image"))) // nanoMuse
+                .accessibilityAddTraits(.isButton)
                 .fullScreenCover(isPresented: $showFullscreen) {
                     ImagePreviewView(image: image)
                 }
@@ -792,6 +796,7 @@ struct MinisImageFilePreviewView: View {
             .overlay(alignment: .topLeading) {
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
+                        .accessibilityLabel(Text(AppLocalized("Close"))) // nanoMuse: an icon says nothing to VoiceOver
                         .font(.body.weight(.semibold))
                         .foregroundStyle(ChatColors.primaryText)
                         .frame(width: 44, height: 44)

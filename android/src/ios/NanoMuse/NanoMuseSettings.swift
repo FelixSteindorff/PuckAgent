@@ -148,7 +148,7 @@ struct NanoMuseSettingsHomeView: View {
             Group {
                 NanoMuseRowDivider()
                 NanoMuseLinkRow(title: AppLocalized("Mount External Folders")) { MountedFoldersSettingsView() }
-                if #available(iOS 17.0, *) {
+                if #available(iOS 17.0, *), AppIdentity.usesICloud {
                     NanoMuseRowDivider()
                     NanoMuseLinkRow(title: AppLocalized("iCloud Sync")) { CloudSyncSettingsV2View() }
                 }
@@ -176,7 +176,7 @@ struct NanoMuseSettingsHomeView: View {
 
     private var aboutCard: some View {
         NanoMuseCard {
-            NanoMuseLinkRow(title: AppLocalized("About nanoMuse")) { AboutView() }
+            NanoMuseLinkRow(title: AppLocalized("About Puck")) { AboutView() }
             NanoMuseRowDivider()
             NanoMuseLinkRow(title: AppLocalized("Announcements")) { NanoMuseAnnouncementsView() }
             NanoMuseRowDivider()
@@ -221,9 +221,9 @@ struct NanoMuseSettingsHomeView: View {
 /// The project's public pages.
 enum NanoMuseLinks {
     /// The policy on the site (docs/privacy.md is its source), as Android's PRIVACY_URL.
-    static let privacy = URL(string: "https://nanomuse.cn/privacy/")!
+    static let privacy = URL(string: "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/privacy.md")!
     /// The own-key guide on the site (docs/own-key.md), when the relay sent no address of its own (Android's OWN_KEY_DOCS).
-    static let ownKeyDocs = "https://nanomuse.cn/own-key"
+    static let ownKeyDocs = "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/own-key.md"
 
     /// A new GitHub issue with the build and the device filled in (no personal data): the
     /// issue form's fields by id (.github/ISSUE_TEMPLATE/bug_report.yml); a bare `body`
@@ -232,7 +232,7 @@ enum NanoMuseLinks {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
-        var components = URLComponents(string: "https://github.com/nano-muse/nanoMuse/issues/new")!
+        var components = URLComponents(string: "https://github.com/FelixSteindorff/PuckAgent/issues/new")!
         components.queryItems = [
             URLQueryItem(name: "template", value: "bug_report.yml"),
             URLQueryItem(name: "labels", value: "bug,ios"),
@@ -240,7 +240,7 @@ enum NanoMuseLinks {
             URLQueryItem(name: "version", value: "\(version) (\(build))"),
             URLQueryItem(name: "os", value: "iOS \(UIDevice.current.systemVersion), \(UIDevice.current.model)"),
         ]
-        return components.url ?? URL(string: "https://github.com/nano-muse/nanoMuse/issues")!
+        return components.url ?? URL(string: "https://github.com/FelixSteindorff/PuckAgent/issues")!
     }
 }
 
@@ -273,6 +273,7 @@ extension NanoMuseFirstRun {
 struct NanoMuseRoutinesView: View {
     @ObservedObject private var scheduler = NanoMuseScheduler.shared
     @ObservedObject private var goals = NanoMuseGoalStore.shared
+    @ObservedObject private var server = NanoMuseServerPlan.shared
     @State private var editing: NanoMuseRoutine?
     @Environment(\.openURL) private var openURL
 
@@ -282,6 +283,9 @@ struct NanoMuseRoutinesView: View {
                 Text(AppLocalized("A routine is a message the agent sends itself at a set time, in its own conversation. On the iPhone it runs only while the app is open: when it comes due while the app is asleep, the phone shows a reminder, and the run happens as soon as you open the app. Nothing runs in the background."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            }
+            if server.writable {
+                Section { NanoMuseServerPlanSection(onNewRoutine: { editing = NanoMuseRoutine(label: "", prompt: "", hour: 9, minute: 0) }) }
             }
             if scheduler.routines.isEmpty {
                 Section {

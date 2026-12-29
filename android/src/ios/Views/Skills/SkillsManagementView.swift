@@ -139,7 +139,7 @@ struct SkillsManagementView: View {
                     Button {
                         showSkillsBrowser = true
                     } label: {
-                        Label(AppLocalized("nanoMuse Skills"), systemImage: "globe")
+                        Label(AppLocalized("Puck Skills"), systemImage: "globe")
                     }
                     // Skill iCloud sync is wired through SyncV2; hide the
                     // force-sync entry entirely when the user has the
@@ -662,6 +662,7 @@ private struct SkillDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { shareSkill() } label: {
                     Image(systemName: "square.and.arrow.up")
+                        .accessibilityLabel(Text(AppLocalized("Share"))) // nanoMuse: an icon says nothing to VoiceOver
                 }
                 .disabled(skill == nil)
             }
@@ -928,7 +929,7 @@ struct MinisSkillsBrowserView: View {
                     .animation(.spring(response: 0.3), value: coordinator.hudState)
                 }
             }
-            .navigationTitle("nanoMuse Skills")
+            .navigationTitle("Puck Skills")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

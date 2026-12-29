@@ -4,10 +4,22 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Puck
+
+- Renamed the apps to Puck, with ids, addresses and update checks of their own. There is no default server any more.
+- Added `server/install.sh`: one command sets up the agent, its web app and the relay on a fresh Debian or Ubuntu machine.
+- Added `release/` for building the Linux and the iPhone app with your own ids.
+
 ### Cloud
 
 ### Runtime
 
+- Added provider sync to the runtime: a provider with your own key now reaches the web console from the phone and desktop apps, and back.
+- Added *Models for all devices* to the web console, the desktop plugin and the iPhone app, over `GET`/`PUT /v1/me/models/roles` on a relay with `CLOUD_MODEL_ROLES=1`.
+- Goals and routines belong to the account's always-on server and can be made, changed, paused and deleted from the web, desktop and iPhone apps (`POST /v1/me/plan` on the relay). What a device kept to itself moves over by itself; a routine can stay on the iPhone. Several goals now share the background interval, each gets its turn.
+- iPhone: with VoiceOver a chat message is one element ("You: …") with its actions in the rotor, and a double tap opens it in parts.
+- Added one choice of model for the chat and one for background work (`GET`/`PUT /api/models/roles`), served to every device at `/models/v1`. The config file's model answers when the chosen one does not.
+- Added sharing of one ChatGPT sign-in: with `[server] share_url` set, the runtime offers it to the account's other devices as a provider with a key of its own.
 - Fixed Telegram's missing typing indicator for plain text replies, including replies sent all at once. For #1139.
 - Added fixed request headers for remote MCP servers. Streamable HTTP and SSE now send them only to the configured origin. `config show` masks the values, and older Python clients prompt for an upgrade if they cannot enforce that limit.
 - Fixed removed or replaced MCP servers keeping old tools connected after a restart or when setup was still in progress.

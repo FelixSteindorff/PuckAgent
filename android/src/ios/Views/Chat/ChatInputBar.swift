@@ -273,6 +273,7 @@ private struct AttachmentChip: View {
         }
         .onAppear { loadThumbnailIfNeeded() }
         .onTapGesture { showPreview = true }
+        .accessibilityAddTraits(.isButton) // nanoMuse: a tap gesture alone is not announced
         .sheet(isPresented: $showPreview) {
             NavigationStack {
                 AttachmentPreviewView(url: attachment.cacheURL)
@@ -319,6 +320,7 @@ private struct AttachmentChip: View {
                 onRemove()
             } label: {
                 Image(systemName: "xmark.circle.fill")
+                    .accessibilityLabel(Text(AppLocalized("Remove"))) // nanoMuse: an icon says nothing to VoiceOver
                     .font(.system(size: 18))
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.5), radius: 2)
@@ -357,6 +359,7 @@ private struct AttachmentChip: View {
                     onRemove()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
+                        .accessibilityLabel(Text(AppLocalized("Remove"))) // nanoMuse: an icon says nothing to VoiceOver
                         .font(.system(size: 18))
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.5), radius: 2)
@@ -454,6 +457,7 @@ private struct AttachmentChip: View {
                 onRemove()
             } label: {
                 Image(systemName: "xmark.circle.fill")
+                    .accessibilityLabel(Text(AppLocalized("Remove"))) // nanoMuse: an icon says nothing to VoiceOver
                     .font(.system(size: 16))
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.4), radius: 2)
@@ -575,6 +579,7 @@ private struct CodeBlockCopyButton: View {
             }
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .accessibilityLabel(Text(copied ? AppLocalized("Copied") : AppLocalized("Copy"))) // nanoMuse: an icon says nothing to VoiceOver
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(copied ? .green : .white.opacity(0.5))
                 .animation(.easeInOut(duration: 0.2), value: copied)
@@ -1456,7 +1461,7 @@ struct PastableTextView: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView tv: PastableUITextView, context: Context) -> CGSize? {
-        let width = proposal.width ?? UIScreen.main.bounds.width
+        let width = proposal.width ?? NanoMuseWindow.bounds.width
         // [T-share-url-input-height] UITextView.sizeThatFits returns the
         // height typeset against the CURRENT textContainer width, not the
         // requested one. When a large block of text lands via the shared-

@@ -38,7 +38,7 @@ struct MinisVideoPlayerView: View {
     }
 
     private var videoContent: some View {
-        let maxH = UIScreen.main.bounds.height / 2
+        let maxH = NanoMuseWindow.bounds.height / 2
         return VStack(alignment: .leading, spacing: 0) {
             if let thumb = thumbnail {
                 ZStack {

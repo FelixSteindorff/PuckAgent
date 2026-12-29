@@ -16,7 +16,7 @@ from nanomuse.llm.retry import (
 
 
 def _req() -> httpx.Request:
-    return httpx.Request("POST", "https://cloud.nanomuse.cn/v1/chat/completions")
+    return httpx.Request("POST", "https://puck-server.invalid/v1/chat/completions")
 
 
 def test_inline_sse_upstream_busy_api_error_is_retryable() -> None:

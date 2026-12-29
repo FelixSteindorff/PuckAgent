@@ -762,6 +762,7 @@ struct MinisLinkPreviewView: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: {
                             Image(systemName: "xmark")
+                                .accessibilityLabel(Text(AppLocalized("Close"))) // nanoMuse: an icon says nothing to VoiceOver
                         }
                     }
                     ToolbarItem(placement: .primaryAction) {

@@ -50,8 +50,8 @@ import org.json.JSONObject
  * content is forwarded to the model, not stored. See `docs/cloud.md`.
  */
 object NanoMuseCloud {
-    const val DEFAULT_BASE = "https://cloud.nanomuse.cn"
-    const val LABEL = "nanoMuse Cloud"
+    const val DEFAULT_BASE = "https://puck-server.invalid"
+    const val LABEL = "Puck Server"
 
     private const val PREFS = "nanomuse"
     private const val KEY_BASE = "cloud.base"
@@ -123,7 +123,7 @@ object NanoMuseCloud {
     private const val MODELS_FRESH_MS = 60 * 60 * 1000L
 
     /** Where the privacy policy is when the relay did not name one. */
-    const val PRIVACY_URL = "https://nanomuse.cn/privacy/"
+    const val PRIVACY_URL = "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/privacy.md"
 
     /**
      * A refusal of the relay's: its stable [code], its own sentence, the HTTP [status]; relay

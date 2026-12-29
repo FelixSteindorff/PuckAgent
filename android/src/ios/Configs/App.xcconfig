@@ -1,0 +1,9 @@
+// Who this build is. Do not edit for your own build: put your values in Local.xcconfig next to this
+// file (see Local.xcconfig.example); git ignores it.
+
+APP_BUNDLE_ID = io.github.felixsteindorff.puck
+APP_DISPLAY_NAME = Puck
+DEVELOPMENT_TEAM =
+
+#include? "ProviderCustomization.xcconfig"
+#include? "Local.xcconfig"

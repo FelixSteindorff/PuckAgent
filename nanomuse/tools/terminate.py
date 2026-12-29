@@ -8,6 +8,9 @@ from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.tools.base import BaseTool
 from nanomuse.ui import UI
 
+# what a run without a summary ends with
+NO_SUMMARY = "Task finished with status: success"
+
 
 class Terminate(BaseTool):
     name: str = "terminate"

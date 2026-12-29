@@ -55,6 +55,7 @@ struct ProviderInstanceDetailView: View {
                     showExportShare = true
                 } label: {
                     Image(systemName: "square.and.arrow.up")
+                        .accessibilityLabel(Text(AppLocalized("Export"))) // nanoMuse: an icon says nothing to VoiceOver
                 }
             }
         }
@@ -297,7 +298,7 @@ struct ProviderInstanceDetailView: View {
             } footer: {
                 // nanoMuse: the refusal, under the switch, where the page has it
                 if nmCloudOffRefused {
-                    Text(AppLocalized("Add a provider of your own first; with nanoMuse Cloud off, nothing else could answer."))
+                    Text(AppLocalized("Add a provider of your own first; with Puck Server off, nothing else could answer."))
                         .foregroundStyle(.red)
                 }
             }
@@ -409,7 +410,7 @@ struct ProviderInstanceDetailView: View {
             // The row offers the switch (Settings → Models) instead, and says so.
             if NanoMuseCloud.instance?.id == instanceId {
                 Section {
-                    Text(AppLocalized("This provider is your nanoMuse Cloud account and cannot be deleted. To stop using its models, switch off Use nanoMuse Cloud models under Models; you stay signed in for sync."))
+                    Text(AppLocalized("This provider is your Puck Server account and cannot be deleted. To stop using its models, switch off Use Puck Server models under Models; you stay signed in for sync."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -679,7 +680,7 @@ struct ProviderInstanceDetailView: View {
         } header: {
             Text(AppLocalized("Custom User-Agent"))
         } footer: {
-            Text(AppLocalized("Override the User-Agent header sent to this endpoint. Leave empty to use the nanoMuse default. Useful for relays that only accept specific clients (e.g. \"claude-cli/1.0\")."))
+            Text(AppLocalized("Override the User-Agent header sent to this endpoint. Leave empty to use the Puck default. Useful for relays that only accept specific clients (e.g. \"claude-cli/1.0\")."))
         }
     }
 
@@ -846,6 +847,7 @@ struct ProviderInstanceDetailView: View {
                 store.updateEntry(updated)
             } label: {
                 Image(systemName: entry.isHidden ? "eye.slash" : "eye")
+                    .accessibilityLabel(Text(entry.isHidden ? AppLocalized("Show") : AppLocalized("Hide"))) // nanoMuse: an icon says nothing to VoiceOver
                     .font(.caption)
                     .foregroundStyle(entry.isHidden ? .tertiary : .secondary)
             }
@@ -856,6 +858,7 @@ struct ProviderInstanceDetailView: View {
                 pendingDeleteModelEntry = entry
             } label: {
                 Image(systemName: "trash")
+                    .accessibilityLabel(Text(AppLocalized("Delete"))) // nanoMuse: an icon says nothing to VoiceOver
                     .font(.caption)
                     .foregroundStyle(.red)
             }
@@ -870,6 +873,7 @@ struct ProviderInstanceDetailView: View {
         .onTapGesture {
             editingModelEntry = entry
         }
+        .accessibilityAddTraits(.isButton) // nanoMuse: a tap gesture alone is not announced
         .contextMenu {
             Button {
                 UIPasteboard.general.string = "entry:\(entry.compositeKey)"

@@ -40,7 +40,7 @@ struct NanoMuseRelayPickerSheet: View {
                     Text(AppLocalized("Server address"))
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(AppLocalized("Anyone can run the nanoMuse relay. https is required unless the server is on your own network."))
+                        Text(AppLocalized("Anyone can run the Puck relay. https is required unless the server is on your own network."))
                         if let verdict {
                             Text(verdict.text).foregroundStyle(verdict.ok ? Color.secondary : Color.red)
                         }
@@ -65,17 +65,6 @@ struct NanoMuseRelayPickerSheet: View {
                     .disabled(!usable || checking)
                 }
 
-                if NanoMuseCloud.usesOwnRelay {
-                    Section {
-                        Button(AppLocalized("Use the default server")) {
-                            NanoMuseCloud.setBaseURL(nil)
-                            dismiss()
-                        }
-                        .disabled(checking)
-                    } footer: {
-                        Text(String(format: AppLocalized("Server: %@"), NanoMuseCloud.relayHost))
-                    }
-                }
             }
             .navigationTitle(AppLocalized("Use a different server"))
             .navigationBarTitleDisplayMode(.inline)
@@ -101,7 +90,7 @@ struct NanoMuseRelayPickerSheet: View {
         defer { checking = false }
         do {
             try await NanoMuseCloud.checkRelay(base)
-            verdict = (true, String(format: AppLocalized("%@ answers as a nanoMuse relay."), NanoMuseCloud.serverLabel(base)))
+            verdict = (true, String(format: AppLocalized("%@ answers as a Puck relay."), NanoMuseCloud.serverLabel(base)))
             checkedBase = base
         } catch {
             verdict = (false, NanoMuseCloud.describe(error))

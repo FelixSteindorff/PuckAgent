@@ -130,7 +130,7 @@ test('phone replies render Markdown in synced and device-bound chats, while a ty
   assert.deepEqual(mixedText, [[true, false], [true, false]], 'mixed Persian and English use separate paragraph directions')
   assert.equal(local, 'Would you like help with <b>the museum</b>?')
   assert.equal(localLabel, 'chatCheckIn')
-  assert.deepEqual(notification, { title: 'nanoMuse', body: 'chatCheckIn' }, 'desktop alerts never contain the private commitment')
+  assert.deepEqual(notification, { title: 'Puck', body: 'chatCheckIn' }, 'desktop alerts never contain the private commitment')
   assert.equal(source, '来自 测试手机')
   assert.equal(literalPrompt, true)
   const formatted = ['研究领域', '统计学', '优化', '## literal', true, false]

@@ -10,7 +10,7 @@
 //  schedule while it sleeps: when a routine comes due and the app is not
 //  up, the phone shows "Check-in: <goal> — open to run it", and the run
 //  happens when the person opens the app. Android has WorkManager for this
-//  (io.github.nanomuse.app.scheduled.*); the words here say what the phone can
+//  (<app id>.scheduled.*); the words here say what the phone can
 //  and cannot do.
 //
 
@@ -42,6 +42,8 @@ struct NanoMuseRoutine: Codable, Identifiable, Equatable {
     /// Hidden routines (goal check-ins, the feed) do not show under Routines.
     var hidden: Bool = false
     var goalId: String? = nil
+    /// Kept on this phone on purpose; any other routine moves to the account's server.
+    var onDevice: Bool? = nil
     /// The conversation the runs land in; nil = a fresh side chat per run.
     var sessionId: String? = nil
     var createdAt: Date = Date()
@@ -122,7 +124,7 @@ final class NanoMuseScheduler: ObservableObject {
     static let shared = NanoMuseScheduler()
 
     /// Also listed under BGTaskSchedulerPermittedIdentifiers in Info.plist.
-    nonisolated static let backgroundTaskId = "io.github.nanomuse.app.scheduler"
+    nonisolated static let backgroundTaskId = "\(AppIdentity.id).scheduler"
     static let notificationCategory = "NANOMUSE_ROUTINE"
     private static let maxRunsKept = 10
 
@@ -277,7 +279,8 @@ final class NanoMuseScheduler: ObservableObject {
         }
         guard catchUpTask == nil else { return }
         let now = Date()
-        let due = routines.filter { $0.isDue(at: now) && !running.contains($0.id) }
+        let feed = NanoMuseFeedFlow.writtenElsewhere ? NanoMuseFeedFlow.routineId : nil
+        let due = routines.filter { $0.isDue(at: now) && !running.contains($0.id) && $0.id != feed }
         guard !due.isEmpty else { return }
         let task = Task { @MainActor [self] in
             for r in due {
@@ -374,7 +377,7 @@ final class NanoMuseScheduler: ObservableObject {
         } else {
             content.title = r.label.isEmpty ? AppLocalized("Routine") : r.label
         }
-        content.body = AppLocalized("Open nanoMuse to run it. The phone cannot run the agent while the app is asleep.")
+        content.body = AppLocalized("Open Puck to run it. The phone cannot run the agent while the app is asleep.")
         content.sound = .default
         content.categoryIdentifier = Self.notificationCategory
         var info: [String: Any] = ["nanomuse.routine": r.id]

@@ -26,7 +26,7 @@ async def test_public_config_needs_no_auth_and_follows_the_settings():
     cfg = r.json()
     assert cfg["allowance_cny"] == 25 and cfg["invite_bonus_cny"] == 5 and cfg["invitee_bonus_cny"] == 5
     assert cfg["signup_open"] is True and cfg["repo_url"].startswith("https://github.com/")
-    assert cfg["privacy_url"] and cfg["own_key_docs"] and cfg["invite_url"] and cfg["version"]
+    assert cfg["privacy_url"] and cfg["own_key_docs"] and cfg["version"]
     assert "upstream" not in r.text and "secret" not in r.text
 
     r = await client.post("/v1/admin/settings", headers=ADMIN, json={"allowance_cny": 8, "invite_bonus_cny": 3})

@@ -218,10 +218,10 @@ final class GeminiOAuthManager: NSObject, ObservableObject {
 
     // MARK: - Legacy singleton Keychain (for migration)
 
-    static let legacyKeychainService = "io.github.nanomuse.app.gemini-oauth"
+    static let legacyKeychainService = "\(AppIdentity.id).gemini-oauth"
     static let legacyKeychainAccount = "token"
-    static let legacyEmailKey = "io.github.nanomuse.app.gemini-email"
-    static let legacyProjectIDKey = "io.github.nanomuse.app.gemini-gcp-project"
+    static let legacyEmailKey = "\(AppIdentity.id).gemini-email"
+    static let legacyProjectIDKey = "\(AppIdentity.id).gemini-gcp-project"
 
     static func loadLegacyToken() -> GeminiTokenStorage? {
         let query: [String: Any] = [

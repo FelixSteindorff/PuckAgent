@@ -96,7 +96,7 @@ enum NanoMuseSafetyLevel: String, CaseIterable {
             ? "Only hand_over for a missing login detail or verification code on the active sign-in page. Use explicitly provided non-payment account login credentials only for that sign-in. Never request secrets in chat."
             : "Do not request a hand-over in a background or remote task."
         let scope = allowsNewLocalActions && isDirectLocalTurn ? "Run permitted local actions silently." : "Use existing permissions only."
-        return "## Safety level (nanoMuse)\nUnattended (免打扰) is active. \(scope) Never request approval, display permission prompts, ask_user, or turn blocked actions into manual tasks. Stop on unapproved payments, orders and deletion. Report the blocked step without a question. \(handOver)"
+        return "## Safety level (Puck)\nUnattended (免打扰) is active. \(scope) Never request approval, display permission prompts, ask_user, or turn blocked actions into manual tasks. Stop on unapproved payments, orders and deletion. Report the blocked step without a question. \(handOver)"
     }
 }
 

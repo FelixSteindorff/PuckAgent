@@ -139,7 +139,7 @@ export function parseWindowsProbe(stdout: string): ActiveWindowInfo | null {
 
 export function uipiErrorMessage(info: ActiveWindowInfo): string {
   const who = info.app || info.app_id || "the active window";
-  return `Windows UIPI blocked input: "${who}" is running as Administrator while nanoMuse is running as a standard user. Run nanoMuse as Administrator, or take over manually for that window.`;
+  return `Windows UIPI blocked input: "${who}" is running as Administrator while Puck is running as a standard user. Run Puck as Administrator, or take over manually for that window.`;
 }
 
 /** Probe Windows foreground window & UIPI elevation status with short TTL caching. */

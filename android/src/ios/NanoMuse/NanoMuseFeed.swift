@@ -310,17 +310,19 @@ final class NanoMuseFeedStore: ObservableObject {
         return true
     }
 
-    func setLiked(_ post: NanoMusePost, _ liked: Bool) {
+    func setLiked(_ post: NanoMusePost, _ liked: Bool, share: Bool = true) {
         var p = post
         p.liked = liked
         try? p.serialize().write(to: p.file, atomically: true, encoding: .utf8)
         posts = posts.map { $0.file == post.file ? p : $0 }
+        if share { NanoMuseFeedSync.shared.liked(post, liked) }
     }
 
     func delete(_ post: NanoMusePost) {
         remember(post.preparationKey)
         try? FileManager.default.removeItem(at: post.file)
         posts.removeAll { $0.file == post.file }
+        NanoMuseFeedSync.shared.deleted(post)
     }
 
     private func nextIndex(day: String) -> Int {
@@ -355,6 +357,7 @@ final class NanoMuseFeedStore: ObservableObject {
         if !written.isEmpty {
             reload()
             prune()
+            NanoMuseFeedSync.shared.sync()
         }
         return written
     }
@@ -435,6 +438,9 @@ enum NanoMuseFeedFlow {
         return r
     }
 
+    /// The account's server writes the Feed; here only "Write it now" still does.
+    static var writtenElsewhere: Bool { NanoMuseServerPlan.shared.present }
+
     static var generating: Bool { NanoMuseScheduler.shared.running.contains(routineId ?? "") }
 
     /// "Write it now".
@@ -467,7 +473,7 @@ enum NanoMuseFeedFlow {
     /// the feed's own conversation, so it is never counted as a task.
     static func writeFirstDayIfNeeded() {
         let key = "nanomuse.feed.first_day_written"
-        guard hasModel, !UserDefaults.standard.bool(forKey: key), NanoMuseFeedStore.shared.posts.isEmpty, !generating else { return }
+        guard !writtenElsewhere, hasModel, !UserDefaults.standard.bool(forKey: key), NanoMuseFeedStore.shared.posts.isEmpty, !generating else { return }
         UserDefaults.standard.set(true, forKey: key)
         Task { @MainActor in
             guard let r = await ensureRoutine() else { return }
@@ -509,7 +515,7 @@ enum NanoMuseFeedFlow {
         guard isFeedSession(session) else { return nil }
         let store = NanoMuseFeedStore.shared
         let recent = memoryEnabled ? store.recentVisibleTitles(limit: 24) : []
-        var s = "## This conversation writes the user's feed (nanoMuse)\n"
+        var s = "## This conversation writes the user's feed (Puck)\n"
         s += "The Feed tab shows short posts you write for the user, like Muse's feed. The user's standing instruction for it:\n"
         s += "> " + store.preferences.replacingOccurrences(of: "\n", with: "\n> ") + "\n\n"
         if memoryEnabled {
@@ -561,6 +567,10 @@ enum NanoMuseFeedFlow {
     static func discussOpener(_ post: NanoMusePost) -> String {
         String(format: AppLocalized("Can we talk about this post from my feed:\n\n**%@**\n\n%@"), post.title, post.body)
     }
+
+    static func discussOpener(_ entry: NanoMuseRemotePost) -> String {
+        String(format: AppLocalized("Can we talk about this post from my feed:\n\n**%@**\n\n%@"), entry.title, entry.text)
+    }
 }
 
 // MARK: - Feed room
@@ -568,6 +578,7 @@ enum NanoMuseFeedFlow {
 struct NanoMuseFeedRoom: View {
     var chrome: NanoMuseRoomChrome
     var onDiscuss: (NanoMusePost) -> Void
+    var onDiscussRemote: (NanoMuseRemotePost) -> Void
     var onOpenSession: (String) -> Void
 
     @ObservedObject private var store = NanoMuseFeedStore.shared
@@ -576,6 +587,8 @@ struct NanoMuseFeedRoom: View {
     @State private var showSettings = false
     @State private var introShown = !NanoMuseFeedFlow.introAcknowledged
     @State private var detail: NanoMusePost?
+    @ObservedObject private var feedSync = NanoMuseFeedSync.shared
+    @State private var remoteDetail: NanoMuseRemotePost?
 
     @ObservedObject private var locks = SessionLockStore.shared
     @ObservedObject private var goals = NanoMuseGoalStore.shared
@@ -584,7 +597,32 @@ struct NanoMuseFeedRoom: View {
     private var groupedDays: [String] {
         var seen: [String] = []
         for p in visiblePosts where !seen.contains(p.day) { seen.append(p.day) }
-        return seen
+        for e in feedSync.entries where !seen.contains(e.day) { seen.append(e.day) }
+        return seen.sorted(by: >)
+    }
+
+    private enum Row: Identifiable {
+        case own(NanoMusePost), remote(NanoMuseRemotePost)
+        var id: String {
+            switch self {
+            case .own(let post): return post.id
+            case .remote(let entry): return entry.id
+            }
+        }
+        var date: Date {
+            switch self {
+            case .own(let post): return post.createdAt
+            case .remote(let entry): return entry.createdAt
+            }
+        }
+    }
+
+    /// One day, newest first; a batch written here keeps its own order.
+    private func rows(_ day: String) -> [Row] {
+        let all = visiblePosts.filter { $0.day == day }.map(Row.own) + feedSync.entries.filter { $0.day == day }.map(Row.remote)
+        return all.enumerated().sorted {
+            $0.element.date != $1.element.date ? $0.element.date > $1.element.date : $0.offset < $1.offset
+        }.map(\.element)
     }
 
     var body: some View {
@@ -603,6 +641,7 @@ struct NanoMuseFeedRoom: View {
                     // C5: the day's title, the intro card until it is acknowledged, then the posts or the empty state.
                     Text(dayLabel(NanoMuseDay.key()))
                         .font(.footnote.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
                     if showDeadlines {
@@ -614,25 +653,31 @@ struct NanoMuseFeedRoom: View {
                     if let notice = store.manualNotice, !NanoMuseFeedFlow.generating {
                         Text(notice).font(.footnote).foregroundStyle(.secondary)
                     }
-                    if visiblePosts.isEmpty {
+                    if visiblePosts.isEmpty && feedSync.entries.isEmpty {
                         emptyState
                     } else {
                         ForEach(groupedDays, id: \.self) { day in
                             if day != NanoMuseDay.key() {
                                 Text(dayLabel(day))
                                     .font(.footnote.weight(.semibold))
+                                    .accessibilityAddTraits(.isHeader)
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 4)
                             }
-                            ForEach(visiblePosts.filter { $0.day == day }) { post in
-                                NanoMusePostCard(post: post, onDiscuss: { open(post, discuss: true) }, onOpen: { open(post, discuss: false) })
+                            ForEach(rows(day)) { row in
+                                switch row {
+                                case .own(let post):
+                                    NanoMusePostCard(post: post, onDiscuss: { open(post, discuss: true) }, onOpen: { open(post, discuss: false) })
+                                case .remote(let entry):
+                                    NanoMuseRemotePostCard(entry: entry, onDiscuss: { onDiscussRemote(entry) }, onOpen: { remoteDetail = entry })
+                                }
                             }
                         }
                     }
                 }
                 .padding(16)
             }
-            .refreshable { store.reload(); await store.validateChatCards() }
+            .refreshable { store.reload(); feedSync.sync(); await store.validateChatCards() }
         }
         .background(NanoMuseTones.canvas.ignoresSafeArea())
         .onAppear {
@@ -659,8 +704,15 @@ struct NanoMuseFeedRoom: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .nanoMuseAccountSwitched)) { _ in
             detail = nil
+            remoteDetail = nil
             showSettings = false
             store.manualNotice = nil
+        }
+        .sheet(item: $remoteDetail) { entry in
+            NanoMuseRemotePostDetail(entry: entry, onDiscuss: {
+                remoteDetail = nil
+                onDiscussRemote(entry)
+            })
         }
         .sheet(isPresented: $showSettings) { NanoMuseFeedSettingsSheet(onOpenSession: onOpenSession) }
         .sheet(item: $detail) { post in
@@ -688,7 +740,7 @@ struct NanoMuseFeedRoom: View {
     private var introCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(AppLocalized("About the feed")).font(.headline)
+                Text(AppLocalized("About the feed")).font(.headline).accessibilityAddTraits(.isHeader)
                 Text(AppLocalized("Enter a topic, such as getting ready for a bike ride, then tap “Write it now” for a checklist. The daily routine looks for related goals and recent notes."))
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -763,7 +815,7 @@ struct NanoMuseFeedRoom: View {
 
     private func staticCard(_ emoji: String, _ title: String, _ body: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Text(emoji).font(.title2)
+            Text(emoji).font(.title2).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.body.weight(.semibold))
                 Text(body).font(.subheadline).foregroundStyle(.secondary)
@@ -834,6 +886,21 @@ struct NanoMusePostCard: View {
         .background(NanoMuseTones.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
+        // One stop per card for VoiceOver: the text in one go, the buttons as actions.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(spoken))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onOpen() }
+        .accessibilityAction(named: Text(AppLocalized("Discuss")), onDiscuss)
+        .accessibilityAction(named: Text(post.liked ? AppLocalized("Unlike") : AppLocalized("Like"))) { store.setLiked(post, !post.liked) }
+        .accessibilityAction(named: Text(AppLocalized("Remove this post"))) { store.delete(post) }
+    }
+
+    private var spoken: String {
+        var parts = [post.title, NanoMuseSpoken.plain(post.body), NanoMusePost.typeLabel(post.type)]
+        if let citations = post.citations { parts.append(citations.map(\.label).joined(separator: ", ")) }
+        parts.append(post.createdAt.formatted(date: .omitted, time: .shortened))
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -859,8 +926,8 @@ struct NanoMusePostDetail: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
-                        Text(post.emoji.isEmpty ? NanoMusePost.defaultEmoji(post.type) : post.emoji).font(.title2)
-                        Text(post.title).font(.title3.weight(.bold))
+                        Text(post.emoji.isEmpty ? NanoMusePost.defaultEmoji(post.type) : post.emoji).font(.title2).accessibilityHidden(true)
+                        Text(post.title).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
                     }
                     NanoMuseInlineMarkdown(text: post.body).font(.body)
                     Divider()
@@ -952,7 +1019,7 @@ struct NanoMuseFeedSettingsSheet: View {
                         get: { chatOutreach }, set: { NanoMuseChatOutreach.shared.setEnabled($0) }
                     )).tint(NanoMuseTones.action)
                 } footer: {
-                    Text(AppLocalized("Between 09:00 and 20:00, nanoMuse can ask about a goal due today or a new commitment you mentioned in your main chat. You can turn these check-ins off here."))
+                    Text(AppLocalized("Between 09:00 and 20:00, Puck can ask about a goal due today or a new commitment you mentioned in your main chat. You can turn these check-ins off here."))
                 }
                 Section {
                     NavigationLink(AppLocalized("Public sources")) { NanoMusePublicWatchSettings() }
@@ -976,7 +1043,10 @@ struct NanoMuseFeedSettingsSheet: View {
                     Text(AppLocalized("Enter a topic, such as getting ready for a bike ride, then tap “Write it now” for a checklist. The daily routine looks for related goals and recent notes."))
                 }
                 Section {
-                    if let r = routine {
+                    if NanoMuseFeedFlow.writtenElsewhere {
+                        Text(AppLocalized("Your server writes the feed for all your devices."))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if let r = routine {
                         Toggle(AppLocalized("Write it every day"), isOn: Binding(get: { r.enabled }, set: { NanoMuseFeedFlow.setEnabled($0) }))
                             .tint(NanoMuseTones.action)
                         DatePicker(AppLocalized("Time"), selection: $time, displayedComponents: .hourAndMinute)

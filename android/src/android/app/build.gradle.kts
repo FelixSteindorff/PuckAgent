@@ -63,7 +63,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.nanomuse.app"
+        applicationId = "io.github.felixsteindorff.puck"
         minSdk = 26
         targetSdk = 35
         versionCode = 59

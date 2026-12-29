@@ -255,8 +255,8 @@ final class NanoMuseAccountData {
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return }
         var removed = 0
         for item in items {
-            guard let service = item[kSecAttrService as String] as? String, service.hasPrefix("io.github.nanomuse.app."),
-                  service != "io.github.nanomuse.app.device" else { continue }
+            guard let service = item[kSecAttrService as String] as? String, service.hasPrefix("\(AppIdentity.id)."),
+                  service != "\(AppIdentity.id).device" else { continue }
             var delete: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: service,
@@ -272,7 +272,7 @@ final class NanoMuseAccountData {
     /// legacy entry. Called after every sign-in and once at start (the 0.1.39 entry moves).
     static func keepRelayKeyOnThisDevice() {
         guard let inst = NanoMuseCloud.instance else { return }
-        let service = "io.github.nanomuse.app.provider.\(inst.id)"
+        let service = "\(AppIdentity.id).provider.\(inst.id)"
         let syncQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -288,7 +288,7 @@ final class NanoMuseAccountData {
     }
 
     nonisolated static func saveRelayKey(_ key: String, instanceId: String) {
-        let service = "io.github.nanomuse.app.provider.\(instanceId)"
+        let service = "\(AppIdentity.id).provider.\(instanceId)"
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

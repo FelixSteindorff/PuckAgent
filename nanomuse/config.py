@@ -228,7 +228,7 @@ class TaskBudgetSettings(BaseModel):
 
 
 class AgentSettings(BaseModel):
-    name: str = "nanoMuse"
+    name: str = "Puck"
     max_steps: int = 30
     # Where the agent's files live. A relative path is relative to the current directory, which is
     # what a terminal user expects. When nothing is configured, Settings resolves it: a `workspace/`
@@ -710,11 +710,11 @@ class HandsSettings(BaseModel):
 
 
 class CloudSettings(BaseModel):
-    """nanoMuse Cloud: the relay the phone signs in to with a phone-number or e-mail code. The
+    """Puck Server: the relay the phone signs in to with a phone-number or e-mail code. The
     account key lives in the vault (``NANOMUSE_CLOUD_KEY``); ``base_url`` is the relay.
     Signed in, the relay can be the model provider and the hub is reachable."""
 
-    base_url: str = "https://cloud.nanomuse.cn"
+    base_url: str = "https://puck-server.invalid"
     # Sign-in is part of setting up: the first-run flow does not finish without
     # an account (with it, the relay can be the model and the devices meet).
     # Self-hosters who run without a relay set this to false.
@@ -737,6 +737,9 @@ class SyncSettings(BaseModel):
     # Main and side chats sync by default. A saved choice in sync.json takes
     # precedence over this setting. Set it to false for main-only sync.
     side_chats: bool = True
+    # This device's finished Feed entries on the account's other devices, and theirs here.
+    # Off until the person turns it on: quiet results never left the device before.
+    feed: bool = False
 
 
 class HubSettings(BaseModel):
@@ -772,6 +775,10 @@ class ServerSettings(BaseModel):
     # whether a newer nanoMuse is out, and say so under Settings → About. Nothing is downloaded
     # or reported. NANOMUSE_NO_UPDATE_CHECK=1 also turns it off.
     update_check: bool = True
+    # The address the account's other devices reach this runtime at (http://192.168.1.20:8787).
+    # With it a ChatGPT sign-in made here is offered to them as a model provider; empty keeps
+    # the sign-in on this machine.
+    share_url: str = ""
     # How long the services (tools, MCP servers, the cloud account) may take before the
     # socket opens anyway; past it the app answers and /api/health names the step still running.
     start_grace: float = 4.0
@@ -781,6 +788,8 @@ class Settings(BaseModel):
     data_dir: Path = DEFAULT_DATA_DIR
     log_level: str = "INFO"
     llm: LLMSettings = Field(default_factory=LLMSettings)
+    # [llm] as the file and the environment have it, before what was chosen in the app
+    file_llm: LLMSettings | None = Field(default=None, exclude=True)
     agent: AgentSettings = Field(default_factory=AgentSettings)
     sentinel: SentinelSettings = Field(default_factory=SentinelSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
@@ -974,6 +983,8 @@ def _apply_env_overrides(raw: dict[str, Any]) -> None:
             logger.warning("NANOMUSE_SERVER_PORT={!r} is not a port number; ignored", val)
     if val := os.environ.get("NANOMUSE_SERVER_TOKEN"):
         server["token"] = val
+    if val := os.environ.get("NANOMUSE_SHARE_URL"):
+        server["share_url"] = val.strip()
     # turns the browser tool on (the browser Docker image sets it); it never turns it off, so a
     # mounted config.toml keeps the last word otherwise
     if os.environ.get("NANOMUSE_BROWSER_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"):
@@ -1325,6 +1336,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
     settings.agent.extra_roots = [p.expanduser() for p in settings.agent.extra_roots]
     settings.sandbox.share = [p.expanduser() for p in settings.sandbox.share]
     settings.sandbox.share_read_only = [p.expanduser() for p in settings.sandbox.share_read_only]
+    settings.file_llm = settings.llm.model_copy(deep=True)
     apply_app_settings(settings, load_app_settings(settings.data_dir))
     return settings
 

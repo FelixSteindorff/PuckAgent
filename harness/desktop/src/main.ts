@@ -47,17 +47,17 @@ import { windowsSandboxTempEnvironment } from "./windows-sandbox-temp";
  * (docs/desktop.md, docs/harness.md).
  */
 
-const RELEASES_PAGE = "https://github.com/nano-muse/nanoMuse/releases/latest";
-const ISSUES_PAGE = "https://github.com/nano-muse/nanoMuse/issues";
-const DOCS_PAGE = "https://nanomuse.cn/docs/desktop";
+const RELEASES_PAGE = "https://github.com/FelixSteindorff/PuckAgent/releases/latest";
+const ISSUES_PAGE = "https://github.com/FelixSteindorff/PuckAgent/issues";
+const DOCS_PAGE = "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/desktop.md";
 const HARNESS_PAGE = "https://github.com/deepseek-ai/deepseek-harness";
 
 const zh = (app.getLocale() || "").toLowerCase().startsWith("zh");
 const T = {
   starting: zh ? "正在启动…" : "Starting…",
-  notReady: zh ? "nanoMuse 没能启动" : "nanoMuse could not start",
-  stopped: zh ? "nanoMuse 的后台停止了" : "nanoMuse's host stopped",
-  stillStarting: zh ? "nanoMuse 还在启动" : "nanoMuse is still starting",
+  notReady: zh ? "Puck 没能启动" : "Puck could not start",
+  stopped: zh ? "Puck 的后台停止了" : "Puck's host stopped",
+  stillStarting: zh ? "Puck 还在启动" : "Puck is still starting",
   stillStartingDetail: (waited: string) =>
     zh
       ? `后台已经启动了 ${waited}，进程还在运行。装好之后的第一次启动可能要好几分钟：系统会把应用的每个文件检查一遍（Windows 上是实时防护在扫描），磁盘慢的话更久；之后再启动就快了。可以继续等，也可以退出（退出会停掉还在启动的后台）。`
@@ -69,8 +69,8 @@ const T = {
   copied: zh ? "已复制。到 GitHub 发一个 issue 时贴上即可。" : "Copied. Paste it into a GitHub issue.",
   openLogFolder: zh ? "打开日志文件夹" : "Open the log folder",
   reportHint: zh ? "「复制详情」会把这段话和日志末尾复制下来，发 issue 时贴上：" : "Copy details puts this and the end of the log on the clipboard for an issue at",
-  about: zh ? "关于 nanoMuse" : "About nanoMuse",
-  website: zh ? "nanoMuse 官网" : "nanoMuse website",
+  about: zh ? "关于 Puck" : "About Puck",
+  website: zh ? "Puck 官网" : "Puck website",
   docs: zh ? "这个桌面版的说明" : "About this desktop",
   issue: zh ? "报告问题" : "Report an issue",
   builtOn: zh ? "基于 DeepSeek Harness（MIT）" : "Built on DeepSeek Harness (MIT)",
@@ -81,10 +81,10 @@ const T = {
   window: zh ? "窗口" : "Window",
   help: zh ? "帮助" : "Help",
   edit: zh ? "编辑" : "Edit",
-  open: zh ? "打开 nanoMuse" : "Open nanoMuse",
+  open: zh ? "打开 Puck" : "Open Puck",
   newChat: zh ? "新聊天" : "New chat",
   quickChat: zh ? "快速唤起" : "Quick chat",
-  quitApp: zh ? "退出 nanoMuse" : "Quit nanoMuse",
+  quitApp: zh ? "退出 Puck" : "Quit Puck",
   // the protected exit: what a real quit (later, a restart-update) would end
   exitBusyTitle: zh ? "有工作还在进行" : "Work is still in progress",
   exitBusyLead: zh ? "现在退出会结束这些工作：" : "Quitting now would end this work:",
@@ -428,7 +428,7 @@ async function askKeepWaiting(watch: HostStartWatch, state: WaitState): Promise<
     if (quitting || startWatch !== watch) return;
     if (response === 1) {
       clipboard.writeText(details(`${T.stillStarting} (${waited})`));
-      await dialog.showMessageBox({ type: "info", title: "nanoMuse", message: T.copied, buttons: ["OK"] });
+      await dialog.showMessageBox({ type: "info", title: "Puck", message: T.copied, buttons: ["OK"] });
       continue;
     }
     if (response === 2) {
@@ -591,7 +591,7 @@ function details(message: string): string {
   return [
     message,
     "",
-    `nanoMuse Desktop ${app.getVersion()} · dsh ${s.dsh ?? "?"} · ${BUNDLE} ${s.bundle ?? "?"}`,
+    `Puck Desktop ${app.getVersion()} · dsh ${s.dsh ?? "?"} · ${BUNDLE} ${s.bundle ?? "?"}`,
     `Electron ${process.versions.electron} · ${process.platform} ${process.arch}`,
     `home: ${harnessHome()}`,
     "",
@@ -618,7 +618,7 @@ async function reportStartupFailure(exc: unknown): Promise<void> {
     });
     if (response === 0) {
       clipboard.writeText(details(message));
-      await dialog.showMessageBox({ type: "info", title: "nanoMuse", message: T.copied, buttons: ["OK"] });
+      await dialog.showMessageBox({ type: "info", title: "Puck", message: T.copied, buttons: ["OK"] });
       continue;
     }
     if (response === 1) {
@@ -753,7 +753,7 @@ async function helperReady(): Promise<boolean> {
 function permissionTarget(): string {
   const responsible = macPermissions.helperDiagnostics()?.responsibleApp?.name;
   if (responsible) return responsible;
-  return macPermissions.helperInUse() ? HELPER_NAME : "nanoMuse Desktop";
+  return macPermissions.helperInUse() ? HELPER_NAME : "Puck Desktop";
 }
 
 let tccCacheAt = 0;
@@ -941,7 +941,7 @@ function applyMenuBar(): void {
     log(`menu bar: ${String(exc)}`);
     return;
   }
-  tray.setToolTip("nanoMuse");
+  tray.setToolTip("Puck");
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: T.open, click: () => void showWindow() },
@@ -962,7 +962,7 @@ function applyOpenAtLogin(): void {
       if (prefs.openAtLogin) {
         mkdirSync(dir, { recursive: true });
         const exe = process.env.APPIMAGE || process.execPath;
-        writeFileSync(file, `[Desktop Entry]\nType=Application\nName=nanoMuse\nExec="${exe}"\nIcon=nanomuse-desktop\nX-GNOME-Autostart-enabled=true\nTerminal=false\n`);
+        writeFileSync(file, `[Desktop Entry]\nType=Application\nName=Puck\nExec="${exe}"\nIcon=nanomuse-desktop\nX-GNOME-Autostart-enabled=true\nTerminal=false\n`);
       } else rmSync(file, { force: true });
     } catch (exc) {
       log(`open at login: ${String(exc)}`);
@@ -992,7 +992,7 @@ function prefsView(): Prefs & { quickChatKey: string; quickChatDefault: string; 
 async function reportBug(): Promise<{ screenshot: string; url: string }> {
   const s = shipped();
   const facts = [
-    `nanoMuse Desktop ${app.getVersion()} · ${process.platform} ${process.arch}`,
+    `Puck Desktop ${app.getVersion()} · ${process.platform} ${process.arch}`,
     `DeepSeek Harness ${s.dsh ?? "?"} · dsh-nanomuse ${s.bundle ?? "?"} · Electron ${process.versions.electron}`,
   ];
   let screenshot = "";
@@ -1015,7 +1015,7 @@ async function reportBug(): Promise<{ screenshot: string; url: string }> {
     surface: "Desktop app",
     version: app.getVersion(),
     os: facts.join(" · "),
-    what: screenshot ? `\n\n(Drag the screenshot nanoMuse saved to Downloads, ${screenshot.split(/[\\/]/).pop()}, in here.)` : "",
+    what: screenshot ? `\n\n(Drag the screenshot Puck saved to Downloads, ${screenshot.split(/[\\/]/).pop()}, in here.)` : "",
   });
   const url = `${ISSUES_PAGE}/new?${params.toString()}`;
   void shell.openExternal(url);
@@ -1372,7 +1372,7 @@ function ensureOperator(): Promise<OperatorServer | null> {
       const permission = stale?.staleAccessibility ? "Accessibility" : stale?.staleScreen ? "Screen Recording" : "";
       return {
         accessibility, screen,
-        ...(permission ? { reason: `macOS lists ${permission} as granted but ${HELPER_NAME} is denied. In nanoMuse Settings → Computer use, reset and re-request ${permission}, then enable ${HELPER_NAME} in System Settings.` } : {}),
+        ...(permission ? { reason: `macOS lists ${permission} as granted but ${HELPER_NAME} is denied. In Puck Settings → Computer use, reset and re-request ${permission}, then enable ${HELPER_NAME} in System Settings.` } : {}),
       };
     },
     // macOS: "nanoMuse Computer Use" takes the screenshots and moves the mouse when it is there (src/mac-helper.ts)
@@ -1767,14 +1767,14 @@ async function guidePermissions(): Promise<Record<PermissionKind, PermissionStat
   if (permissionState("accessibility") !== "granted") {
     const { response } = await dialog.showMessageBox({
       type: "info",
-      message: zh ? "nanoMuse 需要「辅助功能」权限" : "nanoMuse needs Accessibility",
+      message: zh ? "Puck 需要「辅助功能」权限" : "Puck needs Accessibility",
       detail: zh
         ? viaHelper
-          ? `动手操作电脑要靠它移动鼠标和输入。系统会弹出请求；在「系统设置 → 隐私与安全性 → 辅助功能」里打开 ${target} 即可。这是 nanoMuse 自带的一个小程序，专门负责截图和操作，权限只给它。`
-          : "动手操作电脑要靠它移动鼠标和输入。系统会弹出请求；在「系统设置 → 隐私与安全性 → 辅助功能」里打开 nanoMuse Desktop 即可。它附带的运行时作为应用的一部分运行，不会单独出现在列表里。"
+          ? `动手操作电脑要靠它移动鼠标和输入。系统会弹出请求；在「系统设置 → 隐私与安全性 → 辅助功能」里打开 ${target} 即可。这是 Puck 自带的一个小程序，专门负责截图和操作，权限只给它。`
+          : "动手操作电脑要靠它移动鼠标和输入。系统会弹出请求；在「系统设置 → 隐私与安全性 → 辅助功能」里打开 Puck Desktop 即可。它附带的运行时作为应用的一部分运行，不会单独出现在列表里。"
         : viaHelper
-          ? `The hands move the mouse and type through it. The system asks next; in System Settings → Privacy & Security → Accessibility, switch on ${target}, the small program nanoMuse brings along for the screenshots and the input. Only it needs the permission.`
-          : "The hands move the mouse and type through it. The system asks next; in System Settings → Privacy & Security → Accessibility, switch on nanoMuse Desktop. The runtime it bundles runs as part of the app and does not appear separately.",
+          ? `The hands move the mouse and type through it. The system asks next; in System Settings → Privacy & Security → Accessibility, switch on ${target}, the small program Puck brings along for the screenshots and the input. Only it needs the permission.`
+          : "The hands move the mouse and type through it. The system asks next; in System Settings → Privacy & Security → Accessibility, switch on Puck Desktop. The runtime it bundles runs as part of the app and does not appear separately.",
       buttons: [zh ? "继续" : "Continue", zh ? "以后再说" : "Later"],
       defaultId: 0,
       cancelId: 1,
@@ -1784,14 +1784,14 @@ async function guidePermissions(): Promise<Record<PermissionKind, PermissionStat
   if (permissionState("screen") !== "granted") {
     const { response } = await dialog.showMessageBox({
       type: "info",
-      message: zh ? "nanoMuse 需要「屏幕录制」权限" : "nanoMuse needs Screen Recording",
+      message: zh ? "Puck 需要「屏幕录制」权限" : "Puck needs Screen Recording",
       detail: zh
         ? viaHelper
           ? `它靠截图看到屏幕上有什么。点「继续」后系统会询问一次；在「屏幕录制」面板里打开 ${target}（只需要这一项）。打开后它会自己重新启动，应用本身不用重启。`
-          : "它靠截图看到屏幕上有什么。点「继续」后系统会询问一次；在「屏幕录制」面板里打开 nanoMuse Desktop（只需要这一项），然后重新启动应用：macOS 的这项权限只对重新启动后的应用生效。"
+          : "它靠截图看到屏幕上有什么。点「继续」后系统会询问一次；在「屏幕录制」面板里打开 Puck Desktop（只需要这一项），然后重新启动应用：macOS 的这项权限只对重新启动后的应用生效。"
         : viaHelper
           ? `It sees the screen through screenshots. After Continue the system asks once; switch on ${target} in the Screen Recording pane (that one entry is all). It restarts by itself once the switch is on; the app does not need to.`
-          : "It sees the screen through screenshots. After Continue the system asks once; switch on nanoMuse Desktop in the Screen Recording pane (that one entry is all), then relaunch the app: macOS applies this permission to freshly started apps only.",
+          : "It sees the screen through screenshots. After Continue the system asks once; switch on Puck Desktop in the Screen Recording pane (that one entry is all), then relaunch the app: macOS applies this permission to freshly started apps only.",
       buttons: [zh ? "继续" : "Continue", zh ? "以后再说" : "Later"],
       defaultId: 0,
       cancelId: 1,
@@ -1956,8 +1956,8 @@ function watchScreenGrant(): void {
         type: "info",
         message: zh ? "屏幕录制已允许，重新启动后生效" : "Screen Recording is on; it takes effect after a restart",
         detail: zh
-          ? "macOS 只对重新启动后的应用应用这项权限。现在重新启动 nanoMuse，手就能看到屏幕；否则截图仍是一片黑。"
-          : "macOS applies this permission to freshly started apps only. Restart nanoMuse now and the hands see the screen; until then screenshots come back black.",
+          ? "macOS 只对重新启动后的应用应用这项权限。现在重新启动 Puck，手就能看到屏幕；否则截图仍是一片黑。"
+          : "macOS applies this permission to freshly started apps only. Restart Puck now and the hands see the screen; until then screenshots come back black.",
         buttons: [zh ? "立即重启" : "Restart now", zh ? "稍后" : "Later"],
         defaultId: 0,
         cancelId: 1,
@@ -1994,7 +1994,7 @@ function createWindow(): BrowserWindow {
     height: 840,
     minWidth: 960,
     minHeight: 620,
-    title: "nanoMuse",
+    title: "Puck",
     icon: process.platform === "darwin" ? undefined : nativeImage.createFromPath(iconPath()),
     backgroundColor: nativeTheme.shouldUseDarkColors ? BASE_DARK : BASE_LIGHT,
     show: false,
@@ -2128,20 +2128,20 @@ function about(): void {
   const s = shipped();
   const lines = [
     // the same version line as the web client's About (About.tsx `versionLine`)
-    `nanoMuse Desktop ${app.getVersion()} · harness ${s.bundle ?? "?"}`,
+    `Puck Desktop ${app.getVersion()} · harness ${s.bundle ?? "?"}`,
     zh ? "一个开源的个人智能体，装在你的每一台设备上。" : "An open-source personal agent for every device you own.",
     "",
     `DeepSeek Harness ${s.dsh ?? "?"} (MIT) · ${BUNDLE} ${s.bundle ?? "?"} (GPL-3.0-or-later)`,
     `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}`,
     "",
     zh
-      ? "nanoMuse 是社区项目，与 Meta 无关；Muse 是 Meta 的商标。基于 DeepSeek Harness 构建，DeepSeek Harness 是 DeepSeek 的名称。"
-      : "nanoMuse is a community project with no affiliation to Meta; Muse is a trademark of Meta. Built on DeepSeek Harness, a name of DeepSeek's.",
+      ? "Puck 是社区项目，与 Meta 无关；Muse 是 Meta 的商标。基于 DeepSeek Harness 构建，DeepSeek Harness 是 DeepSeek 的名称。"
+      : "Puck is a community project with no affiliation to Meta; Muse is a trademark of Meta. Built on DeepSeek Harness, a name of DeepSeek's.",
   ];
   void dialog.showMessageBox({
     type: "info",
     title: T.about,
-    message: "nanoMuse",
+    message: "Puck",
     detail: lines.join("\n"),
     buttons: ["OK"],
     icon: nativeImage.createFromPath(iconPath()),
@@ -2150,7 +2150,7 @@ function about(): void {
 
 function buildMenu(): void {
   const help: Electron.MenuItemConstructorOptions[] = [
-    { label: T.website, click: () => void shell.openExternal("https://nanomuse.cn/") },
+    { label: T.website, click: () => void shell.openExternal("https://github.com/FelixSteindorff/PuckAgent") },
     { label: T.docs, click: () => void shell.openExternal(DOCS_PAGE) },
     { label: T.releases, click: () => void shell.openExternal(RELEASES_PAGE) },
     { label: T.issue, click: () => void shell.openExternal(ISSUES_PAGE) },
@@ -2168,7 +2168,7 @@ function buildMenu(): void {
     ...(process.platform === "darwin"
       ? [
           {
-            label: "nanoMuse",
+            label: "Puck",
             submenu: [
               { label: T.about, click: about },
               { type: "separator" },
@@ -2230,10 +2230,10 @@ if (!app.requestSingleInstanceLock({ version: app.getVersion() })) {
     showWindow();
   });
   app.setAboutPanelOptions({
-    applicationName: "nanoMuse",
+    applicationName: "Puck",
     applicationVersion: app.getVersion(),
-    copyright: "GPL-3.0-or-later · the nanoMuse community · built on DeepSeek Harness (MIT)",
-    website: "https://nanomuse.cn/",
+    copyright: "GPL-3.0-or-later · the Puck community · built on DeepSeek Harness (MIT)",
+    website: "https://github.com/FelixSteindorff/PuckAgent",
   });
   app.on("child-process-gone", (_event, details) => {
     log(`child-process-gone: type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`);
@@ -2251,7 +2251,7 @@ if (!app.requestSingleInstanceLock({ version: app.getVersion() })) {
     prefs = readPrefs();
     applyPrefs();
     exitGuard = new ProtectedExit({ work: workSource, dialog: exitDialog, finish: () => app.quit(), log });
-    log(`nanoMuse Desktop ${app.getVersion()} starting (${process.platform} ${process.arch}, packaged=${app.isPackaged})`);
+    log(`Puck Desktop ${app.getVersion()} starting (${process.platform} ${process.arch}, packaged=${app.isPackaged})`);
     if (operatorCheckFlag) {
       await operatorCheck(operatorCheckFlag);
       return;

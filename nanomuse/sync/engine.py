@@ -67,6 +67,7 @@ from nanomuse.cloud import CloudError
 from nanomuse.logger import logger
 from nanomuse.schema import MAIN_THREAD, Message, now_iso
 from nanomuse.sync.client import SyncClient
+from nanomuse.sync.feed import FeedSync
 
 if TYPE_CHECKING:
     from nanomuse.server.service import MuseService, Thread
@@ -159,6 +160,8 @@ class ConversationSync:
         self.last_pull_at: str | None = None
         self.last_push_at: str | None = None
         self.last_error = ""
+        # the Feed on every device: its own store and cursor, this engine's account and switch
+        self.feed = FeedSync(svc, self)
 
     # ------------------------------------------------------------------ what this device keeps
     def _load(self) -> None:
@@ -289,6 +292,7 @@ class ConversationSync:
         return {
             "enabled": self.enabled,
             "side_chats": self.side_chats,
+            "feed": self.feed.enabled,
             "available": self.svc.hub.signed_in,
             "paused": self._paused,
             "cursor": self.cursor,
@@ -316,6 +320,7 @@ class ConversationSync:
         if self._status_queue is None:
             self._status_queue = self.svc.bus.subscribe()
             self._keep(asyncio.create_task(self._watch_status(), name="sync-status"))
+        self.feed.start()
         if self.active:
             self.pull_soon()
             self.push_soon(delay=PUSH_DELAY_S)
@@ -335,12 +340,14 @@ class ConversationSync:
             t.cancel()
         if tasks:
             await asyncio.wait(tasks)
+        await self.feed.stop()
 
     async def _tick(self) -> None:
         while True:
             await asyncio.sleep(PULL_EVERY_S)
             if self.active:
                 self.pull_soon()
+                self.feed.soon(0)
                 if self._retry_push:
                     self.push_soon(delay=0)
 
@@ -348,6 +355,7 @@ class ConversationSync:
         """A welcome can follow lost sync frames and an interrupted POST."""
         self.pull_soon()
         self.push_soon(delay=0)
+        self.feed.reconnected()
 
     def account_changed(self, account_id: str) -> None:
         """Signed in (again). A different account (C10 rule 4) starts from cursor 0 — a fresh
@@ -359,6 +367,7 @@ class ConversationSync:
         self._revision += 1
         self._retry_push = False
         previous = self.account_id
+        self.feed.cancel()
         if account_id and account_id != previous:
             self.state.pop("side_cursor", None)
             self.state.update(account_id=account_id, cursor=0, refresh_sides=False)
@@ -372,6 +381,7 @@ class ConversationSync:
         if self.active:
             self.pull_soon()
             self.push_soon()
+        self.feed.account_changed(account_id)
 
     def _rehome_main(self, previous: str, account_id: str) -> None:
         """The main chat is one conversation per account (C8), so a new account cannot keep
@@ -422,6 +432,7 @@ class ConversationSync:
             if t is not None and not t.done():
                 t.cancel()
         self._pull_task = self._push_task = None
+        self.feed.cancel()
         self._paused = False
 
     def _clear_marks(self) -> None:
@@ -464,7 +475,9 @@ class ConversationSync:
             if self.svc.hub.signed_in:
                 self.pull_soon()
                 self.push_soon()
+                self.feed.resend()
         else:
+            self.feed.cancel()
             for t in (self._push_task, self._pull_task):
                 if t is not None and not t.done():
                     t.cancel()
@@ -538,6 +551,7 @@ class ConversationSync:
             self._working_soon(thread, True)
 
     def turn_finished(self, thread: Thread) -> None:
+        self.feed.soon()
         if self.active and self._eligible(thread):
             self.push_soon(delay=PUSH_DELAY_S)
             self._working_soon(thread, False)
@@ -679,6 +693,7 @@ class ConversationSync:
         for c in [c for c, w in self.working.items() if w.get("thread") == thread_id]:
             del self.working[c]
         self._announced.pop(thread_id, None)
+        self.feed.soon()
         # a side chat with side chats off: nothing of it moves any more, its copy elsewhere stays
         if (
             cid
@@ -705,6 +720,9 @@ class ConversationSync:
             return
         if frame.get("type") == "working":
             self._apply_working(frame)
+            return
+        if frame.get("type") == "feed":
+            self.feed.on_frame(frame)
             return
         if int(frame.get("cursor") or 0) > self.cursor and self.active:
             self.pull_soon()

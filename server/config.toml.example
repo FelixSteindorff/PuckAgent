@@ -1,0 +1,26 @@
+# The agent's settings. install.sh copies this to config.toml; every option is explained in
+# config/config.example.toml. Keys stay in app.env.
+data_dir = "/data"
+
+[agent]
+name = "Puck"
+workspace = "/workspace"
+
+[sentinel]
+mode = "ask"
+
+[browser]
+headless = true
+
+[server]
+auth = true
+
+[cloud]
+base_url = "http://relay:8787"
+required = false
+models = false
+sync = true
+
+[hub]
+enabled = true
+name = "Puck"

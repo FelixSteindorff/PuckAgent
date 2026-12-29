@@ -67,6 +67,16 @@ class SyncClient:
         """Tombstone one chat for every device; the relay drops its texts at once."""
         return await self.cloud._request("DELETE", f"/v1/sync/conversations/{cid}")
 
+    async def feed(self, since: int = 0, limit: int = DEFAULT_PAGE) -> dict[str, Any]:
+        """The devices' Feed entries after ``since``: ``{cursor, more, entries[]}``."""
+        return await self.cloud._request("GET", f"/v1/sync/feed?since={int(since)}&limit={limit}")
+
+    async def push_feed(self, device: str, entries: list[dict[str, Any]]) -> dict[str, Any]:
+        """This device's own Feed entries, or ``{id, deleted: true}``; at most 100."""
+        return await self.cloud._request(
+            "POST", "/v1/sync/feed", {"device": device, "entries": entries}
+        )
+
     async def wipe(self) -> dict[str, Any]:
         """Empty the account's store; the switch stays where it is."""
         return await self.cloud._request("DELETE", "/v1/sync/changes")

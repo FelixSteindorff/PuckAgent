@@ -227,11 +227,11 @@ class NanoMuseApp:
         return key
 
     # ------------------------------------------------------------------ llm
-    def make_llm(self) -> BaseLLM:
+    def make_llm(self, llm_settings: LLMSettings | None = None) -> BaseLLM:
         """The model client. ``llm.api_key`` may be a ``{{vault:NAME}}`` reference (that is
         how a key entered in the app is stored); it is resolved here, for the HTTP client
         only — the model itself never sees it."""
-        llm_settings = self.settings.llm
+        llm_settings = llm_settings or self.settings.llm
         if self.vault.has_placeholders(llm_settings.api_key):
             key = self.vault.resolve(llm_settings.api_key, strict=False)
             if self.vault.has_placeholders(key):
@@ -333,7 +333,7 @@ class NanoMuseApp:
 
     def cloud_models_on(self) -> bool:
         """Whether the account's models are a source: signed in and ``[cloud] models`` not
-        switched off (the apps' *Use nanoMuse Cloud models*). Every automatic rung that
+        switched off (the apps' *Use Puck Server models*). Every automatic rung that
         would reach the relay (the hands, pictures, clips, the providers' listing) asks
         this, not :meth:`cloud_signed_in`; the sign-in is a different question."""
         return self.cloud_signed_in() and self.settings.cloud.models
@@ -454,9 +454,9 @@ class NanoMuseApp:
         )
         if self.memory is not None:
             tools.add(
-                Remember(store=self.memory),
+                Remember(store=self.memory, docs=self.docs),
                 Recall(store=self.memory),
-                Forget(store=self.memory),
+                Forget(store=self.memory, docs=self.docs),
                 ProfileDoc(docs=self.docs),
             )
         if s.connectors.email.enabled:
@@ -539,7 +539,7 @@ class NanoMuseApp:
 
         async def app_gate(app_id: str, label: str) -> bool:
             # "Let <Muse> use <App>?" — the agent's name as the person set it
-            muse = str(self.settings.agent.name or "nanoMuse")
+            muse = str(self.settings.agent.name or "Puck")
             return await self.sentinel.allow_app(app_id, label, muse)
 
         act = ComputerAct(

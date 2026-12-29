@@ -63,6 +63,8 @@ final class NanoMuseDocsSync {
         for (_, task) in pendingPushes { task.cancel() }
         pendingPushes.removeAll()
         unsupported = false
+        NanoMuseServerPlan.shared.forget()
+        NanoMuseAccountConnectors.forget()
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: Keys.sinceRev)
         for name in Self.syncedNames {
@@ -88,6 +90,7 @@ final class NanoMuseDocsSync {
             defer { if pulls.finish(for: who) { pull() } }
             guard who == accountKey, NanoMuseCloud.isSignedIn else { return }
             await syncAll(expectedAccount: accountKey)
+            await NanoMuseAccountConnectors.refresh()
         }
     }
 
@@ -138,6 +141,10 @@ final class NanoMuseDocsSync {
         }
         guard let list = reply["docs"] as? [[String: Any]] else { return true }
         for item in list {
+            if item["name"] as? String == "plan", let text = item["content"] as? String {
+                NanoMuseServerPlan.shared.apply(text)
+                continue
+            }
             guard let name = item["name"] as? String,
                   Self.syncedNames.contains(name),
                   let remoteText = item["content"] as? String else { continue }
@@ -291,7 +298,7 @@ final class NanoMuseDocsSync {
         }
     }
 
-    private static func sha256Hex(_ text: String) -> String {
+    static func sha256Hex(_ text: String) -> String {
         let digest = SHA256.hash(data: Data(text.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }

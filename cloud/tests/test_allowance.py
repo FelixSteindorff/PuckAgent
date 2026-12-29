@@ -482,7 +482,7 @@ async def test_me_figures_agree_with_the_ledger():
 
 
 async def test_turning_off_contribute_reverts_unlimited_account_to_standard_allowance():
-    """When ALLOWANCE_CNY=0 (unlimited while 'Help improve nanoMuse' is on), turning it off
+    """When ALLOWANCE_CNY=0 (unlimited while 'Help improve Puck' is on), turning it off
     reverts the account to NON_CONTRIBUTE_ALLOWANCE_CNY; turning it back on restores
     unlimited, and flagged members remain unlimited either way."""
     app, client, sender, up, cloud = make(

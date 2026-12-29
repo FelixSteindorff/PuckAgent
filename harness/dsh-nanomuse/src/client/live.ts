@@ -211,7 +211,7 @@ export interface LiveOwnClip {
   poster: boolean
 }
 
-export const DEFAULT_PROFILE: LiveProfile = { rev: 0, name: 'nanoMuse', avatar: 'dragon', emoji: '', color: '', description: '', style: '', faceId: '', connectors: [] }
+export const DEFAULT_PROFILE: LiveProfile = { rev: 0, name: 'Puck', avatar: 'dragon', emoji: '', color: '', description: '', style: '', faceId: '', connectors: [] }
 
 const INITIAL: Live = {
   cloud: { signedIn: false, hint: '' },

@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Puck on a machine of your own: a fresh Debian or Ubuntu VM, 2 cores, 4 GB, 20 GB.
+#
+#   sudo bash server/install.sh
+#
+# Asks for your e-mail address, the model provider and, if you have one, a domain; installs Docker
+# when it is missing; builds and starts everything; signs the server in to its own relay. Run it
+# again after `git pull` to update: it keeps every answer, key and all data.
+#
+# Without questions, for scripts: PUCK_EMAIL, PUCK_LLM_URL, PUCK_LLM_MODEL, PUCK_LLM_KEY,
+# PUCK_DOMAIN and PUCK_ADDRESS in the environment and --yes.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+YES=0; case "${1:-}" in --yes) YES=1 ;; -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;; "") ;; *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;; esac
+say() { printf '%s\n' "$*"; }
+die() { printf 'install: %s\n' "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "please run it with sudo"
+umask 077
+
+get() { [ -f "$2" ] && sed -n "s/^$1=//p" "$2" | head -1 || true; }
+secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+ask() { # VAR question default [silent]
+  local answer="" preset="PUCK_$1"
+  if [ -n "${!preset:-}" ]; then printf -v "$1" '%s' "${!preset}"; return; fi
+  if [ "$YES" = 0 ]; then
+    if [ -n "${4:-}" ]; then
+      read -rsp "$2$([ -n "$3" ] && echo " [Enter keeps the current one]"): " answer; echo
+    else read -rp "$2$([ -n "$3" ] && echo " [$3]"): " answer; fi
+  fi
+  printf -v "$1" '%s' "${answer:-$3}"
+}
+
+if ! docker compose version >/dev/null 2>&1; then
+  say "Installing Docker…"
+  command -v apt-get >/dev/null || die "Docker with the compose plugin is needed: https://docs.docker.com/engine/install/"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get -o DPkg::Lock::Timeout=600 update -qq; apt-get -o DPkg::Lock::Timeout=600 install -y -qq docker.io >/dev/null
+  # Debian calls the plugin docker-compose, Ubuntu docker-compose-v2; the builder and the client have packages of their own
+  for p in docker-cli docker-buildx docker-compose-v2 docker-compose; do
+    docker compose version >/dev/null 2>&1 && [ "$p" != docker-buildx ] && continue
+    apt-get -o DPkg::Lock::Timeout=600 install -y -qq "$p" >/dev/null 2>&1 || true
+  done
+  docker compose version >/dev/null 2>&1 || die "the compose plugin could not be installed: https://docs.docker.com/engine/install/"
+fi
+command -v curl >/dev/null || apt-get -o DPkg::Lock::Timeout=600 install -y -qq curl >/dev/null
+
+say; say "Your e-mail address: with it you sign in on the phone and the computer. Nothing is sent"
+say "to anybody; the sign-in code is printed on this machine unless you set up mail later."
+ask EMAIL "E-mail" "$(get EMAIL .env)"
+[[ "$EMAIL" == *@*.* ]] || die "an e-mail address is needed"
+say; say "The model: any OpenAI-compatible address, such as https://openrouter.ai/api/v1 or your own"
+say "Ollama at http://192.168.1.20:11434/v1. More providers can be added in the app later."
+ask LLM_URL "Address" "$(get NANOMUSE_LLM_BASE_URL app.env)"
+ask LLM_MODEL "Model" "$(get NANOMUSE_LLM_MODEL app.env)"
+ask LLM_KEY "Key (empty for a server without one)" "$(get NANOMUSE_LLM_API_KEY app.env)" silent
+say; say "A domain, if this machine is reachable from outside: <domain> and server.<domain> must point"
+say "here. Leave it empty to use Puck in your own network or over your VPN."
+ask DOMAIN "Domain" "$(get DOMAIN .env)"
+DEFAULT_ADDRESS="$(get ADDRESS .env)"; [ -n "$DEFAULT_ADDRESS" ] || DEFAULT_ADDRESS="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
+ADDRESS="${PUCK_ADDRESS:-$DEFAULT_ADDRESS}"; [ -n "$ADDRESS" ] || die "no network address found; set PUCK_ADDRESS"
+APP_PORT="${PUCK_APP_PORT:-$(get APP_PORT .env)}"; APP_PORT="${APP_PORT:-8787}"
+RELAY_PORT="${PUCK_RELAY_PORT:-$(get RELAY_PORT .env)}"; RELAY_PORT="${RELAY_PORT:-8790}"
+if [ -n "$DOMAIN" ]; then WEB="https://$DOMAIN"; SERVER="https://server.$DOMAIN"; BIND=127.0.0.1; PROFILE=https
+else WEB="http://$ADDRESS:$APP_PORT"; SERVER="http://$ADDRESS:$RELAY_PORT"; BIND="$ADDRESS"; PROFILE=; fi
+
+TOKEN="$(get NANOMUSE_SERVER_TOKEN app.env)"; TOKEN="${TOKEN:-$(secret)}"
+GATEWAY="$(get NANOMUSE_GATEWAY_KEY app.env)"; GATEWAY="${GATEWAY:-$(secret)}"
+CLOUD_SECRET="$(get CLOUD_SECRET relay.env)"; CLOUD_SECRET="${CLOUD_SECRET:-$(secret)}"
+ADMIN="$(get CLOUD_ADMIN_TOKEN relay.env)"; ADMIN="${ADMIN:-$(secret)}"
+ZONE="$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime | sed 's#.*/zoneinfo/##')"
+
+cat > .env <<EOF
+EMAIL=$EMAIL
+DOMAIN=$DOMAIN
+ADDRESS=$ADDRESS
+BIND=$BIND
+APP_PORT=$APP_PORT
+RELAY_PORT=$RELAY_PORT
+COMPOSE_PROFILES=$PROFILE
+WITH_BROWSER=${PUCK_WITH_BROWSER:-1}
+EOF
+cat > app.env <<EOF
+TZ=${ZONE:-UTC}
+NANOMUSE_SERVER_TOKEN=$TOKEN
+NANOMUSE_GATEWAY_KEY=$GATEWAY
+NANOMUSE_SHARE_URL=$WEB
+NANOMUSE_LLM_PROVIDER=openai
+NANOMUSE_LLM_BASE_URL=$LLM_URL
+NANOMUSE_LLM_MODEL=$LLM_MODEL
+NANOMUSE_LLM_API_KEY=${LLM_KEY:-none}
+EOF
+# Lines of your own below the mark survive an update: mail for the sign-in codes, more accounts.
+MARK="# --- yours, kept on every update ---"
+OWN="$( [ -f relay.env ] && sed "1,/^$MARK\$/d" relay.env || true)"
+[ -n "$OWN" ] || OWN="# CODE_SENDER=smtp
+# SMTP_HOST=
+# SMTP_PORT=465
+# SMTP_USER=
+# SMTP_PASSWORD=
+# SMTP_FROM="
+cat > relay.env <<EOF
+TZ=${ZONE:-UTC}
+PUBLIC_BASE=$SERVER
+CLOUD_SECRET=$CLOUD_SECRET
+CLOUD_ADMIN_TOKEN=$ADMIN
+UPSTREAM_BASE=http://app:8787/models/v1
+UPSTREAM_KEY=$GATEWAY
+UPSTREAM_TIMEOUT_S=600
+CLOUD_MODEL_ROLES=1
+CLOUD_MODELS=[{"id":"puck","name":"Standard","upstream":"chat","recommended":true,"max_output_tokens":8192,"for":["chat"]}]
+CLOUD_ANY_MODEL_MEMBERS=0
+CLOUD_CATALOG=0
+CLOUD_CATALOG_PROBE=0
+CLOUD_MEDIA_ENABLED=0
+SIGNUP_OPEN=0
+ALLOWED_IDENTIFIERS=$EMAIL
+RECORD_TURNS=0
+IMPROVE_DEFAULT=0
+GITHUB_COLLECT=0
+CLOUD_GEOIP=0
+CODE_SENDER=log
+$MARK
+$OWN
+EOF
+[ -f config.toml ] || cp config.toml.example config.toml
+chmod 644 config.toml   # the container's own user reads it; it holds no keys
+
+say; say "Building and starting (the first time takes some minutes)…"
+docker compose up -d --build --remove-orphans
+wait_for() { for _ in $(seq 90); do curl -fsS --max-time 3 "$1" >/dev/null 2>&1 && return 0; sleep 2; done; docker compose ps; die "$1 does not answer; see: docker compose logs $2"; }
+wait_for "http://$BIND:$APP_PORT/api/health" app
+wait_for "http://$BIND:$RELAY_PORT/healthz" relay
+
+# The server is one of the account's devices: it signs in with a code from the relay's own log.
+api() { curl -fsS --max-time 30 -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" "$@"; }
+if ! api "http://$BIND:$APP_PORT/api/cloud" | grep -q '"signed_in": *true'; then
+  if grep -q '^CODE_SENDER=\(smtp\|both\)' relay.env; then
+    say "Sign the server in once: open the web app, Settings, Account."
+  else
+    api -X POST -d "{\"identifier\":\"$EMAIL\"}" "http://$BIND:$APP_PORT/api/cloud/code" >/dev/null
+    CODE=""; for _ in $(seq 10); do CODE="$(docker compose logs --no-log-prefix --since 2m relay 2>&1 | sed -n 's/.*verification code for .*: *\([0-9]\{4,8\}\).*/\1/p' | tail -1)"; [ -n "$CODE" ] && break; sleep 1; done
+    [ -n "$CODE" ] || die "no sign-in code in the relay's log"
+    api -X POST -d "{\"identifier\":\"$EMAIL\",\"code\":\"$CODE\"}" "http://$BIND:$APP_PORT/api/cloud/verify" >/dev/null
+  fi
+fi
+
+say; say "Puck is running."
+say
+say "Web app, with your key in the link. Keep it to yourself:"
+say "  $WEB/#token=$TOKEN"
+say "Server address for the iPhone and Linux apps:"
+say "  $SERVER"
+say "Sign in there with $EMAIL. The code is shown by:"
+say "  sudo docker compose -f $PWD/docker-compose.yml logs --since 5m relay | grep code"

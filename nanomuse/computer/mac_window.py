@@ -32,7 +32,7 @@ fake adapter in the tests on Linux.
 What the person grants once: *Screen Recording* for the capture — the helper's row,
 **nanoMuse Computer Use**, under the app; *Accessibility* for the events (``CGEventPostToPid``
 needs the posting process to be trusted), which macOS attributes to the *responsible*
-application — the desktop app that spawned this runtime — so that row is **nanoMuse** (a
+application — the desktop app that spawned this runtime — so that row is **Puck** (a
 runtime started from a terminal is attributed to that terminal). Without the helper the
 capture needs the app's own Screen Recording row as well. The settings page says which is
 missing. Everything here fails soft: a window that cannot be found, captured or driven
@@ -704,7 +704,7 @@ class QuartzAdapter:
 
 # ---------------------------------------------------------------------- through the helper
 class OperatorWindowAdapter:
-    """Window mode under nanoMuse Desktop: the windows, their pictures (and optional AX
+    """Window mode under Puck Desktop: the windows, their pictures (and optional AX
     nodes) come from the app's helper through the operator (``/windows``, ``/window``).
 
     When ``use_helper_input=True`` (upgraded *nanoMuse Computer Use* helper), ALL window

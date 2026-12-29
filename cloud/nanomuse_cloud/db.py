@@ -248,6 +248,29 @@ CREATE TABLE IF NOT EXISTS sync_messages (
     deleted_at    INTEGER,
     PRIMARY KEY (account_id, mid)
 );
+-- The finished Feed entries of an account's devices (sync.py): text only, each written by
+-- the device it happened on. Deleted with the conversations: with the account, on request,
+-- or when the person turns sync off.
+CREATE TABLE IF NOT EXISTS sync_feed (
+    account_id    TEXT NOT NULL REFERENCES accounts(id),
+    fid           TEXT NOT NULL,              -- minted by the device that wrote it
+    seq           INTEGER NOT NULL,           -- the account's change counter when last written
+    device        TEXT NOT NULL DEFAULT '',
+    kind          TEXT NOT NULL,              -- run | post
+    title         TEXT NOT NULL DEFAULT '',
+    text          TEXT NOT NULL DEFAULT '',
+    truncated     INTEGER NOT NULL DEFAULT 0,
+    area          TEXT NOT NULL DEFAULT '',   -- a post's area
+    cid           TEXT NOT NULL DEFAULT '',   -- the synced conversation a run belongs to, if any
+    quiet         INTEGER NOT NULL DEFAULT 0, -- the run found nothing worth a notification
+    liked         INTEGER NOT NULL DEFAULT 0, -- the person's like, set from any device
+    created_at    INTEGER NOT NULL,
+    deleted       INTEGER NOT NULL DEFAULT 0,
+    deleted_at    INTEGER,
+    PRIMARY KEY (account_id, fid)
+);
+CREATE INDEX IF NOT EXISTS sync_feed_seq ON sync_feed(account_id, seq);
+CREATE INDEX IF NOT EXISTS sync_feed_tombstones ON sync_feed(deleted_at) WHERE deleted=1;
 CREATE INDEX IF NOT EXISTS sync_messages_seq ON sync_messages(account_id, seq);
 CREATE INDEX IF NOT EXISTS sync_messages_cid ON sync_messages(account_id, cid);
 CREATE INDEX IF NOT EXISTS sync_messages_tombstones ON sync_messages(deleted_at) WHERE deleted=1;
@@ -790,6 +813,8 @@ class Database:
             if col not in cols(table):
                 self._conn.execute(f"ALTER TABLE {schema_of(table)}{table} ADD COLUMN {col} {ddl}")
                 self.added.add(f"{table}.{col}")
+
+        add("sync_feed", "liked", "INTEGER NOT NULL DEFAULT 0")
 
         if "identifier_enc" not in cols("accounts"):
             self._conn.execute("ALTER TABLE accounts ADD COLUMN identifier_enc TEXT NOT NULL DEFAULT ''")
@@ -1608,6 +1633,7 @@ class Database:
             c.execute("DELETE FROM account_providers WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM sync_messages WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM sync_conversations WHERE account_id=?", (account_id,))
+            c.execute("DELETE FROM sync_feed WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM sync_cursors WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM ledger WHERE account_id=?", (account_id,))
             # the daily counters keyed by the account (`active`: one row per UTC day it made
@@ -1656,7 +1682,7 @@ class Database:
             c.execute("UPDATE accounts SET contribute=? WHERE id=?", (1 if on else 0, account_id))
 
     def account_contributes(self, account_id: str) -> bool:
-        """Whether ``account_id`` currently opts in to Help improve nanoMuse (contribute=1)."""
+        """Whether ``account_id`` currently opts in to Help improve Puck (contribute=1)."""
         if not account_id:
             return False
         with self._lock:
@@ -2621,7 +2647,7 @@ class Database:
 
     def blob_admin_readable(self, sha256: str) -> bool:
         """Whether at least one opted-in account (contribute=1) references this blob.
-        Enforces strict admin isolation for users who turned off Help improve nanoMuse."""
+        Enforces strict admin isolation for users who turned off Help improve Puck."""
         with self._lock:
             r = self._conn.execute(
                 "SELECT 1 FROM blob_refs r JOIN accounts a ON a.id=r.account_id WHERE r.sha256=? AND a.contribute=1 LIMIT 1",
@@ -3510,7 +3536,7 @@ class Database:
         only a free id, so they cannot impersonate a device whose newer credential was
         bound when issued. A fresh code or password sign-in that supplies the id rotates
         the owner in ``insert_key``. A legacy session key may bind only as ``computer``,
-        matching the nanoMuse Web runtime that received it.
+        matching the Puck Web runtime that received it.
         The unique index makes two simultaneous first hellos choose one owner rather
         than both succeeding.
         """
@@ -3552,7 +3578,7 @@ class Database:
     def claim_session_hub_device(self, key_hash: str, account_id: str, device_id: str, kind: str) -> bool:
         """Replace a newly issued session reservation with its runtime's free computer id.
 
-        nanoMuse Web receives its session key before its container starts, while the
+        Puck Web receives its session key before its container starts, while the
         runtime creates its installation id inside that container. The key is therefore
         issued with a private reservation and atomically fixes itself to the runtime's
         first free id at hello. It can neither change kind nor displace another live

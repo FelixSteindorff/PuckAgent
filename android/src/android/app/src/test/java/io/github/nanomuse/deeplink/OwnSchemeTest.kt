@@ -29,7 +29,7 @@ class OwnSchemeTest {
         assertEquals("minis://settings/soul", OwnScheme.internalUrl("nanomuse://settings/soul"))
         assertEquals("minis://session/abc/index.html?title=x", OwnScheme.internalUrl("NanoMuse://session/abc/index.html?title=x"))
         assertEquals("minis://attachments/a.png", OwnScheme.internalUrl("minis://attachments/a.png"))
-        assertEquals("https://nanomuse.cn/", OwnScheme.internalUrl("https://nanomuse.cn/"))
+        assertEquals("https://github.com/FelixSteindorff/PuckAgent", OwnScheme.internalUrl("https://github.com/FelixSteindorff/PuckAgent"))
         // the host part is not a scheme
         assertEquals("https://nanomuse.cn/nanomuse://x", OwnScheme.internalUrl("https://nanomuse.cn/nanomuse://x"))
     }

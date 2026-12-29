@@ -60,12 +60,14 @@ export function makeIdeasPanel(t: Translate) {
     const start = (idea: Idea) => {
       setStarting(true)
       setError(undefined)
-      roomsCall<{ sessionId: string; scheduleId?: string }>('ideas/start', { id: idea.id, lang: t('langTag') })
+      roomsCall<{ sessionId?: string; scheduleId?: string }>('ideas/start', { id: idea.id, lang: t('langTag') })
         .then(({ sessionId, scheduleId }) => {
           setOpenId(undefined)
-          nav.split(IDEAS_PANEL)
-          nav.openSession(sessionId)
-          if (scheduleId) say(t('ideaRoutineCreated'))
+          if (sessionId) {
+            nav.split(IDEAS_PANEL)
+            nav.openSession(sessionId)
+          }
+          if (scheduleId) say(t(sessionId ? 'ideaRoutineCreated' : 'planRoutineCreated'))
         })
         .catch(fail)
         .finally(() => setStarting(false))

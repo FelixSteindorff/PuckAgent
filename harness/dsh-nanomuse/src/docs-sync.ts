@@ -20,6 +20,8 @@ export const SYNCED_DOCS: readonly DocName[] = ['soul', 'user', 'memory', 'ident
 export interface LocalDocsAdapter {
   rawDoc(doc: DocName): { text: string; updatedAt: number; untouched: boolean }
   applyRemoteDoc(doc: DocName, text: string, updatedAt?: number): Promise<void>
+  /** The goals and routines the account's always-on runtime carries out (JSON; '' when signed out). Shown here, never run here. */
+  applyRemotePlan?(text: string): void
 }
 
 export interface DocsSyncState {
@@ -120,6 +122,7 @@ export class DocsSync {
     this.state = { ...EMPTY_STATE, revs: {}, hashes: {} }
     this.tooLargeHashes.clear()
     this.unsupported = false
+    this.local()?.applyRemotePlan?.('')
   }
 
   private enqueue<T>(fn: (epoch: number) => Promise<T>): Promise<T> {
@@ -209,6 +212,7 @@ export class DocsSync {
     }
     if (mine !== this.epoch) return false
     for (const remote of res.docs) {
+      if (remote.name === 'plan' && typeof remote.content === 'string') local.applyRemotePlan?.(remote.content)
       if (!isSyncedDoc(remote.name) || typeof remote.content !== 'string') continue
       // Our own write may be newer than this pull's cursor. Its echo must
       // not undo an edit still waiting for the debounce timer.

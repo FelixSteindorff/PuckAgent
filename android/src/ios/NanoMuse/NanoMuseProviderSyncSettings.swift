@@ -31,7 +31,7 @@ struct NanoMuseProviderSyncSection: View {
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         } else if sync.count > 0 {
-                            Text(String(format: AppLocalized("%d API providers synced on nanoMuse Cloud."), sync.count))
+                            Text(String(format: AppLocalized("%d API providers synced on Puck Server."), sync.count))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -52,7 +52,7 @@ struct NanoMuseProviderSyncSection: View {
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(AppLocalized("Your API provider endpoints, models and keys are encrypted at rest with AES-256-GCM on nanoMuse Cloud so every signed-in device shares them. Local loopback addresses and OAuth sign-ins stay on this device."))
+                    Text(AppLocalized("Your API provider endpoints, models and keys are encrypted at rest with AES-256-GCM on Puck Server so every signed-in device shares them. Local loopback addresses and OAuth sign-ins stay on this device."))
                     if let message, !message.isEmpty {
                         Text(message)
                     }
@@ -66,7 +66,7 @@ struct NanoMuseProviderSyncSection: View {
                     on = sync.enabled
                 }
             } message: {
-                Text(AppLocalized("Turning this off immediately deletes all synced API providers from nanoMuse Cloud. Providers configured on each device stay."))
+                Text(AppLocalized("Turning this off immediately deletes all synced API providers from Puck Server. Providers configured on each device stay."))
             }
             .task {
                 if signedIn {
@@ -93,10 +93,10 @@ struct NanoMuseProviderSyncSection: View {
                         }
                         Button(AppLocalized("Cancel"), role: .cancel) {}
                     } message: {
-                        Text(AppLocalized("The synced API providers and encrypted keys are removed from nanoMuse Cloud. Providers configured on your devices stay as they are."))
+                        Text(AppLocalized("The synced API providers and encrypted keys are removed from Puck Server. Providers configured on your devices stay as they are."))
                     }
                 } footer: {
-                    Text(AppLocalized("Removes encrypted API provider copies from nanoMuse Cloud. Each device keeps what it already has; sync stays on."))
+                    Text(AppLocalized("Removes encrypted API provider copies from Puck Server. Each device keeps what it already has; sync stays on."))
                 }
             }
         }
@@ -113,7 +113,7 @@ struct NanoMuseProviderSyncSection: View {
             } else {
                 message = value
                     ? AppLocalized("On. Your API providers are being synced.")
-                    : AppLocalized("Off. Synced API providers have been deleted from nanoMuse Cloud.")
+                    : AppLocalized("Off. Synced API providers have been deleted from Puck Server.")
             }
         }
     }

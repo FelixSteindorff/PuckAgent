@@ -1,0 +1,100 @@
+/**
+ * The goals and routines of the account's always-on runtime, as the relay's `plan` document
+ * carries them. Every device lists and changes them (`POST /v1/me/plan`); only the runtime
+ * carries them out, so nothing runs twice.
+ */
+export interface ServerStep {
+  index: number
+  title: string
+  done: boolean
+}
+
+export interface ServerGoal {
+  id: string
+  title: string
+  about: string
+  status: string
+  /** Steps done of all steps, `2/5`; '' without steps. */
+  progress: string
+  next: string
+  due: string
+  /** `daily 09:00`, `weekly mon 08:00`, …; '' for none. */
+  checkIn: string
+  note: string
+  steps: ServerStep[]
+}
+
+export interface ServerRoutine {
+  id: string
+  text: string
+  repeat: string
+  /** ISO time of the next run. */
+  nextAt: string
+  paused: boolean
+}
+
+export interface ServerPlan {
+  goals: ServerGoal[]
+  routines: ServerRoutine[]
+  /** An always-on runtime wrote the document: it also writes the Feed, so the other devices do not. */
+  present?: boolean
+  /** It takes changes from the account's devices, so new goals and routines go there. */
+  writable?: boolean
+}
+
+const text = (value: unknown, max: number): string => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+const rows = (value: unknown, max = 100): Record<string, unknown>[] =>
+  Array.isArray(value) ? value.filter((row): row is Record<string, unknown> => row !== null && typeof row === 'object').slice(0, max) : []
+
+/** Read the document; anything unreadable is an empty plan. */
+export function parseServerPlan(content: string): ServerPlan {
+  let raw: Record<string, unknown> = {}
+  try {
+    const parsed: unknown = JSON.parse(content || '{}')
+    if (parsed && typeof parsed === 'object') raw = parsed as Record<string, unknown>
+  } catch {
+    // an older or damaged document: show nothing rather than fail the sync
+  }
+  return {
+    ...(Array.isArray(raw.goals) ? { present: true } : {}),
+    ...(raw.writable === true ? { writable: true } : {}),
+    goals: rows(raw.goals).filter((g) => text(g.title, 1)).map((g) => {
+      const progress = text(g.progress, 12)
+      return {
+        id: text(g.id, 80), title: text(g.title, 200), about: text(g.about, 2000), status: text(g.status, 20),
+        progress: /\/0$/.test(progress) ? '' : progress, next: text(g.next, 200), due: text(g.due, 20),
+        checkIn: text(g.check_in, 40), note: text(g.note, 300),
+        steps: rows(g.steps, 20).map((s) => ({ index: Number(s.index) || 0, title: text(s.title, 200), done: s.status === 'done' || s.status === 'skipped' })),
+      }
+    }),
+    routines: rows(raw.routines).filter((r) => text(r.text, 1)).map((r) => ({ id: text(r.id, 80), text: text(r.text, 2000), repeat: text(r.repeat, 60), nextAt: text(r.next_at, 40), paused: r.status === 'paused' })),
+  }
+}
+
+/** A device's category as the runtime names it. */
+export function serverCategory(category: string): string {
+  if (category === 'hobbies') return 'creative'
+  return category === 'productivity' ? 'other' : category
+}
+
+/** A check every so many hours, or daily, as the runtime's cadence; it works on its goals through the day anyway. */
+export function serverCheckIn(everyHours: number, time: string): string {
+  return `${everyHours >= 24 * 7 ? 'weekly' : 'daily'} ${/^\d{2}:\d{2}$/.test(time) ? time : '09:00'}`
+}
+
+const SENDS = /^mcp__(?!nanomuse__).+__(?:\w+_)?(?:send|senden)(?:_\w+)?$/
+
+/** Whether a connector's tool sends something in the person's name: asked about first, at every safety level. */
+export function sendsInTheirName(tool: string): boolean {
+  return SENDS.test(tool)
+}
+
+/** What goes out, one line per argument, for the approval card. */
+export function outgoingText(args: unknown): string {
+  if (!args || typeof args !== 'object') return ''
+  return Object.entries(args as Record<string, unknown>)
+    .filter(([, value]) => value !== '' && value !== null && value !== undefined)
+    .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .join('\n')
+    .slice(0, 3000)
+}

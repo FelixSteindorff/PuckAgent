@@ -33,12 +33,12 @@ class MediaTest {
         val candidates = listOf("Qwen/Qwen3.6-27B-FP8", "qwen-image-3.0", "wan2.2-i2v-flash")
         val oldMenu = listOf("qwen-image-3.0", "wan2.2-i2v-flash")
         val current = listOf("musesteamer-air-image", "ernie-wizshot-me")
-        assertEquals(current, RelayMediaPolicy.available("https://cloud.nanomuse.cn", oldMenu + current, candidates + current))
-        assertEquals(emptyList<String>(), RelayMediaPolicy.available("https://cloud.nanomuse.cn", emptyList(), current))
+        assertEquals(current, RelayMediaPolicy.available("https://puck-server.invalid", oldMenu + current, candidates + current))
+        assertEquals(emptyList<String>(), RelayMediaPolicy.available("https://puck-server.invalid", emptyList(), current))
         assertTrue(VideoGen.looksLikeVideoModel("ernie-wizshot-me"))
         assertEquals(
             emptyList<String>(),
-            RelayMediaPolicy.available("https://cloud.nanomuse.cn/", oldMenu, candidates),
+            RelayMediaPolicy.available("https://puck-server.invalid/", oldMenu, candidates),
         )
         assertEquals(
             emptyList<String>(),
@@ -143,7 +143,7 @@ class MediaTest {
     }
 
     @Test fun `hosted WizShot answers with its web form instead of taking a local path`() {
-        val url = "https://cloud.nanomuse.cn/app/?video=wizshot"
+        val url = "https://puck-server.invalid/app/?video=wizshot"
         val result = MediaOffloadHandler.videoFormRequired(url)
         assertEquals(2, result.exitCode)
         val body = JSONObject(result.output)

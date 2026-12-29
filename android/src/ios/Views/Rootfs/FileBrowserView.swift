@@ -858,6 +858,7 @@ struct FileItemRow: View {
             if !item.isDirectory {
                 Button(action: onExport) {
                     Image(systemName: "square.and.arrow.up")
+                        .accessibilityLabel(Text(AppLocalized("Export"))) // nanoMuse: an icon says nothing to VoiceOver
                         .foregroundColor(.blue)
                 }
                 .buttonStyle(.borderless)
@@ -874,6 +875,7 @@ struct FileItemRow: View {
         .onTapGesture {
             onTap()
         }
+        .accessibilityAddTraits(.isButton) // nanoMuse: a tap gesture alone is not announced
     }
 }
 
@@ -1114,7 +1116,7 @@ class FileBrowserViewModel: ObservableObject {
         }
         guard let targetID = parentID else { return }
 
-        let domainIdentifier = NSFileProviderDomainIdentifier("io.github.nanomuse.app.files")
+        let domainIdentifier = NSFileProviderDomainIdentifier(AppIdentity.filesDomain)
         NSFileProviderManager.getDomainsWithCompletionHandler { domains, _ in
             guard let domain = domains.first(where: { $0.identifier == domainIdentifier }) else {
                 return

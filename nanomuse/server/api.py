@@ -1,4 +1,4 @@
-"""HTTP + WebSocket API for the nanoMuse app (and anything else that wants to talk to your nanoMuse).
+"""HTTP + WebSocket API for the Puck app (and anything else that wants to talk to your Puck).
 
     GET  /api/state                      snapshot: profile, status, threads, goals, settings
     GET  /api/threads                    list threads          POST /api/threads {title}
@@ -86,11 +86,14 @@ from nanomuse.coding.service import CodingError
 from nanomuse.config import Settings
 from nanomuse.fences import MAX_NAME
 from nanomuse.hub.client import HubError
+from nanomuse.hub.provider_sync import CHATGPT_SHARE_KEY
 from nanomuse.llm.chatgpt import ChatGPTError
+from nanomuse.llm.chatgpt_proxy import bearer_check, build_router
 from nanomuse.logger import logger
 from nanomuse.server import data_export, tickets
 from nanomuse.server.channels_api import install_channels
 from nanomuse.server.events import MAIN_THREAD
+from nanomuse.server.model_roles import build_router as build_model_router
 from nanomuse.server.service import MuseService, goal_to_dict
 from nanomuse.server.update import UpdateCheck
 
@@ -235,6 +238,13 @@ class ReminderBody(BaseModel):
     thread: str = ""
 
 
+class ReminderPatch(BaseModel):
+    text: str | None = Field(default=None, max_length=2000)
+    at: str | None = None
+    repeat: str | None = None
+    paused: bool | None = None
+
+
 class TriggerBody(BaseModel):
     kind: str = Field(pattern="^(mail|event|hook|device)$")
     text: str = Field(min_length=1, max_length=2000)
@@ -336,6 +346,12 @@ class EndpointBody(BaseModel):
     base_url: str | None = Field(default=None, max_length=2000)
     api_key: str | None = Field(default=None, max_length=4000)
     models: str | list[str] | None = None
+
+
+class ModelRoleBody(BaseModel):
+    role: str
+    source: str = ""
+    model: str = ""
 
 
 class ChatGptCallbackBody(BaseModel):
@@ -513,6 +529,8 @@ class SyncStateBody(BaseModel):
     enabled: bool | None = None
     # C9: include side chats on this device by default
     side_chats: bool | None = None
+    # mirror this device's Feed to the account's other devices and show theirs
+    feed: bool | None = None
 
 
 class CloudLoginBody(BaseModel):
@@ -578,7 +596,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             await svc.stop()
 
     app = FastAPI(
-        title="nanoMuse",
+        title="Puck",
         version=svc.settings_view()["version"],
         lifespan=lifespan,
         docs_url=None,
@@ -873,7 +891,9 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     @app.get("/api/reminders", dependencies=dep)
     async def list_reminders(all: bool = False) -> list[dict[str, Any]]:  # noqa: A002
         """Active reminders and routines, soonest first; ``?all=1`` adds recently finished ones."""
-        return [r.to_dict() for r in svc.app.reminders.list(None if all else "active")]
+        store = svc.app.reminders
+        rows = store.list(None) if all else store.list("active") + store.list("paused")
+        return [r.to_dict() for r in rows]
 
     @app.post("/api/reminders", dependencies=dep)
     async def create_reminder(body: ReminderBody) -> dict[str, Any]:
@@ -894,6 +914,19 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             raise HTTPException(404, "no such reminder") from exc
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    @app.patch("/api/reminders/{reminder_id}", dependencies=dep)
+    async def change_reminder(reminder_id: str, body: ReminderPatch) -> dict[str, Any]:
+        """Change its words or its time, pause it or let it run again."""
+        try:
+            svc.shared_plan.apply(
+                {"op": "routine_change", "id": reminder_id, **body.model_dump(exclude_none=True)}
+            )
+        except KeyError as exc:
+            raise HTTPException(404, "no such reminder") from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return svc.app.reminders.get(reminder_id).to_dict()  # type: ignore[union-attr]
 
     @app.delete("/api/reminders/{reminder_id}", dependencies=dep)
     async def cancel_reminder(reminder_id: str) -> dict[str, Any]:
@@ -1180,6 +1213,32 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     async def chatgpt_logout() -> dict[str, Any]:
         """Forget the sign-in (and stop one under way); nothing is revoked upstream."""
         return await svc.chatgpt.logout()
+
+    app.include_router(build_model_router(svc.roles), prefix="/models")
+
+    @app.get("/api/models/roles", dependencies=dep)
+    async def model_roles() -> dict[str, Any]:
+        """The model for the chat and the one for the background, on every device."""
+        return svc.roles.view()
+
+    @app.put("/api/models/roles", dependencies=dep)
+    async def put_model_role(body: ModelRoleBody) -> dict[str, Any]:
+        try:
+            return svc.roles.choose(body.role, body.source, body.model)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    async def _chatgpt_share(request: Request) -> None:
+        """The key the account's other devices were given for this and for nothing else."""
+        key = svc.app.vault.get(CHATGPT_SHARE_KEY) if svc.hub.providers.share_url() else ""
+        if not key:
+            raise HTTPException(404, "the ChatGPT sign-in is not shared")
+        await bearer_check(str(key))(request)
+
+    app.include_router(
+        build_router(*svc.chatgpt.shared()[:3], _chatgpt_share, svc.chatgpt.shared()[3]),
+        prefix="/chatgpt",
+    )
 
     @app.put("/api/connections/embeddings", dependencies=dep)
     async def put_embeddings(body: EmbeddingsBody) -> dict[str, Any]:
@@ -1469,7 +1528,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.post("/api/cloud/models", dependencies=dep)
     async def cloud_models(body: CloudModelsBody) -> dict[str, Any]:
-        """*Use nanoMuse Cloud models*: off, the account's models leave the automatic order
+        """*Use Puck Server models*: off, the account's models leave the automatic order
         of the hands, pictures and clips and the providers' listing; the sign-in stays.
         ``409 chat_on_cloud`` while the chat model is the account's."""
         try:
@@ -1479,7 +1538,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.post("/api/cloud/contribute", dependencies=dep)
     async def cloud_contribute(body: CloudContributeBody) -> dict[str, Any]:
-        """Data controls: turn "Help improve nanoMuse's AI models" on or off for the account
+        """Data controls: turn "Help improve Puck's AI models" on or off for the account
         (the relay keeps the text of chat turns only while it is on)."""
         try:
             return await svc.hub.set_contribute(body.on)
@@ -1508,14 +1567,17 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
         """``{enabled}``: off tells the relay, which deletes everything stored for the account;
         on re-pushes this device's chats and pulls the others'. ``{side_chats}`` (C9, per
         device): on sends this device's side chats too and pulls the other devices' once
-        from the start; off stops both and leaves what was synced where it is."""
-        if body.enabled is None and body.side_chats is None:
-            raise HTTPException(400, "say enabled or side_chats")
+        from the start; off stops both and leaves what was synced where it is. ``{feed}``
+        (per device): this device's Feed on the others and theirs here."""
+        if body.enabled is None and body.side_chats is None and body.feed is None:
+            raise HTTPException(400, "say enabled, side_chats or feed")
         try:
             if body.enabled is not None:
                 await svc.sync.set_enabled(body.enabled)
             if body.side_chats is not None:
                 svc.sync.set_side_chats(body.side_chats)
+            if body.feed is not None:
+                svc.sync.feed.set_enabled(body.feed)
         except CloudError as exc:
             raise _cloud_http(exc) from exc
         return await _sync_view()
@@ -1654,7 +1716,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     @app.post("/api/hub/join", dependencies=dep)
     async def hub_join() -> dict[str, Any]:
         if not svc.hub.signed_in:
-            raise HTTPException(401, "Sign in to nanoMuse Cloud first.")
+            raise HTTPException(401, "Sign in to Puck Server first.")
         await svc.hub.set_enabled(True)
         return svc.hub.view()
 
@@ -2076,8 +2138,12 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.delete("/api/feed/posts/{post_id}", dependencies=dep)
     async def feed_delete(post_id: str) -> dict[str, Any]:
-        if not svc.delete_feed_post(post_id):
-            raise HTTPException(404, "no such post")
+        """A post of this device, or one another device wrote: that one goes everywhere."""
+        try:
+            if not svc.delete_feed_post(post_id) and not await svc.sync.feed.delete(post_id):
+                raise HTTPException(404, "no such post")
+        except CloudError as exc:
+            raise _cloud_http(exc) from exc
         return {"ok": True}
 
     @app.post("/api/tick", dependencies=dep)
@@ -2286,7 +2352,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
         async def no_frontend() -> Response:
             return JSONResponse(
                 {
-                    "message": "nanoMuse API is running, but the web app is not built. "
+                    "message": "Puck API is running, but the web app is not built. "
                     "Run `cd web && npm install && npm run build` or use the CLI (`nanomuse chat`).",
                 }
             )

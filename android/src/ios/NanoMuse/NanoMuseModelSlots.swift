@@ -54,8 +54,8 @@ enum NanoMuseSlot: String, CaseIterable, Identifiable, Sendable {
         case .chat: return AppLocalized("The model that talks with you.")
         // iPhones cannot operate their own screen: the row is there, disabled, and says where the setting lives.
         case .hands: return AppLocalized("Your computer uses its own setting.")
-        case .image: return AppLocalized("Portraits of your Muse and the pictures you ask for.")
-        case .video: return AppLocalized("Short clips of your Muse.")
+        case .image: return AppLocalized("Portraits of your Puck and the pictures you ask for.")
+        case .video: return AppLocalized("Short clips of your Puck.")
         }
     }
 

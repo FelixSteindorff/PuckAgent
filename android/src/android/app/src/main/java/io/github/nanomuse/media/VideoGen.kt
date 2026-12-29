@@ -63,7 +63,7 @@ object VideoGen {
      * model only runs from its web form and takes HTTPS links, never a local file.
      */
     internal fun hostedFormMessage(url: String): String =
-        "WizShot on nanoMuse Cloud is made from its web form: $url. It needs HTTPS links " +
+        "WizShot on Puck Server is made from its web form: $url. It needs HTTPS links " +
             "for a portrait, an optional shot (short edge at least 720 px), and a WAV of 10 to " +
             "60 seconds of speech. A local path cannot be uploaded here; open the form instead."
 

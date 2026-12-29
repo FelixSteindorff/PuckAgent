@@ -1,0 +1,44 @@
+# Puck on one machine: the agent with its web app (app) and the relay the phone and the computers
+# sign in to (relay). install.sh writes .env, app.env and relay.env next to this file.
+name: puck
+services:
+  app:
+    build:
+      context: ..
+      args: {WITH_BROWSER: "${WITH_BROWSER:-1}"}
+    image: puck-app
+    restart: unless-stopped
+    command: ["serve", "--host", "0.0.0.0", "--no-qr"]
+    env_file: app.env
+    ports: ["${BIND:-0.0.0.0}:${APP_PORT:-8787}:8787"]
+    volumes:
+      - app-data:/data
+      - app-files:/workspace
+      - ./config.toml:/app/config/config.toml:ro
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    pids_limit: 1024
+  relay:
+    build: ../cloud
+    image: puck-relay
+    restart: unless-stopped
+    env_file: relay.env
+    ports: ["${BIND:-0.0.0.0}:${RELAY_PORT:-8790}:8787"]
+    volumes: ["relay-data:/srv/nanomuse-cloud/data"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    pids_limit: 256
+  caddy:
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    env_file: .env
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+volumes:
+  app-data:
+  app-files:
+  relay-data:
+  caddy-data:

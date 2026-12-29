@@ -28,13 +28,13 @@ struct NanoMuseDataControlsView: View {
             NanoMuseProviderSyncSection()
             if !NanoMuseCloud.isSignedIn {
                 Section {
-                    Text(AppLocalized("Sign in to nanoMuse Cloud to use it."))
+                    Text(AppLocalized("Sign in to Puck Server to use it."))
                         .foregroundStyle(.secondary)
                 }
             } else {
                 Section {
                     Toggle(isOn: $on) {
-                        Text(AppLocalized("Help improve nanoMuse"))
+                        Text(AppLocalized("Help improve Puck"))
                     }
                     .disabled(busy || loading || info == nil)
                     .nmOnChange(of: on) { value in
@@ -47,7 +47,7 @@ struct NanoMuseDataControlsView: View {
                         }
                     }
                 } footer: {
-                    Text(AppLocalized("When on, your activity may be used to help improve nanoMuse's product experience and service quality. You can turn this off or delete saved records at any time."))
+                    Text(AppLocalized("When on, your activity may be used to help improve Puck's product experience and service quality. You can turn this off or delete saved records at any time."))
                 }
 
                 if let info, !info.privacyURL.isEmpty, let url = URL(string: info.privacyURL) {
@@ -85,7 +85,7 @@ struct NanoMuseDataControlsView: View {
                 ProgressView()
             }
         }
-        .alert(AppLocalized("Turn off \"Help improve nanoMuse\"?"), isPresented: $confirmTurnOff) {
+        .alert(AppLocalized("Turn off \"Help improve Puck\"?"), isPresented: $confirmTurnOff) {
             Button(AppLocalized("Turn off"), role: .destructive) { set(false) }
             Button(AppLocalized("Keep on"), role: .cancel) {}
         } message: {

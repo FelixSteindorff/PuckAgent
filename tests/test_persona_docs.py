@@ -61,11 +61,11 @@ def test_scrub_soul_injections_preserves_normal_lines() -> None:
 
 def test_merge_memory_markdown_unions_distinct_bullets() -> None:
     remote = "# MEMORY.md\n\n- Uses Arch Linux\n- Prefers pytest\n"
-    local = "# MEMORY.md\n\n- prefers   pytest\n- Works on nanoMuse\n"
+    local = "# MEMORY.md\n\n- prefers   pytest\n- Works on Puck\n"
     merged = merge_memory_markdown(local, remote)
     assert "- Uses Arch Linux" in merged
     assert "- Prefers pytest" in merged
-    assert "- Works on nanoMuse" in merged
+    assert "- Works on Puck" in merged
     assert merged.lower().count("prefers") == 1
 
 

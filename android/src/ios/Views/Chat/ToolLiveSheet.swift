@@ -536,7 +536,7 @@ struct ToolLiveSheet: View {
                 // out to the step pill's trailing column (under the
                 // elapsed-duration "5s" text) so it lives next to where the
                 // user is already scanning timing info.
-                Text("nanoMuse Computer")
+                Text("Puck Computer")
                     .font(.system(size: 15, weight: .semibold))
 
                 Spacer()
@@ -558,6 +558,8 @@ struct ToolLiveSheet: View {
                         .frame(width: 32, height: 32)
                         .background(ChatColors.secondaryBg)
                         .clipShape(Circle())
+                        .accessibilityElement(children: .ignore) // nanoMuse
+                        .accessibilityLabel(Text(AppLocalized("Take over the browser")))
                     }
                 } else if case .browserTool = block.kind, browserPool != nil {
                     Button { activeSheet = .takeoverBrowser } label: {
@@ -578,6 +580,7 @@ struct ToolLiveSheet: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { navCopyDone = false }
                     } label: {
                         Image(systemName: navCopyDone ? "checkmark" : "doc.on.doc")
+                            .accessibilityLabel(Text(navCopyDone ? AppLocalized("Copied") : AppLocalized("Copy"))) // nanoMuse: an icon says nothing to VoiceOver
                             .font(.system(size: 14))
                             .foregroundStyle(navCopyDone ? Color.green : ChatColors.primaryText)
                             .frame(width: 32, height: 32)
@@ -591,6 +594,7 @@ struct ToolLiveSheet: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { navCopyDone = false }
                     } label: {
                         Image(systemName: navCopyDone ? "checkmark" : "doc.on.doc")
+                            .accessibilityLabel(Text(navCopyDone ? AppLocalized("Copied") : AppLocalized("Copy"))) // nanoMuse: an icon says nothing to VoiceOver
                             .font(.system(size: 14))
                             .foregroundStyle(navCopyDone ? Color.green : ChatColors.primaryText)
                             .frame(width: 32, height: 32)
@@ -606,6 +610,7 @@ struct ToolLiveSheet: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { navCopyDone = false }
                     } label: {
                         Image(systemName: navCopyDone ? "checkmark" : "doc.on.doc")
+                            .accessibilityLabel(Text(navCopyDone ? AppLocalized("Copied") : AppLocalized("Copy"))) // nanoMuse: an icon says nothing to VoiceOver
                             .font(.system(size: 14))
                             .foregroundStyle(navCopyDone ? Color.green : ChatColors.primaryText)
                             .frame(width: 32, height: 32)
@@ -621,6 +626,7 @@ struct ToolLiveSheet: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { navCopyDone = false }
                     } label: {
                         Image(systemName: navCopyDone ? "checkmark" : "doc.on.doc")
+                            .accessibilityLabel(Text(navCopyDone ? AppLocalized("Copied") : AppLocalized("Copy"))) // nanoMuse: an icon says nothing to VoiceOver
                             .font(.system(size: 14))
                             .foregroundStyle(navCopyDone ? Color.green : ChatColors.primaryText)
                             .frame(width: 32, height: 32)
@@ -635,6 +641,7 @@ struct ToolLiveSheet: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { navCopyDone = false }
                     } label: {
                         Image(systemName: navCopyDone ? "checkmark" : "doc.on.doc")
+                            .accessibilityLabel(Text(navCopyDone ? AppLocalized("Copied") : AppLocalized("Copy"))) // nanoMuse: an icon says nothing to VoiceOver
                             .font(.system(size: 14))
                             .foregroundStyle(navCopyDone ? Color.green : ChatColors.primaryText)
                             .frame(width: 32, height: 32)
@@ -1942,6 +1949,7 @@ struct ToolLiveSheet: View {
                     if currentIdx < toolBlocks.count - 1 { withAnimation { currentIdx += 1 } }
                 } label: {
                     Image(systemName: "forward.end.fill")
+                        .accessibilityLabel(Text(AppLocalized("Next"))) // nanoMuse: an icon says nothing to VoiceOver
                         .font(.system(size: 18))
                         .foregroundStyle(currentIdx < toolBlocks.count - 1 ? ChatColors.primaryText : ChatColors.tertiaryText)
                 }
@@ -1981,16 +1989,16 @@ struct ToolLiveSheet: View {
 
     private var toolTitle: String {
         switch block.kind {
-        case .shellTool: return "nanoMuse is using Shell"
-        case .fileReadTool: return "nanoMuse is reading File"
-        case .fileWriteTool: return "nanoMuse is using Editor"
-        case .fileEditTool: return "nanoMuse is editing File"
-        case .browserTool: return "nanoMuse is using Browser"
-        case .readImageTool: return "nanoMuse is reading Image"
-        case .memoryTool: return "nanoMuse is using Memory"
-        case .info: return "nanoMuse"
-        case .text: return "nanoMuse"
-        case .thinking: return "nanoMuse"
+        case .shellTool: return "Puck is using Shell"
+        case .fileReadTool: return "Puck is reading File"
+        case .fileWriteTool: return "Puck is using Editor"
+        case .fileEditTool: return "Puck is editing File"
+        case .browserTool: return "Puck is using Browser"
+        case .readImageTool: return "Puck is reading Image"
+        case .memoryTool: return "Puck is using Memory"
+        case .info: return "Puck"
+        case .text: return "Puck"
+        case .thinking: return "Puck"
         }
     }
 
@@ -2493,6 +2501,7 @@ private struct ToolStatusBar: View {
                         if next < toolBlocks.count { withAnimation { selectedIdx = next } }
                     } label: {
                         Image(systemName: "chevron.right")
+                            .accessibilityLabel(Text(AppLocalized("Next"))) // nanoMuse: an icon says nothing to VoiceOver
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(displayedIdx < toolBlocks.count - 1 ? ChatColors.primaryText : ChatColors.tertiaryText)
                             .frame(width: 26, height: 38) // nanoMuse: full bar-height hit target

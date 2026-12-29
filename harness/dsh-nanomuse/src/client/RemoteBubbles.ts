@@ -481,7 +481,7 @@ export function renderRemoteBubbles(t: Translate): () => void {
         (!document.hasFocus() || document.hidden) && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       notice?.close()
       try {
-        const n = new Notification('nanoMuse', { body: t('chatCheckIn'), tag: 'nanomuse-chat-checkin' })
+        const n = new Notification('Puck', { body: t('chatCheckIn'), tag: 'nanomuse-chat-checkin' })
         n.onclick = () => {
           if (peekRooms().feed.routine.checkInScope === scope && peekRooms().checkIns.some(m => m.id === latest.id)) {
             window.focus()

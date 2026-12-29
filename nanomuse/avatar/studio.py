@@ -330,8 +330,8 @@ class Endpoint:
 def _hosted_media(base_url: str) -> bool:
     url = urlsplit(base_url)
     return url.scheme == "https" and url.netloc.lower() in {
-        "cloud.nanomuse.cn",
-        "cloud.nanomuse.cn:443",
+        "puck-server.invalid",
+        "puck-server.invalid:443",
     }
 
 

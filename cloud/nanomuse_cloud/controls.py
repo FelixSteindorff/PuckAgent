@@ -14,7 +14,7 @@ environment) so a flip applies at once and survives a restart:
 - ``hub`` — off: ``/v1/hub`` closes with 4003 ``hub_paused``, ``/v1/devices`` answers 503.
 
 A sixth, ``apps_only`` (0.28), is a policy rather than a pause: on (the default), the models
-answer the nanoMuse apps, the runtime and the web console only, and a request from other
+answer the Puck apps, the runtime and the web console only, and a request from other
 software (a pool worker, an SDK, the unbranded upstream app) is refused with
 ``403 client_not_supported``; members are exempt. Off, any client with a valid key is
 answered. It is not reported under ``paused`` (the apps are never affected by it).

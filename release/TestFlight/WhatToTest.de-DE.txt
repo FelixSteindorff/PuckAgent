@@ -1,0 +1,7 @@
+Neu in dieser Fassung:
+- Mitteilungen: Puck meldet sich auf dem Sperrbildschirm, wenn er etwas für dich hat oder eine Freigabe braucht. Einschalten unter Einstellungen, Mitteilungen vom Server.
+- Der Name Puck steht jetzt überall.
+
+Bitte testen:
+- Mitteilungen einschalten und „Probe senden“.
+- Eine Mitteilung antippen: Sie sollte die passende Stelle öffnen.

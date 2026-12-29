@@ -16,6 +16,7 @@ import { IconHand, IconImage, IconMessage, IconVideo } from './icons.tsx'
 import { useLive } from './live.ts'
 import type { ModelGroup } from './model-list.ts'
 import { ModelPicker, type PickerHead } from './ModelPicker.tsx'
+import { ModelRoles } from './ModelRoles.tsx'
 import { ACCOUNT_SECTION, MODELS_SECTION, providersNamed, useProviders, type ModelOption } from './OwnKey.tsx'
 
 export { MODELS_SECTION }
@@ -215,6 +216,7 @@ export function makeModelsSection(t: Translate) {
             h('button', { type: 'button', role: 'switch', className: 'nm-switch', 'aria-checked': view.cloudModels, 'aria-label': t('mlCloudModels'), 'data-testid': 'nm-ml-cloud-switch', disabled: switching || busy !== null, onClick: () => setCloudModels(!view.cloudModels) })))
       : null
     return h('div', { className: 'nm-section', 'data-testid': 'nm-models-section' },
+      h(ModelRoles, { t }),
       h('p', null, t('mlLead')),
       cloudRow,
       h('div', { className: 'nm-card' }, rows),

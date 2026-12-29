@@ -12,7 +12,7 @@ import { IconComment, IconCopy, IconFeed, IconHeart, IconRefresh, IconSliders } 
 import { PublicWatchSettings } from './PublicWatchSettings.tsx'
 import { FEED_PANEL } from './panels.ts'
 import { setPrefs, usePrefs } from './prefs.ts'
-import { markFeedSeen, nav, roomsCall, useRooms, type FeedPost, type FeedRoutine } from './rooms.ts'
+import { markFeedSeen, nav, roomsCall, useRooms, type FeedPost, type FeedRoutine, type RemotePost } from './rooms.ts'
 import { ago, Empty, Markdown, MoreButton, RoomToggle, Sheet } from './ui.tsx'
 
 export function makeFeedPanel(t: Translate) {
@@ -35,6 +35,12 @@ export function makeFeedPanel(t: Translate) {
       return () => window.clearTimeout(timer)
     }, [expiry])
     const displayPosts = reminder ? [reminder, ...posts.filter((post) => post.id !== reminder.id)] : posts
+    const remote = rooms.feed.remote ?? []
+    // The reminder stays on top; the rest is one list across the devices, newest first.
+    const rows: (FeedPost | RemotePost)[] = [
+      ...(reminder ? [reminder] : []),
+      ...[...displayPosts.filter((post) => post !== reminder), ...remote].sort((a, b) => b.at - a.at),
+    ]
     useEffect(() => { if (newest) markFeedSeen() }, [newest])
     // opening the Feed makes sure the daily routine exists (C5: 08:00, once, on the host)
     useEffect(() => { roomsCall('feed/open', {}).catch(() => undefined) }, [])
@@ -52,10 +58,10 @@ export function makeFeedPanel(t: Translate) {
       const result = await roomsCall<{ status: string }>(`feed/${mode}`, { text, scope: routine.checkInScope })
       if (result.status !== 'written') throw new Error(t(result.status === 'busy' ? 'feedBusy' : result.status === 'changed' ? 'feedChanged' : 'feedNoNewPost'))
     }
-    const discuss = (post: FeedPost) => {
+    const discuss = (post: FeedPost | RemotePost) => {
       setError(undefined)
       // the chat opens beside the feed, the post's words already in it (Muse's 讨论)
-      roomsCall<{ sessionId: string }>('feed/discuss', { id: post.id }).then(({ sessionId }) => { nav.split(FEED_PANEL); nav.openSession(sessionId) }).catch(fail)
+      roomsCall<{ sessionId: string }>('feed/discuss', { id: post.id, remote: 'device' in post }).then(({ sessionId }) => { nav.split(FEED_PANEL); nav.openSession(sessionId) }).catch(fail)
     }
 
     return h('div', { className: 'nm-room' },
@@ -80,7 +86,7 @@ export function makeFeedPanel(t: Translate) {
                   h('button', { type: 'button', className: 'nm-pill nm-pill-ghost nm-pill-sm', onClick: () => setSettings(true) }, t('feedIntroEdit')),
                   h('button', { type: 'button', className: 'nm-pill nm-pill-sm', onClick: () => setPrefs({ feedIntroSeen: true }) }, t('feedIntroGotIt'))))
             : null,
-          posts.length === 0
+          rows.length === 0
             ? h(Empty, { icon: h(IconFeed, { size: 28 }), text: rooms.busy.feed ? t('feedWriting') : t('feedEmptyTitle') },
                 h('p', { className: 'nm-empty-sub' }, !routine.on ? t('feedPaused') : rooms.ready ? t('feedEmptyBody', { time: routine.time }) : t('feedRoutineNeedsModel')),
                 rooms.ready
@@ -91,7 +97,9 @@ export function makeFeedPanel(t: Translate) {
                 rooms.ready && !rooms.busy.feed && rooms.feed.instructions.trim()
                   ? h('button', { type: 'button', className: 'nm-pill nm-pill-sm', onClick: () => write('write', rooms.feed.instructions).catch(fail) }, t('feedWriteNow')) : null,
                 rooms.ready && !rooms.busy.feed ? h('button', { type: 'button', className: 'nm-pill nm-pill-ghost nm-pill-sm', onClick: prepare }, t('feedPrepare')) : null)
-            : displayPosts.map((post) => h(PostCard, { key: post.id, t, post, lang: rooms.lang, onDiscuss: () => discuss(post), onFail: fail })))),
+            : rows.map((post) => 'device' in post
+              ? h(RemoteCard, { key: post.id, t, post, lang: rooms.lang, onDiscuss: () => discuss(post), onFail: fail })
+              : h(PostCard, { key: post.id, t, post, lang: rooms.lang, onDiscuss: () => discuss(post), onFail: fail })))),
       settings ? h(FeedSettings, { key: routine.checkInScope, t, instructions: rooms.feed.instructions, routine, busy: rooms.busy.feed, ready: rooms.ready, onClose: () => setSettings(false), onWrite: write }) : null)
   }
 }
@@ -136,6 +144,24 @@ function PostCard({ t, post, lang, onDiscuss, onFail }: { t: Translate; post: Fe
           h(IconCopy, { size: 16 }), h('span', null, t(copied ? 'cnCopied' : 'cnCopy'))) : null,
         h('button', { type: 'button', className: `nm-post-action${post.liked ? ' nm-liked' : ''}`, 'aria-pressed': post.liked, 'aria-label': t('feedLike'), title: t('feedLike'), onClick: like }, h(IconHeart, { size: 18, filled: post.liked })),
         h('button', { type: 'button', className: 'nm-post-action', onClick: onDiscuss }, h(IconComment, { size: 18 }), h('span', null, discussLabel)),
+        h('span', { className: 'nm-post-time-full' }, new Date(post.at).toLocaleString(lang || undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })))))
+}
+
+/** Another device's entry: like, discuss and remove work as on an own post; likes and removals go everywhere. */
+function RemoteCard({ t, post, lang, onDiscuss, onFail }: { t: Translate; post: RemotePost; lang: string; onDiscuss(): void; onFail(err: unknown): void }): ReactNode {
+  const like = () => { roomsCall('feed/like', { id: post.id, on: !post.liked, remote: true }).catch(onFail) }
+  return h('article', { className: 'nm-post', 'aria-label': post.title },
+    h('div', { className: 'nm-post-mark', 'aria-hidden': true }, '✦'),
+    h('div', { className: 'nm-post-main' },
+      h('div', { className: 'nm-post-head' },
+        h('h3', { className: 'nm-post-title' }, post.title),
+        h('span', { className: 'nm-post-when' }, ago(t, post.at))),
+      h(Markdown, { text: post.body, className: 'nm-post-body' }),
+      h('div', { className: 'nm-post-actions' },
+        h('button', { type: 'button', className: `nm-post-action${post.liked ? ' nm-liked' : ''}`, 'aria-pressed': post.liked === true, 'aria-label': t('feedLike'), title: t('feedLike'), onClick: like }, h(IconHeart, { size: 18, filled: post.liked })),
+        h('button', { type: 'button', className: 'nm-post-action', onClick: onDiscuss }, h(IconComment, { size: 18 }), h('span', null, t('feedDiscuss'))),
+        h('button', { type: 'button', className: 'nm-post-action', onClick: () => { roomsCall('feed/delete', { id: post.id, remote: true }).catch(onFail) } }, h('span', null, t('feedRemove'))),
+        h('span', null, t('feedFrom', { device: post.device })),
         h('span', { className: 'nm-post-time-full' }, new Date(post.at).toLocaleString(lang || undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })))))
 }
 
@@ -223,6 +249,7 @@ function FeedSettings({ t, instructions, routine, busy, ready, onClose, onWrite 
       h('div', null, h('button', { type: 'button', className: 'nm-pill nm-pill-ghost nm-pill-sm', disabled: busy || !ready, onClick: () => submit('refresh') }, t('feedResearchNow'))),
       written ? h('p', { role: 'status', className: 'nm-sheet-fine' }, t('feedWrittenSettingsPending')) : null,
       error ? h('div', { role: 'alert', className: 'nm-room-error' }, error) : null,
+      routine.elsewhere ? h('p', { className: 'nm-sheet-fine' }, t('feedElsewhere')) : null,
       // the daily routine (C5): on or off, and when
       h('label', { className: 'nm-feed-routine' },
         h('input', { type: 'checkbox', checked: on, onChange: (e: FormEvent<HTMLInputElement>) => setOn(e.currentTarget.checked) }),

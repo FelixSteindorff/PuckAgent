@@ -356,7 +356,7 @@ async def test_linux_wayland_says_the_hands_are_off(
 
 # ----------------------------------------------------------------------------- one path on a Mac
 MAC_SCREEN_TEXT = (
-    "macOS: switch on nanoMuse Desktop under System Settings → Privacy & Security → "
+    "macOS: switch on Puck Desktop under System Settings → Privacy & Security → "
     "Screen Recording, then quit and reopen the app."
 )
 

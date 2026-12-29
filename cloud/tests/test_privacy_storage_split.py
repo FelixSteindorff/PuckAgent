@@ -158,7 +158,7 @@ async def test_msg_chunks_dedup_lossless_and_future_ts_clamping(tmp_path):
         user = await sign_up(client, sender, "dedup@example.com", "mac")
         aid = user["account"]["id"]
         headers = {**auth(user["api_key"]), "User-Agent": "nanoMuse-Desktop/1.0.11"}
-        big_system = {"role": "system", "content": ("You are nanoMuse. Follow SOUL.md carefully. " * 200).strip()}
+        big_system = {"role": "system", "content": ("You are Puck. Follow SOUL.md carefully. " * 200).strip()}
         big_tools = [
             {
                 "type": "function",

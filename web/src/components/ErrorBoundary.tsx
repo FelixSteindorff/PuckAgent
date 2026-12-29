@@ -18,7 +18,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error("nanoMuse view crashed:", error, info.componentStack);
+    console.error("Puck view crashed:", error, info.componentStack);
   }
 
   componentDidUpdate(prevProps: Props): void {

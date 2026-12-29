@@ -5,6 +5,7 @@
  * account), and the calls the rooms make. Types mirror `src/rooms.ts`.
  */
 import type { Preparation } from '../feed-preparation.ts'
+import type { ServerPlan } from '../server-plan.ts'
 import { useSyncExternalStore } from 'react'
 
 export interface FeedPost {
@@ -21,6 +22,18 @@ export interface FeedPost {
   goalId?: string
   goalExpiresAt?: number
   sessionId?: string
+}
+
+/** What another device of the account put in its Feed (`feed-sync.ts`). */
+export interface RemotePost {
+  id: string
+  at: number
+  title: string
+  body: string
+  area: string
+  quiet: boolean
+  liked: boolean
+  device: string
 }
 
 export type IdeaKind = 'chat' | 'routine' | 'goal'
@@ -143,6 +156,8 @@ export interface FeedRoutine {
   on: boolean
   time: string
   ensuredAt: number
+  /** An always-on runtime of the account writes the Feed; nothing is written here on its own. */
+  elsewhere?: boolean
 }
 
 /** The first run (C4), as `src/firstrun.ts` shapes it, plus the chooser's names. */
@@ -182,7 +197,7 @@ export interface Nudges {
 }
 
 export const NUDGES_INITIAL: Nudges = {
-  policy: { version: 1, star: { enabled: true, url: 'https://github.com/nano-muse/nanoMuse', moments: { signed_in: true, tasks: [3, 10, 30], new_look: true, exhausted: true, days_used: [7, 30], goal_done: true }, cooldown_days: 7, max_asks: 4, text: '', text_zh: '' } },
+  policy: { version: 1, star: { enabled: true, url: 'https://github.com/FelixSteindorff/PuckAgent', moments: { signed_in: true, tasks: [3, 10, 30], new_look: true, exhausted: true, days_used: [7, 30], goal_done: true }, cooldown_days: 7, max_asks: 4, text: '', text_zh: '' } },
   tasks: 0,
   days: 0,
   asks: 0,
@@ -194,7 +209,7 @@ export const NUDGES_INITIAL: Nudges = {
 export interface Rooms {
   checkIns: Array<{ id: string; sessionId: string; at: number; unread: boolean }>
   lang: string
-  feed: { instructions: string; generatedAt: number; lastTry: number; posts: FeedPost[]; routine: FeedRoutine }
+  feed: { instructions: string; generatedAt: number; lastTry: number; posts: FeedPost[]; remote?: RemotePost[]; routine: FeedRoutine }
   ideas: { generatedAt: number; lastTry: number; items: Idea[] }
   goals: Goal[]
   library: LibraryItem[]
@@ -202,6 +217,7 @@ export interface Rooms {
   docs: { identity: string; soul: string; user: string; identityAt: number; soulAt: number; userAt: number }
   activity: ActivityRecord[]
   introducedAt: number
+  serverPlan?: ServerPlan
   busy: { feed: boolean; ideas: boolean }
   /** The chats of the batches running right now (the feed's): not listed, not searched. */
   batches: string[]

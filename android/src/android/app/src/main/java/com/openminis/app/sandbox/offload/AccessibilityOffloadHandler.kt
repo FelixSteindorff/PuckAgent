@@ -152,12 +152,12 @@ For screen tasks, check Settings → Hands or run `nanomuse-hands status`.
                         "Android is blocking the accessibility toggle for this install " +
                             "(\"Restricted setting\" — applies to apps installed from a " +
                             "downloaded APK). Allow it via App info → ⋮ → Allow restricted " +
-                            "settings, then enable nanoMuse under Settings → Accessibility. " +
+                            "settings, then enable Puck under Settings → Accessibility. " +
                             "Settings → Permissions → System Permissions has a one-tap fix " +
                             "when Shizuku is available."
                     } else {
                         "Accessibility permission was revoked (this happens after a force-stop). " +
-                            "Re-enable nanoMuse under Settings → Accessibility, or use Settings → " +
+                            "Re-enable Puck under Settings → Accessibility, or use Settings → " +
                             "Permissions → Integrations to repair it with Shizuku."
                     },
                     exit = 77,
@@ -194,7 +194,7 @@ For screen tasks, check Settings → Hands or run `nanomuse-hands status`.
             }
         } catch (e: NotRunning) {
             err(args, "SERVICE_NOT_RUNNING",
-                e.message ?: "Accessibility service is not running. Enable nanoMuse under Settings → Accessibility.",
+                e.message ?: "Accessibility service is not running. Enable Puck under Settings → Accessibility.",
                 exit = 77)
         } catch (e: Throwable) {
             AppLogger.warning(TAG, "uncaught: ${e.javaClass.simpleName} ${e.message}")
@@ -244,7 +244,7 @@ For screen tasks, check Settings → Hands or run `nanomuse-hands status`.
                             "Allow it via App info → ⋮ → Allow restricted settings first.\n",
                     )
                 else
-                    NativeOffloadResult(77, "✗ Accessibility service is not running — go to Settings → Accessibility → nanoMuse to enable\n")
+                    NativeOffloadResult(77, "✗ Accessibility service is not running — go to Settings → Accessibility → Puck to enable\n")
             }
             else -> NativeOffloadResult(2, "$TOOL service: unknown action\n$SERVICE_HELP")
         }
@@ -1139,7 +1139,7 @@ For screen tasks, check Settings → Hands or run `nanomuse-hands status`.
 
     private fun svcOrThrow(): MinisAccessibilityService =
         MinisAccessibilityService.getInstance()
-            ?: throw NotRunning("Accessibility service is not running. Enable nanoMuse under Settings → Accessibility.")
+            ?: throw NotRunning("Accessibility service is not running. Enable Puck under Settings → Accessibility.")
 
     private fun ok(args: OffloadArgs, data: Any): NativeOffloadResult {
         val body = JSONObject().put("ok", true).put("data", data).toString()

@@ -304,6 +304,8 @@ export interface SyncState {
   enabled: boolean;
   /** C9: include side chats on this device by default; off = the main chat only */
   side_chats?: boolean;
+  /** this device's Feed on the account's other devices, and theirs here */
+  feed?: boolean;
   /** C9: the other devices' turns under way on synced chats */
   working?: WorkingPresence[];
   /** signed in to nanoMuse Cloud, so syncing can happen at all */
@@ -843,6 +845,8 @@ export interface FeedPost {
   area: string;
   /** A follow-up the user could send, or "". */
   prompt: string;
+  /** written on another device of the account */
+  device_name?: string;
 }
 
 export type PublicSourceKind =
@@ -1442,6 +1446,8 @@ export interface FeedItem {
   thread_title: string;
   path?: string | null;
   quiet?: boolean;
+  /** it happened on another device; `thread` is "" when that chat is not synced here */
+  device_name?: string;
 }
 
 export interface WaitingFollowup {
@@ -1517,7 +1523,7 @@ export interface TriggersData {
 }
 
 export type ReminderKind = "remind" | "task";
-export type ReminderStatus = "active" | "done" | "cancelled";
+export type ReminderStatus = "active" | "paused" | "done" | "cancelled";
 
 export interface Reminder {
   id: string;
@@ -1589,3 +1595,12 @@ export type WsMessage =
   | { kind: "coding"; event: CodingEvent; agent: string; session_id: string; device?: string; run: CodingRun | null }
   | { kind: "error"; error: string }
   | { kind: "pong"; status: Status };
+
+/** `GET /api/models/roles`: which model answers the chat and which the background work, on every device. */
+export type ModelRole = "chat" | "background";
+export interface ModelRolesView {
+  on: boolean;
+  roles: Record<ModelRole, { chosen: boolean; source: string; model: string; provider: string; answers: string; failed: string }>;
+  standin: { model: string; name: string; provider: string };
+  choices: { source: string; label: string; models: string[] }[];
+}

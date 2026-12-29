@@ -41,7 +41,7 @@ enum NanoMuseSystemFile: String, CaseIterable, Identifiable {
 
     var about: String {
         switch self {
-        case .soul: return AppLocalized("This is the agent's persona: the values and habits it tries to hold to in every conversation, its name, and the style it answers in. It starts from a template that ships with nanoMuse; the agent may refine it over time and tells you when it does. You can edit it at any time. This note is not part of the file.")
+        case .soul: return AppLocalized("This is the agent's persona: the values and habits it tries to hold to in every conversation, its name, and the style it answers in. It starts from a template that ships with Puck; the agent may refine it over time and tells you when it does. You can edit it at any time. This note is not part of the file.")
         case .user: return AppLocalized("The agent keeps this file as its working notes about you: your name, how you like to be addressed, your timezone, and the context it needs to be useful, such as what you are working on. It fills it in over time from your conversations and reads it at the start of each one. It reflects the agent's current understanding, so it can be incomplete or out of date. You can edit anything here, and the agent will follow what you write. This note is not part of the file.")
         case .memory: return AppLocalized("Durable notes the agent keeps across conversations: the things worth remembering, in its own words, plus anything you imported from another assistant. The day-by-day diary lives beside it in the memory folder. Read at the start of every conversation when memory is on. This note is not part of the file.")
         case .feed: return AppLocalized("One paragraph that steers the feed: what you want more of, what to skip, how long posts should be. The daily feed routine reads it before writing. This note is not part of the file.")
@@ -95,13 +95,19 @@ enum NanoMuseSystemFiles {
     /// USER.md in the system prompt — always includes concise maintenance routing so empty USER.md still evolves.
     static func userPromptFragment() -> String? {
         let text = NanoMuseSystemFile.user.read().trimmingCharacters(in: .whitespacesAndNewlines)
-        let header = "## About the user (USER.md, maintained by you and the user)\n"
-            + "Store durable user profile facts here (preferred name/address, timezone, role, communication style, standing preferences). "
-            + "Update via `memory_write` with `target=\"user\"` (or edit `/var/minis/memory/USER.md`) when the user shares durable profile facts or corrects how they want you to work — one fact in one place (do not duplicate in GLOBAL.md), never infer personality traits from one-off tasks, and never store secrets. Mention updates in one short line."
+        let upkeep = "Keep USER.md current via `memory_write` with `target=\"user\"` (or edit `/var/minis/memory/USER.md`) when the user shares durable profile facts "
+            + "(preferred name/address, timezone, role, communication style, standing preferences) or corrects how they want you to work: one fact in one place (do not duplicate in GLOBAL.md), "
+            + "never infer personality traits from one-off tasks, and never store secrets. Mention updates in one short line."
         if text.isEmpty {
-            return header + "\n(Currently empty — populate once the user shares durable personal preferences or profile details.)"
+            return "## About the user (USER.md, maintained by you and the user)\n" + upkeep
+                + "\n(Currently empty, populate it once the user shares durable personal preferences or profile details.)"
         }
-        return header + "\n" + String(text.prefix(4000))
+        // The facts lead and say what they are for: with a chat history in which the agent once said it
+        // knew little, a model goes by that older answer unless the profile states that it wins.
+        return "# What you know about the user (USER.md)\n"
+            + "This is your knowledge about the person you are talking to, shared by all their devices. Use it in every answer. "
+            + "When they ask what you know about them, answer from here, even if earlier messages in this chat said you knew little.\n\n"
+            + String(text.prefix(4000)) + "\n\n" + upkeep
     }
 
     /// The routines, as the agent's heartbeat: what runs, when, and how the last run went.

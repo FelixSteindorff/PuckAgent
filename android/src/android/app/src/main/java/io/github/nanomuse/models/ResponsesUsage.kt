@@ -6,7 +6,7 @@ import java.security.MessageDigest
 
 /** Keep cache routing stable across summary replacement without exposing a chat id or user text. */
 internal fun codexCacheKey(sessionId: String): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest("nanoMuse:codex:$sessionId".toByteArray())
+    val digest = MessageDigest.getInstance("SHA-256").digest("Puck:codex:$sessionId".toByteArray())
     return "minis-" + digest.take(16).joinToString("") { "%02x".format(it) }
 }
 

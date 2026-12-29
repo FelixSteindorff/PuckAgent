@@ -127,9 +127,9 @@ struct NanoMuseCloudError: LocalizedError, Sendable {
 
 @MainActor
 enum NanoMuseCloud {
-    nonisolated static let defaultBase = "https://cloud.nanomuse.cn"
+    nonisolated static let defaultBase = "https://puck-server.invalid"
     nonisolated static let relayPreference = "nanomuse.cloud.base"
-    static let label = "nanoMuse Cloud"
+    static let label = "Puck Server"
 
     private enum Keys {
         static let instance = "nanomuse.cloud.instance_id"
@@ -509,12 +509,14 @@ enum NanoMuseCloud {
             NanoMuseProfileSync.shared.forget()
             NanoMuseDocsSync.shared.forget()
             NanoMuseProviderSync.shared.forget()
+            NanoMuseFeedSync.shared.forget()
         }
         await MainActor.run { NanoMuseHub.shared.restart() } // the new key joins the hub
         NanoMuseSync.shared.accountChanged() // C10: another account's conversations are not this one's to show or push
         NanoMuseProfileSync.shared.pull() // C8: the account's name and face land now, not at the next cold start
         NanoMuseDocsSync.shared.pull() // living docs (SOUL/USER/MEMORY)
         NanoMuseProviderSync.shared.pull() // own-key API providers
+        NanoMuseFeedSync.shared.sync()
         return parsed
     }
 
@@ -572,13 +574,13 @@ enum NanoMuseCloud {
     nonisolated static func describe(_ error: Error) -> String {
         guard let cloud = error as? CloudError else {
             if (error as NSError).domain == NSURLErrorDomain {
-                return AppLocalized("Could not reach nanoMuse Cloud. Check the connection and try again.")
+                return AppLocalized("Could not reach Puck Server. Check the connection and try again.")
             }
             return error.localizedDescription
         }
         switch cloud.code {
         case "not_relay":
-            return AppLocalized("This address did not return a nanoMuse relay health check. Check the server address and port.")
+            return AppLocalized("This address did not return a Puck relay health check. Check the server address and port.")
         case "bad_identifier":
             return AppLocalized("Enter a phone number or an e-mail address.")
         case "phone_region":
@@ -603,9 +605,9 @@ enum NanoMuseCloud {
             return AppLocalized("The starter allowance is used up. Add a provider of your own to keep going.")
         case "allowance_exhausted" where cloud.paused:
             // relay 0.22: the operator's switch, not use — the same card, another lead
-            return AppLocalized("The free allowance is paused on this relay for now. It is not used up. Add a key of your own or sign in with a plan you already pay for, under Settings → nanoMuse Cloud. Your sign-in, your devices and what is left stay as they are.")
+            return AppLocalized("The free allowance is paused on this relay for now. It is not used up. Add a key of your own or sign in with a plan you already pay for, under Settings → Puck Server. Your sign-in, your devices and what is left stay as they are.")
         case "allowance_exhausted":
-            return AppLocalized("The free allowance is used up. Use a key of your own, or invite a friend; both are under nanoMuse Cloud in Settings.")
+            return AppLocalized("The free allowance is used up. Use a key of your own, or invite a friend; both are under Puck Server in Settings.")
         case "too_large":
             return AppLocalized("That message is too large for the model. Shorten it, leave out some attachments, or start a new chat.")
         case "content_rejected":
@@ -621,15 +623,15 @@ enum NanoMuseCloud {
             // the password endpoints: too many wrong passwords in a row, not too many requests
             return AppLocalized("Too many wrong attempts. Wait a few minutes, or sign in with a code.")
         case "model_not_offered":
-            return AppLocalized("nanoMuse Cloud no longer offers that model. Pick another under Settings → nanoMuse Cloud.")
+            return AppLocalized("Puck Server no longer offers that model. Pick another under Settings → Puck Server.")
         case "service_paused":
-            return AppLocalized("nanoMuse Cloud is paused by its operator for now; your sign-in and your data are kept. Try again later.")
+            return AppLocalized("Puck Server is paused by its operator for now; your sign-in and your data are kept. Try again later.")
         case "sync_paused":
             return AppLocalized("Conversation sync is paused on this relay for now; what is stored is kept, and your devices keep working on their own.")
         case "hub_paused":
             return AppLocalized("The device hub is paused on this relay for now; each device keeps working on its own.")
         case "upstream":
-            return AppLocalized("nanoMuse Cloud did not answer. Try again in a moment.")
+            return AppLocalized("Puck Server did not answer. Try again in a moment.")
         // The relay's password codes (cloud/nanomuse_cloud/service.py): a 401 `bad_credentials`
         // at sign-in for a wrong address or password, `password_wrong` when the current password
         // given while changing or removing it is not the one set, `no_password` for an account
@@ -640,7 +642,7 @@ enum NanoMuseCloud {
         case "password_wrong":
             return AppLocalized("That password is not right.")
         case "no_password":
-            return AppLocalized("This account has no password yet. Sign in with a code and set one under nanoMuse Cloud.")
+            return AppLocalized("This account has no password yet. Sign in with a code and set one under Puck Server.")
         case "password_required":
             return AppLocalized("Enter the current password first.")
         case "password_short":
@@ -658,7 +660,7 @@ enum NanoMuseCloud {
         case "ip_limited":
             return AppLocalized("Too many sign-ups from this network today. Try again tomorrow or switch networks.")
         case "client_not_supported":
-            return AppLocalized("Please update nanoMuse to the latest version to sign in.")
+            return AppLocalized("Please update Puck to the latest version to sign in.")
         case "channel_unsupported":
             return AppLocalized("This relay does not send codes to that kind of address. Use the other kind (e-mail or phone number), or sign in with a password.")
         case "daily_cap":
@@ -666,20 +668,20 @@ enum NanoMuseCloud {
         case "rate_limited":
             return AppLocalized("Too many requests at once. Try again shortly.")
         case "unreachable":
-            return AppLocalized("Could not reach nanoMuse Cloud. Check the connection and try again.")
+            return AppLocalized("Could not reach Puck Server. Check the connection and try again.")
         default:
             // a code we do not know: the status says what kind of thing it was
             switch cloud.status {
             case 413: return AppLocalized("That message is too large for the model. Shorten it, leave out some attachments, or start a new chat.")
             case 401: return AppLocalized("This sign-in is no longer valid. Sign in again.")
-            case 500...: return AppLocalized("nanoMuse Cloud did not answer. Try again in a moment.")
+            case 500...: return AppLocalized("Puck Server did not answer. Try again in a moment.")
             default: break
             }
             let bare = cloud.message.isEmpty || cloud.message.hasPrefix("HTTP ")
             if bare, (400...499).contains(cloud.status) {
                 return String(format: AppLocalized("Request failed (HTTP %lld)"), Int64(cloud.status))
             }
-            return bare ? AppLocalized("nanoMuse Cloud could not complete the request.") : cloud.message
+            return bare ? AppLocalized("Puck Server could not complete the request.") : cloud.message
         }
     }
 
@@ -774,6 +776,7 @@ enum NanoMuseCloud {
         NanoMuseProfileSync.shared.forget()
         NanoMuseDocsSync.shared.forget()
         NanoMuseProviderSync.shared.forget()
+        NanoMuseFeedSync.shared.forget()
         NanoMuseSync.shared.accountChanged() // C10: signed out — the presence of the account that left goes too
     }
 
@@ -855,6 +858,32 @@ enum NanoMuseCloud {
         }
         let path = "/v1/me/docs?since_rev=\(max(0, sinceRev))&meta=\(meta ? "true" : "false")"
         return try await call("GET", path, body: nil, token: key)
+    }
+
+    /// Which model answers the chat and which the background work, on every device
+    /// (`/v1/me/models/roles`); 404 on a relay without it. With `change`, chooses one.
+    static func modelRoles(_ change: [String: Any]? = nil) async throws -> [String: Any] {
+        guard let key = apiKey, !key.isEmpty else {
+            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
+        }
+        return try await call(change == nil ? "GET" : "PUT", "/v1/me/models/roles", body: change, token: key)
+    }
+
+    /// One change to the goals and routines the account's server carries out
+    /// (`POST /v1/me/plan`); answers with the plan afterwards.
+    static func changePlan(_ change: [String: Any]) async throws -> [String: Any] {
+        guard let key = apiKey, !key.isEmpty else {
+            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
+        }
+        return try await call("POST", "/v1/me/plan", body: change, token: key)
+    }
+
+    /// The MCP servers this relay hands to the account's phones (`GET /v1/me/connectors`).
+    static func accountConnectors() async throws -> [String: Any] {
+        guard let key = apiKey, !key.isEmpty else {
+            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
+        }
+        return try await call("GET", "/v1/me/connectors?kind=phone", body: nil, token: key)
     }
 
     /// Upsert one synced living document (`PUT /v1/me/docs/{name}`).

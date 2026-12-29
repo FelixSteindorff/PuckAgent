@@ -8,7 +8,7 @@ import { cx } from "../util";
 import { MuseCaption, MuseCard, MuseDivider, MuseRow, MuseSwitchRow } from "./MuseList";
 
 /** The policy the apps link when the relay has not said where its own is. */
-export const PRIVACY_URL = "https://nanomuse.cn/privacy/";
+export const PRIVACY_URL = "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/privacy.md";
 
 /**
  * Settings → Data controls, in the shape of Muse's: one switch, *Help improve nanoMuse's AI
@@ -95,14 +95,14 @@ export function DataControls({ me: given, onChanged, flush = false }: { me?: Clo
     <div className={cx(flush && "-mx-4")}>
       <SyncControls signedIn={signedIn} />
       <MuseCard>
-        <MuseSwitchRow label={t("Help improve nanoMuse's AI models")} checked={signedIn && ct.on} disabled={busy || !signedIn || !me} onChange={(v) => void flip(v)} />
+        <MuseSwitchRow label={t("Help improve Puck's AI models")} checked={signedIn && ct.on} disabled={busy || !signedIn || !me} onChange={(v) => void flip(v)} />
       </MuseCard>
       <MuseCaption>
         {t(
-          "While this is on, the text of your chats with the nanoMuse Cloud models (what you wrote, what it answered and the tools it chose to call) is kept on the relay to train the community's own open model. Not your memory or SOUL (the system prompt), not what tools returned, not pictures, and never next to who you are. Your own API key never passes through the relay.",
+          "While this is on, the text of your chats with the Puck Server models (what you wrote, what it answered and the tools it chose to call) is kept on the relay to train the community's own open model. Not your memory or SOUL (the system prompt), not what tools returned, not pictures, and never next to who you are. Your own API key never passes through the relay.",
         )}{" "}
         {!signedIn
-          ? t("Sign in to nanoMuse Cloud to use it.")
+          ? t("Sign in to Puck Server to use it.")
           : ct.default_on !== undefined && (ct.default_on ? t("New accounts start with it on.") : t("New accounts start with it off."))}{" "}
         {signedIn && samples > 0 && t("{n} turns kept so far.", { n: String(samples) })}{" "}
         <a href={privacy} target="_blank" rel="noopener noreferrer" className="text-accent underline-offset-2 hover:underline">
@@ -163,14 +163,14 @@ export function SyncControls({ signedIn }: { signedIn: boolean }) {
     }
   };
   const flip = (on: boolean) => {
-    if (!on && stored && !window.confirm(t("Off deletes the synced conversations from nanoMuse Cloud. The chats on each device stay."))) return;
+    if (!on && stored && !window.confirm(t("Off deletes the synced conversations from Puck Server. The chats on each device stay."))) return;
     void run(
       () => api.syncSetState(on),
-      on ? t("On. Your devices show the same conversations from now on.") : t("Off. Nothing is kept on nanoMuse Cloud any more."),
+      on ? t("On. Your devices show the same conversations from now on.") : t("Off. Nothing is kept on Puck Server any more."),
     );
   };
   const wipe = () => {
-    if (!window.confirm(t("The synced conversations are removed from nanoMuse Cloud. The chats on each device stay. This cannot be undone."))) return;
+    if (!window.confirm(t("The synced conversations are removed from Puck Server. The chats on each device stay. This cannot be undone."))) return;
     void run(() => api.syncDelete(), t("Synced conversations deleted."));
   };
   // C9: the runtime supplies the saved preference or its configured default.
@@ -178,6 +178,12 @@ export function SyncControls({ signedIn }: { signedIn: boolean }) {
     void run(
       () => api.syncSetSideChats(on),
       on ? t("On. This device's side chats go to the account; the other devices' are on their way.") : t("Off. Side chats stay on this device from now on."),
+    );
+  };
+  const flipFeed = (on: boolean) => {
+    void run(
+      () => api.syncSetFeed(on),
+      on ? t("On. This device's Feed goes to your other devices, and theirs appears here.") : t("Off. This device's Feed stays here from now on."),
     );
   };
   const syncOn = signedIn && !!sync?.enabled;
@@ -188,8 +194,8 @@ export function SyncControls({ signedIn }: { signedIn: boolean }) {
         <MuseSwitchRow label={t("Sync conversations between my devices")} checked={syncOn} disabled={busy || !signedIn || !sync} onChange={flip} />
       </MuseCard>
       <MuseCaption>
-        {t("The text of your chats is kept on nanoMuse Cloud so every device shows the same conversations. Files and images stay on the device they were made on.")}{" "}
-        {!signedIn ? t("Sign in to nanoMuse Cloud to use it.") : sync?.paused ? t("Paused: sign in again to continue.") : stored && t("{c} chats, {m} messages kept so far.", { c: String(counts.conversations), m: String(counts.messages) })}
+        {t("The text of your chats is kept on Puck Server so every device shows the same conversations. Files and images stay on the device they were made on.")}{" "}
+        {!signedIn ? t("Sign in to Puck Server to use it.") : sync?.paused ? t("Paused: sign in again to continue.") : stored && t("{c} chats, {m} messages kept so far.", { c: String(counts.conversations), m: String(counts.messages) })}
       </MuseCaption>
       {sync && "side_chats" in sync && (
         <>
@@ -199,11 +205,19 @@ export function SyncControls({ signedIn }: { signedIn: boolean }) {
           <MuseCaption>{t("Side chats sync through your account between devices with this setting on. Turning it off keeps existing copies.")}</MuseCaption>
         </>
       )}
+      {sync && "feed" in sync && (
+        <>
+          <MuseCard className="mt-3">
+            <MuseSwitchRow label={t("Show the Feed on all my devices")} checked={syncOn && !!sync.feed} disabled={busy || !syncOn} onChange={flipFeed} />
+          </MuseCard>
+          <MuseCaption>{t("The text of posts and background results, including quiet ones, is kept on Puck Server for devices with this setting on. Files and approvals stay where they are.")}</MuseCaption>
+        </>
+      )}
       {stored && (
         <MuseCard className="mt-3">
           <MuseRow icon={busy ? <Loader2 size={22} className="animate-spin" /> : <Trash2 size={22} />} label={t("Delete synced conversations")} value={t("{n} chats", { n: String(counts.conversations) })} onClick={wipe} chevron={false} />
           <MuseDivider inset={16} />
-          <MuseCaption className="px-4 pb-2.5 pt-2">{t("Removes what nanoMuse Cloud stores for this account; the chats on each device stay, and the switch stays on. Deleting a chat on one device deletes it on all of them.")}</MuseCaption>
+          <MuseCaption className="px-4 pb-2.5 pt-2">{t("Removes what Puck Server stores for this account; the chats on each device stay, and the switch stays on. Deleting a chat on one device deletes it on all of them.")}</MuseCaption>
         </MuseCard>
       )}
     </div>

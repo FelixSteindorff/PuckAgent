@@ -47,6 +47,7 @@ struct NanoMuseFullscreenComposerView: View {
                                             onRemoveAttachment(att)
                                         } label: {
                                             Image(systemName: "xmark.circle.fill")
+                                                .accessibilityLabel(Text(AppLocalized("Remove"))) // nanoMuse: an icon says nothing to VoiceOver
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                         }

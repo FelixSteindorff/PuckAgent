@@ -26,7 +26,7 @@ struct MinisShortcutsProvider: AppShortcutsProvider {
                 "Talk to \(.applicationName)",
                 "New \(.applicationName) chat",
             ],
-            shortTitle: "Ask nanoMuse",
+            shortTitle: "Ask Puck",
             systemImageName: "sparkles"
         )
         AppShortcut(
@@ -104,7 +104,7 @@ struct MinisShortcutsProvider: AppShortcutsProvider {
                 "Send to \(.applicationName)",
                 "Send screenshot to \(.applicationName)",
             ],
-            shortTitle: "Send to nanoMuse",
+            shortTitle: "Send to Puck",
             systemImageName: "paperplane.fill"
         )
         // [T-ios-remove-open-webapp-shortcut-intent] OpenWebAppIntent removed —

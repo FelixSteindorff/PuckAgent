@@ -50,7 +50,7 @@ export function apply(ctx: Context): void {
   const describe = (d: HubDevice) =>
     `${d.name} (${d.kind}${d.os ? `, ${d.os}` : ''}; id ${d.id}; ${d.online ? 'online' : 'offline'}${d.controllable ? '' : '; cannot be asked to do things'})`
 
-  const offline = () => new Error(cloud.signedIn ? 'This computer is not connected to the hub right now; try again in a moment.' : 'Not signed in to nanoMuse Cloud: Settings → nanoMuse Cloud.')
+  const offline = () => new Error(cloud.signedIn ? 'This computer is not connected to the hub right now; try again in a moment.' : 'Not signed in to Puck Server: Settings → Puck Server.')
 
   const target = (ref: string | undefined): HubDevice => {
     if (!hub.connected) throw offline()
@@ -83,7 +83,7 @@ export function apply(ctx: Context): void {
       ctx.tools.register(
         defineTool({
           name: 'devices',
-          description: "The person's other devices on nanoMuse Cloud (phone, other computers): names, kinds, online or not. Call before the device_* tools when unsure which device is which.",
+          description: "The person's other devices on Puck Server (phone, other computers): names, kinds, online or not. Call before the device_* tools when unsure which device is which.",
           parameters: {},
           output: {
             schema: {
@@ -97,7 +97,7 @@ export function apply(ctx: Context): void {
             },
             render: (_args, value) => {
               const list = (value.devices ?? []) as unknown as HubDevice[]
-              if (!value.connected) return [{ type: 'text', text: cloud.signedIn ? 'Not connected to the hub right now.' : 'Not signed in to nanoMuse Cloud.' }]
+              if (!value.connected) return [{ type: 'text', text: cloud.signedIn ? 'Not connected to the hub right now.' : 'Not signed in to Puck Server.' }]
               if (list.length === 0) return [{ type: 'text', text: 'No other device is signed in to this account.' }]
               return [{ type: 'text', text: list.map((d) => `- ${describe(d)}`).join('\n') }]
             },
@@ -388,8 +388,8 @@ export function apply(ctx: Context): void {
               const others = hub.devices.filter((d) => d.id !== hub.deviceId && d.kind !== 'web')
               lines.push(
                 others.length
-                  ? `The person's other devices on nanoMuse Cloud, reachable with the devices/device_*/delegate tools: ${others.map((d) => `${d.name} (${d.kind}, ${d.online ? 'online' : 'offline'})`).join('; ')}. When the user prefixes a request with @<device name> (or @<device name> [<device id>]), address that linked device and delegate or run the requested work on it.`
-                  : 'No other device of the person is signed in to nanoMuse Cloud right now.',
+                  ? `The person's other devices on Puck Server, reachable with the devices/device_*/delegate tools: ${others.map((d) => `${d.name} (${d.kind}, ${d.online ? 'online' : 'offline'})`).join('; ')}. When the user prefixes a request with @<device name> (or @<device name> [<device id>]), address that linked device and delegate or run the requested work on it.`
+                  : 'No other device of the person is signed in to Puck Server right now.',
               )
             }
             return lines.join('\n')

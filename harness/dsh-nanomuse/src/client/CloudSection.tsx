@@ -21,7 +21,7 @@ import { SignIn } from './SignIn.tsx'
 type Phase = 'loading' | 'signedOut' | 'signedIn'
 
 /** Where the privacy policy is when the relay did not name one. */
-const PRIVACY_URL = 'https://nanomuse.cn/privacy/'
+const PRIVACY_URL = 'https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/privacy.md'
 
 /** `GET nanomuse/cloud/sync/state`: the switch, the relay's counts, the main chat and the synced sessions (see `sync.ts`). */
 export interface SyncView {
@@ -50,11 +50,13 @@ export interface SyncView {
  */
 export function SyncControls({ t }: { t: Translate }): ReactNode {
   const [view, setView] = useState<SyncView | undefined>()
+  const [feed, setFeed] = useState<boolean | undefined>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | undefined>()
   const [error, setError] = useState<string | undefined>()
   useEffect(() => {
     let alive = true
+    call<{ on: boolean }>('sync/feed').then((v) => { if (alive) setFeed(v.on) }).catch(() => undefined)
     call<SyncView>('sync/state?refresh=1').then((v) => { if (alive) setView(v) }).catch(() => { if (alive) setError(t('syncNotReady')) })
     return () => { alive = false }
   }, [t])
@@ -83,6 +85,10 @@ export function SyncControls({ t }: { t: Translate }): ReactNode {
   const flipSide = (on: boolean) => {
     void run(() => call<SyncView>('sync/state', { sideChats: on }))
   }
+  const flipFeed = (on: boolean) => {
+    setError(undefined)
+    call<{ on: boolean }>('sync/feed', { on }).then((v) => setFeed(v.on)).catch((err: unknown) => setError(failureText(t, err)))
+  }
   const wipe = () => {
     if (!window.confirm(t('syncDeleteConfirm'))) return
     void run(() => call<SyncView>('sync/delete', {}), t('syncDeleted'))
@@ -100,6 +106,10 @@ export function SyncControls({ t }: { t: Translate }): ReactNode {
       h('span', null, t('syncSide')),
       h(Switch, { checked: view?.sideChats !== false, onChange: flipSide, disabled: busy || !view || view.enabled !== true, label: t('syncSide') })),
     h('div', { style: muted }, t('syncSideWhy')),
+    h('div', { style: { ...row, justifyContent: 'space-between', marginTop: 8 }, 'data-testid': 'nm-sync-feed' },
+      h('span', null, t('syncFeed')),
+      h(Switch, { checked: feed === true, onChange: flipFeed, disabled: busy || feed === undefined || view?.enabled !== true, label: t('syncFeed') })),
+    h('div', { style: muted }, t('syncFeedWhy')),
     stored ? h('div', { style: { marginTop: 6 } }, h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: wipe }, t('syncDelete'))) : null,
     notice ? h('div', { style: muted }, notice) : null,
     error ? h('div', { style: errorStyle }, error) : null)

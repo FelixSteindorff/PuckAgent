@@ -41,6 +41,12 @@ class Remember(BaseTool):
     }
     risk: RiskLevel = RiskLevel.SAFE
     store: MemoryStore
+    # MEMORY.md, the memory all devices of the account share; None keeps facts here only
+    docs: PersonaDocStore | None = None
+
+    def _share(self, add: str, drop: str = "") -> None:
+        if self.docs is not None:
+            self.docs.note_memory(add, drop=[drop])
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         a = super().assess(args)
@@ -63,6 +69,7 @@ class Remember(BaseTool):
                 )
                 if change is None or change.after is None:
                     return ToolResult.fail("memory content is empty")
+                self._share(change.after.content, old.content)
                 return ToolResult(
                     output=f"Updated {replaces} → {change.after.id}: {change.after.content}"
                 )
@@ -74,11 +81,13 @@ class Remember(BaseTool):
                     [twin.id], content, category=category or twin.category, action="rewrite"
                 )
                 if change is not None and change.after is not None:
+                    self._share(change.after.content, twin.content)
                     return ToolResult(
                         output=f"Updated {twin.id} → {change.after.id}: {change.after.content} "
                         f"(was: {twin.content})"
                     )
             item = self.store.add(content, category=category or "general")
+            self._share(item.content)
         except ValueError as exc:
             return ToolResult.fail(str(exc))
         note = ""
@@ -132,6 +141,7 @@ class Forget(BaseTool):
     }
     risk: RiskLevel = RiskLevel.MODERATE
     store: MemoryStore
+    docs: PersonaDocStore | None = None
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         a = super().assess(args)
@@ -149,6 +159,8 @@ class Forget(BaseTool):
             if item is None:
                 return ToolResult(output=f"No memory with id {memory_id}.")
             self.store.forget(memory_id)
+            if self.docs is not None:
+                self.docs.note_memory(drop=[item.content])
             return ToolResult(
                 output=(
                     f"Forgot {item.id}: {item.content}. "
@@ -157,6 +169,15 @@ class Forget(BaseTool):
             )
         if query:
             items = self.store.matching(query)
+            shared = False
+            if self.docs is not None:
+                before = self.docs.read("memory")
+                self.docs.note_memory(matching=query)
+                shared = self.docs.read("memory") != before
+            if not items and shared:
+                return ToolResult(
+                    output=f"Removed what matched '{query}' from the shared MEMORY.md."
+                )
             if not items:
                 return ToolResult(output=f"No memories matched '{query}'.")
             self.store.forget_matching(query)

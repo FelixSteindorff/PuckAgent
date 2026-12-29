@@ -11,7 +11,9 @@ import {
   Loader2,
   Mail,
   Pencil,
+  Pause,
   Play,
+  RotateCcw,
   Repeat,
   Share2,
   ShieldCheck,
@@ -63,7 +65,7 @@ export function MuseSheet({ open, onClose }: { open: boolean; onClose: () => voi
   const [pen, setPen] = useState(false);
   const [share, setShare] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const name = state.profile?.name ?? "nanoMuse";
+  const name = state.profile?.name ?? "Puck";
   const pending = state.pendingApprovals.length;
   const t = useT();
 
@@ -242,7 +244,7 @@ function FileCard({ title, caption, foot, colors, onClick }: { title: string; ca
 // ------------------------------------------------------------------ approvals queue
 function ApprovalsView({ onDone }: { onDone: () => void }) {
   const { state, decide, openThread, toast } = useStore();
-  const name = state.profile?.name ?? "nanoMuse";
+  const name = state.profile?.name ?? "Puck";
   const t = useT();
   const list = [...state.pendingApprovals].sort((a, b) => a.ts.localeCompare(b.ts));
   const titleOf = (id: string) => {
@@ -290,7 +292,7 @@ function UpcomingView({ onSettings }: { onSettings: () => void }) {
   const [data, setData] = useState<UpcomingData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const name = state.profile?.name ?? "nanoMuse";
+  const name = state.profile?.name ?? "Puck";
   const t = useT();
 
   // a finished goal and a neighbouring reminder bump the two versions together: a
@@ -447,13 +449,24 @@ function RemindersSection({ items, name, onChange }: { items: Reminder[]; name: 
   const t = useT();
   const [busy, setBusy] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const active = items.filter((r) => r.status === "active");
-  const finished = items.filter((r) => r.status !== "active");
+  const active = items.filter((r) => r.status === "active" || r.status === "paused");
+  const finished = items.filter((r) => r.status === "done" || r.status === "cancelled");
 
   const cancel = async (r: Reminder) => {
     setBusy(r.id);
     try {
       await api.cancelReminder(r.id);
+      onChange();
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const pause = async (r: Reminder) => {
+    setBusy(r.id);
+    try {
+      await api.pauseReminder(r.id, r.status !== "paused");
       onChange();
     } catch (e) {
       toast((e as Error).message);
@@ -505,15 +518,24 @@ function RemindersSection({ items, name, onChange }: { items: Reminder[]; name: 
               <div className="min-w-0 flex-1">
                 <div className="text-[13.5px] font-medium truncate">{r.text}</div>
                 <div className="text-[11.5px] text-muted truncate">
-                  {r.next_at ? `${relativeTime(r.next_at)} · ${timeShort(r.next_at)}` : t("Not scheduled")}
+                  {r.status === "paused" ? t("Paused") : r.next_at ? `${relativeTime(r.next_at)} · ${timeShort(r.next_at)}` : t("Not scheduled")}
                   {r.repeat && ` · ${describeCadence(r.repeat).toLowerCase()}`}
                   {r.kind === "task" && ` · ${t("does the work")}`}
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => void fireNow(r)}
+                onClick={() => void pause(r)}
                 disabled={busy !== null}
+                aria-label={r.status === "paused" ? t("Resume: {text}", { text: r.text }) : t("Pause: {text}", { text: r.text })}
+                className="rounded-full p-2 text-muted hover:text-fg disabled:opacity-50"
+              >
+                {r.status === "paused" ? <RotateCcw size={15} /> : <Pause size={15} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => void fireNow(r)}
+                disabled={busy !== null || r.status === "paused"}
                 aria-label={r.kind === "task" ? t("Do “{text}” now", { text: r.text }) : t("Remind me now: {text}", { text: r.text })}
                 className="rounded-full bg-accent/12 p-2 text-accent disabled:opacity-50"
               >
@@ -968,7 +990,7 @@ function ActivityView({ open }: { open: boolean }) {
   const [data, load, error] = useActivity(open);
   const { state } = useStore();
   const t = useT();
-  const name = state.profile?.name ?? "nanoMuse";
+  const name = state.profile?.name ?? "Puck";
   const calls = (data?.audit ?? []).filter((e) => e.event === "tool_call");
   const entries = (data?.audit ?? []).filter((e) => e.event === "tool_call" || e.event === "sentinel_review").reverse();
   const gui = calls.filter((e) => e.channel === "gui").length;
@@ -1013,7 +1035,7 @@ function PermissionsView({ open }: { open: boolean }) {
   const [data, reload] = useActivity(open);
 
   const reset = async () => {
-    if (!window.confirm(t("Forget every permission you granted? {name} will ask again next time.", { name: state.profile?.name ?? "nanoMuse" }))) return;
+    if (!window.confirm(t("Forget every permission you granted? {name} will ask again next time.", { name: state.profile?.name ?? "Puck" }))) return;
     try {
       await api.resetApprovals();
       await reload();

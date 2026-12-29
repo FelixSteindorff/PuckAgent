@@ -225,7 +225,7 @@ final class PendingRecordChanges: @unchecked Sendable {
 final class CloudSyncEngine: ObservableObject {
     static let shared = CloudSyncEngine()
 
-    private lazy var container = CKContainer(identifier: "iCloud.io.github.nanomuse.app")
+    private lazy var container = CKContainer(identifier: AppIdentity.iCloudContainer)
     private let devicesZoneName = "devices"
 
     private var syncEngine: CKSyncEngine?
@@ -453,6 +453,7 @@ final class CloudSyncEngine: ObservableObject {
     // MARK: - Start / Stop
 
     func start() async {
+        if !AppIdentity.usesICloud { return }
         guard isEnabled else {
             syncStatus = .disabled
             return

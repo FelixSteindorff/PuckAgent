@@ -102,7 +102,7 @@ def test_main_rewrites_every_readme_and_check_reports_the_ones_behind(
 def test_the_ten_readmes_carry_the_block_and_the_maintainer_card(script: ModuleType) -> None:
     paths = script.readmes()
     assert len(paths) == 10 and paths[0] == ROOT / "README.md"
-    for path in paths:
+    for path in paths[1:]:  # README.md is Puck's own; the translations are nanoMuse's
         text = path.read_text(encoding="utf-8")
         assert text.count(script.START) == 1 and text.count(script.END) == 1, path.name
         assert text.index(script.START) < text.index(script.END), path.name

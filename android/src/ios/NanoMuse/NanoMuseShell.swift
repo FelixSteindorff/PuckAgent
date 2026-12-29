@@ -161,6 +161,7 @@ struct NanoMuseRoot: View {
             NanoMuseAnnouncements.shared.refreshIfStale()
             NanoMuseDocsSync.shared.pull()
             NanoMuseProviderSync.shared.pull()
+            NanoMuseFeedSync.shared.sync()
         }
         .task {
             hasSessions = !NanoMuseSync.shared.visible(await ChatStore.shared.listSessions()).isEmpty // C12: another account's chats do not count
@@ -399,18 +400,30 @@ struct NanoMuseHomeView: View {
     @State private var agentName = NanoMuseHomeView.currentAgentName()
     /// Reduce Motion on: the bottom bar fades out for the keyboard instead of sliding down.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// iPhone Duo: the side the tabs stand on; nil everywhere else.
+    @Environment(\.nmBarEdge) private var barEdge
+
+    /// What the pill takes from the bottom of the rooms and the chat: nothing at the side.
+    private var bottomBarHeight: CGFloat { bottomBarHidden || barEdge != nil ? 0 : NanoMuseBottomBar.height }
 
     /// The agent's name from SOUL.md, "nanoMuse" until it has one.
     static func currentAgentName() -> String {
         let n = SoulStore.cachedMetadata.name
-        return n.isEmpty ? "nanoMuse" : n
+        return n.isEmpty ? "Puck" : n
     }
 
     /// Hidden while the keyboard is up (Android's IME) and while the chat's voice panel is
     /// open: the panel's own row — keyboard button, read-aloud, send — would otherwise sit
     /// under the bar with no way back to typing.
     private var bottomBarHidden: Bool {
-        keyboard.visible || (tab == .chat && voiceMode.isVoiceActive)
+        keyboard.visible || (barEdge == nil && tab == .chat && voiceMode.isVoiceActive)
+    }
+
+    private func bottomBar(vertical: Bool) -> some View {
+        NanoMuseBottomBar(selected: $tab, onPick: { picked in
+            if picked == tab, picked != .chat { return }
+            tab = picked
+        }, vertical: vertical)
     }
 
     private var visibleMainChat: String? {
@@ -442,7 +455,7 @@ struct NanoMuseHomeView: View {
         ZStack(alignment: .bottom) {
             ZStack {
                 chatLayer
-                    .environment(\.nmBottomOverlay, bottomBarHidden ? 0 : NanoMuseBottomBar.height)
+                    .environment(\.nmBottomOverlay, bottomBarHeight)
                     .background(ChatColors.background.ignoresSafeArea())
                     .opacity(tab == .chat ? 1 : 0)
                     .allowsHitTesting(tab == .chat)
@@ -451,7 +464,7 @@ struct NanoMuseHomeView: View {
                     roomLayer
                         .safeAreaInset(edge: .bottom, spacing: 0) {
                             Color.clear
-                                .frame(height: bottomBarHidden ? 0 : NanoMuseBottomBar.height)
+                                .frame(height: bottomBarHeight)
                                 .allowsHitTesting(false)
                         }
                         .transition(.opacity)
@@ -459,11 +472,13 @@ struct NanoMuseHomeView: View {
             }
             .animation(.easeInOut(duration: 0.15), value: tab)
             if !bottomBarHidden {
-                NanoMuseBottomBar(selected: $tab) { picked in
-                    if picked == tab, picked != .chat { return }
-                    tab = picked
+                if let barEdge {
+                    NanoMuseRail(edge: barEdge) { bottomBar(vertical: true) }
+                        .transition(.opacity)
+                } else {
+                    bottomBar(vertical: false)
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.easeOut(duration: 0.2), value: bottomBarHidden)
@@ -993,7 +1008,8 @@ struct NanoMuseHomeView: View {
         case .feed:
             NanoMuseFeedRoom(
                 chrome: chrome,
-                onDiscuss: { post in discussPost(post) },
+                onDiscuss: { post in discuss(title: post.title, opener: NanoMuseFeedFlow.discussOpener(post)) },
+                onDiscussRemote: { entry in discuss(title: entry.title, opener: NanoMuseFeedFlow.discussOpener(entry)) },
                 onOpenSession: { id in openSideChat(id) }
             )
         case .ideas:
@@ -1032,25 +1048,26 @@ struct NanoMuseHomeView: View {
     /// not on screen while the Ideas room is, so the routine was made and nothing opened.
     private func createRoutine(from idea: NanoMuseIdea) {
         let at = NanoMuseDay.parseClock(idea.time) ?? (hour: 9, minute: 0)
-        let routine = NanoMuseScheduler.shared.create(NanoMuseRoutine(
+        // the editor saves it, on the server when there is one
+        let routine = NanoMuseRoutine(
             label: String(idea.title.prefix(40)),
             prompt: idea.promptText,
             hour: at.hour,
             minute: at.minute,
             repeatMode: .daily
-        ))
+        )
         editingRoutine = routine
     }
 
     /// "Discuss" on a feed card: a side chat that opens on the post.
-    private func discussPost(_ post: NanoMusePost) {
+    private func discuss(title: String, opener: String) {
         Task { @MainActor in
             let vm = ViewModelCache.shared.createDraft()
             let id = await vm.ensureSessionReturningId()
-            await ChatStore.shared.updateSessionTitle(id, title: String(post.title.prefix(40)))
+            await ChatStore.shared.updateSessionTitle(id, title: String(title.prefix(40)))
             ViewModelCache.shared.cacheDraft(vm, sessionId: id)
             openSideChat(id)
-            vm.nmSendNow(NanoMuseFeedFlow.discussOpener(post))
+            vm.nmSendNow(opener)
         }
     }
 
@@ -1131,6 +1148,8 @@ enum NanoMuseColumn {
 struct NanoMuseBottomBar: View {
     @Binding var selected: NanoMuseTab
     var onPick: (NanoMuseTab) -> Void
+    /// iPhone Duo: one column in the strip at the side (`NanoMuseRail`).
+    var vertical = false
     @Namespace private var indicator
     /// Reduce Motion on: the indicator moves to the tapped tab without the spring.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1156,7 +1175,33 @@ struct NanoMuseBottomBar: View {
     static var height: CGFloat { tabSize.height + pillPadding * 2 + bottomGap }
 
     var body: some View {
-        HStack(spacing: 2) {
+        if vertical { column } else { row }
+    }
+
+    private var column: some View {
+        VStack(spacing: 2) { slots }
+            .padding(Self.pillPadding)
+            .modifier(NanoMuseBarGlass(shape: RoundedRectangle(cornerRadius: 32, style: .continuous)))
+            .animation(reduceMotion ? nil : Animation.spring(response: 0.35, dampingFraction: 0.8), value: selected)
+            .accessibilityElement(children: .contain)
+            .modifier(NanoMuseTabBarTrait())
+    }
+
+    private var row: some View {
+        HStack(spacing: 2) { slots }
+        .padding(.horizontal, 14)
+        .padding(.vertical, Self.pillPadding)
+        .modifier(NanoMuseBarGlass(shape: Capsule()))
+        .animation(reduceMotion ? nil : Animation.spring(response: 0.35, dampingFraction: 0.8), value: selected)
+        .frame(maxWidth: NanoMuseColumn.pillWidth(for: sizeClass, otherwise: Self.maxWidth))
+        .accessibilityElement(children: .contain)
+        .modifier(NanoMuseTabBarTrait())
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Self.inset)
+        .padding(.bottom, Self.bottomGap)
+    }
+
+    private var slots: some View {
             ForEach(NanoMuseTab.allCases) { tab in
                 let isSelected = selected == tab
                 Button {
@@ -1184,26 +1229,27 @@ struct NanoMuseBottomBar: View {
                         }
                     }
                     // The slot: an equal share of the pill, all of it tappable.
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: vertical ? nil : .infinity)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(tab.title))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, Self.pillPadding)
-        .background {
-            Capsule().fill(.ultraThinMaterial)
-            Capsule().fill(NanoMuseTones.surface.opacity(0.55))
-        }
-        .overlay(Capsule().strokeBorder(NanoMuseTones.hairline, lineWidth: 1))
-        .animation(reduceMotion ? nil : Animation.spring(response: 0.35, dampingFraction: 0.8), value: selected)
-        .frame(maxWidth: NanoMuseColumn.pillWidth(for: sizeClass, otherwise: Self.maxWidth))
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, Self.inset)
-        .padding(.bottom, Self.bottomGap)
+    }
+}
+
+/// The bar's frosted glass and hairline, in the pill's or the column's shape.
+private struct NanoMuseBarGlass<S: InsettableShape>: ViewModifier {
+    var shape: S
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(NanoMuseTones.surface.opacity(0.55))
+            }
+            .overlay(shape.strokeBorder(NanoMuseTones.hairline, lineWidth: 1))
     }
 }
 

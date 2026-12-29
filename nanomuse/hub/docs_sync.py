@@ -1,10 +1,11 @@
 """Multi-device sync for living Markdown documents (``SOUL.md``, ``USER.md``, ``MEMORY.md``,
-``IDENTITY.md``, ``AGENTS.md``) via nanoMuse Cloud ``/v1/me/docs`` and Hub ``docs`` frames."""
+``IDENTITY.md``, ``AGENTS.md``) via Puck Server ``/v1/me/docs`` and Hub ``docs`` frames."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from typing import TYPE_CHECKING, Any
 
 from nanomuse.cloud import CloudClient, CloudError
@@ -267,11 +268,37 @@ class DocsSync(DocsSyncEngine):
             signed_in=lambda: hub.signed_in,
         )
         store.on_change(self.schedule_push)
+        self._plan_sent = ""
 
     async def sync_all(self) -> bool:
         self.device_id = self.hub.device_id
         self.cloud.api_key = self.hub._key()
-        return await super().sync_all()
+        ok = await super().sync_all()
+        await self.push_plan()
+        return ok
+
+    def plan(self) -> str:
+        """This runtime's goals and routines as the other devices list them (the ``plan`` document)."""
+        return json.dumps(self.hub.svc.shared_plan.view(), ensure_ascii=False)
+
+    async def push_plan(self) -> bool:
+        """Send the plan when it changed since the last time. Only this runtime carries it out."""
+        if not self.hub.signed_in or getattr(self.hub.svc.app, "goals", None) is None:
+            return False
+        text = self.plan()
+        if text == self._plan_sent:
+            return True
+        self.cloud.api_key = self.hub._key()
+        try:
+            await self.cloud._request(
+                "PUT", "/v1/me/docs/plan", {"content": text, "device": self.hub.device_id}
+            )
+        except CloudError as exc:
+            if exc.status in (400, 404, 405):  # a relay that does not know the document
+                self._plan_sent = text
+            return False
+        self._plan_sent = text
+        return True
 
     async def pull(self, *, force: bool = False) -> bool:
         self.device_id = self.hub.device_id

@@ -152,6 +152,7 @@ struct SyncMigrationDetailView: View {
                                     Task { await refresh() }
                                 } label: {
                                     Image(systemName: "play.fill")
+                                        .accessibilityLabel(Text(AppLocalized("Resume"))) // nanoMuse: an icon says nothing to VoiceOver
                                         .font(.caption2.weight(.semibold))
                                         .frame(width: 16, height: 16)
                                 }
@@ -162,6 +163,7 @@ struct SyncMigrationDetailView: View {
                                     showPauseDialog = true
                                 } label: {
                                     Image(systemName: "pause.fill")
+                                        .accessibilityLabel(Text(AppLocalized("Pause"))) // nanoMuse: an icon says nothing to VoiceOver
                                         .font(.caption2.weight(.semibold))
                                         .frame(width: 16, height: 16)
                                 }
@@ -300,7 +302,7 @@ struct SyncMigrationDetailView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "pause.circle.fill")
                                 .foregroundStyle(.orange)
-                            Text("Paused — reopen nanoMuse to continue")
+                            Text("Paused — reopen Puck to continue")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -603,7 +605,7 @@ struct SyncMigrationDetailView: View {
         } header: {
             Text("iCloud Zones")
         } footer: {
-            Text("Every zone nanoMuse has created in your iCloud private database. **V2** holds the current sync engine's data; **V1** holds legacy per-device backups from older builds. Deleting a zone is permanent and removes everything inside (records + assets). Use this to reclaim space after migration completes.")
+            Text("Every zone Puck has created in your iCloud private database. **V2** holds the current sync engine's data; **V1** holds legacy per-device backups from older builds. Deleting a zone is permanent and removes everything inside (records + assets). Use this to reclaim space after migration completes.")
                 .font(.caption)
         }
     }
@@ -645,6 +647,7 @@ struct SyncMigrationDetailView: View {
                     pendingZoneDelete = row
                 } label: {
                     Image(systemName: "trash")
+                        .accessibilityLabel(Text(AppLocalized("Delete"))) // nanoMuse: an icon says nothing to VoiceOver
                 }
                 .buttonStyle(.borderless)
                 // The default _defaultZone is system-managed and can't
@@ -675,7 +678,7 @@ struct SyncMigrationDetailView: View {
             }
             return AppLocalized("V1 sync (legacy) · another device's pre-v2 backup. Safe to delete if that device has migrated to V2.")
         case .system:
-            return AppLocalized("CloudKit built-in zone. Not used by nanoMuse.")
+            return AppLocalized("CloudKit built-in zone. Not used by Puck.")
         case .other:
             return AppLocalized("Legacy or unknown zone. Inspect before deleting.")
         case .v2:
@@ -833,6 +836,7 @@ struct SyncMigrationDetailView: View {
                 tipsDismissed = true
             } label: {
                 Image(systemName: "xmark")
+                    .accessibilityLabel(Text(AppLocalized("Close"))) // nanoMuse: an icon says nothing to VoiceOver
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)

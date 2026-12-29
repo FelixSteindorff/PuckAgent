@@ -272,3 +272,21 @@ describe("Manual Feed preparation", () => {
     expect(JSON.stringify(screen.toJSON())).not.toContain("Grow herbs");
   });
 });
+
+describe("Entries from another device", () => {
+  it("names the device and shows the text when the chat is not here", async () => {
+    vi.mocked(api.feed).mockResolvedValue([
+      { ...activity[0], id: "phone:e_1", thread: "", thread_title: "", device_name: "Pixel 8" },
+    ]);
+    vi.mocked(api.feedPosts).mockResolvedValue({ ...posts, posts: [{ ...posts.posts[0], device_name: "Desk" }] });
+    store.openThread.mockClear();
+    await mount();
+    expect(JSON.stringify(screen.toJSON())).toContain("From Pixel 8");
+    expect(JSON.stringify(screen.toJSON())).toContain("From Desk");
+    const row = screen.root.findAll((n) => n.type === "button" && JSON.stringify(n.props.className ?? "").includes("rounded-3xl"))
+      .find((n) => n.findAll((c) => c.props.children === "Retained activity").length > 0);
+    await act(async () => { row!.props.onClick(); });
+    expect(store.openThread).not.toHaveBeenCalled();
+    expect(screen.root.findAll((n) => n.props.text === "Completed work").length).toBeGreaterThan(0);
+  });
+});

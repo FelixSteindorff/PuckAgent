@@ -393,7 +393,7 @@ struct NanoMuseAvatarStudioView: View {
         case .ownKey:
             return AppLocalized("Pictures are drawn with your Bailian key and kept on this phone; the face is shared with your other devices through your account. Each new face is eight pictures: four to choose from and four moods.")
         case .relay:
-            return AppLocalized("Pictures are drawn through nanoMuse Cloud and kept on this phone; the face is shared with your other devices through your account. Each new face is eight pictures: four to choose from and four moods.")
+            return AppLocalized("Pictures are drawn through Puck Server and kept on this phone; the face is shared with your other devices through your account. Each new face is eight pictures: four to choose from and four moods.")
         case .unavailable:
             return AppLocalized("Until one is set, the avatar cannot be changed and no pictures can be drawn. The agent will say so if you ask.")
         }
@@ -534,7 +534,7 @@ struct NanoMuseAvatarStudioView: View {
                 Text(own.hasAnyClip
                      ? AppLocalized("Your clip is on and plays for every mood; the drawn stills still show where a still is used. Default face removes it.")
                      : AppLocalized("A short video or animated GIF of yours plays as the face at rest, and the other moods fall back to it. MP4 or MOV with H.264 or HEVC video, or an animated GIF, up to 15 seconds and 30 MB; it plays muted in a loop."))
-                Text(AppLocalized("The clip stays on this phone. It is not uploaded to nanoMuse Cloud or synced to your other devices."))
+                Text(AppLocalized("The clip stays on this phone. It is not uploaded to Puck Server or synced to your other devices."))
             }
         }
     }

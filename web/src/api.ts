@@ -30,6 +30,8 @@ import type {
   MemoryChange,
   MemoryItem,
   NudgesView,
+  ModelRole,
+  ModelRolesView,
   ProvidersView,
   PushInfo,
   PublicSourceKind,
@@ -142,7 +144,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     res = await fetch(path, { ...init, headers });
   } catch {
     // the browser's "Failed to fetch": the runtime is down or the network is
-    throw new Error("Cannot reach your nanoMuse right now.");
+    throw new Error("Cannot reach your Puck right now.");
   }
   if (res.status === 401) throw new AuthError();
   if (!res.ok) {
@@ -166,7 +168,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 export function failureDetail(status: number, data: unknown): string {
   const detail = data && typeof data === "object" ? (data as { detail?: unknown }).detail : undefined;
   if (typeof detail === "string" && detail.trim()) return detail;
-  return status >= 500 ? "Your nanoMuse hit a problem; try again in a moment." : "Your nanoMuse could not do that.";
+  return status >= 500 ? "Your Puck hit a problem; try again in a moment." : "Your Puck could not do that.";
 }
 
 const json = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
@@ -201,6 +203,8 @@ export const api = {
   syncSetState: (enabled: boolean) => request<SyncState>("/api/sync/state", { method: "PUT", body: JSON.stringify({ enabled }) }),
   /** C9: "Also sync side chats" — per device; on pulls the other devices' side chats once from the start */
   syncSetSideChats: (side_chats: boolean) => request<SyncState>("/api/sync/state", { method: "PUT", body: JSON.stringify({ side_chats }) }),
+  /** "Show the Feed on all my devices": per device, off until turned on */
+  syncSetFeed: (feed: boolean) => request<SyncState>("/api/sync/state", { method: "PUT", body: JSON.stringify({ feed }) }),
   /** "Delete synced conversations": the relay's store emptied, the switch and the local chats kept */
   syncDelete: () => request<SyncState>("/api/sync/delete", json({})),
   syncPull: () => request<SyncState & { applied: number }>("/api/sync/pull", json({})),
@@ -328,6 +332,8 @@ export const api = {
   createReminder: (body: { text: string; kind?: ReminderKind; at?: string; repeat?: string; thread?: string }) =>
     request<Reminder>("/api/reminders", { method: "POST", body: JSON.stringify(body) }),
   fireReminder: (id: string) => request<Reminder>(`/api/reminders/${id}/fire`, { method: "POST" }),
+  pauseReminder: (id: string, paused: boolean) =>
+    request<Reminder>(`/api/reminders/${id}`, { method: "PATCH", body: JSON.stringify({ paused }) }),
   cancelReminder: (id: string) => request<Reminder>(`/api/reminders/${id}`, { method: "DELETE" }),
   triggers: () => request<TriggersData>("/api/triggers"),
   createTrigger: (body: { kind: TriggerKind; text: string; match?: string; lead_minutes?: number; thread?: string }) =>
@@ -344,7 +350,7 @@ export const api = {
     try {
       res = await fetch(`/api/files/${path.split("/").map(encodeURIComponent).join("/")}`, { headers });
     } catch {
-      throw new Error("Cannot reach your nanoMuse right now.");
+      throw new Error("Cannot reach your Puck right now.");
     }
     if (res.status === 401) throw new AuthError();
     if (!res.ok) throw new Error(failureDetail(res.status, await res.json().catch(() => undefined)));
@@ -363,7 +369,7 @@ export const api = {
     try {
       res = await fetch("/api/data/export", { headers });
     } catch {
-      throw new Error("Cannot reach your nanoMuse right now.");
+      throw new Error("Cannot reach your Puck right now.");
     }
     if (res.status === 401) throw new AuthError();
     if (!res.ok) throw new Error(failureDetail(res.status, await res.json().catch(() => undefined)));
@@ -395,6 +401,9 @@ export const api = {
   chatgptLogout: () => request<{ ok: boolean; was_signed_in?: boolean }>("/api/chatgpt/logout", json({})),
   setLLM: (body: Record<string, unknown>) =>
     request<ConnectionsData["llm"]>("/api/connections/llm", { method: "PUT", body: JSON.stringify(body) }),
+  modelRoles: () => request<ModelRolesView>("/api/models/roles"),
+  chooseModelRole: (body: { role: ModelRole; source: string; model: string }) =>
+    request<ModelRolesView>("/api/models/roles", { method: "PUT", body: JSON.stringify(body) }),
   testLLM: () => request<TestResult>("/api/connections/llm/test", { method: "POST" }),
   /** the models an endpoint offers: its own /models when it answers, else the preset's catalogue
    *  (or, for a custom endpoint of the list named by `endpoint`, the models saved with it) */

@@ -133,9 +133,9 @@ test('Cloud refresh persists capacity-only changes and preserves editable model 
 })
 
 test('the public Cloud ignores retired media models left in an older local snapshot', async () => {
-  assert.equal(relayMediaEnabled('https://cloud.nanomuse.cn/'), false)
+  assert.equal(relayMediaEnabled('https://puck-server.invalid/'), false)
   assert.equal(relayMediaEnabled('https://relay.example/v1'), true)
-  const out = await cloud({ signedIn: true, baseURL: 'https://cloud.nanomuse.cn' })
+  const out = await cloud({ signedIn: true, baseURL: 'https://puck-server.invalid' })
   try {
     const view = (await out.api('GET', '/models')).body
     assert.deepEqual(view.slots.image.options, [])
@@ -155,7 +155,7 @@ test('the public Cloud ignores retired media models left in an older local snaps
 })
 
 test('public Cloud keeps current media from the menu and routes Wizshot to the material form', async () => {
-  const out = await cloud({ signedIn: true, baseURL: 'https://cloud.nanomuse.cn' })
+  const out = await cloud({ signedIn: true, baseURL: 'https://puck-server.invalid' })
   try {
     const image = 'musesteamer-air-image'
     const video = 'ernie-wizshot-me'
@@ -166,7 +166,7 @@ test('public Cloud keeps current media from the menu and routes Wizshot to the m
     assert.deepEqual(view.slots.video.options.map((m) => m.id), [video])
     assert.equal((await out.svc.imageEndpoint()).model, image)
     assert.equal((await out.svc.videoEndpoint()).model, video)
-    const url = 'https://cloud.nanomuse.cn/app/?video=wizshot'
+    const url = 'https://puck-server.invalid/app/?video=wizshot'
     assert.equal((await out.svc.media()).video.studioUrl, url)
     await out.svc.profile.wearLocal({ avatar: 'face', faceId: 'abcdef' })
     const animate = await out.api('POST', '/media/animate', { cloud: true })
@@ -178,7 +178,7 @@ test('public Cloud keeps current media from the menu and routes Wizshot to the m
 })
 
 test('the public Cloud asks for a media provider, not an account sign-in', async () => {
-  const out = await cloud({ baseURL: 'https://cloud.nanomuse.cn' })
+  const out = await cloud({ baseURL: 'https://puck-server.invalid' })
   try {
     const estimate = await out.api('GET', '/studio/estimate')
     assert.equal(estimate.status, 409)
@@ -203,12 +203,12 @@ test('GET /models: the four slots; signed in with nothing else, every row is the
     assert.deepEqual(view.handsExcluded, [])
     // the chat slot: the account's default, the recommended model first and marked, the other one after it
     assert.equal(view.slots.chat.provider, PROVIDER_ID)
-    assert.equal(view.slots.chat.providerLabel, 'nanoMuse Cloud')
+    assert.equal(view.slots.chat.providerLabel, 'Puck Server')
     assert.deepEqual(view.slots.chat.options.map((o) => [o.id, Boolean(o.recommended)]), [['deepseek-v4.1-flash', true], ['deepseek-v4.1', false]])
     assert.deepEqual(view.slots.hands.options.map((o) => [o.id, Boolean(o.recommended)]), [['qwen3.8-27b', true]])
     assert.equal(view.slots.hands.chosen, false)
     // pictures and clips: the account's models, the recommended image model marked
-    assert.deepEqual(view.slots.image, { provider: PROVIDER_ID, providerLabel: 'nanoMuse Cloud', model: 'qwen-image-3.0', options: [{ provider: PROVIDER_ID, providerLabel: 'nanoMuse Cloud', id: 'qwen-image-3.0', name: 'Qwen Image', recommended: true }], chosen: false, auto: { provider: PROVIDER_ID, providerLabel: 'nanoMuse Cloud', model: 'qwen-image-3.0' } })
+    assert.deepEqual(view.slots.image, { provider: PROVIDER_ID, providerLabel: 'Puck Server', model: 'qwen-image-3.0', options: [{ provider: PROVIDER_ID, providerLabel: 'Puck Server', id: 'qwen-image-3.0', name: 'Qwen Image', recommended: true }], chosen: false, auto: { provider: PROVIDER_ID, providerLabel: 'Puck Server', model: 'qwen-image-3.0' } })
     assert.equal(view.slots.video.model, 'wan2.2-i2v-flash')
     assert.equal(view.slots.video.off, undefined)
   } finally {
@@ -404,7 +404,7 @@ test('the video order: the choice, else the chat provider, else the account, els
     assert.equal((await out.svc.videoEndpoint()).instanceId, PROVIDER_ID)
     // the choice: the account's model by name, the own row by name, off
     const options = (await out.api('GET', '/providers/models?cap=video')).body.options
-    assert.deepEqual(options.slice(0, 1), [{ provider: PROVIDER_ID, providerLabel: 'nanoMuse Cloud', id: 'wan2.2-i2v-flash', name: 'Wan', recommended: true }])
+    assert.deepEqual(options.slice(0, 1), [{ provider: PROVIDER_ID, providerLabel: 'Puck Server', id: 'wan2.2-i2v-flash', name: 'Wan', recommended: true }])
     assert.ok(options.some((o) => o.provider === 'bailian' && o.id === 'wan2.2-i2v-flash'))
     const set = await out.api('POST', '/video-model', { model: 'wan2.2-i2v-flash', provider: 'bailian' })
     assert.equal(set.status, 200)
@@ -435,7 +435,7 @@ test('Automatic: an empty model drops the stored choice and the slot follows the
     let view = (await out.api('GET', '/models')).body
     for (const slot of ['hands', 'image', 'video']) {
       assert.equal(view.slots[slot].chosen, false, slot)
-      assert.deepEqual(view.slots[slot].auto, { provider: PROVIDER_ID, providerLabel: 'nanoMuse Cloud', model: view.slots[slot].model }, slot)
+      assert.deepEqual(view.slots[slot].auto, { provider: PROVIDER_ID, providerLabel: 'Puck Server', model: view.slots[slot].model }, slot)
     }
     // explicit choices on the own row; `auto` still names what the order would give (the account)
     await out.api('POST', '/hands-model', { model: 'qwen3-vl-plus', provider: 'bailian' })

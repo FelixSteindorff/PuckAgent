@@ -38,7 +38,7 @@ from nanomuse.llm.chatgpt import (
 from nanomuse.llm.chatgpt import (
     CAPABILITIES as CHATGPT_CAPABILITIES,
 )
-from nanomuse.llm.chatgpt_proxy import Usage
+from nanomuse.llm.chatgpt_proxy import ModelList, Usage
 from nanomuse.llm.codex import CodexClient
 from nanomuse.logger import logger
 
@@ -167,8 +167,8 @@ class Providers:
         hub = self.svc.hub
         return {
             "id": CLOUD_ID,
-            "name": "nanoMuse Cloud",
-            "name_zh": "nanoMuse Cloud",
+            "name": "Puck Server",
+            "name_zh": "Puck Server",
             "protocol": "openai",
             "base_url": model_url(hub.cloud.base_url),
             "base_url_global": "",
@@ -285,6 +285,7 @@ class ChatGPTSignIn:
         self._error_code: str = ""
         self._starting: asyncio.Lock | None = None
         self._usage: Usage | None = None
+        self._shared: tuple[Auth, CodexClient, ModelList, Usage] | None = None
 
     @property
     def pending(self) -> bool:
@@ -353,6 +354,7 @@ class ChatGPTSignIn:
                 self._paste = None
             await flow.close()
             self.svc.bus.publish({"kind": "chatgpt", "chatgpt": self.status()})
+            self._share_changed()
 
     def callback(self, url: str) -> dict[str, Any]:
         """The callback address pasted from the browser. ``state`` must be the pending
@@ -424,10 +426,39 @@ class ChatGPTSignIn:
             self._usage = None
         self._error = self._error_code = ""
         self.svc.bus.publish({"kind": "chatgpt", "chatgpt": self.status()})
+        self._share_changed()
         return {"ok": True, "was_signed_in": was}
+
+    # -- the sign-in as a provider for the account's other devices (hub/provider_sync.py)
+    def _share_changed(self) -> None:
+        hub = getattr(self.svc, "hub", None)
+        if hub is not None:
+            hub.providers.soon(0)
+
+    def shared(self) -> tuple[Auth, CodexClient, ModelList, Usage]:
+        """What ``/chatgpt/v1`` answers with: this sign-in, refreshed here and nowhere else."""
+        if self._shared is None:
+            proxy = self.svc.settings.llm.proxy.strip() or None
+            auth = Auth(self.store, http=self.http, token_url=self.token_url, proxy=proxy)
+            client = CodexClient(auth, http=self.http, proxy=proxy)
+            self._shared = (
+                auth,
+                client,
+                ModelList(auth, http=self.http, proxy=proxy),
+                Usage(auth, client, http=self.http),
+            )
+        return self._shared
+
+    async def models(self) -> list[str]:
+        return await self.shared()[2].ids()
 
     async def close(self) -> None:
         await self.cancel()
+        if self._shared is not None:
+            auth, client, _models, _usage = self._shared
+            self._shared = None
+            await client.close()
+            await auth.close()
 
 
 __all__ = ["SLOTS", "ChatGPTSignIn", "Providers"]

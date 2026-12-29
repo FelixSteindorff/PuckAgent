@@ -1563,6 +1563,7 @@ final class CodeBlockAttachment: NSTextAttachment {
         let iconConfig = UIImage.SymbolConfiguration(pointSize: 9, weight: .medium)
         let copyButton = UIButton(type: .system)
         copyButton.setImage(UIImage(systemName: "doc.on.doc", withConfiguration: iconConfig), for: .normal)
+        copyButton.accessibilityLabel = AppLocalized("Copy") // nanoMuse
         copyButton.tintColor = .white.withAlphaComponent(0.5)
         copyButton.frame = CGRect(x: contentWidth - 44, y: 0, width: 44, height: 44)
         let debounce = CopyDebounce()
@@ -3763,7 +3764,7 @@ final class ImageAttachment: NSTextAttachment {
             let boxWidth = min(min(width, img.size.width + Self.imageShadowInset * 2), Self.maxImageWidth)
             let imgWidth = max(boxWidth - Self.imageShadowInset * 2, 40)
             let aspect = img.size.height / max(img.size.width, 1)
-            let maxH = UIScreen.main.bounds.height / 2
+            let maxH = NanoMuseWindow.bounds.height / 2
             let h = min(imgWidth * aspect, maxH)
 
             // [T-ios-image-single-writer] attachmentBounds is PURE now — it
@@ -3816,7 +3817,7 @@ final class ImageAttachment: NSTextAttachment {
             let boxWidth = min(min(width, knownSize.width + Self.imageShadowInset * 2), Self.maxImageWidth)
             let imgWidth = max(boxWidth - Self.imageShadowInset * 2, 40)
             let aspect = knownSize.height / max(knownSize.width, 1)
-            let maxH = UIScreen.main.bounds.height / 2
+            let maxH = NanoMuseWindow.bounds.height / 2
             let h = min(imgWidth * aspect, maxH)
             return CGRect(x: 0, y: 0, width: imgWidth + Self.imageShadowInset * 2,
                           height: h + Self.imageShadowInset * 2)
@@ -4094,7 +4095,7 @@ final class ImageAttachment: NSTextAttachment {
         let boxWidth = min(min(width, img.size.width + Self.imageShadowInset * 2), Self.maxImageWidth)
         let imgWidth = max(boxWidth - Self.imageShadowInset * 2, 40)
         let aspect = img.size.height / max(img.size.width, 1)
-        let maxH = UIScreen.main.bounds.height / 2
+        let maxH = NanoMuseWindow.bounds.height / 2
         let h = min(imgWidth * aspect, maxH)
         imgLogger.info("[MinisImage][MakeView] layout src=\(self.source) displayWidth=\(imgWidth) displayHeight=\(h) aspect=\(aspect) maxImageWidth=\(Self.maxImageWidth)")
 
@@ -4255,7 +4256,7 @@ final class VideoAttachment: NSTextAttachment {
         let width = min(lineFrag.width, 400)
         if let thumb = thumbnail {
             let aspect = thumb.size.height / max(thumb.size.width, 1)
-            let h = min(width * aspect, UIScreen.main.bounds.height / 2)
+            let h = min(width * aspect, NanoMuseWindow.bounds.height / 2)
             // +24 for filename label below
             return CGRect(x: 0, y: 0, width: lineFrag.width, height: h + 24)
         }
@@ -4267,7 +4268,7 @@ final class VideoAttachment: NSTextAttachment {
         if let known = NativeMediaImageCache.shared.size(forSource: source),
            known.width > 0 {
             let aspect = known.height / known.width
-            let h = min(width * aspect, UIScreen.main.bounds.height / 2)
+            let h = min(width * aspect, NanoMuseWindow.bounds.height / 2)
             return CGRect(x: 0, y: 0, width: lineFrag.width, height: h + 24)
         }
         return CGRect(x: 0, y: 0, width: lineFrag.width, height: Self.placeholderHeight)
@@ -4379,7 +4380,7 @@ final class VideoAttachment: NSTextAttachment {
 
     private func makeThumbnailView(_ thumb: UIImage, maxWidth: CGFloat, totalWidth: CGFloat) -> UIView {
         let aspect = thumb.size.height / max(thumb.size.width, 1)
-        let h = min(maxWidth * aspect, UIScreen.main.bounds.height / 2)
+        let h = min(maxWidth * aspect, NanoMuseWindow.bounds.height / 2)
 
         let container = UIView(frame: CGRect(x: 0, y: 0, width: totalWidth, height: h + 24))
         container.backgroundColor = .clear
@@ -4587,6 +4588,7 @@ final class AudioAttachment: NSTextAttachment {
         let expandBtn = UIButton(type: .system)
         let expandConfig = UIImage.SymbolConfiguration(pointSize: 11, weight: .medium)
         expandBtn.setImage(UIImage(systemName: "arrow.up.left.and.arrow.down.right", withConfiguration: expandConfig), for: .normal)
+        expandBtn.accessibilityLabel = AppLocalized("Open") // nanoMuse
         expandBtn.tintColor = .secondaryLabel
         expandBtn.frame = CGRect(x: maxW - 28, y: 6, width: 22, height: 22)
         bg.addSubview(expandBtn)
@@ -4688,6 +4690,7 @@ private final class InlineAudioController: NSObject {
                     let isActive = activeURL == url
                     let icon = isActive && playing ? "pause.circle.fill" : "play.circle.fill"
                     self.playButton?.setImage(UIImage(systemName: icon, withConfiguration: iconConfig), for: .normal)
+                    self.playButton?.accessibilityLabel = isActive && playing ? AppLocalized("Pause") : AppLocalized("Play") // nanoMuse
                 }
                 .store(in: &self.cancellables)
 
@@ -8220,7 +8223,7 @@ struct SelectableMarkdownView: UIViewRepresentable {
 
     @available(iOS 16.0, *)
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: SelectableMarkdownTextView, context: Context) -> CGSize? {
-        let width = proposal.width ?? UIScreen.main.bounds.width
+        let width = proposal.width ?? NanoMuseWindow.bounds.width
         // Key the size cache on the SwiftUI binding length, not
         // uiView.textStorage.length. Within a single render pass SwiftUI calls
         // sizeThatFits BEFORE updateUIView, so textStorage still reflects the

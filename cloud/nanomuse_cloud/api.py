@@ -13,7 +13,7 @@
     GET  /v1/me/sessions                                        → live sign-ins (device, via, when; the current one marked)
     DELETE /v1/me/sessions/{prefix}                             → 204 (sign one device out)
     GET  /v1/me/events                                          → the account's own timeline (sign-ins, password changes…)
-    POST /v1/me/contribute {on}                                 → Data controls: "help improve nanoMuse's AI models" — keep the text of my chat turns (the default for new accounts is IMPROVE_DEFAULT)
+    POST /v1/me/contribute {on}                                 → Data controls: "help improve Puck's AI models" — keep the text of my chat turns (the default for new accounts is IMPROVE_DEFAULT)
     DELETE /v1/me/samples                                       → delete every turn kept from me: the training turns and (0.29) the record, files included → {deleted, turns, files}
     GET  /v1/turns            ?since=&limit=&before=&before_id=&conversation= → 0.29: the account's record — every turn in full, newest first (pictures as blob:sha256 references)
     GET  /v1/turns/{id}                                         → one turn
@@ -67,7 +67,7 @@
     GET  /v1/admin/usage      X-Admin-Token  ?days=14           → charged tokens and yuan per day and kind
     GET  /v1/admin/overview   X-Admin-Token  ?days=30           → the dashboard: accounts, today / week / period by kind and model, signals, events
     GET  /v1/admin/events     X-Admin-Token  ?limit=200&kind=…  → the timeline across accounts (never message content)
-    GET  /v1/admin/series     X-Admin-Token  ?days=30           → by day: sign-ins, new / active accounts, invites, data switches turned on; devices by kind and OS; nanoMuse Web's counts
+    GET  /v1/admin/series     X-Admin-Token  ?days=30           → by day: sign-ins, new / active accounts, invites, data switches turned on; devices by kind and OS; Puck Web's counts
     GET  /v1/admin/traffic    X-Admin-Token  ?days=30           → the site: pages, visitors, downloads per file, referrers, GitHub stars and release downloads (TRAFFIC_DB)
     GET  /v1/admin/demo       X-Admin-Token  ?days=30           → the phone in the browser: visitors with addresses and browsers, every demo and what it used (WEB_ADMIN_URL)
     GET  /v1/admin/data       X-Admin-Token  ?days=30           → Data controls: accounts with the switch on, kept turns by day / model / app / account, switches on and off, the newest turns
@@ -738,7 +738,7 @@ def create_app(
                 await chat_http.aclose()
             await http.aclose()
 
-    app = FastAPI(title="nanoMuse Cloud", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
+    app = FastAPI(title="Puck Server", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.cloud = cloud
     app.state.settings = settings
     app.state.http = http
@@ -765,7 +765,7 @@ def create_app(
     # what still answers while the *Cloud service* switch is off: the health check, the
     # console and its API, and the public figures (which say the service is paused)
     OPEN_WHILE_PAUSED = ("/healthz", "/app", "/v1/admin/", "/v1/config")
-    SERVICE_PAUSED_MESSAGE = "nanoMuse Cloud is paused by its operator for now; your sign-in and your data are kept. Try again later."
+    SERVICE_PAUSED_MESSAGE = "Puck Server is paused by its operator for now; your sign-in and your data are kept. Try again later."
 
     # whose X-Forwarded-For to believe: TRUSTED_PROXIES when set, else every non-global peer;
     # the same list uvicorn's proxy-headers middleware runs with (__main__.py)
@@ -827,7 +827,7 @@ def create_app(
 
     def upstream_headers() -> dict[str, str]:
         if not settings.upstream_key:
-            raise CloudError(503, "upstream_unconfigured", "nanoMuse Cloud has no model key configured")
+            raise CloudError(503, "upstream_unconfigured", "Puck Server has no model key configured")
         return {"Authorization": f"Bearer {settings.upstream_key}", "Content-Type": "application/json"}
 
     def dashscope_headers() -> dict[str, str]:
@@ -835,7 +835,7 @@ def create_app(
             raise CloudError(503, "upstream_unconfigured", "DashScope media is unavailable on this relay")
         key = settings.dashscope_key or settings.upstream_key
         if not key:
-            raise CloudError(503, "upstream_unconfigured", "nanoMuse Cloud has no media model key configured")
+            raise CloudError(503, "upstream_unconfigured", "Puck Server has no media model key configured")
         return {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
 
     # -- health ----------------------------------------------------------------
@@ -1012,6 +1012,11 @@ def create_app(
         """Synced living Markdown documents (SOUL.md, USER.md, MEMORY.md, IDENTITY.md, AGENTS.md)."""
         return cloud.docs(caller, since_rev=since_rev, meta_only=meta)
 
+    @app.get("/v1/me/connectors")
+    async def me_connectors(kind: str = "", caller: Caller = Depends(caller_dep)) -> dict:
+        """MCP servers set up on this relay for the account's devices of one kind (phone, computer)."""
+        return {"connectors": cloud.account_connectors(caller, kind)}
+
     @app.put("/v1/me/docs/{name}")
     async def me_put_doc(
         name: str,
@@ -1047,6 +1052,49 @@ def create_app(
     @app.delete("/v1/me/docs/{name}")
     async def me_delete_doc(name: str, caller: Caller = Depends(caller_dep)) -> dict:
         return cloud.delete_docs(caller, name)
+
+    async def runtime_call(method: str, path: str, body: dict | None = None) -> dict:
+        if not settings.model_roles:
+            raise CloudError(404, "not_found", "This relay has no runtime behind it")
+        try:
+            r = await app.state.http.request(
+                method, settings.upstream_base.rstrip("/") + path, json=body, headers=upstream_headers(), timeout=20
+            )
+            data = r.json()
+        except (httpx.HTTPError, ValueError) as e:
+            raise CloudError(502, "upstream", "The server did not answer") from e
+        if r.status_code >= 400 or not isinstance(data, dict):
+            error = data.get("error") if isinstance(data, dict) else None
+            text = str(error.get("message") or "") if isinstance(error, dict) else ""
+            if r.status_code == 400:
+                raise CloudError(400, "bad_request", text or "The server did not take this")
+            if r.status_code == 410:
+                raise CloudError(410, "gone", text or "The server no longer has this")
+            raise CloudError(502, "upstream", "The server did not answer")
+        return data
+
+    @app.get("/v1/me/models/roles")
+    async def me_model_roles(caller: Caller = Depends(caller_dep)) -> dict:
+        """Which model answers the chat and which the background work, on every device."""
+        return await runtime_call("GET", "/roles")
+
+    @app.put("/v1/me/models/roles")
+    async def me_put_model_role(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
+        body = await _json(request)
+        return await runtime_call("PUT", "/roles", {k: str(body.get(k) or "")[:200] for k in ("role", "source", "model")})
+
+    @app.get("/v1/me/plan")
+    async def me_plan(caller: Caller = Depends(caller_dep)) -> dict:
+        """The goals and routines the account's runtime carries out."""
+        return await runtime_call("GET", "/plan")
+
+    @app.post("/v1/me/plan")
+    async def me_change_plan(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
+        """One change to them, from any device; the answer is the plan afterwards."""
+        body = await _json(request)
+        if len(json.dumps(body)) > 32_768:
+            raise CloudError(400, "bad_request", "Too long for one goal or routine")
+        return await runtime_call("POST", "/plan", body)
 
     @app.get("/v1/me/providers")
     async def me_providers(
@@ -1275,7 +1323,7 @@ def create_app(
         """A key for this account that expires on its own: {"device", "ttl_s"} → {"api_key",
         "expires_at"}. Its Hub identity starts as a server-generated computer reservation.
         The container runtime may claim one free computer id, then it is fixed there.
-        nanoMuse Web keeps no standing key of the person's (0.13)."""
+        Puck Web keeps no standing key of the person's (0.13)."""
         body = await _json(request)
         try:
             ttl_s = int(body.get("ttl_s") or 30 * 86400)
@@ -1401,6 +1449,23 @@ def create_app(
             await hub.notify_sync(caller.account_id, int(out["cursor"]), device)
         return out
 
+    @app.get("/v1/sync/feed")
+    async def sync_feed(since: int = 0, limit: int = DEFAULT_PAGE, caller: Caller = Depends(sync_dep)) -> dict:
+        """The Feed entries the account's devices mirrored here, after `since`."""
+        return sync_store.feed(caller.account_id, since, limit)
+
+    @app.post("/v1/sync/feed")
+    async def sync_push_feed(request: Request, caller: Caller = Depends(sync_dep)) -> dict:
+        """{device, entries[]} — a device's own finished Feed entries, or tombstones for any
+        of the account's. The other sockets hear a `feed` frame, which older clients ignore."""
+        body = await _json(request)
+        device = str(body.get("device") or "")[:80]
+        out = sync_store.push_feed(caller.account_id, device, body.get("entries"))
+        hub = getattr(app.state, "hub", None)
+        if hub is not None and out["accepted"]:
+            await hub.notify_feed(caller.account_id, int(out["cursor"]), device)
+        return out
+
     @app.delete("/v1/sync/changes")
     async def sync_wipe(caller: Caller = Depends(sync_dep)) -> dict:
         out = sync_store.wipe(caller.account_id)
@@ -1471,7 +1536,7 @@ def create_app(
             m = cloud.model_for(model_id, kind, caller)
         if m is None:
             more = " on the menu; add ?kind=chat|image|video to ask for one beyond it" if cloud.any_model(caller) else ""
-            raise CloudError(404, "model_not_offered", f"nanoMuse Cloud does not offer {model_id!r}{more}")
+            raise CloudError(404, "model_not_offered", f"Puck Server does not offer {model_id!r}{more}")
         if not m.listed and settings.catalog_enabled:
             entries = await catalog.get(app.state.http, settings.upstream_base, settings.upstream_key)
             found = next((entry for entry in entries if entry.id == m.id), None)
@@ -1665,7 +1730,7 @@ def create_app(
             raise CloudError(
                 403,
                 "client_not_supported",
-                "nanoMuse Cloud answers the nanoMuse apps only. In other software, use a model key of your own; "
+                "Puck Server answers the Puck apps only. In other software, use a model key of your own; "
                 "your sign-in and your allowance are kept for the apps.",
                 {"client": call.family},
             )
@@ -2114,7 +2179,7 @@ def create_app(
             raise CloudError(
                 403,
                 "client_not_supported",
-                "nanoMuse Cloud answers the nanoMuse apps only. In other software, use a model key of your own; "
+                "Puck Server answers the Puck apps only. In other software, use a model key of your own; "
                 "your sign-in and your allowance are kept for the apps.",
                 {"client": family},
             )
@@ -2133,7 +2198,7 @@ def create_app(
         except (TypeError, ValueError) as e:
             raise CloudError(400, "bad_request", "n is a whole number") from e
         if n != 1:
-            raise CloudError(400, "bad_request", "nanoMuse Cloud draws one picture per request")
+            raise CloudError(400, "bad_request", "Puck Server draws one picture per request")
         params = {"size": size, "watermark": False}
         if spec.upstream.startswith("qwen-image"):
             params["prompt_extend"] = False
@@ -2174,7 +2239,7 @@ def create_app(
                 "This hosted image model generates pictures from text. Choose an editing provider for an existing picture.",
             )
         if n != 1:
-            raise CloudError(400, "bad_request", "nanoMuse Cloud draws one picture per request")
+            raise CloudError(400, "bad_request", "Puck Server draws one picture per request")
         # read one byte past the cap rather than the whole picture first: larger than the
         # limit is refused, so nothing beyond it is ever held
         data = await image.read(settings.max_request_bytes + 1)
@@ -2728,7 +2793,7 @@ def create_app(
         return out
 
     async def web_info() -> dict | None:
-        """nanoMuse Web's counts from the gateway next door (WEB_INFO_URL); None when it
+        """Puck Web's counts from the gateway next door (WEB_INFO_URL); None when it
         is not configured or does not answer — the panel then says so."""
         if not settings.web_info_url:
             return None
@@ -3276,7 +3341,7 @@ def create_app(
     async def admin_live_call(request_id: str) -> dict:
         """Inspect one live (in-flight) or recently finished request: shows the user's question
         and streaming reply from memory immediately, plus the persisted Turn detail once stored.
-        Conversation text is strictly redacted if the account has Help improve nanoMuse off."""
+        Conversation text is strictly redacted if the account has Help improve Puck off."""
         rid = request_id[:96]
         live = meter.call_detail(rid)
         if live is not None:

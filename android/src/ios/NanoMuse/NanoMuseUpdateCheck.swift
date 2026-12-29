@@ -17,11 +17,11 @@ import Foundation
 final class NanoMuseUpdateCheck: ObservableObject {
     static let shared = NanoMuseUpdateCheck()
 
-    nonisolated static let indexURL = "https://nanomuse.cn/dl/index.json"
-    nonisolated static let githubURL = "https://api.github.com/repos/nano-muse/nanoMuse/releases/latest"
-    nonisolated static let fallbackReleasePage = "https://github.com/nano-muse/nanoMuse/releases/latest"
+    nonisolated static let indexURL = "https://github.com/FelixSteindorff/PuckAgent/releases/latest/download/index.json"
+    nonisolated static let githubURL = "https://api.github.com/repos/FelixSteindorff/PuckAgent/releases/latest"
+    nonisolated static let fallbackReleasePage = "https://github.com/FelixSteindorff/PuckAgent/releases/latest"
     /// The download page on nanomuse.cn, where a release found through the index leads (Android's `DOWNLOAD_URL`).
-    nonisolated static let downloadPage = "https://nanomuse.cn/dl/"
+    nonisolated static let downloadPage = "https://github.com/FelixSteindorff/PuckAgent/releases/latest"
 
     private enum Keys {
         static let latest = "nm.update.latest"

@@ -217,7 +217,7 @@ interface ForegroundObservation {
 }
 
 /** What a Mac without Screen Recording is told — the one text, from `/info` and from a refused `/screenshot` alike. */
-export const SCREEN_PERMISSION_TEXT = "macOS: switch on nanoMuse Desktop under System Settings → Privacy & Security → Screen Recording, then quit and reopen the app.";
+export const SCREEN_PERMISSION_TEXT = "macOS: switch on Puck Desktop under System Settings → Privacy & Security → Screen Recording, then quit and reopen the app.";
 /** A channel below this in every sampled pixel means a black picture (macOS without the permission). */
 const BLACK_LEVEL = 8;
 
@@ -390,7 +390,7 @@ export class Operator {
         : HELPER_SCREEN_PERMISSION_TEXT;
     }
     return status?.accessibilityNeedsRestart
-      ? "Accessibility is on but macOS still blocks input. Request Accessibility again in nanoMuse Settings → Computer use."
+      ? "Accessibility is on but macOS still blocks input. Request Accessibility again in Puck Settings → Computer use."
       : "Enable nanoMuse Computer Use in System Settings → Privacy & Security → Accessibility.";
   }
 
@@ -423,7 +423,7 @@ export class Operator {
             ? helper
               ? HELPER_SCREEN_PERMISSION_TEXT
               : SCREEN_PERMISSION_TEXT
-            : `macOS: switch on ${helper ? "nanoMuse Computer Use" : "nanoMuse Desktop"} under System Settings → Privacy & Security → ${missing.join(" and ")}${p.screen || helper ? "" : ", then quit and reopen the app"}.`),
+            : `macOS: switch on ${helper ? "nanoMuse Computer Use" : "Puck Desktop"} under System Settings → Privacy & Security → ${missing.join(" and ")}${p.screen || helper ? "" : ", then quit and reopen the app"}.`),
         };
       }
     }

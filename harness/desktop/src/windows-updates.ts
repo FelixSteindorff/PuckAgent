@@ -35,10 +35,10 @@ interface Sources {
 }
 
 const SOURCES: Sources = {
-  mirrorCheck: "https://nanomuse.cn/dl/win/",
-  githubCheck: "https://github.com/nano-muse/nanoMuse/releases/latest/download/",
-  mirrorVersion: (version) => `https://nanomuse.cn/dl/v${version}/`,
-  githubVersion: (version) => `https://github.com/nano-muse/nanoMuse/releases/download/v${version}/`,
+  mirrorCheck: "https://github.com/FelixSteindorff/PuckAgent/releases/latest/download/",
+  githubCheck: "https://github.com/FelixSteindorff/PuckAgent/releases/latest/download/",
+  mirrorVersion: (version) => `https://github.com/FelixSteindorff/PuckAgent/releases/download/v${version}/`,
+  githubVersion: (version) => `https://github.com/FelixSteindorff/PuckAgent/releases/download/v${version}/`,
 };
 
 export interface WindowsUpdatesOptions {
@@ -283,7 +283,7 @@ export class WindowsUpdates {
   }
 
   private installer(info: UpdateInfo) {
-    const name = `nanoMuse-Desktop-${info.version}-win-x64.exe`;
+    const name = `Puck-Desktop-${info.version}-win-x64.exe`;
     const files = info.files.filter((f) => /\.exe$/i.test(f.url));
     const file = files[0];
     if (files.length !== 1 || file?.url !== name || !file.sha512) throw new Error("No matching Windows installer integrity metadata");

@@ -35,7 +35,7 @@ struct MessageContextMenuPreview: View {
     private let maxCardWidth: CGFloat = 360
     /// Long messages cap the platter to this fraction of screen height and
     /// scroll inside; short messages size to content (min of the two).
-    private var maxCardHeight: CGFloat { UIScreen.main.bounds.height * 0.55 }
+    private var maxCardHeight: CGFloat { NanoMuseWindow.bounds.height * 0.55 }
 
     @State private var contentSize: CGSize = .zero
 
@@ -300,6 +300,7 @@ struct ChatMessageRow: View {
                         }
                     } label: {
                         Image(systemName: "info.circle")
+                            .accessibilityLabel(Text(AppLocalized("Details"))) // nanoMuse: an icon says nothing to VoiceOver
                             .font(.system(size: 12))
                     }
                     .buttonStyle(.plain)
@@ -366,6 +367,19 @@ struct ChatMessageRow: View {
         return text
     }
 
+    // nanoMuse: what the long-press menu offers, for the rotor
+    private var spokenActions: [NanoMuseMessageAction] {
+        var all: [NanoMuseMessageAction] = []
+        if message.isQueued, let onWithdraw { all.append(.init(title: AppLocalized("Withdraw message"), run: onWithdraw)) }
+        if message.nmFromDevice == nil {
+            if let onEdit { all.append(.init(title: AppLocalized("Edit"), run: onEdit)) }
+            if let onRetry { all.append(.init(title: AppLocalized("Retry"), run: onRetry)) }
+        }
+        if onDeleteFrom != nil { all.append(.init(title: AppLocalized("Delete From Here"), last: true) { showDeleteFromConfirm = true }) }
+        if let onCompact { all.append(.init(title: AppLocalized("Compact Above"), last: true, run: onCompact)) }
+        return all
+    }
+
     private var userRow: some View {
         HStack {
             Spacer(minLength: 60)
@@ -397,12 +411,14 @@ struct ChatMessageRow: View {
                                     onWithdraw()
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
+                                        .accessibilityLabel(Text(AppLocalized("Withdraw message"))) // nanoMuse: an icon says nothing to VoiceOver
                                         .font(.system(size: 22))
                                         .foregroundStyle(.red)
                                 }
                             }
                         }
                     }
+                    .modifier(NanoMuseSpokenMessage(speaker: NanoMuseSpeaker.person, markdown: userDisplayText, note: message.isQueued ? AppLocalized("Queued") : "", actions: spokenActions)) // nanoMuse: one element per message with VoiceOver
                 }
                 NanoMuseFromDeviceCaption(message.nmFromDevice, working: message.nmWorkingDevice) // nanoMuse: C8 "From Pixel 8" + C9 "{device} is working…"
             }

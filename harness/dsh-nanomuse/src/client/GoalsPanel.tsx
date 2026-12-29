@@ -15,6 +15,7 @@ import { nav, roomsCall, useRooms, type Category, type Goal, type GoalAutomation
 import { peekWin } from './win.ts'
 import { dayLabel, Empty, MoreButton, RoomToggle, Sheet } from './ui.tsx'
 import type { Words } from './locales.ts'
+import { ServerPlanSection } from './ServerPlan.tsx'
 
 const CATEGORIES: { id: Category; label: Words; icon: (p: { size: number }) => ReactNode; examples: Words[] }[] = [
   { id: 'health', label: 'catHealth', icon: IconHeartLine, examples: ['exHealth1', 'exHealth2', 'exHealth3'] },
@@ -73,8 +74,9 @@ export function makeGoalsPanel(t: Translate) {
           ] }))),
       h('div', { className: 'nm-room-body' },
         h('div', { className: 'nm-room-inner nm-goals' },
-          error ? h('div', { className: 'nm-room-error' }, error) : null,
-          tracking.length === 0 && !showDone
+          error ? h('div', { className: 'nm-room-error', role: 'alert' }, error) : null,
+          rooms.serverPlan ? h(ServerPlanSection, { t, plan: rooms.serverPlan, lang: rooms.lang, onFail: fail }) : null,
+          rooms.serverPlan?.writable && rooms.goals.length === 0 ? null : tracking.length === 0 && !showDone
             ? h(Empty, { icon: h(IconTarget, { size: 28 }), text: t('goalsEmptyTitle') }, h('p', { className: 'nm-empty-sub' }, t('goalsEmptyBody')))
             : h('section', null,
                 h('div', { className: 'nm-goals-label' }, h('span', { className: 'nm-status-dot nm-on' }), t('goalsTracking')),
@@ -91,7 +93,7 @@ export function makeGoalsPanel(t: Translate) {
               h('span', { className: 'nm-cat-label' }, t(c.label)),
               beginning === c.id ? h('span', { className: 'nm-spinner nm-spinner-sm' }) : h(IconChevronRight, { size: 16, className: 'nm-row-chevron' })))))),
       open ? h(GoalCard, { t, goal: open, automations: rooms.automations[open.id] ?? [], lang: rooms.lang, onClose: () => setOpenId(undefined), onCheckIn: () => checkIn(open), onChat: () => openChat(open), onDone: () => setStatus(open, open.status === 'done' ? 'tracking' : 'done'), onDelete: () => remove(open), onFail: fail }) : null,
-      creating ? h(CreateGoal, { t, category: creating, onClose: () => setCreating(undefined), onCreated: (goal) => { setCreating(undefined); beside(goal.sessionId) } }) : null)
+      creating ? h(CreateGoal, { t, category: creating, onClose: () => setCreating(undefined), onCreated: (goal) => { setCreating(undefined); if ('sessionId' in goal) beside(goal.sessionId) } }) : null)
   }
 }
 
@@ -205,7 +207,7 @@ function GoalFeedSettings({ t, goal }: { t: Translate; goal: Goal }): ReactNode 
       h('button', { type: 'submit', className: 'nm-pill nm-pill-sm', disabled: saving || !(changedDate || changedMute) }, t('save'))))
 }
 
-function CreateGoal({ t, category, onClose, onCreated }: { t: Translate; category: Category; onClose(): void; onCreated(goal: Goal): void }): ReactNode {
+function CreateGoal({ t, category, onClose, onCreated }: { t: Translate; category: Category; onClose(): void; onCreated(goal: Goal | { serverId: string }): void }): ReactNode {
   const meta = CATEGORIES.find((c) => c.id === category) ?? CATEGORIES[0]!
   const [text, setText] = useState('')
   const [due, setDue] = useState('')
@@ -216,7 +218,7 @@ function CreateGoal({ t, category, onClose, onCreated }: { t: Translate; categor
     if (!text.trim()) return
     setBusy(true)
     setError(undefined)
-    roomsCall<Goal>('goals/create', { category, text: text.trim(), ...(due ? { due } : {}) }).then(onCreated).catch((err: unknown) => setError(failureText(t, err))).finally(() => setBusy(false))
+    roomsCall<Goal | { serverId: string }>('goals/create', { category, text: text.trim(), ...(due ? { due } : {}) }).then(onCreated).catch((err: unknown) => setError(failureText(t, err))).finally(() => setBusy(false))
   }
   return h(Sheet, { title: `${t('goalsCreate')} · ${t(meta.label)}`, closeLabel: t('close'), onClose,
     footer: h('div', { className: 'nm-sheet-actions' },

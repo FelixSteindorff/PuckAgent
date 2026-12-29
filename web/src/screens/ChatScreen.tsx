@@ -36,7 +36,7 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
   const [activityOpen, setActivityOpen] = useState(false);
   // the browser card being watched (or driven) full-screen
   const [browserView, setBrowserView] = useState<string | null>(null);
-  const name = profile?.name ?? "nanoMuse";
+  const name = profile?.name ?? "Puck";
   // a chat addressed to another device: is that device still on the hub?
   const deviceOnline = thread?.device ? (state.hub?.devices.find((d) => d.id === thread.device)?.online ?? null) : null;
   // another device of the account is working on this chat (C9): the quiet line under its message
@@ -617,7 +617,7 @@ function AssistantBubble({
             <span className="inline-block w-1.5 h-4 align-middle bg-accent/70 animate-pulse rounded-sm" />
           </div>
         )}
-        {modelUsed && !streaming && <div className="ml-1 text-[11px] text-muted">{t("Answered by nanoMuse Cloud this time ({model})", { model: modelUsed })}</div>}
+        {modelUsed && !streaming && <div className="ml-1 text-[11px] text-muted">{t("Answered by Puck Server this time ({model})", { model: modelUsed })}</div>}
         {thumbs && !streaming && blocks.length > 0 && <Thumbs {...thumbs} />}
       </div>
     </div>

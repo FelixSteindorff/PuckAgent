@@ -119,7 +119,7 @@ async def test_free_allowance_off_refuses_limited_accounts_in_the_exhausted_shap
 
 async def test_apps_only_refuses_other_software_at_the_models_and_nothing_else():
     """0.28: with the switch on (the default) a pool worker, an SDK or the unbranded upstream
-    app on a nanoMuse key is refused the models with a 403 that names the client and says
+    app on a Puck key is refused the models with a 403 that names the client and says
     where to go; the apps, the runtime, the browser console and members are answered; the
     sign-in, the account page and the allowance are untouched; the refusal is one `calls`
     row and one timeline event, never a budget refusal. Off, everything is answered."""
@@ -139,7 +139,7 @@ async def test_apps_only_refuses_other_software_at_the_models_and_nothing_else()
         r = await client.post("/v1/chat/completions", json=CHAT, headers={**key, "User-Agent": ua})
         assert r.status_code == 403, (ua, r.text)
         err = r.json()["error"]
-        assert err["code"] == "client_not_supported" and "nanoMuse apps" in err["message"] and "key of your own" in err["message"]
+        assert err["code"] == "client_not_supported" and "Puck apps" in err["message"] and "key of your own" in err["message"]
         expected_client = "Mozilla" if ua.startswith("Mozilla/") else (ua.split("/")[0] or "(empty)")
         assert err["client"] == expected_client
     # Spoofing X-NanoMuse-Platform cannot launder an external SDK into a desktop client

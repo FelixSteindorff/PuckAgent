@@ -42,6 +42,7 @@ enum SyncV2Bootstrap {
     /// Override via the `cloudSync.v2.enabled` UserDefaults key directly
     /// during development.
     static var isEnabled: Bool {
+        if !AppIdentity.usesICloud { return false }
         let key = "cloudSync.v2.enabled"
         if UserDefaults.standard.object(forKey: key) == nil {
             // Inherit from v1 if the user ever interacted with that
@@ -263,3 +264,4 @@ enum SyncV2Bootstrap {
         }
     }
 }
+

@@ -81,7 +81,7 @@ class RelayAddressTest {
     }
 
     @Test fun `the account page shows host and port`() {
-        assertEquals("cloud.nanomuse.cn", RelayAddress.display("https://cloud.nanomuse.cn"))
+        assertEquals("puck-server.invalid", RelayAddress.display("https://puck-server.invalid"))
         assertEquals("192.168.1.20:8790", RelayAddress.display("http://192.168.1.20:8790"))
         assertEquals("box.example.org", RelayAddress.display("https://box.example.org/nanomuse"))
         assertTrue(RelayAddress.isDefault(NanoMuseCloud.DEFAULT_BASE))

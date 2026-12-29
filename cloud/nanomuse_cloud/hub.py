@@ -381,6 +381,15 @@ class Hub:
         frame = {"type": "docs", "rev": int(rev), "names": list(names), "device": device}
         await asyncio.gather(*(c.send(frame) for c in conns))
 
+    async def notify_feed(self, account_id: str, cursor: int, from_device: str) -> None:
+        """A device mirrored or deleted Feed entries: the account's other devices pull
+        `/v1/sync/feed`. A frame of its own, so older clients ignore it."""
+        conns = [c for c in self.online.get(account_id, {}).values() if c.device_id != from_device]
+        if not conns:
+            return
+        frame = {"type": "feed", "cursor": int(cursor), "from": from_device}
+        await asyncio.gather(*(c.send(frame) for c in conns))
+
     async def broadcast_providers(
         self,
         account_id: str,

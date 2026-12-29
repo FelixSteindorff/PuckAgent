@@ -26,7 +26,7 @@ from nanomuse.llm.factory import create_llm
 from nanomuse.schema import LLMResponse, Message
 from nanomuse.telemetry import telemetry
 
-RELAY = "https://cloud.nanomuse.cn/v1"
+RELAY = "https://puck-server.invalid/v1"
 ELSEWHERE = "https://api.example-vendor.test/v1"
 
 
@@ -53,7 +53,7 @@ class Wire:
         self.requests.append(request)
         body = json.loads(request.content)
         headers = {}
-        if request.url.host == "cloud.nanomuse.cn":
+        if request.url.host == "puck-server.invalid":
             headers["x-nanomuse-request"] = f"req-{len(self.requests)}"
         if request.url.path.endswith("/responses"):
             return httpx.Response(

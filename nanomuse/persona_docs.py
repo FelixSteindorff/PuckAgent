@@ -140,7 +140,7 @@ class PersonaDocStore:
         self._listeners: list[Callable[[str], None]] = []
 
     def on_change(self, callback: Callable[[str], None]) -> Callable[[], None]:
-        """Subscribe to local document writes (used by nanoMuse Cloud docs sync)."""
+        """Subscribe to local document writes (used by Puck Server docs sync)."""
         self._listeners.append(callback)
 
         def _unsubscribe() -> None:
@@ -213,6 +213,40 @@ class PersonaDocStore:
                 except Exception:  # noqa: BLE001
                     pass
         return doc
+
+    def note_memory(
+        self, add: str = "", drop: list[str] | tuple[str, ...] = (), matching: str = ""
+    ) -> None:
+        """Keep ``MEMORY.md``, which every device reads, in step with remember and forget.
+
+        ``drop`` names whole facts, ``matching`` every bullet containing that text. Only
+        bullet lines are ever removed. A fact that cannot be stored (a secret) is left out.
+        """
+
+        def key(text: str) -> str:
+            return re.sub(r"\s+", " ", text.strip()).lower()
+
+        gone = {key(d) for d in drop if d.strip()}
+        needle = key(matching)
+        text = self.read("memory")
+        kept: list[str] = []
+        known = False
+        for line in text.splitlines():
+            m = _BULLET_RE.match(line)
+            body = key(m.group(1)) if m else ""
+            if m and (body in gone or (needle and needle in body)):
+                continue
+            known = known or bool(add.strip() and body == key(add))
+            kept.append(line)
+        if add.strip() and not known:
+            kept.append("- " + re.sub(r"\s+", " ", add.strip()))
+        next_text = "\n".join(kept).strip()
+        if next_text == text.strip():
+            return
+        try:
+            self.write("memory", next_text or "# Memory")
+        except ValueError:
+            return
 
     def list_docs(self) -> dict[str, PersonaDoc]:
         return {name: self.get(name) for name in DOC_NAMES}

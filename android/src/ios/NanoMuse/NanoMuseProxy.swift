@@ -17,7 +17,7 @@
 //
 //  Off by default. Nothing here is synced. The host, the port and the user name are in
 //  UserDefaults; the password is in the Keychain, on this device only, next to the relay's key
-//  (`io.github.nanomuse.app.proxy`). Up to 1.0.3 the password was a UserDefaults string too and
+//  (`<app id>.proxy`). Up to 1.0.3 the password was a UserDefaults string too and
 //  so part of every backup; `config()` moves it over once. The Android twin is
 //  io.github.nanomuse.net.OwnProviderProxy.
 //
@@ -51,10 +51,10 @@ enum NanoMuseProxy {
         static let credentialSpace = "nanomuse.proxy.credential_space"
     }
 
-    /// The Keychain item: the sweep on a fresh install removes every `io.github.nanomuse.app.*`
+    /// The Keychain item: the sweep on a fresh install removes every `<app id>.*`
     /// service, this one with them (NanoMuseAccountData.sweepDeviceKeychain).
     private enum KeychainItem {
-        static let service = "io.github.nanomuse.app.proxy"
+        static let service = "\(AppIdentity.id).proxy"
         static let account = "password"
     }
 
@@ -419,7 +419,7 @@ enum NanoMuseProxy {
         defer { session.finishTasksAndInvalidate() }
         guard let u = URL(string: url) else { return Probe(ok: false, status: 0, millis: 0, host: host, failure: nil) }
         var request = URLRequest(url: u)
-        request.setValue("nanoMuse", forHTTPHeaderField: "User-Agent")
+        request.setValue("Puck", forHTTPHeaderField: "User-Agent")
         do {
             let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0

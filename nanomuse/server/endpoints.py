@@ -252,7 +252,7 @@ class Endpoints:
         if not re.match(r"^https?://[^/\s]+", url):
             raise ValueError("the address must start with http:// or https://")
         if self._same(url, model_url(self.conn.settings.cloud.base_url)):
-            raise ValueError("that is nanoMuse Cloud; it is the account, not an endpoint")
+            raise ValueError("that is Puck Server; it is the account, not an endpoint")
         return url
 
     def _check_unique(self, url: str, except_id: str = "") -> None:
@@ -397,6 +397,50 @@ class Endpoints:
         self._write([r for r in self.rows() if r.get("id") != endpoint_id])
         self.conn._publish()
         return True
+
+    # ------------------------------------------------------------------ the other devices
+    def put_synced(
+        self,
+        sync_id: str,
+        endpoint_id: str = "",
+        *,
+        label: str,
+        base_url: str,
+        api_key: str,
+        models: list[str],
+        origin: dict[str, Any],
+    ) -> str:
+        """A provider as another of the account's devices has it
+        (:mod:`nanomuse.hub.provider_sync`): the row it already is here, by record or by
+        address, else a new one. Nobody is asked for models; ``refresh_models`` does that."""
+        found = self.get(endpoint_id)
+        if found is None:
+            found = next((r for r in self.rows() if self._same(r.get("base_url"), base_url)), None)
+        row = dict(found or {"id": self._new_id(), "at": int(time.time()), "api_key": ""})
+        endpoint_id = str(row["id"])
+        used = self.slots_of(endpoint_id) if found else []
+        name = key_name(endpoint_id)
+        if api_key:
+            self.conn.vault.set(name, api_key)
+            row["api_key"] = "{{vault:" + name + "}}"
+        else:
+            self.conn.vault.delete(name)
+            row["api_key"] = ""
+        row.update(
+            label=label or host_label(base_url),
+            base_url=base_url,
+            models=models or [str(m) for m in row.get("models") or []],
+            sync_id=sync_id,
+            sync_origin=origin,
+        )
+        if found:
+            self._write([row if r.get("id") == endpoint_id else r for r in self.rows()])
+        else:
+            self._write([*self.rows(), row])
+        for slot in used:
+            self._follow(slot, endpoint_id)
+        self.conn._publish()
+        return endpoint_id
 
     async def refresh_models(self, endpoint_id: str) -> dict[str, Any]:
         """Ask the endpoint for its models again; the list stays when it does not answer."""

@@ -70,6 +70,7 @@ struct EnvironmentVariablesView: View {
                     showingAddSheet = true
                 } label: {
                     Image(systemName: "plus")
+                        .accessibilityLabel(Text(AppLocalized("Add"))) // nanoMuse: an icon says nothing to VoiceOver
                 }
             }
         }
@@ -169,6 +170,7 @@ struct EnvironmentVariablesView: View {
                     }
                 } label: {
                     Image(systemName: isRevealed ? "eye.slash" : "eye")
+                        .accessibilityLabel(Text(isRevealed ? AppLocalized("Hide") : AppLocalized("Show"))) // nanoMuse: an icon says nothing to VoiceOver
                         .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                 }
@@ -182,6 +184,7 @@ struct EnvironmentVariablesView: View {
                     }
                 } label: {
                     Image(systemName: copiedId == entry.id ? "checkmark" : "doc.on.clipboard")
+                        .accessibilityLabel(Text(copiedId == entry.id ? AppLocalized("Copied") : AppLocalized("Copy"))) // nanoMuse: an icon says nothing to VoiceOver
                         .font(.system(size: 13))
                         .foregroundStyle(copiedId == entry.id ? .green : .secondary)
                 }
@@ -192,6 +195,7 @@ struct EnvironmentVariablesView: View {
         .onTapGesture {
             editingEntry = entry
         }
+        .accessibilityAddTraits(.isButton) // nanoMuse: a tap gesture alone is not announced
     }
 
     private func deleteEntries(at offsets: IndexSet) {

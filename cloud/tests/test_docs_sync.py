@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
+
 from fastapi.testclient import TestClient
 from test_accounts import auth, make
 from test_cloud import sign_up
@@ -25,7 +28,7 @@ async def test_docs_crud_cas_idempotency_and_filters():
 
     r0 = await client.get("/v1/me/docs", headers=auth(key))
     assert r0.status_code == 200
-    assert r0.json() == {"rev": 0, "docs": {}}
+    assert r0.json() == {"rev": 0, "docs": []}
 
     r1 = await client.put(
         "/v1/me/docs/soul",
@@ -70,12 +73,12 @@ async def test_docs_crud_cas_idempotency_and_filters():
     r_inc = await client.get("/v1/me/docs?since_rev=1", headers=auth(key))
     assert r_inc.status_code == 200
     assert r_inc.json()["rev"] == 2
-    assert list(r_inc.json()["docs"].keys()) == ["user"]
+    assert [d["name"] for d in r_inc.json()["docs"]] == ["user"]
 
     # Meta-only pull omits content.
     r_meta = await client.get("/v1/me/docs?meta=true", headers=auth(key))
     assert r_meta.status_code == 200
-    assert "content" not in r_meta.json()["docs"]["soul"]
+    assert "content" not in r_meta.json()["docs"][0]
 
     # Delete one doc, then all docs.
     rd1 = await client.delete("/v1/me/docs/user", headers=auth(key))
@@ -164,3 +167,27 @@ def test_docs_put_broadcasts_hub_docs_frame():
             assert frame["rev"] == 1
             assert frame["names"] == ["soul"]
             assert frame["device"] == "mac"
+
+
+async def test_plan_document_and_connectors_by_device_kind(tmp_path):
+    app, client, sender, up, cloud, settings = make()
+    key = await signed_in(client, sender)
+    put = await client.put("/v1/me/docs/plan", headers=auth(key), json={"content": '{"goals":[]}', "device": "server"})
+    assert put.status_code == 200 and put.json()["changed"]
+
+    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(key))).json() == {"connectors": []}
+    account = cloud.authenticate(key).account_id
+    file = tmp_path / "connectors.json"
+    row = {"name": "sources", "url": "http://10.0.0.2/mcp"}
+    file.write_text(json.dumps({account: {"phone": [row, {"name": "no url"}]}, "someone-else": {"phone": [{"name": "x", "url": "y"}]}}))
+    cloud.s = replace(cloud.s, connectors_file=str(file))
+    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(key))).json() == {"connectors": [row]}
+    assert (await client.get("/v1/me/connectors?kind=computer", headers=auth(key))).json() == {"connectors": []}
+    # a key bound to a device gets the list of its own kind, whatever it asks for
+    phone = cloud._issue_key(account, "p", via="code", hub_device_id="phone-1234", hub_device_kind="phone")[0]
+    pc = cloud._issue_key(account, "c", via="code", hub_device_id="pc-1234", hub_device_kind="computer")[0]
+    assert (await client.get("/v1/me/connectors?kind=computer", headers=auth(phone))).json() == {"connectors": [row]}
+    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(pc))).json() == {"connectors": []}
+    assert (await client.get("/v1/me/connectors?kind=phone")).status_code == 401
+    file.write_text("{")
+    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(phone))).json() == {"connectors": []}

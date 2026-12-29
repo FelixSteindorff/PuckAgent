@@ -1,0 +1,5 @@
+// Copy to Local.xcconfig and fill in. An id can belong to one developer team only, so take one of
+// yours; the extensions, the app group and the Keychain items follow it.
+
+APP_BUNDLE_ID = com.example.puck
+DEVELOPMENT_TEAM = ABCDE12345

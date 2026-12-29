@@ -26,6 +26,8 @@
  * are the preset row `dsh-nanomuse/rooms-tools`.
  */
 import { avatarFence, avatarMemoryLine } from './avatar-flow.ts'
+import { parseServerPlan, serverCategory, serverCheckIn, type ServerGoal, type ServerPlan } from './server-plan.ts'
+import type { RemotePost } from './feed-sync.ts'
 import { FENCE_FEED, FENCE_GOAL, FENCE_GOAL_UPDATE, findFences, goalCategory, goalCheckPrompt, goalCreationNote, goalHomeNote, goalOpener, parseFeedDraft, parseGoalBlock, parseGoalUpdate, parseIdeas, type GoalBlock, type GoalUpdateBlock, type IdeaKind, type StaticIdea } from './fences.ts'
 import { afterTurn, boundTo, currentSuggestions, dismissChooser, FIRST_RUN_EMPTY, pickName, promptAddendum, readFirstRun, startConversation, type FirstRunState } from './firstrun.ts'
 import { DEFAULT_NUDGES, dueAsk, LEDGER_EMPTY, NUDGES_EVERY_MS, NUDGES_ORIGIN, NUDGES_TIMEOUT_MS, readLedger, readNudges, recordAsk, recordDay, recordStarred, recordTask, type Ask, type Moment, type NudgeLedger, type NudgesPolicy, type NudgesView } from './nudges.ts'
@@ -212,7 +214,7 @@ export async function collectExportEntries(home: string, budget: ExportBudget = 
     // the proxy address may carry a password: the export never does
     entries.push({ name: 'desktop.json', data: redactProxyUserinfo(await readFile(prefs)), at: prefsInfo.mtime })
   }
-  entries.push({ name: 'README.txt', at: new Date(), data: Buffer.from(['Your nanoMuse data, exported ' + new Date().toISOString(), '', 'nanomuse/cloud.json    the account snapshot (no sign-in token)', 'nanomuse/profile.json  the agent’s name and look; faces/ its pictures', 'nanomuse/rooms.json    feed, ideas, goals, the library index and memory', 'sessions/              the chats, as DeepSeek Harness keeps them (zstd-compressed JSON lines)', ''].join('\n')) })
+  entries.push({ name: 'README.txt', at: new Date(), data: Buffer.from(['Your Puck data, exported ' + new Date().toISOString(), '', 'nanomuse/cloud.json    the account snapshot (no sign-in token)', 'nanomuse/profile.json  the agent’s name and look; faces/ its pictures', 'nanomuse/rooms.json    feed, ideas, goals, the library index and memory', 'sessions/              the chats, as DeepSeek Harness keeps them (zstd-compressed JSON lines)', ''].join('\n')) })
   return entries
 }
 
@@ -381,6 +383,8 @@ export interface FeedRoutine {
   time: string
   /** When the Feed was first opened and the routine written; 0 until then. */
   ensuredAt: number
+  /** An always-on runtime of the account writes the Feed; nothing is written here on its own. */
+  elsewhere?: boolean
   reading?: boolean
   /** Scoped to the active account in the public view only. */
   chatCheckIns?: boolean
@@ -434,8 +438,12 @@ interface Store {
 }
 
 /** What the browser mirrors. */
-export interface RoomsView extends Omit<Store, 'activity' | 'mailboxes'> {
+export interface RoomsView extends Omit<Store, 'activity' | 'mailboxes' | 'feed'> {
+  /** This device's posts, and what the account's other devices put in theirs. */
+  feed: Omit<Store['feed'], 'preparation'> & { remote: RemotePost[] }
   checkIns: Array<Pick<ChatCheckIn, 'id' | 'sessionId' | 'at' | 'unread'>>
+  /** Goals and routines the always-on runtime carries out (`server-plan.ts`). */
+  serverPlan: ServerPlan
   busy: { feed: boolean; ideas: boolean }
   /** The chats of the batches running right now (the feed's): the chats column leaves them out. */
   batches: string[]
@@ -678,6 +686,7 @@ export default class NanomuseRooms extends Service {
     // the schedule service may come up after us: read the automations once it is there, and again on demand
     this.ctx.inject(['schedule' as never], () => void this.refreshAutomations().catch(() => undefined))
     this.ctx.effect(() => this.onDocChange((doc) => this.ctx.nanomuseCloud.docsSync.schedulePush(doc)), 'nanomuse rooms: docs sync push')
+    void this.ctx.nanomuseCloud.feedSync?.load().then(() => this.ctx.nanomuseCloud.feedSync.syncSoon())
     void this.ctx.nanomuseCloud.docsSync.syncAll().catch((error: unknown) => this.warn('docs sync', error))
   }
 
@@ -702,9 +711,10 @@ export default class NanomuseRooms extends Service {
       ...publicStore,
       goals,
       checkIns: this.checkInMessages().map(({ id, sessionId, at, unread }) => ({ id, sessionId, at, unread })),
-      feed: { ...publicFeed, posts, routine: { ...publicFeed.routine, chatCheckIns: Boolean(this.ctx.nanomuseCloud.feedOwner && box?.enabledSince !== 0), newResourceOffer: this.newResourceOffer(), ...(contextResource ? { contextResource } : {}), checkInScope: this.checkInScope() } },
+      feed: { ...publicFeed, posts, remote: this.ctx.nanomuseCloud.feedSync?.posts() ?? [], routine: { ...publicFeed.routine, chatCheckIns: Boolean(this.ctx.nanomuseCloud.feedOwner && box?.enabledSince !== 0), newResourceOffer: this.newResourceOffer(), ...(contextResource ? { contextResource } : {}), checkInScope: this.checkInScope() } },
       ideas: { ...this.store.ideas, items: this.ideaItems(ideasLang) },
       activity,
+      serverPlan: this.serverPlan,
       busy: { ...this.busy },
       batches: [...this.runs.keys()],
       automations: this.automations,
@@ -820,7 +830,7 @@ export default class NanomuseRooms extends Service {
 
   /** The first conversation reached its end: the feed's first day is written in the background, once. */
   private onFirstConversationOver(): void {
-    if (!this.store.feed.routine.on || this.store.feed.posts.length || this.busy.feed) return
+    if (!this.store.feed.routine.on || this.store.feed.routine.elsewhere || this.store.feed.posts.length || this.busy.feed) return
     if (!this.ready) return
     void this.prepareFeed().catch((error: unknown) => this.warn('first feed', error))
   }
@@ -1386,7 +1396,7 @@ export default class NanomuseRooms extends Service {
     const home = dshHome()
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
     const folder = await downloadsDir()
-    const out = join(folder, `nanoMuse-data-${stamp}.zip`)
+    const out = join(folder, `Puck-data-${stamp}.zip`)
     await mkdir(folder, { recursive: true })
     const entries = await collectExportEntries(home, { files: 0, bytes: 0 })
     await writeZipFile(out, entries)
@@ -1412,6 +1422,7 @@ export default class NanomuseRooms extends Service {
   }
 
   private broadcast(): void {
+    this.ctx.nanomuseCloud.feedSync?.schedulePush()
     // Different windows can display different languages. Older clients omit the tag.
     const frames = new Map<string, string>()
     for (const [res, requested] of this.streams) {
@@ -1447,6 +1458,7 @@ export default class NanomuseRooms extends Service {
   async likePost(id: string, on: boolean): Promise<void> {
     const post = this.store.feed.posts.find((p) => p.id === id)
     if (!post) throw new RelayError(404, 'not_found', 'No such post')
+    if (post.liked === on) return
     post.liked = on
     await this.save()
   }
@@ -1459,6 +1471,80 @@ export default class NanomuseRooms extends Service {
     const covered = new Set(post?.preparation?.sources.map(s => s.goalId))
     this.store.feed.posts = this.store.feed.posts.filter(p => p.id !== id && (!p.goalId || !covered.has(p.goalId)))
     await this.save()
+  }
+
+  // ---- the Feed on the account's other devices (`feed-sync.ts`) ---------------------------
+
+  /** The posts another device may show: not the ones checked against chats and files here. */
+  sharedPosts(): { id: string; at: number; title: string; body: string; area: string }[] {
+    return this.store.feed.posts.filter((post) => !post.preparation && !post.goalId).map(({ id, at, title, body, area }) => ({ id, at, title, body, area }))
+  }
+
+  async removeShared(id: string): Promise<void> {
+    await this.deletePost(id)
+  }
+
+  async likeShared(id: string, on: boolean): Promise<void> {
+    await this.likePost(id, on)
+  }
+
+  private serverPlan: ServerPlan = { goals: [], routines: [] }
+
+  applyRemotePlan(text: string): void {
+    this.serverPlan = parseServerPlan(text)
+    // kept with the routine, so a start without the relay does not write a day of its own
+    const elsewhere = this.serverPlan.present === true
+    if (Boolean(this.store.feed.routine.elsewhere) !== elsewhere) {
+      this.store.feed.routine.elsewhere = elsewhere
+      void this.save().catch((error: unknown) => this.warn('feed routine', error))
+    }
+    this.broadcast()
+    void this.handOverGoals().catch((error: unknown) => this.warn('goals to the server', error))
+  }
+
+  /** One change to the server's goals and routines; the room shows the plan it answers with. */
+  async changePlan(change: Record<string, unknown>): Promise<string> {
+    const answer = await this.ctx.nanomuseCloud.changePlan(change)
+    this.serverPlan = parseServerPlan(JSON.stringify(answer.plan ?? {}))
+    this.broadcast()
+    return answer.id
+  }
+
+  private handingOver = false
+
+  /** Goals made here before the server took them move there, once; their chats stay. */
+  private async handOverGoals(): Promise<void> {
+    if (!this.serverPlan.writable || this.handingOver) return
+    this.handingOver = true
+    try {
+      for (const goal of this.store.goals.filter((g) => g.status !== 'done')) {
+        await this.changePlan({
+          op: 'goal_new', title: goal.title, description: goal.description, category: serverCategory(goal.category),
+          due: goal.due ?? '', steps: goal.steps?.length ? goal.steps : goal.nextStep ? [goal.nextStep] : [],
+          check_in: serverCheckIn(0, ''), note: goal.summary, paused: goal.status === 'paused',
+        })
+        await this.dropGoal(goal)
+      }
+    } finally {
+      this.handingOver = false
+    }
+  }
+
+  private findServerGoal(ref: string): ServerGoal | undefined {
+    const key = ref.trim().toLowerCase()
+    return this.serverPlan.goals.find((g) => g.id === ref) ?? this.serverPlan.goals.find((g) => g.title.toLowerCase() === key)
+  }
+
+  get serverGoals(): readonly ServerGoal[] {
+    return this.serverPlan.goals
+  }
+
+  get plansOnServer(): boolean {
+    return this.serverPlan.writable === true
+  }
+
+  remoteFeedChanged(): void {
+    this.broadcast()
   }
 
   /** A post the agent (or a tool) writes directly, newest first. */
@@ -1662,14 +1748,32 @@ export default class NanomuseRooms extends Service {
       return goal.sessionId
     }
     if (post.sessionId && (await this.alive(post.sessionId))) return post.sessionId
+    const sessionId = await this.openDiscussion(post)
+    post.sessionId = sessionId
+    await this.save()
+    return sessionId
+  }
+
+  /** The chats opened here about another device's entries, while the app runs. */
+  private readonly remoteChats = new Map<string, string>()
+
+  /** Another device's entry: its text is all there is, so the chat starts from that. */
+  async discussRemote(id: string): Promise<string> {
+    const post = this.ctx.nanomuseCloud.feedSync?.posts().find((p) => p.id === id)
+    if (!post) throw new RelayError(404, 'not_found', 'No such post')
+    const known = this.remoteChats.get(id)
+    if (known && (await this.alive(known))) return known
+    const sessionId = await this.openDiscussion(post)
+    this.remoteChats.set(id, sessionId)
+    return sessionId
+  }
+
+  private openDiscussion(post: { title: string; body: string }): Promise<string> {
     const zh = this.lang.startsWith('zh')
     const framing = zh
       ? `[这是你之前写进这个人「动态」里的一条帖子，对方现在想聊聊它。先用一两句话说清楚最值得知道的，以及你接下来能帮上什么，然后听对方说。]`
       : `[A post you wrote for this person's feed earlier; they want to talk about it. Open with one or two sentences — what is worth knowing, what you could do next — and then listen.]`
-    const sessionId = await this.open(post.title, `${framing}\n\n**${post.title}**\n\n${post.body}`, { notice: zh ? `讨论动态 · ${post.title}` : `Discuss · ${post.title}` })
-    post.sessionId = sessionId
-    await this.save()
-    return sessionId
+    return this.open(post.title, `${framing}\n\n**${post.title}**\n\n${post.body}`, { notice: zh ? `讨论动态 · ${post.title}` : `Discuss · ${post.title}` })
   }
 
   // ---- ideas -----------------------------------------------------------------------
@@ -1727,12 +1831,15 @@ export default class NanomuseRooms extends Service {
    * with the idea's words as the seed. Chat ideas are the browser's: it puts the words in
    * the composer. Answers with the chat to open.
    */
-  async startIdea(id: string, lang = this.lang): Promise<{ sessionId: string; scheduleId?: string }> {
+  async startIdea(id: string, lang = this.lang): Promise<{ sessionId?: string; scheduleId?: string }> {
     const idea = this.staticIdeas(lang).find((i) => i.id === id)
     if (!idea) throw new RelayError(404, 'not_found', 'No such idea')
     const mark = this.store.ideas.marks[id]
     if (mark?.started && (await this.alive(mark.started))) return { sessionId: mark.started }
     const zh = ideaLanguage(lang) === 'zh'
+    if (idea.kind === 'routine' && this.serverPlan.writable) {
+      return { scheduleId: await this.changePlan({ op: 'routine_new', text: `${idea.title}: ${idea.prompt}`, repeat: `daily ${idea.time ?? '09:00'}` }) }
+    }
     let result: { sessionId: string; scheduleId?: string }
     if (idea.kind === 'goal') {
       result = await this.beginGoal(goalCategory(idea.category), idea.prompt)
@@ -1769,12 +1876,15 @@ export default class NanomuseRooms extends Service {
 
   // ---- goals -----------------------------------------------------------------------
 
-  async createGoal(input: { title?: string | undefined; category?: string | undefined; text: string; due?: string | undefined }): Promise<Goal> {
+  async createGoal(input: { title?: string | undefined; category?: string | undefined; text: string; due?: string | undefined }): Promise<Goal | { serverId: string }> {
     const text = input.text.trim()
     if (input.due && !validGoalDate(input.due)) throw new RelayError(400, 'invalid_due', 'Use a valid date for the deadline')
     if (!text) throw new RelayError(400, 'usage', 'Say what the goal is')
     const category = (CATEGORIES as readonly string[]).includes(input.category ?? '') ? (input.category as Category) : 'other'
     const title = (input.title ?? '').trim().slice(0, 80) || goalTitle(text)
+    if (this.serverPlan.writable) {
+      return { serverId: await this.changePlan({ op: 'goal_new', title, description: text, category: serverCategory(category), due: input.due ?? '', check_in: serverCheckIn(0, '') }) }
+    }
     const id = newId('goal')
     const zh = this.lang.startsWith('zh')
     const framing = zh
@@ -1790,8 +1900,22 @@ export default class NanomuseRooms extends Service {
   }
 
   /** From the room (status, title) or from the agent (`goals_room_update`: summary, activity). */
-  async updateGoal(ref: string, patch: { title?: string; description?: string; status?: string; summary?: string; due?: string; nextStep?: string; feedMuted?: boolean; activity?: { title: string; text?: string } }): Promise<Goal> {
+  async updateGoal(ref: string, patch: { title?: string; description?: string; status?: string; summary?: string; due?: string; nextStep?: string; feedMuted?: boolean; activity?: { title: string; text?: string } }): Promise<Pick<Goal, 'id' | 'title' | 'status'>> {
     const goal = this.findGoal(ref)
+    const onServer = goal ? undefined : this.findServerGoal(ref)
+    if (onServer) {
+      if (patch.due && !validGoalDate(patch.due)) throw new RelayError(400, 'invalid_due', 'Use a valid date for the deadline')
+      const note = [patch.summary, patch.activity && [patch.activity.title, patch.activity.text].filter(Boolean).join(': ')].filter(Boolean).join(' · ')
+      const status = patch.status === 'tracking' ? 'active' : patch.status === 'done' || patch.status === 'paused' ? patch.status : undefined
+      const title = patch.title?.trim() || onServer.title
+      await this.changePlan({
+        op: 'goal_change', id: onServer.id,
+        ...(title !== onServer.title ? { title } : {}), ...(patch.description !== undefined ? { description: patch.description } : {}),
+        ...(patch.due !== undefined ? { due: patch.due } : {}), ...(patch.nextStep?.trim() ? { step_new: patch.nextStep.trim() } : {}),
+        ...(note ? { note } : {}), ...(status ? { status } : {}),
+      })
+      return { id: onServer.id, title, status: status === 'done' || status === 'paused' ? status : status || onServer.status !== 'paused' ? 'tracking' : 'paused' }
+    }
     if (!goal) throw new RelayError(404, 'not_found', `No goal "${ref}"`)
     if (patch.due !== undefined && patch.due !== '' && !validGoalDate(patch.due)) throw new RelayError(400, 'invalid_due', 'Use a valid date for the deadline')
     const dateChanged = typeof patch.due === 'string' && patch.due !== (goal.due ?? '')
@@ -1819,18 +1943,23 @@ export default class NanomuseRooms extends Service {
   async deleteGoal(id: string): Promise<void> {
     const goal = this.store.goals.find((g) => g.id === id)
     if (!goal) return
+    await this.dropGoal(goal)
+    await (this.ctx.get('workspaceRegistry') as RegistryLike | undefined)?.archiveSession(goal.sessionId as SessionId, { stopActivity: true }).catch(() => undefined)
+  }
+
+  /** The goal and its automations go from this computer; its chat stays. */
+  private async dropGoal(goal: Goal): Promise<void> {
+    const id = goal.id
     this.store.goals = this.store.goals.filter((g) => g.id !== id)
     this.goalBySession.delete(goal.sessionId)
     delete this.automations[id]
     this.store.feed.posts = this.store.feed.posts.filter((post) => post.goalId !== id)
     await this.save()
-    // Its automations stop with it; the chat stays in the archive.
     const schedule = this.ctx.get('schedule') as ScheduleLike | undefined
     if (schedule) {
       const list = await schedule.list({ sessionId: goal.sessionId as SessionId }).catch(() => [])
       for (const record of list) await schedule.delete({ sessionId: goal.sessionId as SessionId, id: record.id }).catch(() => undefined)
     }
-    await (this.ctx.get('workspaceRegistry') as RegistryLike | undefined)?.archiveSession(goal.sessionId as SessionId, { stopActivity: true }).catch(() => undefined)
   }
 
   /** "How is it going?" in the goal's chat; returns the chat to open. */
@@ -2101,7 +2230,19 @@ export default class NanomuseRooms extends Service {
   }
 
   /** The goal a `nanomuse-goal` block describes: its home is the chat it was shaped in, unless that chat already has a goal. */
-  private async createGoalFromBlock(block: GoalBlock, sessionId: string): Promise<Goal> {
+  private async createGoalFromBlock(block: GoalBlock, sessionId: string): Promise<Goal | undefined> {
+    if (this.serverPlan.writable) {
+      try {
+        await this.changePlan({
+          op: 'goal_new', title: block.title, description: [block.why, block.firstCheck].filter(Boolean).join('\n'), category: serverCategory(block.category),
+          due: block.due ?? '', steps: block.steps, check_in: serverCheckIn(block.checkEveryHours, block.checkTime),
+        })
+        return undefined
+      } catch (error: unknown) {
+        // out of reach: it starts here and moves over with the next sync
+        this.warn('goal on the server', error)
+      }
+    }
     const zh = this.lang.startsWith('zh')
     const id = newId('goal')
     const home = this.goalBySession.has(sessionId) || !(await this.alive(sessionId))
@@ -2131,7 +2272,15 @@ export default class NanomuseRooms extends Service {
   /** A `nanomuse-goal-update` block: progress, status and the note, as a line on the timeline. */
   private async applyGoalUpdate(update: GoalUpdateBlock, sessionId: string): Promise<void> {
     const goal = (update.goalId ? this.findGoal(update.goalId) : undefined) ?? this.store.goals.find((g) => g.id === this.goalBySession.get(sessionId))
-    if (!goal) return
+    if (!goal) {
+      const onServer = update.goalId ? this.findServerGoal(update.goalId) : undefined
+      if (!onServer || !(update.note || update.status === 'done' || update.nextStep)) return
+      await this.changePlan({
+        op: 'goal_change', id: onServer.id, ...(update.note ? { note: update.note } : {}),
+        ...(update.nextStep ? { step_new: update.nextStep } : {}), ...(update.status === 'done' ? { status: 'done' } : {}),
+      })
+      return
+    }
     if (update.nextStep !== undefined) goal.nextStep = update.nextStep
     else if (update.progress >= 0 && update.progress !== goal.progress) delete goal.nextStep
     if (update.progress >= 0) goal.progress = update.progress
@@ -2741,7 +2890,7 @@ You planned this for today. Would you like help preparing the next step?`
     if (!ready) return
     const now = Date.now()
     const feed = this.store.feed
-    if (!feed.routine.on || this.busy.feed) return
+    if (!feed.routine.on || feed.routine.elsewhere || this.busy.feed) return
     if (routineDue(feed.routine.time, 0, now) && now - this.prepLastTry >= 15 * 60_000) {
       await this.prepareFeed().catch((error: unknown) => this.warn('preparation', error))
     }
@@ -2810,7 +2959,7 @@ You planned this for today. Would you like help preparing the next step?`
     const dismissed = ideas.filter((i) => i.dismissed).slice(0, 8)
     if (dismissed.length) lines.push(`- ideas the person dismissed (do not repeat): ${dismissed.map((i) => i.title).join('; ')}`)
     const readingPosts = this.store.feed.posts.filter((p) => !p.preparation)
-    const liked = readingPosts.filter((p) => p.liked).slice(0, 8)
+    const liked = [...readingPosts, ...(this.ctx.nanomuseCloud.feedSync?.posts() ?? [])].filter((p) => p.liked).sort((a, b) => b.at - a.at).slice(0, 8)
     if (liked.length) lines.push(`- feed posts the person liked: ${liked.map((p) => p.title).join('; ')}`)
     const recent = readingPosts.slice(0, 12)
     if (recent.length) lines.push(`- posts already written (do not repeat them): ${recent.map((p) => p.title).join('; ')}`)
@@ -2825,7 +2974,7 @@ You planned this for today. Would you like help preparing the next step?`
       ? '给我做一个关于我关心的事的动态。短一点、直接一点，扫一眼就能看完，别搞标题党。'
       : 'Build me a feed about what I care about. Keep it short and direct, easy to skim, no clickbait.')
     return [
-      `[Background job from nanoMuse: write the person's feed. Nobody reads this chat; the app parses your final answer.]`,
+      `[Background job from Puck: write the person's feed. Nobody reads this chat; the app parses your final answer.]`,
       `You are the person's own agent, writing their personal feed: ${n} short posts made just for them, in ${languageName(this.lang)}. Think of a thoughtful friend who knows what they care about: news worth their attention on the topics they follow (use web_search for anything time-sensitive, and link the source inline in Markdown), a nudge on a goal, a small plan for the day, a question worth thinking about. Specific to this person; never generic filler. No greetings, no "as your agent". Do not call feed_post here — the JSON below is how this batch is delivered.`,
       ``,
       `What the person asked to read here:`,
@@ -2969,13 +3118,21 @@ You planned this for today. Would you like help preparing the next step?`
         case '/feed/routine':
           return send(res, 200, await this.setFeedRoutine({ ...(typeof body.chatCheckIns === 'boolean' ? { chatCheckIns: body.chatCheckIns, checkInScope: String(body.checkInScope ?? '') } : {}), ...(typeof body.reading === 'boolean' ? { reading: body.reading } : {}), ...(typeof body.on === 'boolean' ? { on: body.on } : {}), ...(typeof body.time === 'string' ? { time: body.time } : {}) }))
         case '/feed/like':
-          await this.likePost(String(body.id ?? ''), body.on !== false)
+          if (body.remote === true) await this.ctx.nanomuseCloud.feedSync.like(String(body.id ?? ''), body.on !== false)
+          else {
+            await this.likePost(String(body.id ?? ''), body.on !== false)
+            await this.ctx.nanomuseCloud.feedSync?.likedLocal(String(body.id ?? ''), body.on !== false)
+          }
           return send(res, 204)
         case '/feed/delete':
-          await this.deletePost(String(body.id ?? ''))
+          if (body.remote === true) await this.ctx.nanomuseCloud.feedSync.delete(String(body.id ?? ''))
+          else {
+            await this.deletePost(String(body.id ?? ''))
+            await this.ctx.nanomuseCloud.feedSync?.deletedLocal(String(body.id ?? ''))
+          }
           return send(res, 204)
         case '/feed/discuss':
-          return send(res, 200, { sessionId: await this.discuss(String(body.id ?? '')) })
+          return send(res, 200, { sessionId: body.remote === true ? await this.discussRemote(String(body.id ?? '')) : await this.discuss(String(body.id ?? '')) })
         case '/ideas/refresh':
           // the list is the phone's curated one now; older windows may still ask
           return send(res, 204)
@@ -2987,6 +3144,8 @@ You planned this for today. Would you like help preparing the next step?`
         case '/ideas/dismiss':
           await this.dismissIdea(String(body.id ?? ''))
           return send(res, 204)
+        case '/plan':
+          return send(res, 200, { id: await this.changePlan(body) })
         case '/goals/create':
           return send(res, 200, await this.createGoal({ title: typeof body.title === 'string' ? body.title : undefined, category: typeof body.category === 'string' ? body.category : undefined, text: String(body.text ?? ''), due: typeof body.due === 'string' ? body.due : undefined }))
         case '/goals/begin':

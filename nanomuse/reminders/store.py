@@ -24,7 +24,7 @@ from pathlib import Path
 from nanomuse.goals.store import next_check_in, parse_check_in
 
 KINDS = ("remind", "task")
-STATUSES = ("active", "done", "cancelled")
+STATUSES = ("active", "paused", "done", "cancelled")
 # how long finished one-offs stay in the list
 _KEEP_DONE = timedelta(days=7)
 
@@ -172,9 +172,67 @@ class ReminderStore:
         self._conn.commit()
         return self.get(rid)  # type: ignore[return-value]
 
+    def update(
+        self,
+        reminder_id: str,
+        *,
+        text: str | None = None,
+        at: str | None = None,
+        repeat: str | None = None,
+    ) -> Reminder | None:
+        """Change what it says or when it runs. A new ``repeat`` or ``at`` sets the next time;
+        ``repeat`` = "" makes it a one-off and needs ``at``."""
+        item = self.get(reminder_id)
+        if item is None or item.status not in ("active", "paused"):
+            return None
+        new_text = item.text if text is None else text.strip()
+        if not new_text:
+            raise ValueError("what should the reminder say?")
+        new_repeat = item.repeat if repeat is None else repeat.strip().lower()
+        next_at = item.next_at
+        if new_repeat:
+            if new_repeat != item.repeat:
+                first = next_check_in(new_repeat)
+                if first is None:
+                    raise ValueError(f"unknown cadence {new_repeat!r}")
+                next_at = _iso(first)
+        elif at or item.repeat:
+            parsed = parse_when(at or "")
+            if parsed is None or parsed <= _now():
+                raise ValueError("give a time that is still to come")
+            next_at = _iso(parsed)
+        self._conn.execute(
+            "UPDATE reminders SET text = ?, repeat = ?, next_at = ? WHERE id = ?",
+            (new_text, new_repeat, next_at, reminder_id),
+        )
+        self._conn.commit()
+        return self.get(reminder_id)
+
+    def set_paused(self, reminder_id: str, paused: bool) -> Reminder | None:
+        """A paused item keeps its place in the list and does not run. Resumed, a routine
+        goes on with its next time; what it missed is not made up for."""
+        item = self.get(reminder_id)
+        if item is None or item.status not in ("active", "paused"):
+            return None
+        if paused == (item.status == "paused"):
+            return item
+        next_at = item.next_at
+        if not paused:
+            nxt = next_check_in(item.repeat) if item.repeat else parse_when(item.next_at)
+            if nxt is None or nxt <= _now():
+                raise ValueError("its time has passed; give it a new one")
+            next_at = _iso(nxt)
+        self._conn.execute(
+            "UPDATE reminders SET status = ?, next_at = ? WHERE id = ?",
+            ("paused" if paused else "active", next_at, reminder_id),
+        )
+        self._conn.commit()
+        return self.get(reminder_id)
+
     def cancel(self, reminder_id: str) -> Reminder | None:
         cur = self._conn.execute(
-            "UPDATE reminders SET status = 'cancelled', next_at = '' WHERE id = ? AND status = 'active'",
+            "UPDATE reminders SET status = 'cancelled', next_at = '' "
+            "WHERE id = ? AND status IN ('active', 'paused')",
             (reminder_id,),
         )
         self._conn.commit()
@@ -242,7 +300,7 @@ class ReminderStore:
 
     def _prune(self) -> None:
         self._conn.execute(
-            "DELETE FROM reminders WHERE status != 'active' AND last_fired_at != '' "
+            "DELETE FROM reminders WHERE status IN ('done', 'cancelled') AND last_fired_at != '' "
             "AND last_fired_at < ?",
             (_iso(_now() - _KEEP_DONE),),
         )

@@ -29,6 +29,12 @@ minutes, in memory only — it is a hint for the screen, not data worth a table.
 a `working: true` also says what the run is doing right now: a `state` (`working` or
 `waiting`) and the step's own words as `detail`, so the other devices see the run move
 instead of only its start and its end.
+
+The Feed: a device may also mirror its own finished Feed entries (`push_feed`), so what it
+found shows on the others without becoming a chat message. Text only. An entry belongs to
+the device that wrote it; the others may like or delete it but not change it. It lives under the
+same switch and the same change counter, with its own reads: a client that only knows
+conversations never sees it.
 """
 
 from __future__ import annotations
@@ -52,6 +58,10 @@ MAX_ATTACHMENTS = 20
 #: the longest step text presence carries (0.31): the other devices render one line
 DETAIL_CAP = 160
 KINDS = ("main", "side")
+FEED_KINDS = ("run", "post")
+#: the newest live Feed entries kept per account; older ones are dropped without a tombstone
+FEED_KEEP = 500
+MAX_POST_FEED = 100
 ROLES = ("user", "assistant")
 SCOPES = ("all", "main")
 MAX_TAIL = 500
@@ -158,6 +168,25 @@ def _message_row(r: sqlite3.Row, names: dict[str, str]) -> dict:
         "text": r["text"],
         "truncated": bool(r["truncated"]),
         "attachments": attachments if isinstance(attachments, list) else [],
+        "created_at": int(r["created_at"]),
+        "deleted": bool(r["deleted"]),
+    }
+
+
+def _feed_row(r: sqlite3.Row, names: dict[str, str]) -> dict:
+    return {
+        "id": r["fid"],
+        "seq": int(r["seq"]),
+        "device": r["device"],
+        "device_name": names.get(r["device"], ""),
+        "kind": r["kind"],
+        "title": r["title"],
+        "text": r["text"],
+        "truncated": bool(r["truncated"]),
+        "area": r["area"],
+        "cid": r["cid"],
+        "quiet": bool(r["quiet"]),
+        "liked": bool(r["liked"]),
         "created_at": int(r["created_at"]),
         "deleted": bool(r["deleted"]),
     }
@@ -286,6 +315,7 @@ class SyncStore:
     def _wipe(self, c: sqlite3.Connection, account_id: str) -> None:
         c.execute("DELETE FROM sync_messages WHERE account_id=?", (account_id,))
         c.execute("DELETE FROM sync_conversations WHERE account_id=?", (account_id,))
+        c.execute("DELETE FROM sync_feed WHERE account_id=?", (account_id,))
         c.execute("DELETE FROM blob_refs WHERE account_id=? AND owner LIKE 'sync:%'", (account_id,))
         self.presence.forget(account_id)
 
@@ -635,6 +665,11 @@ class SyncStore:
         )
         c.execute("DELETE FROM sync_messages WHERE account_id=? AND cid=?", (account_id, cid))
         c.execute("DELETE FROM blob_refs WHERE account_id=? AND owner=?", (account_id, f"sync:{cid}"))
+        # what the chat's background runs left in the Feed repeats its texts
+        c.execute(
+            "UPDATE sync_feed SET deleted=1, deleted_at=?, title='', text='', area='', cid='', seq=? WHERE account_id=? AND cid=? AND deleted=0",
+            (t, seq, account_id, cid),
+        )
         return seq
 
     def delete_conversation(self, account_id: str, cid: str) -> dict:
@@ -689,6 +724,111 @@ class SyncStore:
         cutoff = t - TOMBSTONE_DAYS * 86400
         c.execute("DELETE FROM sync_messages WHERE deleted=1 AND deleted_at IS NOT NULL AND deleted_at<?", (cutoff,))
         c.execute("DELETE FROM sync_conversations WHERE deleted=1 AND deleted_at IS NOT NULL AND deleted_at<?", (cutoff,))
+        c.execute("DELETE FROM sync_feed WHERE deleted=1 AND deleted_at IS NOT NULL AND deleted_at<?", (cutoff,))
+
+    # -- the Feed --
+
+    def feed(self, account_id: str, since: int = 0, limit: int = DEFAULT_PAGE) -> dict:
+        """`GET /v1/sync/feed`: the entries written or deleted after `since`, in seq order.
+        `cursor` is where to continue, the account's counter on the last page."""
+        since = max(0, int(since))
+        limit = max(1, min(int(limit), MAX_PAGE))
+        with self.db.tx() as c:
+            if not self._enabled(c, account_id):
+                raise CloudError(409, "sync_off", "Conversation sync is off for this account")
+            rows = c.execute(
+                "SELECT * FROM sync_feed WHERE account_id=? AND seq>? ORDER BY seq LIMIT ?",
+                (account_id, since, limit + 1),
+            ).fetchall()
+            more = len(rows) > limit
+            rows = rows[:limit]
+            names = self._device_names(c, account_id)
+            cursor = int(rows[-1]["seq"]) if more else self._cursor(c, account_id)
+            return {"cursor": cursor, "more": more, "entries": [_feed_row(r, names) for r in rows]}
+
+    def push_feed(self, account_id: str, device: str, entries: object) -> dict:
+        """`POST /v1/sync/feed`. Idempotent: an unchanged entry takes no seq and a deleted
+        one never comes back. Only the device that wrote an entry may change it; any device
+        of the account may delete it, or like it with `{id, liked}` and no `kind`."""
+        device = str(device or "")[:80]
+        if not device:
+            raise CloudError(400, "bad_request", "Say which device the entries are from")
+        if not isinstance(entries, list):
+            raise CloudError(400, "bad_request", "entries is a list")
+        if len(entries) > MAX_POST_FEED:
+            raise CloudError(413, "too_many_entries", f"At most {MAX_POST_FEED} entries per request")
+        t = now()
+        accepted = 0
+        rejected: list[dict] = []
+        with self.db.tx() as c:
+            if not self._enabled(c, account_id):
+                raise CloudError(409, "sync_off", "Conversation sync is off for this account")
+            self._sweep(c, t)
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                fid = valid_id(entry.get("id"))
+                if fid is None:
+                    rejected.append({"id": str(entry.get("id") or "")[:80], "reason": "bad_id"})
+                    continue
+                row = c.execute("SELECT * FROM sync_feed WHERE account_id=? AND fid=?", (account_id, fid)).fetchone()
+                if row is not None and row["deleted"]:
+                    continue
+                if entry.get("deleted"):
+                    # an id nobody pushed has nothing to delete on the other devices
+                    if row is not None:
+                        c.execute(
+                            "UPDATE sync_feed SET deleted=1, deleted_at=?, title='', text='', area='', cid='', seq=? WHERE account_id=? AND fid=?",
+                            (t, self._next_seq(c, account_id), account_id, fid),
+                        )
+                        accepted += 1
+                    continue
+                if "liked" in entry and "kind" not in entry:
+                    liked = 1 if entry["liked"] else 0
+                    if row is not None and row["liked"] != liked:
+                        c.execute(
+                            "UPDATE sync_feed SET liked=?, seq=? WHERE account_id=? AND fid=?",
+                            (liked, self._next_seq(c, account_id), account_id, fid),
+                        )
+                        accepted += 1
+                    continue
+                if row is not None and row["device"] != device:
+                    rejected.append({"id": fid, "reason": "not_owner"})
+                    continue
+                kind = str(entry.get("kind") or "")
+                if kind not in FEED_KINDS:
+                    rejected.append({"id": fid, "reason": "bad_kind"})
+                    continue
+                text, cut = cut_text(entry.get("text"))
+                values = (
+                    kind,
+                    str(entry.get("title") or "")[:200],
+                    text,
+                    1 if cut or entry.get("truncated") else 0,
+                    str(entry.get("area") or "")[:80],
+                    valid_id(entry.get("cid")) or "",
+                    1 if entry.get("quiet") else 0,
+                )
+                if row is not None:
+                    if values == tuple(row[k] for k in ("kind", "title", "text", "truncated", "area", "cid", "quiet")):
+                        continue
+                    c.execute(
+                        "UPDATE sync_feed SET kind=?, title=?, text=?, truncated=?, area=?, cid=?, quiet=?, seq=? WHERE account_id=? AND fid=?",
+                        (*values, self._next_seq(c, account_id), account_id, fid),
+                    )
+                else:
+                    c.execute(
+                        "INSERT INTO sync_feed(kind, title, text, truncated, area, cid, quiet, seq, account_id, fid, device, created_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (*values, self._next_seq(c, account_id), account_id, fid, device, _ts(entry.get("created_at"), t)),
+                    )
+                accepted += 1
+            c.execute(
+                "DELETE FROM sync_feed WHERE account_id=? AND deleted=0 AND fid NOT IN "
+                "(SELECT fid FROM sync_feed WHERE account_id=? AND deleted=0 ORDER BY created_at DESC, seq DESC LIMIT ?)",
+                (account_id, account_id, FEED_KEEP),
+            )
+            return {"cursor": self._cursor(c, account_id), "accepted": accepted, "rejected": rejected}
 
     # -- the operator --
 

@@ -53,7 +53,7 @@ def to_gemini_payload(
     temperature: float | None = None,
     with_images: bool = True,
 ) -> dict[str, Any]:
-    """Translate nanoMuse :class:`Message` history & OpenAI-style tool schemas to Gemini JSON."""
+    """Translate Puck :class:`Message` history & OpenAI-style tool schemas to Gemini JSON."""
     wire = messages if with_images else without_images(messages)
     system_parts: list[str] = []
     contents: list[dict[str, Any]] = []
@@ -329,7 +329,7 @@ def _map_finish_reason(reason: str) -> str:
 
 
 class GeminiOAuthLLM(BaseLLM):
-    """nanoMuse :class:`BaseLLM` backed by :class:`GeminiOAuthClient`."""
+    """Puck :class:`BaseLLM` backed by :class:`GeminiOAuthClient`."""
 
     name = "gemini_oauth"
 

@@ -1,0 +1,12 @@
+# With a domain: https://<domain> is the web app, https://server.<domain> what the devices sign in to.
+{$DOMAIN} {
+	reverse_proxy app:8787 {
+		flush_interval -1
+	}
+}
+server.{$DOMAIN} {
+	reverse_proxy relay:8787 {
+		flush_interval -1
+		header_up X-Forwarded-For {remote_host}
+	}
+}

@@ -9,7 +9,7 @@ Two directions (docs/every-device.md):
   into it and can stop it — and its progress, approvals and final answer travel back as
   hub events. An ``approve`` answers an approval card the run raised; ``stop`` ends it.
 * **Out.** A side chat addressed to a device (``ask_device``) sends what is typed in it as a
-  ``task`` to that device's Muse and shows the events that come back — tool chips, the
+  ``task`` to that device's Puck and shows the events that come back — tool chips, the
   approval cards (answered here, carried back as ``approve``), the final answer. The
   agent's own ``device_*`` and ``delegate`` tools go through :meth:`HubService.call`.
 """
@@ -33,6 +33,7 @@ from nanomuse.hub import actions
 from nanomuse.hub.client import TASK_CALL_TIMEOUT_S, HubClient, HubError, IncomingCall
 from nanomuse.hub.docs_sync import DocsSync
 from nanomuse.hub.profile import ProfileSync
+from nanomuse.hub.provider_sync import ProviderSync
 from nanomuse.hub.turns import LiveTurn, TurnEndpoint
 from nanomuse.llm import session as llm_session
 from nanomuse.logger import logger
@@ -105,6 +106,8 @@ class HubService:
         self.profile = ProfileSync(self)
         # the agent's living Markdown docs (SOUL/USER/MEMORY/IDENTITY/AGENTS), synced across devices
         self.docs = DocsSync(self)
+        # the model providers entered on any of the account's devices
+        self.providers = ProviderSync(self)
         self._ensure_identity()
         # every call to the relay says which device it came from and which run it was in;
         # what happens around turns (and turns on the person's own key) goes up through
@@ -181,6 +184,7 @@ class HubService:
             # the look the account's other devices wear, when it moved while we were away
             self.profile.pull_soon()
             self.docs.pull_soon()
+            self.providers.soon(0)
         telemetry.start()
 
     def _model_has_no_key(self) -> bool:
@@ -213,7 +217,7 @@ class HubService:
             logger.debug("cloud models not listed: {}", exc)
 
     async def _seed_from_env(self) -> None:
-        """A hosted runtime (nanoMuse Web) starts already signed in: the gateway that made the
+        """A hosted runtime (Puck Web) starts already signed in: the gateway that made the
         container passes the account key in ``NANOMUSE_CLOUD_KEY`` (``NANOMUSE_CLOUD_HINT`` /
         ``NANOMUSE_CLOUD_CHANNEL`` for the account page). The key goes into the vault like
         one typed in; the relay becomes the model when nothing else is configured; the first
@@ -248,6 +252,7 @@ class HubService:
         await self.leave()
         await self.profile.stop()
         await self.docs.stop()
+        await self.providers.stop()
         await telemetry.stop()
         await self.cloud.close()
 
@@ -269,6 +274,7 @@ class HubService:
             on_state=self._hub_state_changed,
             on_profile=self.profile.on_frame,
             on_docs=self.docs.on_frame,
+            on_providers=self.providers.on_frame,
             on_sync=self.svc.sync.on_frame,
             llm=self.llm_ids,
         )
@@ -407,8 +413,10 @@ class HubService:
         # response or pending document write must stay in its original session.
         await self.profile.stop()
         await self.docs.stop()
+        await self.providers.stop()
         if previous and previous != str(account.get("id") or ""):
             self.docs.forget()
+            self.providers.forget()
         self.svc.app.vault.set(CLOUD_KEY, key)
         self.data["cloud"] = {
             "base_url": self.cloud.base_url,
@@ -450,6 +458,7 @@ class HubService:
         # the account's name and look, if another device set them first
         self.profile.pull_soon()
         self.docs.pull_soon()
+        self.providers.soon(0)
         # the account's conversations (a different account starts from cursor 0)
         self.svc.sync.account_changed(str(account.get("id") or ""))
         # ``created`` rides along: a brand-new account is offered a password and the
@@ -566,6 +575,7 @@ class HubService:
     async def _forget_key(self) -> None:
         await self.profile.stop()
         await self.docs.stop()
+        await self.providers.stop()
         was_model = self._llm_is_cloud()
         self.svc.app.vault.delete(CLOUD_KEY)
         self.cloud.api_key = ""
@@ -576,6 +586,7 @@ class HubService:
         self.data["cloud"] = cloud
         self.profile.forget()
         self.docs.forget()
+        self.providers.forget()
         self.svc.sync.signed_out()
         self._save()
         if was_model:
@@ -647,7 +658,7 @@ class HubService:
             raise CloudError(
                 409,
                 "chat_on_cloud",
-                "Add a provider of your own first; with nanoMuse Cloud off, nothing else "
+                "Add a provider of your own first; with Puck Server off, nothing else "
                 "could answer.",
             )
         cloud = dict(self.data.get("cloud") or {})
@@ -731,6 +742,7 @@ class HubService:
             if self._missed_updates and self.signed_in and not self.account_transition.locked():
                 self.profile.pull_soon()
                 self.docs.pull_soon()
+                self.providers.soon(0)
             self._missed_updates = False
         self.publish()
 
@@ -770,7 +782,7 @@ class HubService:
             raise HubError(
                 "no_hub",
                 "not connected to the hub"
-                + ("" if self.signed_in else "; sign in to nanoMuse Cloud first"),
+                + ("" if self.signed_in else "; sign in to Puck Server first"),
             )
         return await self.client.call(to, action, args, timeout=timeout, on_event=on_event)
 

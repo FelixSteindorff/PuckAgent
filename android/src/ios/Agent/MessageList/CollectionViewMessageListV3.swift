@@ -258,7 +258,7 @@ private struct BridgedAssistantHeaderV3: View {
                     endPoint: .bottomTrailing
                 )
             )
-            Text(soulMeta.name.isEmpty ? "nanoMuse" : soulMeta.name)
+            Text(soulMeta.name.isEmpty ? "Puck" : soulMeta.name)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(ChatColors.primaryText)
         }
@@ -302,6 +302,7 @@ private struct BridgedAssistantHeaderV3: View {
         .frame(maxWidth: .infinity)
         .opacity(message.isCompactedHistory ? 0.5 : 1.0)
         .accessibilityIdentifier("assistantHeader")
+        .accessibilityHidden(true) // nanoMuse: the message itself says whose it is
     }
 }
 
@@ -353,6 +354,7 @@ private struct BridgedAssistantBlockV3: View {
         .frame(maxWidth: maxWidth > 0 ? maxWidth : nil, alignment: .leading)
         .frame(maxWidth: .infinity)
         .opacity(message.isCompactedHistory ? 0.5 : 1.0)
+        .modifier(NanoMuseSpokenReply(block: block, bridge: bridge)) // nanoMuse: one element per message with VoiceOver
         .accessibilityIdentifier(blockAccessibilityId)
         // Context menu on zero-size overlay so it doesn't inflate self-sizing
         // (same pattern as BridgedAssistantFooterV3).
@@ -440,6 +442,34 @@ private struct BridgedAssistantBlockV3: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 withAnimation(.easeInOut(duration: 0.2)) { bridge.usageContentVisible = true }
             }
+        }
+    }
+}
+
+// nanoMuse: a reply's text as one element, what the long-press menu offers as its actions.
+// A step, a card and an empty block stay as they are.
+private struct NanoMuseSpokenReply: ViewModifier {
+    @ObservedObject var block: AssistantBlock
+    @ObservedObject var bridge: CellStateBridgeV2
+
+    private var isProse: Bool {
+        guard case .text = block.kind else { return false }
+        return NanoMuseSteps.hasVisibleText(block.content) && !NanoMuseFences.contains(block.content)
+    }
+
+    private var actions: [NanoMuseMessageAction] {
+        var all: [NanoMuseMessageAction] = []
+        if let read = bridge.onReadAloud, !bridge.isStreaming { all.append(.init(title: AppLocalized("Read from Start"), run: read)) }
+        if let compact = bridge.onCompact { all.append(.init(title: AppLocalized("Compact Above"), last: true, run: compact)) }
+        return all
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isProse {
+            content.modifier(NanoMuseSpokenMessage(speaker: NanoMuseSpeaker.agent, markdown: block.content, actions: actions))
+        } else {
+            content
         }
     }
 }

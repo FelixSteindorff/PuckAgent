@@ -29,7 +29,7 @@ from nanomuse.tools import WebSearch
 from nanomuse.vault import CredentialVault
 
 DDG_ROWS = [
-    {"title": "nanoMuse", "href": "https://github.com/nano-muse/nanoMuse", "body": "An agent."},
+    {"title": "Puck", "href": "https://github.com/FelixSteindorff/PuckAgent", "body": "An agent."},
     {"title": "Muse", "href": "https://example.com/muse", "body": "Something else."},
 ]
 
@@ -95,7 +95,7 @@ async def test_duckduckgo_is_the_default(ddg):
     assert p.name == "duckduckgo" and p.configured and p.host == "duckduckgo.com"
     assert p.describe() == "DuckDuckGo (no key needed)"
     results, note = await p.search("nanomuse", 1, "cn-zh")
-    assert note == "" and [r.title for r in results] == ["nanoMuse"]
+    assert note == "" and [r.title for r in results] == ["Puck"]
     assert ddg == [{"query": "nanomuse", "max_results": 1, "region": "cn-zh"}]
 
 
@@ -164,7 +164,7 @@ async def test_serply(wire: Wire, ddg):
     assert req.method == "GET" and req.url.host == "api.serply.io"
     assert req.url.path == "/v1/search"
     assert req.headers["X-Api-Key"] == "srp-key"
-    assert req.headers["User-Agent"] == "nanoMuse"
+    assert req.headers["User-Agent"] == "Puck"
     assert req.url.params["q"] == "nanomuse" and req.url.params["num"] == "10"
     assert req.url.params["gl"] == "CN"
     # no region → no gl parameter; max_results trims the returned list
@@ -175,7 +175,7 @@ async def test_serply(wire: Wire, ddg):
     wire.status = 401
     results, note = await p.search("nanomuse", 2, "")
     assert note == "Serply failed (the key was refused (HTTP 401)); results from DuckDuckGo"
-    assert [r.title for r in results] == ["nanoMuse", "Muse"] and len(ddg) == 1
+    assert [r.title for r in results] == ["Puck", "Muse"] and len(ddg) == 1
     wire.status = 429
     _, note = await p.search("nanomuse", 2, "")
     assert note == "Serply failed (rate limited (HTTP 429)); results from DuckDuckGo"
@@ -220,7 +220,7 @@ async def test_you_without_a_key(wire: Wire, ddg):
     assert (
         note == "You.com failed (the keyless limit is used up (HTTP 429)); results from DuckDuckGo"
     )
-    assert [r.title for r in results] == ["nanoMuse", "Muse"] and len(ddg) == 1
+    assert [r.title for r in results] == ["Puck", "Muse"] and len(ddg) == 1
     wire.status = 401
     _, note = await p.search("nanomuse", 2, "")
     assert "the keyless limit is used up (HTTP 401)" in note
@@ -263,10 +263,10 @@ def _parallel_reply(rows: list[dict[str, Any]], structured: bool = True) -> dict
 
 PARALLEL_ROWS = [
     {
-        "url": "https://github.com/nano-muse/nanoMuse",
-        "title": "nanoMuse",
+        "url": "https://github.com/FelixSteindorff/PuckAgent",
+        "title": "Puck",
         "publish_date": None,
-        "excerpts": ["# nanoMuse\n\nAn open-source  personal agent.", "On every device."],
+        "excerpts": ["# Puck\n\nAn open-source  personal agent.", "On every device."],
     },
     {"url": "https://nanomuse.cn/docs/", "title": "Docs", "excerpts": []},
     {"url": "https://example.com/three", "title": "Three", "excerpts": ["third"]},
@@ -284,9 +284,9 @@ async def test_parallel_without_a_key(wire: Wire, ddg):
     # the excerpts become one line; the count caps the list
     assert [(r.title, r.url, r.snippet) for r in results] == [
         (
-            "nanoMuse",
-            "https://github.com/nano-muse/nanoMuse",
-            "# nanoMuse An open-source personal agent. On every device.",
+            "Puck",
+            "https://github.com/FelixSteindorff/PuckAgent",
+            "# Puck An open-source personal agent. On every device.",
         ),
         ("Docs", "https://nanomuse.cn/docs/", ""),
     ]
@@ -306,7 +306,7 @@ async def test_parallel_without_a_key(wire: Wire, ddg):
     # a reply with the results as text only reads the same
     wire.body = _parallel_reply(PARALLEL_ROWS, structured=False)
     results, _ = await p.search("nanomuse", 3, "")
-    assert [r.title for r in results] == ["nanoMuse", "Docs", "Three"]
+    assert [r.title for r in results] == ["Puck", "Docs", "Three"]
 
 
 async def test_parallel_with_a_key(wire: Wire, ddg):
@@ -315,7 +315,7 @@ async def test_parallel_with_a_key(wire: Wire, ddg):
     assert p.configured and p.host == "search.parallel.ai"
     assert p.describe() == "Parallel (key set)"
     results, note = await p.search("nanomuse", 2, "")
-    assert note == "" and [r.title for r in results] == ["nanoMuse"]
+    assert note == "" and [r.title for r in results] == ["Puck"]
     assert wire.requests[0].headers["Authorization"] == "Bearer par-key"
     # a refused key reads as one
     wire.status = 401
@@ -337,7 +337,7 @@ async def test_parallel_reads_an_event_stream(monkeypatch: pytest.MonkeyPatch):
     )
     p = WebSearchProvider(SearchSettings(provider="parallel", fallback=False))
     results, _ = await p.search("nanomuse", 2, "")
-    assert [r.url for r in results] == ["https://github.com/nano-muse/nanoMuse"]
+    assert [r.url for r in results] == ["https://github.com/FelixSteindorff/PuckAgent"]
 
 
 async def test_parallel_errors_are_said(wire: Wire, ddg):
@@ -442,10 +442,10 @@ def test_parallel_is_saved_and_others_kept(settings: Settings):
 
 KEENABLE_ROWS = [
     {
-        "title": "nanoMuse",
-        "url": "https://github.com/nano-muse/nanoMuse",
+        "title": "Puck",
+        "url": "https://github.com/FelixSteindorff/PuckAgent",
         "description": "",
-        "snippet": "nanoMuse\n\nAn open-source  personal agent.\nOn every device.",
+        "snippet": "Puck\n\nAn open-source  personal agent.\nOn every device.",
         "acquired_at": "2026-10-20T08:00:00Z",
     },
     {"title": "Docs", "url": "https://nanomuse.cn/docs/", "description": "", "snippet": "d" * 600},
@@ -464,15 +464,15 @@ async def test_keenable_without_a_key(wire: Wire, ddg):
     # the snippet becomes one line of at most 400 characters; the count caps the list
     assert [(r.title, r.url, r.snippet) for r in results] == [
         (
-            "nanoMuse",
-            "https://github.com/nano-muse/nanoMuse",
-            "nanoMuse An open-source personal agent. On every device.",
+            "Puck",
+            "https://github.com/FelixSteindorff/PuckAgent",
+            "Puck An open-source personal agent. On every device.",
         ),
         ("Docs", "https://nanomuse.cn/docs/", "d" * 400),
     ]
     req = wire.requests[0]
     assert req.method == "POST" and req.url == "https://api.keenable.ai/v1/search/public"
-    assert req.headers["X-Keenable-Title"] == "nanoMuse"
+    assert req.headers["X-Keenable-Title"] == "Puck"
     assert "X-API-Key" not in req.headers
     # Keenable takes no region: the body is the query and the count
     assert json.loads(req.content) == {"query": "nanomuse agent", "max_results": 2}
@@ -482,7 +482,7 @@ async def test_keenable_without_a_key(wire: Wire, ddg):
     assert note == (
         "Keenable failed (the keyless limit is reached for now (HTTP 429)); results from DuckDuckGo"
     )
-    assert [r.title for r in results] == ["nanoMuse", "Muse"] and len(ddg) == 1
+    assert [r.title for r in results] == ["Puck", "Muse"] and len(ddg) == 1
 
 
 async def test_keenable_with_a_key(wire: Wire, ddg):
@@ -492,11 +492,11 @@ async def test_keenable_with_a_key(wire: Wire, ddg):
     assert p.configured and p.host == "api.keenable.ai"
     assert p.describe() == "Keenable (key set)"
     results, note = await p.search("nanomuse", 2, "")
-    assert note == "" and ddg == [] and [r.title for r in results] == ["nanoMuse"]
+    assert note == "" and ddg == [] and [r.title for r in results] == ["Puck"]
     req = wire.requests[0]
     assert req.method == "POST" and req.url == "https://api.keenable.ai/v1/search"
     assert req.headers["X-API-Key"] == "kn-key"
-    assert req.headers["X-Keenable-Title"] == "nanoMuse"
+    assert req.headers["X-Keenable-Title"] == "Puck"
     # a refused key reads as one, not as the keyless limit
     wire.status = 401
     _, note = await p.search("nanomuse", 2, "")
@@ -533,7 +533,7 @@ class FakeWebRouter:
         self.provider = "nimble"
         self.results = [
             FakeWebRouterResult(
-                "nanoMuse", "https://github.com/nano-muse/nanoMuse", "An agent.\nOn every device."
+                "Puck", "https://github.com/FelixSteindorff/PuckAgent", "An agent.\nOn every device."
             ),
             FakeWebRouterResult("Docs", "https://nanomuse.cn/docs/", "", "d" * 600),
             FakeWebRouterResult("Three", "https://example.com/three", "third"),
@@ -575,7 +575,7 @@ async def test_webrouter_names_the_service_that_answered(webrouter: FakeWebRoute
     assert note == "WebRouter: answered by Nimble (sdk.nimbleway.com)" and ddg == []
     # the snippet becomes one line of at most 400 characters; the count caps the list
     assert [(r.title, r.url, r.snippet) for r in results] == [
-        ("nanoMuse", "https://github.com/nano-muse/nanoMuse", "An agent. On every device."),
+        ("Puck", "https://github.com/FelixSteindorff/PuckAgent", "An agent. On every device."),
         ("Docs", "https://nanomuse.cn/docs/", "d" * 400),
     ]
     # no region: a service that does not take one would be passed over
@@ -594,7 +594,7 @@ async def test_webrouter_falls_back_to_duckduckgo_or_fails(webrouter: FakeWebRou
     assert note == (
         "WebRouter failed (RuntimeError: every service failed); results from DuckDuckGo"
     )
-    assert [r.title for r in results] == ["nanoMuse", "Muse"] and len(ddg) == 1
+    assert [r.title for r in results] == ["Puck", "Muse"] and len(ddg) == 1
     assert webrouter.closed == 1
     strict = WebSearchProvider(SearchSettings(provider="webrouter", fallback=False))
     with pytest.raises(RuntimeError, match="WebRouter failed"):
@@ -628,7 +628,7 @@ async def test_webrouter_goes_through_the_sentinel_as_every_host(webrouter: Fake
     )
     assert assessment.egress_configured
     out = await tool.execute(query="nanomuse")
-    assert out.output.startswith("(WebRouter: answered by Nimble (sdk.nimbleway.com))\n1. nanoMuse")
+    assert out.output.startswith("(WebRouter: answered by Nimble (sdk.nimbleway.com))\n1. Puck")
 
 
 @pytest.mark.parametrize(
@@ -673,8 +673,8 @@ async def test_search_contacts_only_disclosed_hosts(
         requests.append(httpx.URL(url).host)
         return httpx.Response(
             200,
-            text='<div class="body"><h2>nanoMuse</h2>'
-            '<a href="https://example.com/muse">nanoMuse search result</a></div>',
+            text='<div class="body"><h2>Puck</h2>'
+            '<a href="https://example.com/muse">Puck search result</a></div>',
         )
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fail_search)
@@ -683,14 +683,14 @@ async def test_search_contacts_only_disclosed_hosts(
 
     provider = WebSearchProvider(settings.model_copy(update={"fallback": fallback}))
     tool = WebSearch(provider=provider)
-    assessment = tool.assess({"query": "nanoMuse"})
-    result = await tool.execute(query="nanoMuse", max_results=1)
+    assessment = tool.assess({"query": "Puck"})
+    result = await tool.execute(query="Puck", max_results=1)
 
     expected = list(primary)
     use_ddg = settings.provider == "duckduckgo" or fallback
     if use_ddg:
         expected.append("html.duckduckgo.com")
-        assert "nanoMuse search result" in result.output
+        assert "Puck search result" in result.output
         assert ("results from DuckDuckGo" in result.output) == (settings.provider != "duckduckgo")
     else:
         assert result.error and provider.label in result.error
@@ -712,7 +712,7 @@ async def test_missing_duckduckgo_backend_never_selects_another_engine(
 
     monkeypatch.delitem(ENGINES["text"], "duckduckgo")
     monkeypatch.setattr(HttpClient, "request", unexpected_request)
-    result = await WebSearch().execute(query="nanoMuse")
+    result = await WebSearch().execute(query="Puck")
     assert result.error and "DuckDuckGo" in result.error
 
 
@@ -753,8 +753,8 @@ def test_webrouter_is_saved_and_others_kept(settings: Settings):
 
 SPECSTREAM_SOURCES = [
     {
-        "title": "nanoMuse",
-        "url": "https://github.com/nano-muse/nanoMuse",
+        "title": "Puck",
+        "url": "https://github.com/FelixSteindorff/PuckAgent",
         "snippet": "page summary",
         "highlights": ["An open-source personal agent.", "On every\ndevice."],
     },
@@ -774,8 +774,8 @@ async def test_specstream(wire: Wire, ddg):
     # the passages make the snippet, on one line; the page summary stands in, capped at 400
     assert [(r.title, r.url, r.snippet) for r in results] == [
         (
-            "nanoMuse",
-            "https://github.com/nano-muse/nanoMuse",
+            "Puck",
+            "https://github.com/FelixSteindorff/PuckAgent",
             "An open-source personal agent. On every device.",
         ),
         ("Docs", "https://nanomuse.cn/docs/", "d" * 400),
@@ -806,7 +806,7 @@ async def test_specstream_failures_fall_back_with_a_reason(wire: Wire, ddg):
     assert note == (
         "SpecStream failed (credit or spending limit reached (HTTP 402)); results from DuckDuckGo"
     )
-    assert [r.title for r in results] == ["nanoMuse", "Muse"] and len(ddg) == 1
+    assert [r.title for r in results] == ["Puck", "Muse"] and len(ddg) == 1
     wire.status = 401
     _, note = await p.search("nanomuse", 2, "")
     assert note == "SpecStream failed (the key was refused (HTTP 401)); results from DuckDuckGo"
@@ -829,7 +829,7 @@ async def test_specstream_matches_passages_to_their_source(wire: Wire):
         },
     }
     provider = WebSearchProvider(SearchSettings(provider="specstream", api_key="ss-key"))
-    results, _ = await provider.search("nanoMuse", 2)
+    results, _ = await provider.search("Puck", 2)
     assert [r.snippet for r in results] == ["summary", "A relevant passage"]
 
 
@@ -842,7 +842,7 @@ async def test_specstream_without_a_key_sends_nothing(wire: Wire, ddg):
 
 
 AIMLAPI_ROWS = [
-    {"url": "https://github.com/nano-muse/nanoMuse", "title": "nanoMuse", "snippet": "An\n agent."},
+    {"url": "https://github.com/FelixSteindorff/PuckAgent", "title": "Puck", "snippet": "An\n agent."},
     {"url": "https://nanomuse.cn/docs/", "title": "Docs", "snippet": "d" * 500},
     "not a result",
     {"url": "https://example.com/three", "title": "Three", "snippet": "third"},
@@ -869,7 +869,7 @@ async def test_aimlapi(wire: Wire, ddg):
     results, note = await p.search("nanomuse agent", 2, "cn-zh")
     assert note == "" and ddg == []
     assert [(r.title, r.url, r.snippet) for r in results] == [
-        ("nanoMuse", "https://github.com/nano-muse/nanoMuse", "An agent."),
+        ("Puck", "https://github.com/FelixSteindorff/PuckAgent", "An agent."),
         ("Docs", "https://nanomuse.cn/docs/", "d" * 400),
     ]
     req = wire.requests[0]
@@ -1040,7 +1040,7 @@ async def test_searxng(wire: Wire, ddg):
     wire.text = "<html>not a search api</html>"
     results, note = await p.search("nanomuse", 3, "")
     assert "not JSON" in note and "results from DuckDuckGo" in note
-    assert [r.title for r in results] == ["nanoMuse", "Muse"]
+    assert [r.title for r in results] == ["Puck", "Muse"]
 
 
 async def test_failures_fall_back_to_duckduckgo_with_a_note(
@@ -1134,7 +1134,7 @@ async def test_tool_renders_results_and_the_note(wire: Wire, ddg):
     wire.status = 429
     out = await tool.execute(query="nanomuse", max_results=2)
     lines = out.output.splitlines()
-    assert lines[0].startswith("(Brave Search failed") and lines[1] == "1. nanoMuse"
+    assert lines[0].startswith("(Brave Search failed") and lines[1] == "1. Puck"
     assert (await tool.execute(query="  ")).error
     # the default tool is DuckDuckGo
     plain = WebSearch()

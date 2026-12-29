@@ -292,7 +292,7 @@ struct NanoMuseMediaModelsView: View {
                     Image(systemName: "bubble.left").foregroundStyle(.primary).frame(width: 24)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(defaultGroup?.name ?? AppLocalized("No model yet"))
-                        Text(subtitle.isEmpty ? AppLocalized("Sign in to nanoMuse Cloud or add a provider") : subtitle)
+                        Text(subtitle.isEmpty ? AppLocalized("Sign in to Puck Server or add a provider") : subtitle)
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

@@ -8,11 +8,11 @@
 # bundle and writes the zip and an APFS dmg (docs/desktop.md).
 # The appId is the one the previous desktop app (desktop/app, retired in 0.1.30) carried, so
 # this one installs over it and keeps its place in the system's permission lists.
-appId: io.github.nanomuse.desktop
-productName: nanoMuse
+appId: io.github.felixsteindorff.puck.desktop
+productName: Puck
 executableName: nanomuse-desktop
 copyright: GPL-3.0-or-later · the nanoMuse community · built on DeepSeek Harness (MIT)
-artifactName: nanoMuse-Desktop-${version}-${os}-${arch}.${ext}
+artifactName: Puck-Desktop-${version}-${os}-${arch}.${ext}
 directories:
   output: dist
   buildResources: resources
@@ -55,7 +55,7 @@ linux:
     - target: tar.gz
   # Default Linux x64 naming; arm64 builds override linux.artifactName via scripts/dist-linux-arm64.mjs
   # because electron-builder's ${arch} expands to amd64/arm64 for .deb rather than x64/arm64.
-  artifactName: nanoMuse-Desktop-${version}-linux-x64.${ext}
+  artifactName: Puck-Desktop-${version}-linux-x64.${ext}
   category: Utility
   # the icon set, one PNG per size (resources/icons/<n>x<n>.png, made from app-icon.png): the deb
   # installs each under /usr/share/icons/hicolor/<n>x<n>/apps/. A single 1024px PNG landed only in
@@ -84,7 +84,7 @@ win:
   # publisher certificate (docs/desktop.md): the SHA-512 is the installer's own integrity.
   publish:
     provider: generic
-    url: "https://nanomuse.cn/dl/win/"
+    url: "https://github.com/FelixSteindorff/PuckAgent/releases/latest/download/"
 nsis:
   oneClick: false
   perMachine: false

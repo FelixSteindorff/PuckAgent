@@ -100,6 +100,7 @@ struct MountedFoldersSettingsView: View {
                     showingPicker = true
                 } label: {
                     Image(systemName: "plus")
+                        .accessibilityLabel(Text(AppLocalized("Add"))) // nanoMuse: an icon says nothing to VoiceOver
                 }
                 .disabled(model.isAtCapacity)
             }

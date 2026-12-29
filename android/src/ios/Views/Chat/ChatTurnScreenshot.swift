@@ -36,6 +36,7 @@ struct ChatScreenshotPreviewSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
+                            .accessibilityLabel(Text(AppLocalized("Close"))) // nanoMuse: an icon says nothing to VoiceOver
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -44,6 +45,7 @@ struct ChatScreenshotPreviewSheet: View {
                             copyImage(image)
                         } label: {
                             Image(systemName: "doc.on.doc")
+                                .accessibilityLabel(Text(AppLocalized("Copy"))) // nanoMuse: an icon says nothing to VoiceOver
                                 .font(.system(size: 14))
                         }
                         Button {

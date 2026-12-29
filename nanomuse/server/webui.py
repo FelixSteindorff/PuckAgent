@@ -42,6 +42,7 @@ _TOOL_LABELS = {
     "send_email": "Sending email",
     "browser": "Browsing",
     "goals": "Updating goals",
+    "feed_post": "Writing to the Feed",
     "remember": "Saving a memory",
     "recall": "Recalling memories",
     "forget": "Forgetting a memory",
@@ -57,6 +58,7 @@ _READ_ONLY_TOOLS = {
     "remember",
     "forget",
     "goals",
+    "feed_post",
     "ask_user",
     "terminate",
     "read_emails",
@@ -134,7 +136,7 @@ class WebUI:
     # ------------------------------------------------------------------ run lifecycle
     def begin_run(self, thread: str, background: str | None = None, model_used: str = "") -> None:
         """Called by the service before each agent run in ``thread``. ``model_used`` names
-        the model of a turn running on *Use nanoMuse Cloud this time*."""
+        the model of a turn running on *Use Puck Server this time*."""
         self.reply_shown.discard(thread)
         if model_used:
             self.model_once[thread] = model_used

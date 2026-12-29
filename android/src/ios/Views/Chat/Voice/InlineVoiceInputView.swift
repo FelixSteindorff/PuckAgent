@@ -135,7 +135,7 @@ struct InlineVoiceInputView: View {
     }
 
     /// Hard ceiling: the whole panel may not exceed 60% of the screen height.
-    private var maxPanelHeight: CGFloat { UIScreen.main.bounds.height * 0.6 }
+    private var maxPanelHeight: CGFloat { NanoMuseWindow.bounds.height * 0.6 }
 
     /// Tallest the transcript band may grow before it starts scrolling.
     /// [T-ios-voice-transcript-blank-band] Subtract the in-frame chrome too, so
@@ -1006,7 +1006,7 @@ struct InlineVoiceInputView: View {
                 runManualCorrection()
             }
         } message: {
-            Text("nanoMuse can store your transcript fixes (original → corrected pairs) and accepted AI corrections in a local on-device database to make future voice corrections smarter. Nothing is uploaded. You can change this or clear the data anytime in Settings → Permissions.",
+            Text("Puck can store your transcript fixes (original → corrected pairs) and accepted AI corrections in a local on-device database to make future voice corrections smarter. Nothing is uploaded. You can change this or clear the data anytime in Settings → Permissions.",
                  comment: "One-time prompt body: correction data collection")
         }
     }

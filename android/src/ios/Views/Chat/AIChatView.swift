@@ -423,7 +423,7 @@ struct AIChatView: View {
 
     /// Upper bound for the composer: half the screen. Beyond this the chat
     /// transcript stops being usable, which is the point of the feature's cap.
-    private var composerMaxHeight: CGFloat { UIScreen.main.bounds.height * 0.5 }
+    private var composerMaxHeight: CGFloat { NanoMuseWindow.bounds.height * 0.5 }
 
     /// The resolved text-view height, or nil to let the composer size itself.
     ///
@@ -434,7 +434,7 @@ struct AIChatView: View {
     private var composerTextHeight: CGFloat? {
         guard composerResizeEnabled else { return nil }
         let base = composerHeightFraction > 0
-            ? UIScreen.main.bounds.height * composerHeightFraction
+            ? NanoMuseWindow.bounds.height * composerHeightFraction
             : 0
         // A drag in flight applies even before anything is persisted, so the
         // very first drag has something to move away from.
@@ -463,7 +463,7 @@ struct AIChatView: View {
     /// Default chat title for sessions without a generated title. Sourced
     /// from SOUL.md (`name`), falls back to "nanoMuse". Refreshed on .soulMdChanged.
     @State private var soulName: String = SoulStore.cachedMetadata.name.isEmpty
-        ? "nanoMuse" : SoulStore.cachedMetadata.name
+        ? "Puck" : SoulStore.cachedMetadata.name
 
     /// True when any sheet or fullScreenCover is presented (suppress auto-focus to avoid keyboard bugs).
     private var hasOverlayPresented: Bool {
@@ -2060,7 +2060,7 @@ struct AIChatView: View {
         // the cap). This is a MITIGATION of the system snapshot behavior, not
         // a fix of it: the top-crop of the snapshot itself is UIKit-level and
         // out of SwiftUI's reach.
-        let cap = max(120, UIScreen.main.bounds.width - 140)
+        let cap = max(120, NanoMuseWindow.bounds.width - 140)
         if NanoMuseShellPrefs.museHeader { // nanoMuse: face · name · status line instead of the title stack
             NanoMuseHeaderTitle( // nanoMuse:
                 vm: vm, soulName: soulName, // nanoMuse:
@@ -2263,7 +2263,7 @@ struct AIChatView: View {
                     .padding(.top, legacyLayout ? 0 : 2)
                     .onReceive(NotificationCenter.default.publisher(for: .soulMdChanged)) { _ in
                         let n = SoulStore.cachedMetadata.name
-                        soulName = n.isEmpty ? "nanoMuse" : n
+                        soulName = n.isEmpty ? "Puck" : n
                     }
             }
             .buttonStyle(.plain)
@@ -3811,13 +3811,13 @@ struct AIChatView: View {
     private func persistComposerHeight(_ height: CGFloat) {
         composerHeightFraction = height <= Self.composerDefaultHeight + 0.5
             ? 0
-            : height / UIScreen.main.bounds.height
+            : height / NanoMuseWindow.bounds.height
     }
 
     /// The composer's height right now, used as the drag's starting point.
     private var currentComposerHeight: CGFloat {
         composerHeightFraction > 0
-            ? min(max(UIScreen.main.bounds.height * composerHeightFraction,
+            ? min(max(NanoMuseWindow.bounds.height * composerHeightFraction,
                       Self.composerDefaultHeight), composerMaxHeight)
             : Self.composerDefaultHeight
     }
@@ -6255,6 +6255,7 @@ struct CompactSummarySheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { dismiss() } label: {
                         Image(systemName: "xmark.circle.fill")
+                            .accessibilityLabel(Text(AppLocalized("Close"))) // nanoMuse: an icon says nothing to VoiceOver
                             .foregroundStyle(.secondary)
                     }
                 }

@@ -43,7 +43,7 @@ test("the verdict: stay, open outside, or drop", () => {
   assert.equal(navigationVerdict("http://127.0.0.1:38421/x", HOST, OWN), "allow");
   assert.equal(navigationVerdict(`${OWN}/loading.html`, HOST, OWN), "allow");
   assert.equal(navigationVerdict(`${OWN}/%2e%2e/secret.html`, HOST, OWN), "deny");
-  assert.equal(navigationVerdict("https://nanomuse.cn/docs/desktop", HOST, OWN), "external");
+  assert.equal(navigationVerdict("https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/desktop.md", HOST, OWN), "external");
   assert.equal(navigationVerdict("http://127.0.0.1:38421@evil.example/", HOST, OWN), "external", "to the browser, never into the window");
   assert.equal(navigationVerdict("javascript:alert(1)", HOST, OWN), "deny");
   assert.equal(navigationVerdict("file:///etc/passwd", HOST, OWN), "deny");

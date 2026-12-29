@@ -83,7 +83,7 @@ export function canonicalAppId(app: string): string {
  * the person answers a card, and never an app the hands are granted.
  */
 export function isOwnApp(app: string): boolean {
-  return appNames(app).some((n) => /^(nanoMuse|nanoMuse\.exe|Electron|electron\.exe|io\.github\.nanomuse\.desktop|io\.github\.nanomuse\.desktop\.computer-use|com\.github\.Electron)$/i.test(n))
+  return appNames(app).some((n) => /^(Puck|Puck\.exe|Electron|electron\.exe|io\.github\.nanomuse\.desktop|io\.github\.nanomuse\.desktop\.computer-use|com\.github\.Electron)$/i.test(n))
 }
 
 /** The name an app is shown under: its display name, without the id. */
@@ -560,9 +560,9 @@ export function readSharedConnectors(raw: unknown): SharedConnector[] {
 
 // ---- the update check (B5) ---------------------------------------------------------
 
-export const RELEASES_API = 'https://api.github.com/repos/nano-muse/nanoMuse/releases/latest'
-export const RELEASES_INDEX = 'https://nanomuse.cn/dl/index.json'
-export const RELEASES_PAGE = 'https://github.com/nano-muse/nanoMuse/releases'
+export const RELEASES_API = 'https://api.github.com/repos/FelixSteindorff/PuckAgent/releases/latest'
+export const RELEASES_INDEX = 'https://github.com/FelixSteindorff/PuckAgent/releases/latest/download/index.json'
+export const RELEASES_PAGE = 'https://github.com/FelixSteindorff/PuckAgent/releases'
 
 export interface ReleaseAsset {
   name: string
@@ -580,7 +580,7 @@ export interface UpdateInfo {
   page: string
   assets: ReleaseAsset[]
   notes: string
-  source: 'github' | 'nanomuse.cn' | 'none'
+  source: 'github' | 'index' | 'none'
   checkedAt: number
   error?: string
 }
@@ -640,12 +640,12 @@ function comparePre(a: string, b: string): number {
  */
 export function pickAsset(assets: ReleaseAsset[], platform: string, arch: string, appImage = false): ReleaseAsset | undefined {
   const cpu = arch === 'arm64' ? 'arm64' : 'x64'
-  const linux = [new RegExp(`^nanoMuse-Desktop-.*-linux-${cpu}\\.deb$`, 'i'), new RegExp(`^nanoMuse-Desktop-.*-linux-${cpu}\\.AppImage$`, 'i')]
+  const linux = [new RegExp(`^Puck-Desktop-.*-linux-${cpu}\\.deb$`, 'i'), new RegExp(`^Puck-Desktop-.*-linux-${cpu}\\.AppImage$`, 'i')]
   const wanted: RegExp[] =
     platform === 'darwin'
-      ? [new RegExp(`^nanoMuse-Desktop-.*-mac-${cpu}\\.dmg$`, 'i'), new RegExp(`^nanoMuse-Desktop-.*-mac-${cpu}\\.zip$`, 'i')]
+      ? [new RegExp(`^Puck-Desktop-.*-mac-${cpu}\\.dmg$`, 'i'), new RegExp(`^Puck-Desktop-.*-mac-${cpu}\\.zip$`, 'i')]
       : platform === 'win32'
-        ? [/^nanoMuse-Desktop-.*-win-x64\.exe$/i]
+        ? [/^Puck-Desktop-.*-win-x64\.exe$/i]
         : appImage
           ? linux.reverse()
           : linux
@@ -688,12 +688,12 @@ export async function checkForUpdate(current: string, fetchImpl: Fetch = fetch a
       ...base,
       latest,
       newer: compareVersions(latest, current) > 0,
-      page: `https://nanomuse.cn/dl/${rel.tag}/`,
-      assets: (rel.assets ?? []).flatMap((a) => (a.name ? [{ name: a.name, url: `https://nanomuse.cn/dl/${rel.tag}/${a.name}`, size: Number(a.size ?? 0) || 0 }] : [])),
-      source: 'nanomuse.cn',
+      page: `https://github.com/FelixSteindorff/PuckAgent/releases/tag/${rel.tag}`,
+      assets: (rel.assets ?? []).flatMap((a) => (a.name ? [{ name: a.name, url: `https://github.com/FelixSteindorff/PuckAgent/releases/download/${rel.tag}/${a.name}`, size: Number(a.size ?? 0) || 0 }] : [])),
+      source: 'index',
     }
   } catch (error: unknown) {
-    errors.push(`nanomuse.cn: ${error instanceof Error ? error.message : String(error)}`)
+    errors.push(`index: ${error instanceof Error ? error.message : String(error)}`)
   }
   try {
     const rel = (await get(RELEASES_API)) as { tag_name?: string; html_url?: string; body?: string; assets?: { name?: string; browser_download_url?: string; size?: number }[] }

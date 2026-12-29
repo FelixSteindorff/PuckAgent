@@ -177,6 +177,7 @@ export class HubClient {
     devices: new Set<Listener>(),
     profile: new Set<(rev: number, device: string) => void>(),
     docs: new Set<(rev: number, names: string[], device: string) => void>(),
+    feed: new Set<(cursor: number, from: string) => void>(),
     providers: new Set<(rev: number, ids: string[], device: string, enabled?: boolean) => void>(),
     sync: new Set<(cursor: number, device: string) => void>(),
     working: new Set<(frame: HubWorking) => void>(),
@@ -254,6 +255,12 @@ export class HubClient {
   onDocs(listener: (rev: number, names: string[], device: string) => void): () => void {
     this.listeners.docs.add(listener)
     return () => this.listeners.docs.delete(listener)
+  }
+
+  /** The account's Feed changed on another device. */
+  onFeed(listener: (cursor: number, from: string) => void): () => void {
+    this.listeners.feed.add(listener)
+    return () => this.listeners.feed.delete(listener)
   }
 
   /** The account's synced own-key API providers changed on another device. */
@@ -524,6 +531,9 @@ export class HubClient {
         for (const listener of this.listeners.docs) listener(Number(frame.rev ?? 0), names, String(frame.device ?? ''))
         return
       }
+      case 'feed':
+        for (const listener of this.listeners.feed) listener(Number(frame.cursor ?? 0), String(frame.from ?? ''))
+        return
       case 'providers': {
         const ids = Array.isArray(frame.ids) ? frame.ids.filter((id): id is string => typeof id === 'string') : []
         const enabled = typeof frame.enabled === 'boolean' ? frame.enabled : undefined

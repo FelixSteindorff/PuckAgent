@@ -16,7 +16,7 @@ execFileSync(
     "--linux",
     "deb",
     "--arm64",
-    "-c.linux.artifactName=nanoMuse-Desktop-${version}-linux-arm64.${ext}",
+    "-c.linux.artifactName=Puck-Desktop-${version}-linux-arm64.${ext}",
     "--publish",
     "never",
   ],

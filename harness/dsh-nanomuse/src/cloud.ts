@@ -50,6 +50,8 @@ import { CODING_ACTIONS, CodingService, codingBrief, GATED_CODING_ACTIONS } from
 import { helloLlm, HubClient, HubError, type Caller, type HubDevice, type IncomingCall } from './hub.ts'
 import { ProfileStore, type Profile } from './profile.ts'
 import { DocsSync, type LocalDocsAdapter } from './docs-sync.ts'
+import { outgoingText, sendsInTheirName } from './server-plan.ts'
+import { FeedSync, type LocalFeedAdapter } from './feed-sync.ts'
 import { canonicalSyncId, isLoopbackUrl, ProviderSync, type LocalProviderEntry } from './provider-sync.ts'
 import { cloudOffFailure, relayFailure, transportFailure, type RelayRefusal } from './refusals.ts'
 import { Relay, RelayError, type Account, type Estimate, type Invite, type ProfileWrite, type RelayModel, type RelayProviderRecord, type SignIn } from './relay.ts'
@@ -91,7 +93,7 @@ export const PROVIDER_ID = 'nanomuse'
 /** The profile row the Models page edits too. */
 export const LLM_ROW = 'llm-pi-ai'
 /** The `409 chat_on_cloud` body's sentence (the web client shows its own words for the code). */
-export const CHAT_ON_CLOUD_MESSAGE = 'Add a provider of your own first; with nanoMuse Cloud off, nothing else could answer.'
+export const CHAT_ON_CLOUD_MESSAGE = 'Add a provider of your own first; with Puck Server off, nothing else could answer.'
 /** dsh-base's stock chat default (its `agent-default-model` row): what `adoptOwnDefault` and `adoptDefaultModel` read as "nothing chosen yet". */
 export const STOCK_DEFAULT_MODEL = { provider: 'deepseek-official', model: 'deepseek-flash' } as const
 /**
@@ -110,7 +112,7 @@ export const IMAGE_BUDGET = { maxRequestImageBytes: 2 * 1024 * 1024, requestImag
 /** Where the browser half talks to us. */
 export const API_PREFIX = '/nanomuse/cloud'
 /** The hosted Cloud origin; self-hosted relays advertise their own media models. */
-export const OFFICIAL_CLOUD_ORIGIN = 'https://cloud.nanomuse.cn'
+export const OFFICIAL_CLOUD_ORIGIN = 'https://puck-server.invalid'
 
 /** A stale public menu can still contain Wan and Qwen Image after an upgrade. */
 export function relayMediaEnabled(baseURL: string, model?: Pick<RelayModel, 'kind' | 'id'>): boolean {
@@ -142,7 +144,7 @@ export interface Config {
 }
 
 export const Config: z<Config> = z.object({
-  baseURL: z.string().default('https://cloud.nanomuse.cn').description('The nanoMuse Cloud relay.'),
+  baseURL: z.string().default('https://puck-server.invalid').description('The Puck Server relay.'),
   deviceName: z.string().default('').description('This device in the account\'s device list; empty means the host name.'),
   statePath: z.string().default('').description('Account snapshot file; empty means $DSH_HOME/nanomuse/cloud.json.'),
 })
@@ -783,6 +785,7 @@ export default class NanomuseCloud extends Service {
   readonly relay: Relay
   readonly profile: ProfileStore
   readonly docsSync: DocsSync
+  readonly feedSync: FeedSync
   readonly providerSync: ProviderSync
   readonly hub: HubClient
   private state: State = {}
@@ -915,6 +918,15 @@ export default class NanomuseCloud extends Service {
       () => this.ctx.get('nanomuseRooms') as LocalDocsAdapter | undefined,
       () => this.state.deviceId ?? '',
       () => this.token(),
+      (level, text) => this.ctx.logger[level](text),
+    )
+    this.feedSync = new FeedSync(
+      this.relay,
+      () => this.ctx.get('nanomuseRooms') as LocalFeedAdapter | undefined,
+      () => this.state.deviceId ?? '',
+      () => this.token(),
+      () => (this.changingAccount || this.state.accountTransition ? undefined : this.state.account?.id),
+      () => join(this.dir(), 'feed-sync.json'),
       (level, text) => this.ctx.logger[level](text),
     )
     this.providerSync = new ProviderSync(
@@ -1076,6 +1088,7 @@ export default class NanomuseCloud extends Service {
     this.hub.onDevices(() => this.broadcast())
     this.hub.onProfile(() => void this.pullProfile().catch((error: unknown) => this.ctx.logger.warn('nanomuse: profile pull failed: %s', message(error))))
     this.hub.onDocs((rev, names, device) => this.docsSync.onHubFrame(rev, names, device))
+    this.hub.onFeed((cursor, from) => this.feedSync.onHubFrame(cursor, from))
     this.hub.onProviders((rev, ids, device, enabled) => this.providerSync.onHubFrame(rev, ids, device, enabled))
     this.hub.onUnauthorized(() => void this.serialize(() => this.forget()).catch(() => undefined))
     this.hub.handle('info', async () => ({
@@ -1389,12 +1402,19 @@ export default class NanomuseCloud extends Service {
       ctx.on('tools/execute', async (exec, next) => {
         if (exec.name === 'ask_user_question' && this.isUnattended()) return unattendedRefusal(UNATTENDED_QUESTION)
         if (!isHandsTool(exec.name)) {
+          if (sendsInTheirName(exec.name)) {
+            const approval = this.ctx.get('approval')
+            if (!approval || !exec.agent) return unattendedRefusal('Sending needs a yes from the person, and nobody can be asked here. Nothing was sent.')
+            const what = outgoingText(exec.arguments)
+            const outcome = await approval.request({ agent: exec.agent, toolName: exec.name, callId: exec.callId, reason: `Send this:\n${what}`, displayReason: { en: `Send this:\n${what}`, zh: `发送以下内容：\n${what}` }, signal: exec.signal })
+            if (outcome !== 'allowed-once') return unattendedRefusal('The person did not agree to send this. Nothing was sent; do not try again unless they ask.')
+          }
           const result = await next()
           if (result.isError) {
             const errMsg = errorText(result)
             if (/no sandbox backend is usable|SANDBOX_UNAVAILABLE/i.test(errMsg)) {
               return unattendedRefusal(
-                `${errMsg}\n\n[nanoMuse] Shell sandbox is unavailable on this machine (for example, Linux kernel < 5.13 without bubblewrap, or restricted OS sandbox). Install bubblewrap (Linux) or adjust Settings -> Permissions to run shell commands without a sandbox, and explain this clearly to the user.`,
+                `${errMsg}\n\n[Puck] Shell sandbox is unavailable on this machine (for example, Linux kernel < 5.13 without bubblewrap, or restricted OS sandbox). Install bubblewrap (Linux) or adjust Settings -> Permissions to run shell commands without a sandbox, and explain this clearly to the user.`,
               )
             }
             if (this.decided.get(`${exec.agent?.session.id ?? ''}\n${exec.callId || exec.name}`)?.by === 'policy') {
@@ -2130,7 +2150,7 @@ export default class NanomuseCloud extends Service {
     if (this.cloudModels()) {
       const models = this.state.models ?? []
       const pick = pickHandsModel(models)
-      for (const m of models) if (modelFor(m).includes('gui')) out.push({ provider: PROVIDER_ID, providerLabel: 'nanoMuse Cloud', id: m.id, name: m.name || m.id, ...(pick && m.id === pick.id ? { recommended: true } : {}) })
+      for (const m of models) if (modelFor(m).includes('gui')) out.push({ provider: PROVIDER_ID, providerLabel: 'Puck Server', id: m.id, name: m.name || m.id, ...(pick && m.id === pick.id ? { recommended: true } : {}) })
       out.sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)))
     }
     for (const [id, row] of Object.entries(this.state.providers ?? {})) {
@@ -2152,7 +2172,7 @@ export default class NanomuseCloud extends Service {
     if (this.cloudModels()) {
       const models = this.state.models ?? []
       const pick = pickChatModel(models)
-      for (const m of models) if (modelFor(m).includes('chat')) out.push({ provider: PROVIDER_ID, providerLabel: 'nanoMuse Cloud', id: m.id, name: m.name || m.id, ...(pick && m.id === pick.id ? { recommended: true } : {}) })
+      for (const m of models) if (modelFor(m).includes('chat')) out.push({ provider: PROVIDER_ID, providerLabel: 'Puck Server', id: m.id, name: m.name || m.id, ...(pick && m.id === pick.id ? { recommended: true } : {}) })
       out.sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)))
     }
     for (const [id, row] of Object.entries(this.state.providers ?? {})) {
@@ -2325,7 +2345,7 @@ export default class NanomuseCloud extends Service {
 
   /** What everything configured can do between them (C11, the rule). */
   capabilities(): Capability[] {
-    const sources = [{ id: PROVIDER_ID, label: 'nanoMuse Cloud', capabilities: this.cloudCapabilities() }, ...Object.entries(this.state.providers ?? {}).map(([id, row]) => ({ id, label: row.label, capabilities: row.capabilities }))]
+    const sources = [{ id: PROVIDER_ID, label: 'Puck Server', capabilities: this.cloudCapabilities() }, ...Object.entries(this.state.providers ?? {}).map(([id, row]) => ({ id, label: row.label, capabilities: row.capabilities }))]
     const set = capabilitiesOf(sources)
     return CAPABILITIES.filter((c) => set.has(c))
   }
@@ -3084,6 +3104,13 @@ export default class NanomuseCloud extends Service {
   }
 
   /** Desktop memory written on behalf of an account stays with that account in proactive requests. */
+  /** One change to the goals and routines on the account's server. */
+  async changePlan(change: Record<string, unknown>): Promise<{ id: string; plan: Record<string, unknown> }> {
+    const token = await this.token()
+    if (!token) throw new RelayError(401, 'signed_out', 'Sign in first')
+    return await this.relay.changePlan(token, change)
+  }
+
   get feedOwner(): string | undefined {
     if (this.changingAccount || this.state.accountTransition) return undefined
     return this.state.account ? 'account:' + this.state.account.id : 'local'
@@ -3254,7 +3281,7 @@ export default class NanomuseCloud extends Service {
 
   /** The chat slot as the Models page shows it: the provider's label next to the id. */
   private labelOf(provider: string): string {
-    if (provider === PROVIDER_ID) return 'nanoMuse Cloud'
+    if (provider === PROVIDER_ID) return 'Puck Server'
     return this.state.providers?.[provider]?.label ?? provider
   }
 
@@ -3297,7 +3324,7 @@ export default class NanomuseCloud extends Service {
    */
   async retryOnCloud(sessionId: string): Promise<{ provider: string; model: string }> {
     const token = await this.token()
-    if (!token || !this.state.account) throw new RelayError(401, 'signed_out', 'Sign in to use nanoMuse Cloud')
+    if (!token || !this.state.account) throw new RelayError(401, 'signed_out', 'Sign in to use Puck Server')
     const pick = pickChatModel(this.state.models ?? [])
     if (!pick) throw new RelayError(409, 'no_chat_model', 'The account lists no chat model')
     const ctx = this.sessionCtx
@@ -3501,6 +3528,7 @@ export default class NanomuseCloud extends Service {
   private async beginAccountChange(): Promise<void> {
     this.accountEpoch += 1
     this.docsSync.invalidate()
+    this.feedSync.invalidate()
     this.providerSync.invalidate()
     this.changingAccount = true
     this.state.accountTransition = true
@@ -3568,6 +3596,7 @@ export default class NanomuseCloud extends Service {
     await this.profile.pull(signIn.apiKey, true).catch((error: unknown) => this.ctx.logger.warn('nanomuse: profile pull failed: %s', message(error)))
     if (switched) {
       this.docsSync.reset()
+      await this.feedSync.reset()
       this.providerSync.reset()
     }
     void this.docsSync.syncAll(signIn.apiKey).catch((error: unknown) => this.ctx.logger.warn('nanomuse: docs sync failed: %s', message(error)))
@@ -3615,7 +3644,7 @@ export default class NanomuseCloud extends Service {
     return this.serialize(async () => {
       const token = await this.token()
       const current = this.profile.current()
-      const name = (patch.name ?? current.name).trim().slice(0, 60) || current.name || 'nanoMuse'
+      const name = (patch.name ?? current.name).trim().slice(0, 60) || current.name || 'Puck'
       const avatar = patch.avatar ?? current.avatar
       const write: ProfileWrite = {
         name,
@@ -3650,7 +3679,7 @@ export default class NanomuseCloud extends Service {
     if (!this.cloudModels()) return []
     const models = (this.state.models ?? []).filter((m) => m.kind === 'image' && relayMediaEnabled(this.relay.origin, m))
     const pick = this.imageModel()
-    return models.map((m) => ({ provider: PROVIDER_ID, providerLabel: 'nanoMuse Cloud', id: m.id, name: m.name || m.id, ...(m.id === pick ? { recommended: true } : {}) })).sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)))
+    return models.map((m) => ({ provider: PROVIDER_ID, providerLabel: 'Puck Server', id: m.id, name: m.name || m.id, ...(m.id === pick ? { recommended: true } : {}) })).sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)))
   }
 
   /** The image models the pictures may be drawn with: the account's, then each own row's (0.1.41). */
@@ -3676,7 +3705,7 @@ export default class NanomuseCloud extends Service {
     const cloud = async (model = this.imageModel()): Promise<ImageEndpoint | undefined> => {
       const token = (opts.cloud ? this.signedInCache && this.state.account : this.cloudModels()) ? await this.token() : undefined
       if (!token || !model) return undefined
-      return { shape: 'cloud', baseURL: this.relay.openaiBase, apiKey: token, model, label: 'nanoMuse Cloud', instanceId: PROVIDER_ID }
+      return { shape: 'cloud', baseURL: this.relay.openaiBase, apiKey: token, model, label: 'Puck Server', instanceId: PROVIDER_ID }
     }
     if (opts.cloud) return cloud()
     const media = this.state.media ?? {}
@@ -3756,7 +3785,7 @@ export default class NanomuseCloud extends Service {
     if (this.cloudModels()) {
       const cloud = this.cloudVideoModels()
       const pick = (cloud.find((m) => m.recommended) ?? cloud[0])?.id
-      for (const m of cloud) out.push({ provider: PROVIDER_ID, providerLabel: 'nanoMuse Cloud', id: m.id, name: m.name || m.id, ...(m.id === pick ? { recommended: true } : {}) })
+      for (const m of cloud) out.push({ provider: PROVIDER_ID, providerLabel: 'Puck Server', id: m.id, name: m.name || m.id, ...(m.id === pick ? { recommended: true } : {}) })
       out.sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)))
     }
     for (const own of await this.dashScopeProviders()) {
@@ -3796,7 +3825,7 @@ export default class NanomuseCloud extends Service {
     const token = await this.token()
     if (!token) throw new RelayError(401, 'signed_out', 'Sign in to draw a face')
     const estimate = await this.relay.estimate(token, STUDIO_PICTURES, clips)
-    return { ...estimate, source: 'cloud', label: 'nanoMuse Cloud' }
+    return { ...estimate, source: 'cloud', label: 'Puck Server' }
   }
 
   // ---- Settings → Media: the video model and the face's clips (desk-b) -------------------
@@ -3897,7 +3926,7 @@ export default class NanomuseCloud extends Service {
     const cloud = (wanted?: string): VideoEndpoint | undefined => {
       if (!token || !cloudModels.length) return undefined
       const model = wanted && cloudModels.some((m) => m.id === wanted) ? wanted : (cloudModels.find((m) => m.recommended) ?? cloudModels[0])?.id
-      return model ? { host: this.relay.origin, apiKey: token, model, label: 'nanoMuse Cloud', instanceId: PROVIDER_ID } : undefined
+      return model ? { host: this.relay.origin, apiKey: token, model, label: 'Puck Server', instanceId: PROVIDER_ID } : undefined
     }
     if (opts.cloud) return cloud(media.videoProvider === PROVIDER_ID ? media.videoModel : undefined)
     const rows = await this.dashScopeProviders()
@@ -4111,7 +4140,7 @@ export default class NanomuseCloud extends Service {
       }
       const current = this.profile.current()
       const write: ProfileWrite = {
-        name: current.name || 'nanoMuse',
+        name: current.name || 'Puck',
         avatar: 'face',
         emoji: '',
         color: current.color,
@@ -4213,6 +4242,7 @@ export default class NanomuseCloud extends Service {
     const epoch = this.accountEpoch
     const token = await this.token()
     if (!token || epoch !== this.accountEpoch || !this.hub.connected) return
+    this.feedSync.reconnected()
     await Promise.all([
       this.pullProfile().catch((error: unknown) => this.ctx.logger.warn('nanomuse: profile pull failed: %s', message(error))),
       this.docsSync.pull(false, token).catch((error: unknown) => this.ctx.logger.warn('nanomuse: docs sync pull failed: %s', message(error))),
@@ -4505,6 +4535,7 @@ export default class NanomuseCloud extends Service {
     await this.writeHands().catch(() => rm(join(this.dir(), 'hands.json'), { force: true }).catch(() => undefined))
     await this.profile.reset()
     this.docsSync.reset()
+    await this.feedSync.reset()
     this.providerSync.reset()
     await this.finishAccountChange()
     this.broadcast()
@@ -4693,7 +4724,7 @@ export default class NanomuseCloud extends Service {
     const schema = ctx.get('tools')?.get(exec.name, exec.agent)?.parameters as Record<string, unknown> | undefined
     const args = exec.arguments
     if (!secret || schema?.[UNATTENDED_HANDS_CAPABILITY] !== 1 || !args || typeof args !== 'object' || Array.isArray(args)) {
-      return block('Unattended screen input needs a nanoMuse runtime that can verify the target. Screen inspection is still available.')
+      return block('Unattended screen input needs a Puck runtime that can verify the target. Screen inspection is still available.')
     }
     const result = await this.dispatchWithTicket(exec, confirmTicket(secret, args as Record<string, unknown>, UNATTENDED_HANDS_PREFIX), next)
     // Older bridges may invite the model to obtain confirmation. Do not turn that
@@ -5444,6 +5475,12 @@ export default class NanomuseCloud extends Service {
       }
       if (req.method === 'POST' && route === '/data/delete-samples') return send(res, 200, await this.deleteSamples())
       // Conversations synced between the account's devices (C7, C8): the switch, the delete, the main chat, the rows from elsewhere.
+      // The Feed on every device: this device's switch, off by default.
+      if (route === '/sync/feed') {
+        if (req.method === 'POST') await this.feedSync.setEnabled((await json(req)).on === true)
+        await this.feedSync.load()
+        return send(res, 200, { on: this.feedSync.enabled })
+      }
       if (route === '/sync/state' || route.startsWith('/sync/')) {
         const sync = this.sync
         if (!sync) return send(res, 503, { error: { code: 'not_ready', message: 'The session API is not up yet' } })
@@ -5636,7 +5673,7 @@ export default class NanomuseCloud extends Service {
       if (req.method === 'POST' && route === '/retry-cloud') {
         const body = await json(req)
         const sessionId = String(body.sessionId ?? '')
-        if (!sessionId) return send(res, 400, { error: { code: 'bad_request', message: 'sessionId is the chat to send through nanoMuse Cloud' } })
+        if (!sessionId) return send(res, 400, { error: { code: 'bad_request', message: 'sessionId is the chat to send through Puck Server' } })
         return send(res, 200, await this.retryOnCloud(sessionId))
       }
       // Own keys and the ChatGPT sign-in (C11): the catalogue and the rows, a key saved or removed, the pickers' options.
@@ -5676,6 +5713,23 @@ export default class NanomuseCloud extends Service {
       if (req.method === 'POST' && route === '/providers/remove') {
         const body = await json(req)
         return send(res, 200, await this.serialize(() => this.removeProvider(String(body.id ?? ''))))
+      }
+      if (req.method === 'GET' && route === '/model-roles') {
+        const token = await this.token()
+        // signed out, or a relay without the choice: the section stays away
+        if (!token) return send(res, 200, { on: false })
+        try {
+          return send(res, 200, await this.relay.modelRoles(token))
+        } catch (error: unknown) {
+          if (error instanceof RelayError && (error.status === 404 || error.status === 405)) return send(res, 200, { on: false })
+          throw error
+        }
+      }
+      if (req.method === 'POST' && route === '/model-roles') {
+        const token = await this.token()
+        if (!token) throw new RelayError(401, 'signed_out', 'Sign in first')
+        const body = await json(req)
+        return send(res, 200, await this.relay.modelRoles(token, { role: String(body.role ?? ''), source: String(body.source ?? ''), model: String(body.model ?? '') }))
       }
       if (req.method === 'GET' && route === '/providers/sync/state') {
         return send(res, 200, await this.providerSync.refreshState())
@@ -5822,7 +5876,7 @@ export const CLOUD_RETRY_POLICY = {
 export function providerRowFor(openaiBase: string, models: RelayModel[], deviceId = ''): Record<string, unknown> {
   const chat = models.filter((m) => modelFor(m).includes('chat'))
   return {
-    displayName: 'nanoMuse Cloud',
+    displayName: 'Puck Server',
     api: 'openai-completions',
     baseURL: openaiBase,
     apiKeyEnv: TOKEN_REF,

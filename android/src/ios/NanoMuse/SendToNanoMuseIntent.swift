@@ -12,9 +12,9 @@ import UniformTypeIdentifiers
 
 @available(iOS 17.0, *)
 struct SendToNanoMuseIntent: AppIntent {
-    static var title: LocalizedStringResource = "Send to nanoMuse"
+    static var title: LocalizedStringResource = "Send to Puck"
     static var description = IntentDescription(
-        "Send text, a screenshot, or an image to nanoMuse from Shortcuts, Action Button, or Back Tap."
+        "Send text, a screenshot, or an image to Puck from Shortcuts, Action Button, or Back Tap."
     )
     static var openAppWhenRun = false
 
@@ -40,13 +40,13 @@ struct SendToNanoMuseIntent: AppIntent {
 
     @Parameter(
         title: "Wait for Result",
-        description: "Wait until nanoMuse finishes replying and return the response text to Shortcuts.",
+        description: "Wait until Puck finishes replying and return the response text to Shortcuts.",
         default: false
     )
     var waitForResult: Bool
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Send \(\.$text) to nanoMuse") {
+        Summary("Send \(\.$text) to Puck") {
             \.$image
             \.$session
             \.$waitForResult
@@ -57,7 +57,7 @@ struct SendToNanoMuseIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         let trimmedText = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty || image != nil else {
-            let msg = AppLocalized("Provide text or an image to send to nanoMuse.")
+            let msg = AppLocalized("Provide text or an image to send to Puck.")
             return .result(value: "", dialog: IntentDialog(stringLiteral: msg))
         }
 
@@ -125,7 +125,7 @@ struct SendToNanoMuseIntent: AppIntent {
         }
 
         let sid = vm.sessionId ?? ""
-        let startedMsg = AppLocalized("Sent to nanoMuse.")
+        let startedMsg = AppLocalized("Sent to Puck.")
         return .result(value: sid, dialog: IntentDialog(stringLiteral: startedMsg))
     }
 }

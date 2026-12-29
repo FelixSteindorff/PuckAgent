@@ -385,7 +385,7 @@ def test_without_an_image_model_the_chat_says_so(settings: Settings) -> None:
 @pytest.mark.parametrize(
     ("base", "host"),
     [
-        ("https://cloud.nanomuse.cn/v1", "https://cloud.nanomuse.cn"),
+        ("https://puck-server.invalid/v1", "https://puck-server.invalid"),
         ("https://dashscope.aliyuncs.com/compatible-mode/v1", "https://dashscope.aliyuncs.com"),
         ("https://dashscope.aliyuncs.com/api/v1", "https://dashscope.aliyuncs.com"),
     ],
@@ -395,7 +395,7 @@ def test_video_host_is_the_root_of_the_model_url(base: str, host: str) -> None:
         base_url=base,
         api_key="k",
         image_model="i",
-        cloud="nanomuse" in base,
+        cloud="puck-server" in base,
         video_model="wan2.2-i2v-flash",
     )
     assert ep.video_host == host and ep.clips
@@ -416,8 +416,8 @@ def test_hosted_media_uses_current_menu_without_submitting_voice_free_avatar_cli
     studio_server,
 ) -> None:
     _, service, _ = studio_server
-    service.hub.cloud.base_url = "https://cloud.nanomuse.cn"
-    service.settings.llm.base_url = "https://cloud.nanomuse.cn/v1"
+    service.hub.cloud.base_url = "https://puck-server.invalid"
+    service.settings.llm.base_url = "https://puck-server.invalid/v1"
     service.settings.llm.image_model = "qwen-image-3.0"
     service.settings.llm.video_model = "wan2.2-i2v-flash"
     service.hub.models = [

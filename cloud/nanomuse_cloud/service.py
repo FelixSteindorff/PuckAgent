@@ -174,7 +174,7 @@ SAMPLE_KEEPS = {
     "not_kept": [
         "who you are (account phone/e-mail is replaced by a keyed pseudonym; raw identifiers and IPs are excluded)",
         "synced API provider keys or credentials",
-        "any raw data from accounts with Help improve nanoMuse turned off",
+        "any raw data from accounts with Help improve Puck turned off",
     ],
 }
 
@@ -926,7 +926,7 @@ class Cloud:
                 raise CloudError(
                     403,
                     "client_not_supported",
-                    "Please sign up from the nanoMuse app or web console.",
+                    "Please sign up from the Puck app or web console.",
                     {"client": bot_tag},
                 )
         check_ip = (ip or who.ip or "").strip()
@@ -1335,7 +1335,7 @@ class Cloud:
 
     def session_key(self, caller: Caller, device: str, ttl_s: int) -> tuple[str, int]:
         """A key that stops working on its own after `ttl_s` (at most 90 days), for a place
-        that should not hold a standing one. nanoMuse Web gets one at sign-in and the
+        that should not hold a standing one. Puck Web gets one at sign-in and the
         gateway keeps nothing. Issued to the account of the key making the request; the
         requesting key is untouched (the caller revokes it if it has no further use for it).
         A session key cannot mint another: otherwise a key that lapses in an hour could
@@ -1953,7 +1953,7 @@ class Cloud:
             raise CloudError(
                 410,
                 "hosted_media_retired",
-                f"nanoMuse Cloud no longer generates {noun}. Add your own image or video "
+                f"Puck Server no longer generates {noun}. Add your own image or video "
                 "provider and API key in Settings → Models, then try again.",
                 {"kind": kind, "action": "configure_own_provider"},
             )
@@ -1968,7 +1968,7 @@ class Cloud:
         if m is not None:
             raise CloudError(404, "model_not_offered", f"{model_id!r} is a {m.kind} model, not a {kind} one; choose one of: {offered}")
         more = ", or any model of the provider's by its id" if self.any_model(caller) else ""
-        raise CloudError(404, "model_not_offered", f"nanoMuse Cloud does not offer {model_id!r}; choose one of: {offered}{more}")
+        raise CloudError(404, "model_not_offered", f"Puck Server does not offer {model_id!r}; choose one of: {offered}{more}")
 
     def offered_models(self) -> tuple[ModelSpec, ...]:
         """The configured menu after operator feature switches are applied."""
@@ -2028,7 +2028,7 @@ class Cloud:
             raise CloudError(
                 402,
                 "out_of_tokens",
-                "Your nanoMuse Cloud grant is used up. Add your own model key under Settings → Providers to keep going.",
+                "Your Puck Server grant is used up. Add your own model key under Settings → Providers to keep going.",
             )
         t = now()
         if self.in_flight.full(caller.account_id):
@@ -2475,6 +2475,8 @@ class Cloud:
         "identity": 65_536,
         "memory": 262_144,
         "agents": 131_072,
+        # the goals and routines of the account's always-on runtime, as JSON: the other devices show them
+        "plan": 131_072,
     }
     _DOC_SECRET_RE = re.compile(
         r"(?:"
@@ -2496,9 +2498,10 @@ class Cloud:
     def docs(self, caller: Caller, *, since_rev: int = 0, meta_only: bool = False) -> dict:
         rows = self.db.account_docs(caller.account_id, since_rev=since_rev)
         max_rev = self.db.account_docs_max_rev(caller.account_id)
-        out: dict[str, dict] = {}
+        out: list[dict] = []
         for row in rows:
             item: dict = {
+                "name": str(row["name"]),
                 "rev": int(row["rev"]),
                 "sha256": str(row["sha256"]),
                 "updated_at": int(row["updated_at"]),
@@ -2506,7 +2509,7 @@ class Cloud:
             }
             if not meta_only:
                 item["content"] = str(row["content"])
-            out[str(row["name"])] = item
+            out.append(item)
         return {"rev": max_rev, "docs": out}
 
     def put_doc(
@@ -2569,6 +2572,25 @@ class Cloud:
         deleted = self.db.delete_account_docs(caller.account_id, key)
         self.note(caller.account_id, f"docs.delete:{key or 'all'}")
         return {"deleted": deleted}
+
+    def account_connectors(self, caller: Caller, kind: str = "") -> list[dict]:
+        """MCP servers the operator of a self-hosted relay set up for an account, by device kind.
+
+        ``CLOUD_CONNECTORS`` names a JSON file ``{account_id: {"phone": [{name, note, url, headers}]}}``.
+        Each kind has its own key at the server, so a device gets only the list of its kind: the
+        kind its credential is bound to, and the one it names only while the credential is unbound.
+        """
+        path = self.s.connectors_file
+        if not path:
+            return []
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            log.warning("connectors file is not readable JSON; none handed out")
+            return []
+        kinds = data.get(caller.account_id) if isinstance(data, dict) else None
+        rows = kinds.get(caller.hub_device_kind or kind) if isinstance(kinds, dict) else None
+        return [r for r in rows or [] if isinstance(r, dict) and r.get("name") and r.get("url")]
 
     # -- own-key API provider sync (AES-256-GCM encrypted at rest) ----------------
 
@@ -3287,7 +3309,7 @@ class Cloud:
 
     def admin_turn(self, turn_id: str) -> dict | None:
         """One call of the record in full, with the account's hint, for the console.
-        Strictly hidden when the owning account has Help improve nanoMuse turned off."""
+        Strictly hidden when the owning account has Help improve Puck turned off."""
         r = self.db.turn(turn_id)
         if r is None or not self.db.account_contributes(str(r["account_id"])):
             return None
@@ -3298,7 +3320,7 @@ class Cloud:
 
     def admin_turn_group_one(self, turn_key: str) -> dict | None:
         """One Turn (question) laid out in full by its ``turn_key`` — on-demand expansion.
-        Strictly hidden when the owning account has Help improve nanoMuse turned off."""
+        Strictly hidden when the owning account has Help improve Puck turned off."""
         key = (turn_key or "").strip()[:96]
         if not key:
             return None
@@ -3977,7 +3999,7 @@ class Cloud:
             raise CloudError(
                 410,
                 "hosted_media_retired",
-                f"nanoMuse Cloud no longer generates {noun}. Add your own {kind} provider "
+                f"Puck Server no longer generates {noun}. Add your own {kind} provider "
                 "and API key in Settings → Models to use this feature.",
                 {"kind": kind, "action": "configure_own_provider"},
             )
@@ -3986,14 +4008,14 @@ class Cloud:
         if images:
             m = self.model_for(image_model, "image", caller) if image_model else next((x for x in self.s.models if x.kind == "image"), None)
             if m is None:
-                raise CloudError(404, "model_not_offered", "nanoMuse Cloud offers no image model")
+                raise CloudError(404, "model_not_offered", "Puck Server offers no image model")
             c = m.image_cost_uy(size) * images
             cost += c
             parts.append({"kind": "image", "model": m.id, "count": images, "cny": self.s.uy_to_cny(c)})
         if clips:
             m = self.model_for(video_model, "video", caller) if video_model else next((x for x in self.s.models if x.kind == "video"), None)
             if m is None:
-                raise CloudError(404, "model_not_offered", "nanoMuse Cloud offers no video model")
+                raise CloudError(404, "model_not_offered", "Puck Server offers no video model")
             c = m.video_cost_uy(m.clip_seconds) * clips
             cost += c
             parts.append({"kind": "video", "model": m.id, "count": clips, "seconds": m.clip_seconds, "cny": self.s.uy_to_cny(c)})

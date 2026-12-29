@@ -19,7 +19,7 @@ final class NanoMuseOwnSchemeTests: XCTestCase {
         XCTAssertEqual(read("NanoMuse://settings/soul"), "minis://settings/soul")
         XCTAssertEqual(read("nanomuse://session/abc/index.html?title=x&y=1"), "minis://session/abc/index.html?title=x&y=1")
         XCTAssertEqual(read("minis://attachments/a.png"), "minis://attachments/a.png")
-        XCTAssertEqual(read("https://nanomuse.cn/"), "https://nanomuse.cn/")
+        XCTAssertEqual(read("https://github.com/FelixSteindorff/PuckAgent"), "https://github.com/FelixSteindorff/PuckAgent")
         // the host part is not a scheme
         XCTAssertEqual(read("https://nanomuse.cn/nanomuse://x"), "https://nanomuse.cn/nanomuse://x")
         // a host with no path still has a host

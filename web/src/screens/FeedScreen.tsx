@@ -99,7 +99,7 @@ function AccountFeed() {
   const { data: posts, setData: setPosts } = postsRequest;
   const upcoming = upcomingRequest.data;
   const calendar = calendarRequest.data;
-  const name = state.profile?.name ?? "nanoMuse";
+  const name = state.profile?.name ?? "Puck";
   const t = useT();
   const locale = useLocale();
 
@@ -113,6 +113,7 @@ function AccountFeed() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [infoPost, setInfoPost] = useState<FeedPost | null>(null);
+  const [readItem, setReadItem] = useState<FeedItem | null>(null);
   const [introAck, setIntroAck] = useState(() => readStorage(INTRO_ACK_KEY) === "1");
   const [writing, setWriting] = useState(false);
   const ackIntro = () => {
@@ -285,7 +286,8 @@ function AccountFeed() {
                     unseen={it.ts > state.feedSeenAt}
                     onOpen={() => {
                       if (it.kind === "artifact" && it.path) openFile(it.path);
-                      else openThread(it.thread);
+                      else if (it.thread) openThread(it.thread);
+                      else setReadItem(it);
                     }}
                   />
                 </li>
@@ -304,6 +306,15 @@ function AccountFeed() {
         onChange={setPosts}
         onWriteNow={(saved) => void writeNow(saved)}
       />
+      {/* a result from another device whose chat is not here: the text itself */}
+      <Sheet open={readItem !== null} onClose={() => setReadItem(null)} title={readItem ? localLabel(readItem.title) : undefined}>
+        {readItem && (
+          <div className="space-y-3 px-1 pb-2">
+            {readItem.device_name && <div className="text-[13px] text-muted">{t("From {device}", { device: readItem.device_name })}</div>}
+            <div className="md text-[15px] leading-[22px]"><Markdown text={readItem.text} /></div>
+          </div>
+        )}
+      </Sheet>
       <Sheet open={infoPost !== null} onClose={() => setInfoPost(null)} title={infoPost?.title}>
         {infoPost && (
           <div className="space-y-3 px-1 pb-2">
@@ -429,6 +440,7 @@ function PostCard({ post, onDiscuss, onInfo, onHandled }: {
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-[22px] leading-none">{AREA_EMOJI[post.area] ?? "📝"}</div>
           <div className="min-w-0 flex-1">
             <h3 className="text-[16px] font-semibold leading-[22px]">{post.title}</h3>
+            {post.device_name && <p className="mt-0.5 text-[12.5px] text-muted">{t("From {device}", { device: post.device_name })}</p>}
             {post.why_now && <p className="mt-1 text-sm text-muted">{post.why_now}</p>}
             <div className="md mt-1 text-[15px] leading-[22px] text-fg/85">
               <Markdown text={post.body} />
@@ -574,7 +586,7 @@ function FeedSettingsSheet({
             onChange={(v) => void routine({ followups: v })} disabled={!data} />
           {data?.followups_enabled !== false &&
             <Toggle label={t("Ask me in the main chat when a reply is due")}
-              hint={t("If you mentioned waiting for something, nanoMuse can check in once a day during daytime. You can reply in the chat.")}
+              hint={t("If you mentioned waiting for something, Puck can check in once a day during daytime. You can reply in the chat.")}
               checked={data?.chat_followups === true} disabled={!data}
               onChange={(v) => void routine({ chat_followups: v })} />}
           {data?.followups_enabled !== false &&
@@ -846,6 +858,7 @@ function FeedRow({ item, unseen, onOpen }: { item: FeedItem; unseen: boolean; on
         <Moon size={13} className="shrink-0" />
         <span className="truncate">
           {t("{label}: nothing new", { label: localLabel(item.title.replace(/^Working on your goal: /, "")) })}{item.text ? `: ${item.text}` : ""}
+          {item.device_name ? ` · ${t("From {device}", { device: item.device_name })}` : ""}
         </span>
         <span className="ml-auto shrink-0">{relativeTime(item.ts)}</span>
       </button>
@@ -871,9 +884,9 @@ function FeedRow({ item, unseen, onOpen }: { item: FeedItem; unseen: boolean; on
           <div className="mt-1.5 flex items-center gap-2 text-[12px] text-muted">
             <span>{relativeTime(item.ts)}</span>
             <span>·</span>
-            <span className="truncate">{item.thread === "main" ? t(item.thread_title) : item.thread_title}</span>
+            <span className="truncate">{item.device_name ? t("From {device}", { device: item.device_name }) : item.thread === "main" ? t(item.thread_title) : item.thread_title}</span>
             <span className="ml-auto flex items-center gap-1 text-accent font-medium">
-              {item.kind === "artifact" ? t("Open") : item.kind === "approval" || item.kind === "question" ? t("Answer") : t("Open chat")}
+              {item.kind === "artifact" ? t("Open") : item.kind === "approval" || item.kind === "question" ? t("Answer") : item.thread ? t("Open chat") : t("Read")}
               <ArrowRight size={13} />
             </span>
           </div>
