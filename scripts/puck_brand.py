@@ -102,6 +102,8 @@ RULES = [
     (re.compile(SITE + r"/dl/(v[\d.]+)/(?=[\w$-])"), rf"{GITHUB}/releases/download/\1/"),
     (re.compile(SITE + r"/dl/(v[\d.]+)/"), rf"{GITHUB}/releases/tag/\1"),
     (re.compile(SITE + r"/dl/"), f"{GITHUB}/releases/latest"),
+    # Android put its files behind the download page's address, which has no such folder here.
+    (re.compile(re.escape("${DOWNLOAD_URL}$rawTag/")), "$GITHUB_DOWNLOAD_BASE/$rawTag/"),
     (
         re.compile(
             SITE + r"/(?:docs/)?(own-key|privacy|desktop|cloud|ios|self-hosting)/?(?![\w/])"

@@ -522,10 +522,13 @@ async def test_a_waiter_that_leaves_the_queue_gives_its_place_back(stack, monkey
     app, client, sender, up, cloud = stack
     headers, _aid = await sign_up(client, sender)
     plain = {"model": "qwen3.8-27b", "messages": [{"role": "user", "content": "hi"}], "stream": True}
-    up.state.delay_s = 0.4
+    up.state.delay_s = 1.5
     tasks = [asyncio.create_task(client.post("/v1/chat/completions", headers=headers, json=plain)) for _ in range(3)]
-    await asyncio.sleep(0.15)
-    live = (await client.get("/v1/admin/live", headers=ADMIN)).json()
+    for _ in range(20):  # a slow machine needs a moment until all three are at the gate
+        await asyncio.sleep(0.05)
+        live = (await client.get("/v1/admin/live", headers=ADMIN)).json()
+        if live["gate"]["waiting"]:
+            break
     assert live["gate"] == {"active": 2, "waiting": 1, "limit": 2}
     tasks[2].cancel()
     with pytest.raises(asyncio.CancelledError):

@@ -336,9 +336,9 @@ object UpdateCheck {
             val shaName = apkName?.let { findAssetName(assets, "$it.sha256") }
             return ReleaseAsset(
                 version = version,
-                apkUrl = apkName?.let { "${DOWNLOAD_URL}$rawTag/$it" },
+                apkUrl = apkName?.let { "$GITHUB_DOWNLOAD_BASE/$rawTag/$it" },
                 fallbackApkUrl = apkName?.let { "$GITHUB_DOWNLOAD_BASE/$rawTag/$it" },
-                sha256Url = shaName?.let { "${DOWNLOAD_URL}$rawTag/$it" },
+                sha256Url = shaName?.let { "$GITHUB_DOWNLOAD_BASE/$rawTag/$it" },
                 apkSize = apkSize,
             )
         }
@@ -374,7 +374,7 @@ object UpdateCheck {
         return ReleaseAsset(
             version = version,
             apkUrl = directUrl,
-            fallbackApkUrl = apkName?.let { "${DOWNLOAD_URL}$rawTag/$it" },
+            fallbackApkUrl = apkName?.let { "$GITHUB_DOWNLOAD_BASE/$rawTag/$it" },
             sha256Url = shaUrl,
             apkSize = apkSize,
         )
