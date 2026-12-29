@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 from nanomuse.cloud import CLOUD_KEY, CloudClient, CloudError, model_url
 from nanomuse.hub import actions
 from nanomuse.hub.client import TASK_CALL_TIMEOUT_S, HubClient, HubError, IncomingCall
+from nanomuse.hub.connector_sync import ConnectorSync
 from nanomuse.hub.docs_sync import DocsSync
 from nanomuse.hub.profile import ProfileSync
 from nanomuse.hub.provider_sync import ProviderSync
@@ -108,6 +109,8 @@ class HubService:
         self.docs = DocsSync(self)
         # the model providers entered on any of the account's devices
         self.providers = ProviderSync(self)
+        # the tool servers shared by any of them
+        self.connectors = ConnectorSync(self)
         self._ensure_identity()
         # every call to the relay says which device it came from and which run it was in;
         # what happens around turns (and turns on the person's own key) goes up through
@@ -185,6 +188,7 @@ class HubService:
             self.profile.pull_soon()
             self.docs.pull_soon()
             self.providers.soon(0)
+            self.connectors.soon(0)
         telemetry.start()
 
     def _model_has_no_key(self) -> bool:
@@ -253,6 +257,7 @@ class HubService:
         await self.profile.stop()
         await self.docs.stop()
         await self.providers.stop()
+        await self.connectors.stop()
         await telemetry.stop()
         await self.cloud.close()
 
@@ -276,6 +281,7 @@ class HubService:
             on_docs=self.docs.on_frame,
             on_push=self.svc.count_phones_soon,
             on_providers=self.providers.on_frame,
+            on_connectors=self.connectors.on_frame,
             on_sync=self.svc.sync.on_frame,
             llm=self.llm_ids,
         )
@@ -415,9 +421,11 @@ class HubService:
         await self.profile.stop()
         await self.docs.stop()
         await self.providers.stop()
+        await self.connectors.stop()
         if previous and previous != str(account.get("id") or ""):
             self.docs.forget()
             self.providers.forget()
+            await self.connectors.leave_account()
         self.svc.app.vault.set(CLOUD_KEY, key)
         self.data["cloud"] = {
             "base_url": self.cloud.base_url,
@@ -460,6 +468,7 @@ class HubService:
         self.profile.pull_soon()
         self.docs.pull_soon()
         self.providers.soon(0)
+        self.connectors.soon(0)
         # the account's conversations (a different account starts from cursor 0)
         self.svc.sync.account_changed(str(account.get("id") or ""))
         # ``created`` rides along: a brand-new account is offered a password and the
@@ -577,6 +586,7 @@ class HubService:
         await self.profile.stop()
         await self.docs.stop()
         await self.providers.stop()
+        await self.connectors.stop()
         was_model = self._llm_is_cloud()
         self.svc.app.vault.delete(CLOUD_KEY)
         self.cloud.api_key = ""
@@ -588,6 +598,7 @@ class HubService:
         self.profile.forget()
         self.docs.forget()
         self.providers.forget()
+        await self.connectors.leave_account()
         self.svc.sync.signed_out()
         self._save()
         if was_model:
@@ -744,6 +755,7 @@ class HubService:
                 self.profile.pull_soon()
                 self.docs.pull_soon()
                 self.providers.soon(0)
+                self.connectors.soon(0)
             self._missed_updates = False
         self.publish()
 

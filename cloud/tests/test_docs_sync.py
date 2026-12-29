@@ -215,19 +215,19 @@ async def test_plan_document_and_connectors_by_device_kind(tmp_path):
     put = await client.put("/v1/me/docs/plan", headers=auth(key), json={"content": '{"goals":[]}', "device": "server"})
     assert put.status_code == 200 and put.json()["changed"]
 
-    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(key))).json() == {"connectors": []}
+    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(key))).json()["connectors"] == []
     account = cloud.authenticate(key).account_id
     file = tmp_path / "connectors.json"
     row = {"name": "sources", "url": "http://10.0.0.2/mcp"}
     file.write_text(json.dumps({account: {"phone": [row, {"name": "no url"}]}, "someone-else": {"phone": [{"name": "x", "url": "y"}]}}))
     cloud.s = replace(cloud.s, connectors_file=str(file))
-    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(key))).json() == {"connectors": [row]}
-    assert (await client.get("/v1/me/connectors?kind=computer", headers=auth(key))).json() == {"connectors": []}
+    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(key))).json()["connectors"] == [row]
+    assert (await client.get("/v1/me/connectors?kind=computer", headers=auth(key))).json()["connectors"] == []
     # a key bound to a device gets the list of its own kind, whatever it asks for
     phone = cloud._issue_key(account, "p", via="code", hub_device_id="phone-1234", hub_device_kind="phone")[0]
     pc = cloud._issue_key(account, "c", via="code", hub_device_id="pc-1234", hub_device_kind="computer")[0]
-    assert (await client.get("/v1/me/connectors?kind=computer", headers=auth(phone))).json() == {"connectors": [row]}
-    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(pc))).json() == {"connectors": []}
+    assert (await client.get("/v1/me/connectors?kind=computer", headers=auth(phone))).json()["connectors"] == [row]
+    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(pc))).json()["connectors"] == []
     assert (await client.get("/v1/me/connectors?kind=phone")).status_code == 401
     file.write_text("{")
-    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(phone))).json() == {"connectors": []}
+    assert (await client.get("/v1/me/connectors?kind=phone", headers=auth(phone))).json()["connectors"] == []

@@ -73,6 +73,12 @@ struct MCPFormSheet: View {
     @State private var copiedToast = false
     @State private var shareURL: URL?
 
+    // nanoMuse: every device of the account gets this server
+    @ObservedObject private var account = NanoMuseSharedConnections.shared
+    @State private var everywhere = false
+    @State private var sharing = false
+    @State private var sharingError: String?
+
     private var isEditing: Bool { server != nil }
 
     private var canSave: Bool {
@@ -146,10 +152,18 @@ struct MCPFormSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(!canSave)
+                .disabled(!canSave || sharing) // nanoMuse: sharing
                 .padding(.horizontal)
                 .padding(.vertical, 12)
                 .background(.bar)
+            }
+            // nanoMuse:
+            .alert(AppLocalized("Saved on this device, but not shared"), isPresented: Binding(
+                get: { sharingError != nil }, set: { if !$0 { sharingError = nil; dismiss() } }
+            )) {
+                Button(AppLocalized("OK"), role: .cancel) {}
+            } message: {
+                Text(sharingError ?? "")
             }
             // Self-dismissing "Copied" capsule, mirroring FileBrowserView.
             .overlay(alignment: .bottom) {
@@ -191,6 +205,19 @@ struct MCPFormSheet: View {
                                showEnvPicker: true)
             }
             oauthSection
+            sharingSection // nanoMuse:
+        }
+    }
+
+    // nanoMuse:
+    @ViewBuilder
+    private var sharingSection: some View {
+        if account.offers(buildConfig()) {
+            Section {
+                Toggle(AppLocalized("On all your devices"), isOn: $everywhere)
+            } footer: {
+                Text(AppLocalized("Your account keeps the address and the key encrypted, and every signed-in device connects by itself."))
+            }
         }
     }
 
@@ -464,6 +491,7 @@ struct MCPFormSheet: View {
     }
 
     private func populate() {
+        if sharingError == nil { everywhere = server.map(account.isShared) ?? account.shareNew } // nanoMuse:
         guard let server, name.isEmpty, url.isEmpty, command.isEmpty else { return }
         name = server.id
         note = server.note ?? ""
@@ -535,8 +563,27 @@ struct MCPFormSheet: View {
 
     private func save() {
         let config = store_addAndSyncSecret()
-        _ = config
-        dismiss()
+        // nanoMuse: the other devices follow; without the relay it is saved here all the same
+        let before = server.map(account.isShared) ?? false
+        guard account.offers(config), everywhere || before else {
+            if before, let server { NanoMuseAccountConnectors.removed(server) }
+            dismiss()
+            return
+        }
+        sharing = true
+        Task {
+            defer { sharing = false }
+            do {
+                if before, !everywhere, let server {
+                    try await NanoMuseAccountConnectors.share(server, false)
+                } else {
+                    try await NanoMuseAccountConnectors.share(config, true, instead: server)
+                }
+                dismiss()
+            } catch {
+                sharingError = error.localizedDescription
+            }
+        }
     }
 
     /// Persist the config, keep the Keychain secret in lockstep, and refresh

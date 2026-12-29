@@ -23,7 +23,7 @@ from nanomuse import connectors
 from nanomuse.background import keep_task
 from nanomuse.cloud import DEFAULT_CHAT_MODEL as DEFAULT_CLOUD_MODEL
 from nanomuse.cloud import DEFAULT_GUI_MODEL as DEFAULT_CLOUD_GUI_MODEL
-from nanomuse.cloud import model_url
+from nanomuse.cloud import CloudError, model_url
 from nanomuse.config import (
     CHATGPT_PROVIDER,
     PROTOCOLS,
@@ -679,6 +679,7 @@ class Connections:
                     "connected": m.name in live_tools or m.name in resource_readers,
                     "from_app": m.name in app_mcp,
                     "builtin": False,
+                    **self._sharing_view(m),
                     # the server's environment: the names, and whether each value is a
                     # vault reference; never a value (a plain one is what the app warns about)
                     "env": [
@@ -713,6 +714,30 @@ class Connections:
             {**e, "here": e["id"] in local_names or (bool(e["url"]) and e["url"] in local_urls)}
             for e in hub.profile.shared_connectors
         ]
+
+    def _sharing_view(self, server: MCPServerSettings) -> dict[str, bool]:
+        """Whether every device of the account has this server, and whether it could."""
+        hub = getattr(self.svc, "hub", None)
+        if hub is None or not hub.signed_in or not hub.connectors.can_share:
+            return {"everywhere": False, "can_share": False}
+        sync = hub.connectors
+        return {"everywhere": sync.is_shared(server), "can_share": sync.shareable(server)}
+
+    async def share_mcp(self, name: str, on: bool) -> dict[str, Any]:
+        await self.svc.hub.connectors.share(name, on)
+        return self.view()
+
+    async def _share_new(self, cfg: MCPServerSettings, wanted: bool | None) -> None:
+        """A server the person just connected goes to their other devices too, if they want."""
+        hub = getattr(self.svc, "hub", None)
+        if hub is None or not hub.signed_in or hub.connectors._applying:
+            return
+        sync = hub.connectors
+        if wanted or (wanted is None and sync.share_new and sync.shareable(cfg)):
+            try:
+                await sync.share(cfg.name, True)
+            except (ValueError, CloudError) as exc:
+                logger.warning("{} is connected here but not shared: {}", cfg.name, exc)
 
     def _share_connectors(self) -> None:
         """What this device connected changed: the account hears a moment later."""
@@ -2032,6 +2057,8 @@ class Connections:
         self._publish()
         if cfg.url:
             self._share_connectors()
+            if new_connection or body.get("share"):
+                await self._share_new(cfg, body.get("share"))
         return self.view()
 
     # ------------------------------------------------------------------ the catalogue
@@ -2096,6 +2123,7 @@ class Connections:
             servers = (self.data.get("mcp") or {}).get("servers") or []
             if save and not any(m.get("name") == name for m in servers):
                 return False
+            retired = next((m for m in self.settings.mcp.servers if m.name == name), None)
             await self._disconnect_mcp(name)
             self.settings.mcp.servers = [m for m in self.settings.mcp.servers if m.name != name]
             if not save:
@@ -2110,7 +2138,17 @@ class Connections:
             self._save()
             self._publish()
             self._share_connectors()
-            return True
+        await self._stop_sharing(retired)
+        return True
+
+    async def _stop_sharing(self, server: MCPServerSettings | None) -> None:
+        hub = getattr(self.svc, "hub", None)
+        if server is None or hub is None or hub.connectors._applying:
+            return
+        try:
+            await hub.connectors.removed(server)
+        except CloudError as exc:
+            logger.warning("{} could not be taken from the other devices: {}", server.name, exc)
 
     @staticmethod
     def _managed_mcp_secrets(server: dict[str, Any]) -> set[str]:

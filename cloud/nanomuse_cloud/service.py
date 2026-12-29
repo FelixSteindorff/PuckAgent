@@ -2576,13 +2576,37 @@ class Cloud:
         self.note(caller.account_id, f"docs.delete:{key or 'all'}")
         return {"deleted": deleted}
 
-    def account_connectors(self, caller: Caller, kind: str = "") -> list[dict]:
-        """MCP servers the operator of a self-hosted relay set up for an account, by device kind.
+    _CONNECTOR_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$")
+    _CONNECTOR_MAX = 32
 
-        ``CLOUD_CONNECTORS`` names a JSON file ``{account_id: {"phone": [{name, note, url, headers}]}}``.
-        Each kind has its own key at the server, so a device gets only the list of its kind: the
-        kind its credential is bound to, and the one it names only while the credential is unbound.
+    def account_connectors(self, caller: Caller, kind: str = "") -> list[dict]:
+        """The MCP servers a device of this account gets: the operator's and the person's own.
+
+        The operator of a self-hosted relay names them in ``CLOUD_CONNECTORS``, a JSON file
+        ``{account_id: {"phone": [{name, note, url, headers}]}}``. Each kind has its own key at
+        the server, so a device gets only the list of its kind: the kind its credential is bound
+        to, and the one it names only while the credential is unbound.
+
+        The person shares one from any device (``put_connector``); it goes to every device
+        (``shared: true``), except where the operator set up the same server for this kind.
         """
+        rows = self._operator_connectors(caller, kind)
+        names = {r["name"] for r in rows}
+        addresses = {self._connector_address(str(r["url"])) for r in rows}
+        for saved in self.db.account_connectors(caller.account_id):
+            name = str(saved["name"])
+            raw = self.provider_crypto.decrypt(self._connector_aad(caller.account_id, name), str(saved["payload_enc"]))
+            try:
+                payload = json.loads(raw or "")
+            except ValueError:
+                continue
+            if name in names or self._connector_address(payload["url"]) in addresses:
+                continue
+            rows.append({"name": name, **payload, "shared": True, "device": str(saved["device"])})
+        return rows
+
+    def _operator_connectors(self, caller: Caller, kind: str) -> list[dict]:
         path = self.s.connectors_file
         if not path:
             return []
@@ -2594,6 +2618,57 @@ class Cloud:
         kinds = data.get(caller.account_id) if isinstance(data, dict) else None
         rows = kinds.get(caller.hub_device_kind or kind) if isinstance(kinds, dict) else None
         return [r for r in rows or [] if isinstance(r, dict) and r.get("name") and r.get("url")]
+
+    @staticmethod
+    def _connector_address(url: str) -> str:
+        """The server's address without its query (a key may ride there), to tell two entries apart."""
+        parts = urlsplit(url.strip())
+        return f"{parts.scheme}://{parts.netloc}{parts.path}".lower().rstrip("/")
+
+    @staticmethod
+    def _connector_aad(account_id: str, name: str) -> str:
+        return f"{account_id}:connector:{name}"
+
+    def put_connector(self, caller: Caller, name: str, body: dict, *, device: str = "") -> None:
+        """Share one MCP server with every device of the account; its key is encrypted at rest."""
+        if not self._CONNECTOR_NAME_RE.match(name):
+            raise CloudError(400, "bad_name", "a name is letters, digits, dots, dashes and underscores, at most 64")
+        url = str(body.get("url") or "").strip()
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname or ""
+        except ValueError:
+            host = ""
+        if not host or len(url) > 2048 or parts.scheme not in ("http", "https"):
+            raise CloudError(400, "bad_url", "url must start with http:// or https://")
+        if "@" in parts.netloc:
+            raise CloudError(400, "url_userinfo", "url must not contain credentials")
+        if self._is_loopback_host(host):
+            raise CloudError(400, "local_url", "A server on this device alone cannot be shared")
+        headers = body.get("headers") or {}
+        if not isinstance(headers, dict) or len(headers) > 16:
+            raise CloudError(400, "bad_headers", "headers is an object of at most 16 entries")
+        for key, value in headers.items():
+            fine = isinstance(value, str) and len(value) <= 4096 and not re.search(r"[\r\n\0]", value)
+            if not fine or not self._HEADER_NAME_RE.match(key):
+                raise CloudError(400, "bad_headers", "a header is a name and a text on one line")
+        payload: dict = {"url": url}
+        if headers:
+            payload["headers"] = headers
+        for text_field, most in (("label", 120), ("note", 500)):
+            if text := " ".join(str(body.get(text_field) or "").split())[:most]:
+                payload[text_field] = text
+        sealed = self.provider_crypto.encrypt(self._connector_aad(caller.account_id, name), json.dumps(payload, ensure_ascii=False))
+        if not self.db.put_account_connector(caller.account_id, name, sealed, device, limit=self._CONNECTOR_MAX):
+            raise CloudError(409, "connector_limit", f"At most {self._CONNECTOR_MAX} shared connections per account")
+        self.note(caller.account_id, "connectors.put")
+
+    def delete_connector(self, caller: Caller, name: str) -> bool:
+        """Stop sharing one: every device that got it from here drops it."""
+        gone = self.db.delete_account_connector(caller.account_id, name)
+        if gone:
+            self.note(caller.account_id, "connectors.delete")
+        return gone
 
     # -- own-key API provider sync (AES-256-GCM encrypted at rest) ----------------
 

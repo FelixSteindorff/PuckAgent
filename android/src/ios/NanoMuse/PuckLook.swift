@@ -79,6 +79,11 @@ struct PuckStripProbe: UIViewRepresentable {
         var onEnds: ((PuckStripEnds) -> Void)?
         private var last: PuckStripEnds?
 
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let window { PuckFront.shared.watch(window) }
+        }
+
         override func layoutSubviews() {
             super.layoutSubviews()
             var ends = PuckStripEnds()
@@ -159,6 +164,84 @@ struct PuckReadingGroup: ViewModifier {
         content
             .accessibilityElement(children: .contain)
             .accessibilitySortPriority(priority)
+    }
+}
+
+// MARK: - What a finger finds
+
+/// With VoiceOver on, a finger finds what is read first, not what lies on top, as soon as a UIKit
+/// view is among SwiftUI's: the message list answered where the message field, the tabs or the
+/// read-aloud button stand over it, and VoiceOver said nothing there. So what stands in front says
+/// where it is (`PuckInFront`), and the app's outermost view asks there first.
+@MainActor
+final class PuckFront {
+    static let shared = PuckFront()
+    /// name → frame in the window.
+    private var frames: [String: CGRect] = [:]
+
+    func set(_ name: String, _ frame: CGRect?) { frames[name] = frame }
+
+    func covers(_ point: CGPoint) -> Bool { frames.values.contains { $0.contains(point) } }
+
+    /// The element in front at a point of the window. What stands in front is read after what is
+    /// behind it (`PuckReading`), so it is the last one there in reading order.
+    func element(at point: CGPoint, in root: UIView) -> NSObject? {
+        guard covers(point) else { return nil }
+        return Self.last(at: root.window.map { $0.convert(point, to: $0.screen.coordinateSpace) } ?? point, in: root, depth: 0)
+    }
+
+    static func last(at point: CGPoint, in object: NSObject, depth: Int) -> NSObject? {
+        if object.accessibilityElementsHidden || depth > 90 { return nil }
+        if let view = object as? UIView, view.isHidden || view.alpha < 0.01 { return nil }
+        if object.isAccessibilityElement { return object.accessibilityFrame.contains(point) ? object : nil }
+        for child in children(of: object).reversed() {
+            if let found = last(at: point, in: child, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+
+    private static func children(of object: NSObject) -> [NSObject] {
+        if let elements = object.accessibilityElements { return elements.compactMap { $0 as? NSObject } }
+        let count = object.accessibilityElementCount()
+        if count != NSNotFound, count > 0 { return (0..<count).compactMap { object.accessibilityElement(at: $0) as? NSObject } }
+        return (object as? UIView)?.subviews ?? []
+    }
+
+    // The outermost view is SwiftUI's own, so the question is added to its class at run time.
+    private static var asked = Set<ObjectIdentifier>()
+
+    /// `accessibilityHitTest(_:event:)` of the window's outermost view looks in front first.
+    func watch(_ window: UIWindow) {
+        guard #available(iOS 18.0, *), let root = window.rootViewController?.view, let type = object_getClass(root),
+              Self.asked.insert(ObjectIdentifier(type)).inserted else { return }
+        typealias Ask = @convention(c) (AnyObject, Selector, CGPoint, UIEvent?) -> Any?
+        let selector = #selector(NSObject.accessibilityHitTest(_:event:))
+        guard let method = class_getInstanceMethod(type, selector) else { return }
+        let before = unsafeBitCast(method_getImplementation(method), to: Ask.self)
+        let block: @convention(block) (UIView, CGPoint, UIEvent?) -> Any? = { view, point, event in
+            PuckFront.shared.element(at: view.convert(point, to: nil), in: view) ?? before(view, selector, point, event)
+        }
+        // added to this class alone; only one of its own is replaced
+        let new = imp_implementationWithBlock(block)
+        if !class_addMethod(type, selector, new, method_getTypeEncoding(method)) { method_setImplementation(method, new) }
+    }
+}
+
+/// On a view that stands over the page; `shown` is false while it is faded out.
+struct PuckInFront: ViewModifier {
+    var name: String
+    var shown = true
+    @State private var frame = CGRect.zero
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                frame = $0
+                PuckFront.shared.set(name, shown ? $0 : nil)
+            }
+            .nmOnChange(of: shown) { PuckFront.shared.set(name, $0 ? frame : nil) }
+            .onAppear { if shown, !frame.isEmpty { PuckFront.shared.set(name, frame) } }
+            .onDisappear { PuckFront.shared.set(name, nil) }
     }
 }
 

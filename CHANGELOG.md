@@ -18,6 +18,9 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 - iPhone and iPad: on Feed, Ideas, Goals and Library the chat is really off the screen. VoiceOver used to go through the hidden chat before it came to the page.
 - iPhone and iPad: VoiceOver reads each page in one order: the menu button, the options, the agent, the page or the conversation, the message field, the tabs. The read-aloud button comes last, has a name and actions, and no longer lies on the send button of an iPhone Duo.
 - On an unfolded iPhone Duo the menu button stands at the top left, where the side menu opens. Beside the content the menu has its own button to hide it and stays as you left it, also over folding and a restart.
+- iPhone and iPad: with VoiceOver a finger finds the message field, its buttons, the tabs and the read-aloud button again where they stand. The message list behind them used to answer, and VoiceOver said nothing there.
+- Tool connections (MCP servers) can be shared through your account: set up once, on the iPhone, the web app or the desktop app, and every signed-in device has them, also after a new installation. The switch *On all your devices* is on each connection; new ones follow your choice for model providers. Address and key are encrypted on the relay. Commands, servers on the device itself and OAuth sign-ins stay where they are. The Android app does not take part yet.
+- The iPhone app calls HTTP tool servers itself instead of through Python in its Linux system: the first call after an installation takes a moment instead of half a minute, and one that fails says why (no local network access, wrong key, unreachable). The agent names a missing connection as such.
 - VoiceOver no longer calls the Goals tab selected when it is not.
 - Mail with the sign-in codes comes in German and English and carries the name Puck.
 

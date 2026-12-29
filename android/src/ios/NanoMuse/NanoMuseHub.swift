@@ -429,6 +429,9 @@ final class NanoMuseHub: ObservableObject {
         case "providers":
             // Another device of the account updated synced own-key API providers.
             NanoMuseProviderSync.shared.onHubFrame(frame)
+        case "connectors":
+            // Another device of the account shared a tool connection, changed or removed one.
+            if frame["device"] as? String != deviceId { Task { await NanoMuseAccountConnectors.refresh() } }
         case "feed":
             // Another device of the account wrote or removed Feed entries.
             NanoMuseFeedSync.shared.onHubFrame(frame)

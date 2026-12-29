@@ -65,7 +65,8 @@ const PROBE_TIMEOUT_MS = 15_000
 
 export type Auth =
   | { kind: 'none' }
-  | { kind: 'header'; name: string; value: string }
+  /** `more`: further headers of a connection another device shared. */
+  | { kind: 'header'; name: string; value: string; more?: Record<string, string> }
   | { kind: 'query'; name: string; value: string }
   | {
       kind: 'oauth'
@@ -124,6 +125,9 @@ export interface ConnectionView {
   tools: Tool[]
   state: Connection['state']
   error: string
+  /** On every device of the account; and whether it could be. */
+  everywhere?: boolean
+  canShare?: boolean
 }
 
 interface Registration {
@@ -140,6 +144,26 @@ interface Store {
   connections: Connection[]
   /** Registrations by issuer and redirect URI, scoped to the resource for a pinned app. */
   registrations: Record<string, Registration>
+  /** Connections taken from the account, by their name there: what was taken last, and as which connection. */
+  received?: Record<string, { mark: string; id: string }>
+}
+
+/** The account's shared connections at the relay (`/v1/me/connectors`); cloud.ts attaches it. */
+export interface AccountConnectors {
+  /** undefined while signed out. */
+  request(method: 'GET' | 'PUT' | 'DELETE', name?: string, body?: unknown): Promise<Record<string, unknown> | undefined>
+  /** This device's id at the hub. */
+  device(): string
+}
+
+/** One of them, with its key. */
+export interface SharedRow {
+  name: string
+  url: string
+  headers: Record<string, string>
+  label: string
+  shared: boolean
+  device: string
 }
 
 function retired(c: Connection): boolean {
@@ -221,7 +245,51 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** The server without its query, where a key may ride: the same server twice is one. */
+export function serverAddress(url: string): string {
+  try {
+    const u = new URL(url)
+    return `${u.protocol}//${u.host}${u.pathname}`.toLowerCase().replace(/\/+$/, '')
+  } catch {
+    return url
+  }
+}
+
+function loopback(url: string): boolean {
+  try {
+    return /^(localhost|.*\.localhost|127\..*|0\.0\.0\.0|\[::1\])$/i.test(new URL(url).hostname)
+  } catch {
+    return true
+  }
+}
+
+export function sharedRows(value: unknown): SharedRow[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((v: Record<string, unknown>) => {
+    if (typeof v?.name !== 'string' || !v.name || typeof v.url !== 'string' || !/^https?:\/\//.test(v.url)) return []
+    const headers = Object.entries((v.headers ?? {}) as Record<string, unknown>).filter((h): h is [string, string] => typeof h[1] === 'string')
+    return [{ name: v.name, url: v.url, headers: Object.fromEntries(headers), label: typeof v.label === 'string' ? v.label : '', shared: v.shared === true, device: typeof v.device === 'string' ? v.device : '' }]
+  })
+}
+
+/** A shared connection as this app keeps one: a key in the address becomes the credential, so no page shows it. */
+export function receivedAuth(row: SharedRow): { url: string; auth: Auth } {
+  const [first, ...rest] = Object.entries(row.headers)
+  if (first) return { url: row.url, auth: { kind: 'header', name: first[0], value: first[1], ...(rest.length ? { more: Object.fromEntries(rest) } : {}) } }
+  const url = new URL(row.url)
+  const query = [...url.searchParams]
+  if (query.length !== 1 || !query[0]) return { url: row.url, auth: { kind: 'none' } }
+  url.search = ''
+  return { url: url.toString(), auth: { kind: 'query', name: query[0][0], value: query[0][1] } }
+}
+
 export default class NanomuseConnectors extends Service {
+  private account: AccountConnectors | undefined
+  private rows: SharedRow[] = []
+  private canShare = false
+  private shareNew = false
+  private syncing: Promise<void> = Promise.resolve()
+
   private store: Store = structuredClone(EMPTY)
   private readonly flows = new Map<string, Flow>()
   private readonly listeners = new Set<() => void>()
@@ -274,7 +342,7 @@ export default class NanomuseConnectors extends Service {
 
   view(): ConnectorsView {
     return {
-      connections: this.store.connections.map(publicView),
+      connections: this.store.connections.map((c) => ({ ...publicView(c), everywhere: !!this.sharedRow(c), canShare: this.canShare && this.shareable(c) })),
       flows: [...this.flows.values()].map((f) => ({ id: f.id, status: f.status, error: f.error, connectionId: f.base.id, service: f.base.service })),
       proxy: this.port,
     }
@@ -299,7 +367,7 @@ export default class NanomuseConnectors extends Service {
    * page should do next: open the authorization URL, ask for a key, or show the
    * connection that is already there.
    */
-  async connect(input: { service?: string; url?: string; label?: string; serverName?: string; key?: string; clientId?: string; clientSecret?: string; reconnect?: string; fresh?: boolean; followOffer?: string }): Promise<
+  async connect(input: { service?: string; url?: string; label?: string; serverName?: string; key?: string; clientId?: string; clientSecret?: string; reconnect?: string; fresh?: boolean; followOffer?: string; share?: boolean }): Promise<
     | { kind: 'authorize'; url: string; flow: string }
     | { kind: 'key'; service: string; where: string }
     /** The service does not register clients by itself: an OAuth app made at `developer` with `redirectUri`, its client id pasted here. */
@@ -325,9 +393,9 @@ export default class NanomuseConnectors extends Service {
       const header = spec?.header ?? 'Authorization'
       const prefix = spec?.prefix ?? (header === 'Authorization' ? 'Bearer ' : '')
       const auth: Auth = spec?.query ? { kind: 'query', name: spec.query, value: input.key } : { kind: 'header', name: header, value: `${prefix}${input.key}` }
-      return { kind: 'connected', id: await this.finish(base, auth, followOffer) }
+      return { kind: 'connected', id: await this.finish(base, auth, followOffer, input.share) }
     }
-    if (wants.kind === 'none') return { kind: 'connected', id: await this.finish(base, { kind: 'none' }, followOffer) }
+    if (wants.kind === 'none') return { kind: 'connected', id: await this.finish(base, { kind: 'none' }, followOffer, input.share) }
 
     // OAuth, or find out
     const probe = await probeAuth(url)
@@ -336,7 +404,7 @@ export default class NanomuseConnectors extends Service {
         !probe.as.authorization_endpoint.startsWith(`${issuer}/`) || !probe.as.token_endpoint.startsWith(`${issuer}/`))) {
       throw new RelayError(502, 'probe', `Could not verify the OAuth endpoints for ${label}`)
     }
-    if (probe.kind === 'open') return { kind: 'connected', id: await this.finish(base, { kind: 'none' }, followOffer) }
+    if (probe.kind === 'open') return { kind: 'connected', id: await this.finish(base, { kind: 'none' }, followOffer, input.share) }
     if (probe.kind === 'key') return { kind: 'key', service: base.service, where: probe.hint }
     const as = probe.as
     const redirectUri = `http://127.0.0.1:${this.port}/oauth/callback`
@@ -400,7 +468,97 @@ export default class NanomuseConnectors extends Service {
     return f ? { id: f.id, status: f.status, error: f.error, connectionId: f.base.id, service: f.base.service } : undefined
   }
 
+  // ---- shared with the account's other devices ---------------------------------------------
+
+  /** cloud.ts: where the account's connections are kept. */
+  attachAccount(account: AccountConnectors): void {
+    this.account = account
+  }
+
+  /** A sign-in belongs to one device (its refresh token changes with every use), and so does a server on this computer. */
+  private shareable(c: Connection): boolean {
+    return c.auth.kind !== 'oauth' && !loopback(c.url)
+  }
+
+  private sharedRow(c: Connection): SharedRow | undefined {
+    return this.rows.find((r) => r.shared && serverAddress(r.url) === serverAddress(c.url))
+  }
+
+  /** Share a connection with every device of the account, or keep it to this one. */
+  async share(id: string, on: boolean): Promise<ConnectionView> {
+    const c = this.must(id)
+    await this.syncAccount()
+    if (!this.account || !this.canShare) throw new RelayError(409, 'no_account', 'Sharing needs a signed-in account and a relay that supports it')
+    const row = this.sharedRow(c)
+    if (on) {
+      if (!this.shareable(c)) throw new RelayError(400, 'not_shareable', 'This connection works on this device alone')
+      let name = row?.name ?? c.serverName
+      for (let i = 2; !row && this.rows.some((r) => r.name === name); i += 1) name = `${c.serverName}-${i}`
+      await this.account.request('PUT', name, { url: this.upstream(c), headers: await this.authorization(c), label: c.label })
+    } else if (row) {
+      // it stays here as this device's own
+      delete this.store.received?.[row.name]
+      await this.save()
+      await this.account.request('DELETE', row.name)
+    }
+    await this.syncAccount()
+    return this.view().connections.find((v) => v.id === id) ?? publicView(c)
+  }
+
+  /** Read the account's list: connect what is new, change what changed, drop what is gone. One at a time. */
+  syncAccount(): Promise<void> {
+    const next = this.syncing.then(() => this.takeShared())
+    this.syncing = next.catch(() => undefined)
+    return next
+  }
+
+  private async takeShared(): Promise<void> {
+    const reply = await this.account?.request('GET')
+    if (!reply) return
+    this.rows = sharedRows(reply.connectors)
+    this.canShare = reply.can_share === true
+    this.shareNew = reply.share_new === true
+    const received = (this.store.received ??= {})
+    for (const row of this.rows) {
+      const mark = createHash('sha256').update(JSON.stringify([row.url, Object.entries(row.headers).sort()])).digest('hex')
+      const before = received[row.name]
+      if (before?.mark === mark || loopback(row.url)) continue
+      const existing = this.store.connections.find((c) => c.id === before?.id)
+      // the person's own connection to the same server stays as it is
+      if (this.store.connections.some((c) => c !== existing && serverAddress(c.url) === serverAddress(row.url))) continue
+      const { url, auth } = receivedAuth(row)
+      const label = row.label || row.name
+      const id = existing?.id ?? randomBytes(6).toString('hex')
+      received[row.name] = { mark, id }
+      await this.finish({ id, service: 'custom', label, url, serverName: existing?.serverName ?? this.uniqueServerName(row.name), disabled: existing?.disabled ?? [] }, auth, undefined, false)
+    }
+    const gone = Object.keys(received).filter((name) => !this.rows.some((r) => r.name === name))
+    await this.dropReceived(gone)
+  }
+
+  private async dropReceived(names: string[]): Promise<void> {
+    if (!names.length) return
+    const ids = new Set(names.map((name) => this.store.received?.[name]?.id))
+    for (const name of names) delete this.store.received?.[name]
+    this.store.connections = this.store.connections.filter((c) => !ids.has(c.id))
+    await this.save()
+    this.changed()
+  }
+
+  /** Signed out: the account's connections and their keys leave with it. */
+  async leaveAccount(): Promise<void> {
+    this.rows = []
+    this.canShare = this.shareNew = false
+    await this.dropReceived(Object.keys(this.store.received ?? {}))
+  }
+
   async disconnect(id: string): Promise<void> {
+    const row = this.store.connections.filter((c) => c.id === id).map((c) => this.sharedRow(c))[0]
+    // shared from this device: it leaves the others too
+    if (row && this.account && row.device === this.account.device()) {
+      await this.account.request('DELETE', row.name).catch((error: unknown) => this.warn('stop sharing', error))
+      this.rows = this.rows.filter((r) => r !== row)
+    }
     const before = this.store.connections.length
     this.store.connections = this.store.connections.filter((c) => c.id !== id)
     if (this.store.connections.length === before) throw new RelayError(404, 'not_found', 'No such connection')
@@ -481,7 +639,7 @@ export default class NanomuseConnectors extends Service {
   }
 
   /** Store a connection once its credential is in hand: list its tools, keep it, tell the agent side. */
-  private async finish(base: Flow['base'], auth: Auth, followOffer?: string): Promise<string> {
+  private async finish(base: Flow['base'], auth: Auth, followOffer?: string, share?: boolean): Promise<string> {
     const now = Date.now()
     const existing = this.store.connections.find((c) => c.id === base.id)
     const c: Connection = existing ?? { ...base, auth, connectedAt: now, updatedAt: now, version: 0, tools: [], state: 'ok', error: '' }
@@ -502,6 +660,9 @@ export default class NanomuseConnectors extends Service {
     if (!existing) this.store.connections.push(c)
     await this.save()
     this.changed()
+    if (!existing && c.state === 'ok' && (share ?? this.shareNew) && this.shareable(c)) {
+      await this.share(c.id, true).catch((error: unknown) => this.warn('share', error))
+    }
     if (!existing && followOffer && c.state === 'ok') {
       // Resource discovery is optional. A service can still connect when its resource list is offline.
       await this.ctx.get('nanomuseRooms')?.watchNewConnection(followOffer, c.id, c.version).catch(() => undefined)
@@ -519,7 +680,7 @@ export default class NanomuseConnectors extends Service {
 
   /** The headers that carry the credential, refreshing an OAuth token that is about to expire. */
   private async authorization(c: Connection): Promise<Record<string, string>> {
-    if (c.auth.kind === 'header') return { [c.auth.name]: c.auth.value }
+    if (c.auth.kind === 'header') return { ...c.auth.more, [c.auth.name]: c.auth.value }
     if (c.auth.kind !== 'oauth') return {}
     const skew = Math.min(REFRESH_SKEW_MS, ((c.auth.expiresIn ?? 3600) * 1000) / 2)
     if (c.auth.expiresAt && c.auth.refreshToken && Date.now() > c.auth.expiresAt - skew) await this.refresh(c)
@@ -773,6 +934,7 @@ export default class NanomuseConnectors extends Service {
             ...(typeof body.clientSecret === 'string' && body.clientSecret.trim() ? { clientSecret: body.clientSecret.trim() } : {}),
             ...(typeof body.reconnect === 'string' ? { reconnect: body.reconnect } : {}),
             ...(body.fresh === true ? { fresh: true } : {}),
+            ...(typeof body.share === 'boolean' ? { share: body.share } : {}),
             ...(typeof body.followOffer === 'string' ? { followOffer: body.followOffer } : {}),
           }))
         case '/disconnect':
@@ -780,6 +942,8 @@ export default class NanomuseConnectors extends Service {
           return send(res, 204)
         case '/tool':
           return send(res, 200, await this.setTool(String(body.id ?? ''), String(body.name ?? ''), body.enabled !== false))
+        case '/share':
+          return send(res, 200, await this.share(String(body.id ?? ''), body.on === true))
         case '/retry':
           return send(res, 200, await this.retry(String(body.id ?? '')))
         default:
@@ -809,7 +973,7 @@ export default class NanomuseConnectors extends Service {
         c.error = ''
         c.tools = []
       }
-      return { connections, registrations: parsed.registrations && typeof parsed.registrations === 'object' ? parsed.registrations : {} }
+      return { connections, registrations: parsed.registrations && typeof parsed.registrations === 'object' ? parsed.registrations : {}, ...(parsed.received && typeof parsed.received === 'object' ? { received: parsed.received } : {}) }
     } catch {
       return structuredClone(EMPTY)
     }

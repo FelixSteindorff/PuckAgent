@@ -1,7 +1,6 @@
 New:
-- On Feed, Ideas, Goals and Library the chat no longer lies behind the page.
-- VoiceOver reads in one order everywhere: menu button, More, the agent, the page, the message field, the tabs, and last the read-aloud button.
-- iPhone Duo unfolded: the menu button stands at the top left, and the side menu opens on the left beside the content and stays as you left it.
-- iPhone Duo: the read-aloud button no longer lies on Send. Refresh in the Library is in the More menu.
+- VoiceOver: at the edge and at the bottom your finger finds everything again: tabs, message field, attachments, Send and the read-aloud button.
+- Tool connections (MCP) can be on all your devices. Set one up once; the switch is called "On all your devices".
+- Puck calls connected services directly. The first call after an installation takes only a moment, and when something fails Puck says why.
 
-Please try: switching tabs, opening and closing the side menu, folding and unfolding, turning the phone, all of it with VoiceOver too.
+Please try: touch the edge and the message field directly with VoiceOver, folded and unfolded. Ask Puck something that needs a connection, such as about a mail.

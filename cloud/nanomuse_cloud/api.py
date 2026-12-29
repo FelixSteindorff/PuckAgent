@@ -1018,8 +1018,34 @@ def create_app(
 
     @app.get("/v1/me/connectors")
     async def me_connectors(kind: str = "", caller: Caller = Depends(caller_dep)) -> dict:
-        """MCP servers set up on this relay for the account's devices of one kind (phone, computer)."""
-        return {"connectors": cloud.account_connectors(caller, kind)}
+        """MCP servers for this device: the operator's for its kind (phone, computer) and the shared ones."""
+        return {
+            "connectors": cloud.account_connectors(caller, kind),
+            "can_share": True,
+            # whether an app shares a new one unasked: as the person chose it for model providers
+            "share_new": cloud.db.providers_sync_enabled(caller.account_id),
+        }
+
+    async def _connectors_changed(caller: Caller, device: str) -> None:
+        hub = getattr(app.state, "hub", None)
+        if hub is not None:
+            await hub.broadcast_connectors(caller.account_id, device)
+
+    @app.put("/v1/me/connectors/{name}")
+    async def me_put_connector(name: str, request: Request, caller: Caller = Depends(caller_dep)) -> dict:
+        """Share one MCP server, with its key, with every device of the account."""
+        device = str(request.headers.get("x-nanomuse-device") or caller.hub_device_id)[:80]
+        cloud.put_connector(caller, name, await _json(request), device=device)
+        await _connectors_changed(caller, device)
+        return {"ok": True}
+
+    @app.delete("/v1/me/connectors/{name}")
+    async def me_delete_connector(name: str, request: Request, caller: Caller = Depends(caller_dep)) -> dict:
+        """Stop sharing one; the devices that got it from here drop it."""
+        gone = cloud.delete_connector(caller, name)
+        if gone:
+            await _connectors_changed(caller, str(request.headers.get("x-nanomuse-device") or caller.hub_device_id)[:80])
+        return {"deleted": gone}
 
     @app.put("/v1/me/docs/{name}")
     async def me_put_doc(

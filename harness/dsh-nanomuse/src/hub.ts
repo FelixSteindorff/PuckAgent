@@ -178,6 +178,7 @@ export class HubClient {
     profile: new Set<(rev: number, device: string) => void>(),
     docs: new Set<(rev: number, names: string[], device: string) => void>(),
     feed: new Set<(cursor: number, from: string) => void>(),
+    connectors: new Set<(device: string) => void>(),
     providers: new Set<(rev: number, ids: string[], device: string, enabled?: boolean) => void>(),
     sync: new Set<(cursor: number, device: string) => void>(),
     working: new Set<(frame: HubWorking) => void>(),
@@ -261,6 +262,12 @@ export class HubClient {
   onFeed(listener: (cursor: number, from: string) => void): () => void {
     this.listeners.feed.add(listener)
     return () => this.listeners.feed.delete(listener)
+  }
+
+  /** The account's shared connections changed on another device. */
+  onConnectors(listener: (device: string) => void): () => void {
+    this.listeners.connectors.add(listener)
+    return () => this.listeners.connectors.delete(listener)
   }
 
   /** The account's synced own-key API providers changed on another device. */
@@ -533,6 +540,9 @@ export class HubClient {
       }
       case 'feed':
         for (const listener of this.listeners.feed) listener(Number(frame.cursor ?? 0), String(frame.from ?? ''))
+        return
+      case 'connectors':
+        for (const listener of this.listeners.connectors) listener(String(frame.device ?? ''))
         return
       case 'providers': {
         const ids = Array.isArray(frame.ids) ? frame.ids.filter((id): id is string => typeof id === 'string') : []

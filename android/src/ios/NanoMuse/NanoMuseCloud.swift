@@ -895,6 +895,15 @@ enum NanoMuseCloud {
         return try await call("GET", "/v1/me/connectors?kind=phone", body: nil, token: key)
     }
 
+    /// Share an MCP server with every device of the account, or stop it (`/v1/me/connectors/{name}`).
+    static func changeConnector(_ method: String, _ name: String, body: [String: Any]?) async throws -> [String: Any] {
+        guard let key = apiKey, !key.isEmpty else {
+            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
+        }
+        return try await call(method, "/v1/me/connectors/\(name)", body: body, token: key,
+                              extraHeaders: ["X-NanoMuse-Device": NanoMuseHub.shared.deviceId])
+    }
+
     /// Upsert one synced living document (`PUT /v1/me/docs/{name}`).
     static func putDoc(_ name: String, content: String, device: String, baseRev: Int?) async throws -> [String: Any] {
         guard let key = apiKey, !key.isEmpty else {

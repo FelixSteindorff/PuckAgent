@@ -1089,6 +1089,7 @@ export default class NanomuseCloud extends Service {
     this.hub.onProfile(() => void this.pullProfile().catch((error: unknown) => this.ctx.logger.warn('nanomuse: profile pull failed: %s', message(error))))
     this.hub.onDocs((rev, names, device) => this.docsSync.onHubFrame(rev, names, device))
     this.hub.onFeed((cursor, from) => this.feedSync.onHubFrame(cursor, from))
+    this.hub.onConnectors(() => this.takeSharedConnectors())
     this.hub.onProviders((rev, ids, device, enabled) => this.providerSync.onHubFrame(rev, ids, device, enabled))
     this.hub.onUnauthorized(() => void this.serialize(() => this.forget()).catch(() => undefined))
     this.hub.handle('info', async () => ({
@@ -1342,6 +1343,15 @@ export default class NanomuseCloud extends Service {
     mountGuarded(this.ctx, API_PREFIX, this.handle, 'nanomuse cloud: api')
     // The account's other devices see what is connected here (C3): on every change and at start.
     this.ctx.inject(['nanomuseConnectors'], (ctx) => {
+      ctx.nanomuseConnectors.attachAccount({
+        request: async (method, name = '', body) => {
+          const token = await this.token()
+          if (!token || !this.state.account) return undefined
+          return this.relay.accountConnectors(token, method, name, body, this.state.deviceId ?? '')
+        },
+        device: () => this.state.deviceId ?? '',
+      })
+      this.takeSharedConnectors()
       ctx.effect(() => ctx.nanomuseConnectors.onChange(() => void this.publishConnectors().catch((error: unknown) => this.ctx.logger.warn('nanomuse cloud: connectors not shared: %s', message(error)))), 'nanomuse cloud: share connectors')
       void this.publishConnectors().catch((error: unknown) => this.ctx.logger.warn('nanomuse cloud: connectors not shared: %s', message(error)))
     })
@@ -3164,6 +3174,16 @@ export default class NanomuseCloud extends Service {
     return this.state.deviceId || this.deviceName()
   }
 
+  /** The connections shared by the account's devices, with their keys. */
+  private takeSharedConnectors(): void {
+    const connectors = this.ctx.get('nanomuseConnectors')
+    if (!connectors || !this.state.account) return
+    void connectors.syncAccount().catch((error: unknown) => {
+      if (error instanceof RelayError && error.status === 404) return // a relay without them
+      this.ctx.logger.warn('nanomuse cloud: shared connections not read: %s', message(error))
+    })
+  }
+
   /** Write this device's connections to the account's profile (ids, labels, where; never a credential). */
   private async publishConnectors(): Promise<void> {
     const connectors = (this.ctx as unknown as { get(name: string): unknown }).get('nanomuseConnectors') as { view(): { connections: Parameters<typeof sharedConnectors>[0] } } | undefined
@@ -3598,8 +3618,10 @@ export default class NanomuseCloud extends Service {
       this.docsSync.reset()
       await this.feedSync.reset()
       this.providerSync.reset()
+      await this.ctx.get('nanomuseConnectors')?.leaveAccount()
     }
     void this.docsSync.syncAll(signIn.apiKey).catch((error: unknown) => this.ctx.logger.warn('nanomuse: docs sync failed: %s', message(error)))
+    this.takeSharedConnectors()
     void this.providerSync.syncAll(signIn.apiKey).catch((error: unknown) => this.ctx.logger.warn('nanomuse: provider sync failed: %s', message(error)))
     if (this.sync) {
       await this.sync.accountChanged(signIn.account.id, false)
@@ -4174,6 +4196,7 @@ export default class NanomuseCloud extends Service {
         await this.writeHands().catch((error: unknown) => this.ctx.logger.warn('nanomuse cloud: hands model not written: %s', message(error)))
         await this.profile.pull(token).catch((error: unknown) => this.ctx.logger.warn('nanomuse: profile pull failed: %s', message(error)))
         void this.docsSync.syncAll(token).catch((error: unknown) => this.ctx.logger.warn('nanomuse: docs sync failed: %s', message(error)))
+        this.takeSharedConnectors()
         void this.providerSync.syncAll(token).catch((error: unknown) => this.ctx.logger.warn('nanomuse: provider sync failed: %s', message(error)))
         if (!this.hub.connected) this.hub.start()
       } catch (error: unknown) {
@@ -4243,6 +4266,7 @@ export default class NanomuseCloud extends Service {
     const token = await this.token()
     if (!token || epoch !== this.accountEpoch || !this.hub.connected) return
     this.feedSync.reconnected()
+    this.takeSharedConnectors()
     await Promise.all([
       this.pullProfile().catch((error: unknown) => this.ctx.logger.warn('nanomuse: profile pull failed: %s', message(error))),
       this.docsSync.pull(false, token).catch((error: unknown) => this.ctx.logger.warn('nanomuse: docs sync pull failed: %s', message(error))),
@@ -4537,6 +4561,7 @@ export default class NanomuseCloud extends Service {
     this.docsSync.reset()
     await this.feedSync.reset()
     this.providerSync.reset()
+    await this.ctx.get('nanomuseConnectors')?.leaveAccount()
     await this.finishAccountChange()
     this.broadcast()
   }

@@ -16,6 +16,7 @@ struct MCPIntegrationsView: View {
     var initialEditServerId: String? = nil
 
     @ObservedObject private var store = MCPStore.shared
+    @ObservedObject private var account = NanoMuseSharedConnections.shared // nanoMuse:
 
     @State private var editingServer: MCPServerConfig?
     @State private var showAddForm = false
@@ -57,6 +58,7 @@ struct MCPIntegrationsView: View {
                 }
                 .onDelete { offsets in
                     let ids = offsets.map { store.servers[$0].id }
+                    for index in offsets { NanoMuseAccountConnectors.removed(store.servers[index]) } // nanoMuse:
                     for id in ids { store.delete(id: id) }
                 }
             }
@@ -149,6 +151,9 @@ struct MCPIntegrationsView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                }
+                if account.isShared(server) { // nanoMuse:
+                    Text(AppLocalized("On all your devices")).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer()

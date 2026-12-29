@@ -149,7 +149,7 @@ test('Asana: only the retired catalogue URL needs a new grant, with a registered
     connections: [legacy, { ...legacy, id: 'custom', service: 'custom' }, { ...legacy, id: 'edited', url: `${previous}?own=1` }],
     registrations: { [`${issuer}|${redirect}`]: { clientId: 'old-registration', clientSecret: 'old-secret' } },
   }))
-  const host = Object.create(NanomuseConnectors.prototype, { file: { value: file }, ctx: { value: { get: () => undefined } } })
+  const host = Object.create(NanomuseConnectors.prototype, { file: { value: file }, ctx: { value: { get: () => undefined } }, rows: { value: [], writable: true } })
   Object.assign(host, { port: 38417, flows: new Map(), listeners: new Set(), save: async () => {} })
   host.store = await host.read()
   assert.deepEqual(host.live().map(c => c.id), ['custom', 'edited'])
@@ -228,4 +228,90 @@ test('the catalogue lists AI/ML API as an OAuth connector at its exact MCP endpo
   assert.equal(entry.docs, 'https://docs.aimlapi.com/quickstart/mcp')
   assert.match(entry.about.en, /billed/)
   assert.ok(entry.about.zh)
+})
+
+test('shared connections: taken, changed, dropped, never over the person\'s own, and shared from here', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'nm-shared-'))
+  const before = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  const tools = globalThis.fetch
+  const seen = []
+  // every server answers with one tool; the credential it was asked with is noted
+  globalThis.fetch = async (url, init = {}) => {
+    seen.push([String(url), new Headers(init.headers).get('authorization')])
+    const msg = JSON.parse(init.body ?? '{}')
+    const result = msg.method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: { tools: {} } } : { tools: [{ name: 'search', description: '' }] }
+    return new Response(msg.id === undefined ? null : JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }), { status: msg.id === undefined ? 202 : 200, headers: { 'content-type': 'application/json' } })
+  }
+  try {
+    const service = Object.create(NanomuseConnectors.prototype)
+    Object.assign(service, { store: { connections: [], registrations: {} }, flows: new Map(), listeners: new Set(), refreshing: new Map(), writing: Promise.resolve(), syncing: Promise.resolve(), rows: [], canShare: false, shareNew: false, port: 1, ctx: { logger: { warn() {} }, get() {} } })
+    const relay = new Map()
+    let shareNew = false
+    service.attachAccount({
+      device: () => 'pc-1',
+      async request(method, name, body) {
+        if (method === 'GET') return { connectors: [...relay.values()], can_share: true, share_new: shareNew }
+        if (method === 'DELETE') { relay.delete(name); return {} }
+        relay.set(name, { name, ...body, shared: true, device: 'pc-1' })
+        return {}
+      },
+    })
+    const here = () => service.view().connections
+
+    relay.set('mail', { name: 'mail', url: 'https://box.example/mcp', headers: { Authorization: 'Bearer 1', 'X-Team': 'a' }, label: 'Mail', shared: true, device: 'phone-1' })
+    relay.set('keyed', { name: 'keyed', url: 'https://q.example/mcp?token=secret', shared: true, device: 'phone-1' })
+    relay.set('local', { name: 'local', url: 'http://127.0.0.1:9/mcp', shared: true, device: 'phone-1' })
+    await service.syncAccount()
+    assert.deepEqual(here().map((c) => [c.label, c.everywhere, c.state]), [['Mail', true, 'ok'], ['keyed', true, 'ok']])
+    assert.ok(!JSON.stringify(here()).includes('secret'), 'a key in the address is not shown')
+    assert.ok(seen.some(([url]) => url === 'https://q.example/mcp?token=secret'))
+    assert.deepEqual(await service.authorization(service.store.connections[0]), { Authorization: 'Bearer 1', 'X-Team': 'a' })
+
+    relay.get('mail').headers = { Authorization: 'Bearer 2' }
+    relay.delete('keyed')
+    await service.syncAccount()
+    assert.equal(here().length, 1)
+    assert.ok(seen.some(([, key]) => key === 'Bearer 2'))
+
+    // removed here: gone here alone, and it does not come back
+    await service.disconnect(here()[0].id)
+    await service.syncAccount()
+    assert.equal(here().length, 0)
+    assert.ok(relay.has('mail'))
+
+    // the person's own connection to the same server stays theirs
+    relay.clear()
+    await service.syncAccount()
+    const own = await service.connect({ url: 'https://box.example/mcp', key: 'own' })
+    assert.equal(relay.size, 0)
+    relay.set('mail', { name: 'mail', url: 'https://box.example/mcp', headers: { Authorization: 'Bearer 3' }, shared: true, device: 'phone-1' })
+    await service.syncAccount()
+    assert.equal(here().length, 1)
+    assert.equal(service.store.connections[0].auth.value, 'Bearer own')
+    await service.share(own.id, false)
+    assert.equal(relay.size, 0)
+
+    // shared from here with its key; removing it here takes it from the others
+    await service.share(own.id, true)
+    assert.equal([...relay.values()][0].headers.Authorization, 'Bearer own')
+    await service.disconnect(own.id)
+    assert.equal(relay.size, 0)
+    shareNew = true
+    await service.syncAccount()
+    await service.connect({ url: 'https://new.example/mcp', key: 'k' })
+    assert.equal(relay.size, 1)
+
+    // signed out: what came from the account leaves
+    relay.set('mail', { name: 'mail', url: 'https://box.example/mcp', shared: true, device: 'phone-1' })
+    await service.syncAccount()
+    assert.equal(here().length, 2)
+    await service.leaveAccount()
+    assert.deepEqual(here().map((c) => c.url), ['https://new.example/mcp'])
+  } finally {
+    globalThis.fetch = tools
+    if (before === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = before
+    await rm(home, { recursive: true, force: true })
+  }
 })

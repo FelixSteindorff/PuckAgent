@@ -1,7 +1,6 @@
 Neu:
-- Auf Feed, Ideen, Ziele und Bibliothek liegt der Chat nicht mehr dahinter.
-- VoiceOver liest überall in einer Reihenfolge: Menüknopf, Mehr, Agent, Inhalt, Nachrichtenfeld, Tabs, zuletzt der Vorlese-Knopf.
-- iPhone Duo aufgeklappt: Der Menüknopf steht oben links, die Seitenleiste öffnet sich links neben dem Inhalt und bleibt, wie du sie gelassen hast.
-- iPhone Duo: Der Vorlese-Knopf liegt nicht mehr auf Senden. Aktualisieren in der Bibliothek steht im Menü Mehr.
+- VoiceOver: Am Rand und ganz unten findest du beim Tippen und Streichen mit dem Finger wieder alles: Tabs, Nachrichtenfeld, Anhang, Senden und den Vorlese-Knopf.
+- Verbindungen zu Werkzeugen (MCP) gelten auf Wunsch für alle deine Geräte. Einmal einrichten, der Schalter heißt „Auf allen deinen Geräten“.
+- Puck fragt verbundene Dienste direkt ab. Der erste Aufruf nach einer Installation dauert nur noch einen Moment, und wenn etwas nicht klappt, nennt Puck den Grund.
 
-Bitte ausprobieren: Tabs wechseln, Seitenleiste öffnen und schließen, auf- und zuklappen, drehen, alles auch mit VoiceOver.
+Bitte ausprobieren: mit VoiceOver direkt auf den Rand und auf das Nachrichtenfeld tippen, auf- und zugeklappt. Frag Puck etwas, wofür es eine Verbindung braucht, zum Beispiel nach einer Mail.

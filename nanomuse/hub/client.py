@@ -120,6 +120,7 @@ class HubClient:
         on_docs: OnDocs | None = None,
         on_push: Callable[[], None] | None = None,
         on_providers: OnDocs | None = None,
+        on_connectors: OnDocs | None = None,
         on_sync: OnSync | None = None,
         llm: Callable[[], tuple[str, str]] | None = None,
     ):
@@ -139,6 +140,7 @@ class HubClient:
         self.on_docs = on_docs
         self.on_push = on_push
         self.on_providers = on_providers
+        self.on_connectors = on_connectors
         self.on_sync = on_sync
         self.devices: list[dict[str, Any]] = []
         self.connected = asyncio.Event()
@@ -374,6 +376,12 @@ class HubClient:
                     self.on_providers(frame)
                 except Exception:  # noqa: BLE001
                     logger.exception("hub on_providers")
+        elif kind == "connectors":
+            if self.on_connectors is not None:
+                try:
+                    self.on_connectors(frame)
+                except Exception:  # noqa: BLE001
+                    logger.exception("hub on_connectors")
         elif kind in ("sync", "working", "feed"):
             # another device pushed conversations (contract C7): the engine pulls; or a turn
             # started or ended there (C9 `working`): the engine notes who is working; or

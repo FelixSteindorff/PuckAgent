@@ -5,6 +5,7 @@
 //  Objective-C wrapper for iSH kernel initialization and control
 //
 
+void nanomuse_tool_servers_offload_register(void); // nanoMuse: NanoMuseToolServersOffload.m
 #import "ISHKernel.h"
 #import "CurrentRoot.h"
 // [GH#175] For sizeof(sockaddr_un.sun_path) — the Darwin HOST limit that
@@ -679,6 +680,7 @@ static void handle_process_exit(struct task *task, int code) {
     sessions_offload_register();
     browser_use_offload_register();
     config_offload_register();
+    nanomuse_tool_servers_offload_register(); // nanoMuse: HTTP tool servers answered by the app
     // Registered in every build: the `minis-debug logs` subcommand reads the
     // app's own runtime log in-process (OSLogStore + LoggingManager) and must
     // work on Release devices (T-ios-minis-debug-logs-oslogstore). The

@@ -101,36 +101,21 @@ def reachable_url(item: dict[str, Any]) -> str:
     return url
 
 
-class ProviderSync:
+class AccountSync:
+    """What the syncs of an account's own lists share: one round at a time, soon after a change."""
+
+    LABEL = "sync"
+
     def __init__(self, hub: HubService) -> None:
         self.hub = hub
         self.unsupported = False
-        self.rev = 0
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
         self._again = False
         self._applying = False
 
-    # ------------------------------------------------------------------ state
-    @property
-    def endpoints(self) -> Any:
-        return self.hub.svc.connections.endpoints
-
-    @property
-    def vault(self) -> Any:
-        return self.hub.svc.app.vault
-
-    def _state(self) -> dict[str, Any]:
-        """What was last agreed with the relay: ``hashes`` by record id. No key is in it."""
-        state = self.hub.data.setdefault(STATE_KEY, {})
-        state.setdefault("hashes", {})
-        return state
-
-    def forget(self) -> None:
-        self.unsupported = False
-        self.rev = 0
-        if self.hub.data.pop(STATE_KEY, None) is not None:
-            self.hub._save()
+    async def sync(self) -> bool:
+        raise NotImplementedError
 
     async def stop(self) -> None:
         task, self._task = self._task, None
@@ -158,12 +143,46 @@ class ProviderSync:
                 try:
                     await self.sync()
                 except Exception as exc:  # noqa: BLE001 - the next change or start tries again
-                    logger.warning("provider sync failed: {}", exc)
+                    logger.warning("{} failed: {}", self.LABEL, exc)
                 if not self._again:
                     return
 
         with contextlib.suppress(RuntimeError):
-            self._task = asyncio.get_running_loop().create_task(run(), name="provider-sync")
+            self._task = asyncio.get_running_loop().create_task(run(), name=self.LABEL)
+
+    async def _request(self, method: str, path: str, body: Any = None) -> dict[str, Any]:
+        self.hub.cloud.api_key = self.hub._key()
+        headers = {"X-Nanomuse-Device": self.hub.device_id}
+        return await self.hub.cloud._request(method, path, body, headers=headers)
+
+
+class ProviderSync(AccountSync):
+    LABEL = "provider-sync"
+
+    def __init__(self, hub: HubService) -> None:
+        super().__init__(hub)
+        self.rev = 0
+
+    # ------------------------------------------------------------------ state
+    @property
+    def endpoints(self) -> Any:
+        return self.hub.svc.connections.endpoints
+
+    @property
+    def vault(self) -> Any:
+        return self.hub.svc.app.vault
+
+    def _state(self) -> dict[str, Any]:
+        """What was last agreed with the relay: ``hashes`` by record id. No key is in it."""
+        state = self.hub.data.setdefault(STATE_KEY, {})
+        state.setdefault("hashes", {})
+        return state
+
+    def forget(self) -> None:
+        self.unsupported = False
+        self.rev = 0
+        if self.hub.data.pop(STATE_KEY, None) is not None:
+            self.hub._save()
 
     # ------------------------------------------------------------------ the shared sign-in
     def share_url(self) -> str:
@@ -315,11 +334,6 @@ class ProviderSync:
             self._applying = False
 
     # ------------------------------------------------------------------ one round
-    async def _request(self, method: str, path: str, body: Any = None) -> dict[str, Any]:
-        self.hub.cloud.api_key = self.hub._key()
-        headers = {"X-Nanomuse-Device": self.hub.device_id}
-        return await self.hub.cloud._request(method, path, body, headers=headers)
-
     async def sync(self) -> bool:
         """Take what changed on the other devices, then send what changed here. When both
         changed one record, the other device's version is kept."""

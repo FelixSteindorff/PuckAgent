@@ -109,6 +109,8 @@ struct NanoMuseComposerHost: ViewModifier {
 
     /// Android's `nmFadeHeight`: how far above the column the canvas fades in.
     static let fadeHeight: CGFloat = 90
+    /// The column and the popup stand over the list, for a finger with VoiceOver.
+    @State private var frontName = "composer-" + UUID().uuidString
 
     func body(content: Content) -> some View {
         ZStack(alignment: .bottom) {
@@ -127,6 +129,7 @@ struct NanoMuseComposerHost: ViewModifier {
                 popup
                 columnLayer
             }
+            .modifier(PuckInFront(name: frontName))
             .modifier(PuckReadingGroup(priority: PuckReading.composer))
         )
     }

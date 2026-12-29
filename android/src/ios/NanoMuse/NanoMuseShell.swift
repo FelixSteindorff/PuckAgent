@@ -517,19 +517,23 @@ struct NanoMuseHomeView: View {
             .accessibilitySortPriority(PuckReading.content)
             if !bottomBarHidden {
                 if let barEdge {
-                    NanoMuseRail(edge: barEdge) { bottomBar(vertical: true) }
+                    NanoMuseRail(edge: barEdge) { measuredTabs(vertical: true) }
                         .padding(.bottom, strip?.bottom ?? 0)
                         .accessibilityElement(children: .contain)
                         .accessibilitySortPriority(PuckReading.tabs)
                         .transition(.opacity)
                 } else {
-                    bottomBar(vertical: false)
+                    measuredTabs(vertical: false)
                         .accessibilitySortPriority(PuckReading.tabs)
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
         }
         .animation(.easeOut(duration: 0.2), value: bottomBarHidden)
+    }
+
+    private func measuredTabs(vertical: Bool) -> some View {
+        bottomBar(vertical: vertical).modifier(PuckInFront(name: "tabs"))
     }
 
     private func menu(docked: Bool) -> some View {

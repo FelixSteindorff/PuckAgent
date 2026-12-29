@@ -107,6 +107,7 @@ struct SpeechPlayerControl: View {
                 control
                     .accessibilityElement(children: .contain) // nanoMuse: read last, after the app under it
                     .accessibilitySortPriority(PuckReading.floating) // nanoMuse:
+                    .modifier(PuckInFront(name: "speech", shown: !spaceInsufficient)) // nanoMuse:
                     .padding(.trailing, 16)
                     .padding(.bottom, Self.restingBottomGap)
                     .background(

@@ -4843,7 +4843,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
         let skillFragment = sessionId.flatMap { SkillStore.shared.skillPromptFragment(for: $0) }
         // nanoMuse: keep MCP, memory, USER.md/session addenda, and runtime data together in the
         // volatile suffix. Model capability/behavior fragments lead that suffix on both builds.
-        let mcpFragment = sessionId.flatMap { MCPStore.shared.systemPromptSnippet(for: $0) }
+        let mcpFragment = NanoMuseSharedConnections.promptFragment(sessionId.flatMap { MCPStore.shared.systemPromptSnippet(for: $0) }) // nanoMuse: what to say without one
         var globalMemoryFragment: String?
         var dailyMemoryFragment: String?
         // [T-memory-toggle-gates-injection-and-tools-ios] Memory injection is gated by the

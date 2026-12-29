@@ -520,6 +520,8 @@ export const api = {
   addMCP: (body: Record<string, unknown>) => request<ConnectionsData>("/api/connections/mcp", json(body)),
   removeMCP: (name: string) =>
     request<{ ok: boolean }>(`/api/connections/mcp/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  shareMCP: (name: string, on: boolean) =>
+    request<ConnectionsData>(`/api/connections/mcp/${encodeURIComponent(name)}/share`, { method: "PUT", body: JSON.stringify({ on }) }),
   vaultSet: (name: string, value: string) =>
     request<string[]>(`/api/vault/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ value }) }),
   vaultDelete: (name: string) => request<{ ok: boolean }>(`/api/vault/${encodeURIComponent(name)}`, { method: "DELETE" }),

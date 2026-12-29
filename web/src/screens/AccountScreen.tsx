@@ -521,6 +521,8 @@ const EVENT_LABELS: Record<string, string> = {
   "sign_out.all": "Signed out everywhere",
   "password.set": "Password set",
   "password.changed": "Password changed",
+  "connectors.put": "Shared a tool connection",
+  "connectors.delete": "Stopped sharing a tool connection",
   "password.cleared": "Password removed",
   "budget.refused": "A request was refused: the allowance is used up",
   "call.ended": "Call ended",

@@ -351,6 +351,8 @@ export function makeConnectorsSection(t: Translate) {
       if (!entry.connection) return
       connectorsCall('retry', { id: entry.connection.id }).then(refresh).catch(() => undefined)
     }
+    const share = (entry: Entry, on: boolean): Promise<string> =>
+      connectorsCall('share', { id: entry.connection?.id, on }).then(refresh).then(() => '', (e: unknown) => (e instanceof Error ? e.message : String(e)))
     const searchRegistry = (text: string) => {
       setHits({ q: text, items: [], busy: true, error: '' })
       connectorsCall<{ hits: RegistryHit[] }>(`registry?q=${encodeURIComponent(text)}`)
@@ -382,7 +384,7 @@ export function makeConnectorsSection(t: Translate) {
 
     if (current) {
       return h(Fragment, null,
-        h(Detail, { t, entry: current, onBack: () => setOpen(null), onConnect: () => beginConnect(current), onReconnect: () => reconnect(current), onDisconnect: () => disconnect(current), onRetry: () => retry(current), onTool: (name: string, enabled: boolean) => setTool(current, name, enabled) }),
+        h(Detail, { t, entry: current, onBack: () => setOpen(null), onConnect: () => beginConnect(current), onReconnect: () => reconnect(current), onDisconnect: () => disconnect(current), onRetry: () => retry(current), onTool: (name: string, enabled: boolean) => setTool(current, name, enabled), onShare: (on: boolean) => share(current, on) }),
         pending ? h(PendingSheet, { t, pending, onClose: () => setPending(null), onKey: submitKey, onClient: submitClient, onCustom: submitCustom, onConfirm: beginConnect, onRetry: again }) : null)
     }
 
@@ -454,7 +456,13 @@ function Switch({ checked, onChange, label }: { checked: boolean; onChange(next:
   return h('button', { type: 'button', role: 'switch', className: 'nm-switch', 'aria-checked': checked, 'aria-label': label, onClick: () => onChange(!checked) })
 }
 
-function Detail({ t, entry, onBack, onConnect, onReconnect, onDisconnect, onRetry, onTool }: { t: Translate; entry: Entry; onBack(): void; onConnect(): void; onReconnect(): void; onDisconnect(): void; onRetry(): void; onTool(name: string, enabled: boolean): void }): ReactNode {
+function Detail({ t, entry, onBack, onConnect, onReconnect, onDisconnect, onRetry, onTool, onShare }: { t: Translate; entry: Entry; onBack(): void; onConnect(): void; onReconnect(): void; onDisconnect(): void; onRetry(): void; onTool(name: string, enabled: boolean): void; onShare(on: boolean): Promise<string> }): ReactNode {
+  const [sharing, setSharing] = useState({ busy: false, error: '' })
+  const share = (on: boolean) => {
+    if (sharing.busy) return
+    setSharing({ busy: true, error: '' })
+    void onShare(on).then((error) => setSharing({ busy: false, error }))
+  }
   const c = entry.connection
   const service = entry.service
   const [armed, setArmed] = useState(false)
@@ -485,6 +493,11 @@ function Detail({ t, entry, onBack, onConnect, onReconnect, onDisconnect, onRetr
       c.auth === 'oauth' || c.state === 'reauth' ? h('button', { type: 'button', className: `nm-pill nm-cn-pill${c.state === 'reauth' ? '' : ' nm-pill-ghost'}`, onClick: onReconnect }, t(c.state === 'reauth' ? 'cnSignInAgain' : 'cnReconnect')) : null,
       c.auth === 'header' || c.auth === 'query' ? h('button', { type: 'button', className: 'nm-pill nm-pill-ghost nm-cn-pill', onClick: onReconnect }, t('cnNewKey')) : null,
       h('button', { type: 'button', className: `nm-pill nm-pill-ghost nm-cn-pill${armed ? ' nm-cn-pill-danger' : ''}`, onClick: askDisconnect }, armed ? t('cnDisconnectSure') : t('cnDisconnect'))) : null,
+    c?.canShare || c?.everywhere ? h('div', { className: 'nm-card' },
+      h('div', { className: 'nm-row' },
+        h('span', { className: 'nm-row-icon' }, h(IconDevices, { size: 18 })),
+        h('div', { className: 'nm-row-main' }, h('span', { className: 'nm-row-title' }, t('cnEverywhere')), h('span', { className: 'nm-row-sub nm-wrap', role: 'status' }, sharing.error || t('cnEverywhereSub'))),
+        h(Switch, { checked: !!c.everywhere, label: t('cnEverywhere'), onChange: share }))) : null,
     entry.tools.length ? h(Fragment, null,
       h('h2', null, c ? t('cnToolsTitle') : t('cnCanDo')),
       c ? h('p', { className: 'nm-fine nm-cn-tools-lead' }, t('cnToolsLead', { prefix: `mcp__${c.serverName}__` })) : null,

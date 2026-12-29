@@ -668,20 +668,26 @@ final class MCPStore: ObservableObject {
     /// sessionId gives the coordinator a mount context; the static mount layer
     /// it initializes includes /var/minis/mcp-servers.
     func refreshTools(server: String) async throws -> [MCPToolInfo] {
-        guard ISHKernel.shared.isBooted else { throw ToolsRefreshError.kernelNotBooted }
-        // Shell-quote the name defensively (names are also file keys, but a
-        // space or quote must not break the command line).
-        let quoted = "'" + server.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let result = try await ISHExecutionCoordinator.shared.execute(
-            sessionId: "mcp-settings",
-            command: "minis-mcp-cli refresh \(quoted)",
-            timeout: 120,
-            lineCallback: { _ in },
-            pidCallback: { _ in }
-        )
+        // nanoMuse: the app asks an HTTP server itself; the rest needs the guest's client
+        let direct = await NanoMuseToolServers.shared.run(["refresh", server])
+        var output = direct.output
+        if direct == .notMine {
+            guard ISHKernel.shared.isBooted else { throw ToolsRefreshError.kernelNotBooted }
+            // Shell-quote the name defensively (names are also file keys, but a
+            // space or quote must not break the command line).
+            let quoted = "'" + server.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            let result = try await ISHExecutionCoordinator.shared.execute(
+                sessionId: "mcp-settings",
+                command: "minis-mcp-cli refresh \(quoted)",
+                timeout: 120,
+                lineCallback: { _ in },
+                pidCallback: { _ in }
+            )
+            output = result.output
+        }
         // stdout is one JSON envelope line; tolerate stray non-JSON lines
         // (wrapper noise) by scanning for the first parseable object.
-        for line in result.output.split(separator: "\n") {
+        for line in output.split(separator: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix("{"), let data = trimmed.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }

@@ -1307,6 +1307,9 @@ export interface ConnectionsData {
     tools: number;
     connected: boolean;
     from_app: boolean;
+    /** every device of the account has it; and whether it could be shared (absent from older runtimes) */
+    everywhere?: boolean;
+    can_share?: boolean;
     /** the phone's own capabilities (local build): always there, cannot be removed */
     builtin?: boolean;
     /**

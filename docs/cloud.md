@@ -898,7 +898,9 @@ PUT  /v1/me/push/phone      Bearer  {token, environment, preview, device} → th
 POST /v1/me/push/phone/remove  Bearer  {token}                 → the same
 POST /v1/me/push/send       Bearer  {title, body, kind, tag, url, badge} → {sent, phones, error?}; kind: approval, question, background, test
 POST /v1/push/wake          -       {token, environment, kind} → {sent}; only with PUSH_GATEWAY_OPEN=1: another relay wakes a phone, without any text
-GET  /v1/me/connectors      Bearer  ?kind=phone                → {connectors: [{name, note?, url, headers?}]}; MCP servers a self-hosted relay's operator set up in the CLOUD_CONNECTORS file, by account and device kind
+GET  /v1/me/connectors      Bearer  ?kind=phone                → {connectors: [{name, note?, label?, url, headers?, shared?, device?}], can_share, share_new}; the MCP servers this device connects to: those a self-hosted relay's operator set up in the CLOUD_CONNECTORS file, by account and device kind, and those the person shared from any device (`shared`). For the same name or address the operator's comes, so a device keeps its own key
+PUT  /v1/me/connectors/{name}  Bearer  {url, headers?, label?, note?} → {ok}; shares one HTTP server with every device of the account, encrypted at rest like provider keys; 400 bad_name, bad_url, url_userinfo, local_url, bad_headers; 409 connector_limit (32)
+DELETE /v1/me/connectors/{name}  Bearer                      → {deleted}; the devices that got it from here drop it. Either change sends the Hub frame `{"type": "connectors", "device"}` to the other devices
 DELETE /v1/me/docs/{name}   Bearer                            → {deleted}
 GET  /v1/me/models/roles    Bearer                            → which model answers the chat and which the background work; only with `CLOUD_MODEL_ROLES=1` and a runtime's `/models/v1` as `UPSTREAM_BASE`
 PUT  /v1/me/models/roles    Bearer  {role, source, model}     → the same view; `role` is `chat` or `background`, an empty `source` goes back to the stand-in

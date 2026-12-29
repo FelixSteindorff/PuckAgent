@@ -3730,6 +3730,18 @@ export function MCPCard({
     }
   };
 
+  const share = async (n: string, on: boolean) => {
+    setBusy(n);
+    try {
+      await api.shareMCP(n, on);
+      onChange();
+    } catch (e) {
+      toast(t((e as Error).message));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const connected = data.mcp.filter((m) => m.connected).length;
   // what the account's other devices connected and this one has not (contract C3): shown
   // with the server's own sign-in as the action — the key never travels
@@ -3809,6 +3821,17 @@ export function MCPCard({
                     {t("{names} is written as plain text in config.toml; keep it in the vault and write {{vault:NAME}} instead", {
                       names: [...(m.env ?? []), ...(m.headers ?? [])].filter((e) => !e.vault).map((e) => e.name).join(", "),
                     })}
+                  </div>
+                )}
+                {(m.can_share || m.everywhere) && (
+                  <div className="mt-1.5">
+                    <Toggle
+                      label={t("{name} on all your devices", { name: m.name })}
+                      hint={t("Your account keeps the address and the key encrypted, and every signed-in device connects by itself.")}
+                      checked={!!m.everywhere}
+                      disabled={busy === m.name}
+                      onChange={(on) => void share(m.name, on)}
+                    />
                   </div>
                 )}
               </div>

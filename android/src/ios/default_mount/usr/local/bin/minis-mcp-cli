@@ -15,6 +15,17 @@ LOG="/var/minis/mcp-servers/mcp-cli.log"
 mkdir -p /var/minis/mcp-servers 2>/dev/null
 _log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG" 2>/dev/null; }
 
+# nanoMuse: the app itself asks tool servers that speak HTTP: no Python to install, the phone's own
+# network, and a reason when it fails. Exit code 75 hands a call back to the Python client below.
+case "$1" in
+  list|tools|refresh|info|ping|call|--pretty)
+    if command -v minis-mcp-native > /dev/null 2>&1; then
+      minis-mcp-native "$@"
+      code=$?
+      [ "$code" -eq 75 ] || exit "$code"
+    fi ;;
+esac
+
 # Ensure python3 is available.
 if ! command -v python3 > /dev/null 2>&1; then
   _log "Installing python3..."

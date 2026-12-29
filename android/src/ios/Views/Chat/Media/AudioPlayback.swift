@@ -256,6 +256,7 @@ struct AudioPiPCapsule: View {
                 capsuleContent
                     .accessibilityElement(children: .contain) // nanoMuse: read last, after the app under it
                     .accessibilitySortPriority(PuckReading.floating) // nanoMuse:
+                    .modifier(PuckInFront(name: "audio")) // nanoMuse:
                     .position(
                         x: current.x + dragOffset.width,
                         y: current.y + dragOffset.height

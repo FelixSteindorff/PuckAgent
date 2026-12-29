@@ -805,6 +805,18 @@ export class Relay {
   }
 
   /** Upsert one synced living document (`PUT /v1/me/docs/{name}`). Throws `RelayError(409, 'doc_conflict')` on CAS mismatch. */
+  /** The account's shared connections (`/v1/me/connectors`); 404 on a relay without them. */
+  async accountConnectors(apiKey: string, method: 'GET' | 'PUT' | 'DELETE', name: string, body: unknown, device: string): Promise<Record<string, unknown>> {
+    const res = await this.fetchImpl(`${this.origin}/v1/me/connectors${name ? `/${encodeURIComponent(name)}` : '?kind=computer'}`, {
+      method,
+      operation: 'Relay.accountConnectors',
+      headers: { ...this.auth(apiKey), ...(body === undefined ? {} : JSON_HEADERS), ...this.where(device) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    if (!res.ok) await fail(res)
+    return (await res.json()) as Record<string, unknown>
+  }
+
   async putDoc(
     apiKey: string,
     name: string,

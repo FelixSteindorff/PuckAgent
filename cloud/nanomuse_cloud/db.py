@@ -206,6 +206,15 @@ CREATE TABLE IF NOT EXISTS account_providers (
     payload_enc   TEXT NOT NULL DEFAULT '',    -- AES-256-GCM encrypted JSON blob (empty on tombstone)
     PRIMARY KEY (account_id, provider_id)
 );
+-- MCP servers the person shares with every device of the account (service.py, shared_connectors)
+CREATE TABLE IF NOT EXISTS account_connectors (
+    account_id    TEXT NOT NULL REFERENCES accounts(id),
+    name          TEXT NOT NULL,
+    updated_at    INTEGER NOT NULL,
+    device        TEXT NOT NULL DEFAULT '',    -- the hub id of the device it was shared from
+    payload_enc   TEXT NOT NULL,               -- AES-256-GCM: address, headers, note
+    PRIMARY KEY (account_id, name)
+);
 -- 0.11: what each chat model under the operator's key answered when asked (catalog.py):
 -- whether it answers at all, whether it saw the magenta square. Operator data, no person's.
 CREATE TABLE IF NOT EXISTS model_probes (
@@ -1641,6 +1650,7 @@ class Database:
             c.execute("DELETE FROM account_docs WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM phones WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM account_providers WHERE account_id=?", (account_id,))
+            c.execute("DELETE FROM account_connectors WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM sync_messages WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM sync_conversations WHERE account_id=?", (account_id,))
             c.execute("DELETE FROM sync_feed WHERE account_id=?", (account_id,))
@@ -4495,6 +4505,28 @@ class Database:
                 "updated_at": ts,
                 "device": device,
             }
+
+    def account_connectors(self, account_id: str) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT name, updated_at, device, payload_enc FROM account_connectors WHERE account_id=? ORDER BY name", (account_id,)
+            ).fetchall()
+
+    def put_account_connector(self, account_id: str, name: str, payload_enc: str, device: str, *, limit: int) -> bool:
+        """False when the account already shares ``limit`` others."""
+        with self.tx() as c:
+            others = c.execute("SELECT COUNT(*) FROM account_connectors WHERE account_id=? AND name<>?", (account_id, name)).fetchone()[0]
+            if others >= limit:
+                return False
+            c.execute(
+                "INSERT OR REPLACE INTO account_connectors(account_id, name, updated_at, device, payload_enc) VALUES (?,?,?,?,?)",
+                (account_id, name, now(), device, payload_enc),
+            )
+            return True
+
+    def delete_account_connector(self, account_id: str, name: str) -> bool:
+        with self.tx() as c:
+            return c.execute("DELETE FROM account_connectors WHERE account_id=? AND name=?", (account_id, name)).rowcount > 0
 
     def wipe_account_providers(self, account_id: str) -> int:
         with self.tx() as c:

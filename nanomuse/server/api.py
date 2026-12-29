@@ -39,7 +39,7 @@
     POST /api/connections/contacts/test      GET /api/contacts?q=&limit=   look people up
     GET  /api/skills  GET /api/skills/{name}  PUT /api/skills/{name} {content}  DELETE /api/skills/{name}
     POST /api/skills/{name}/enabled {enabled}  POST /api/skills/import {url}
-    POST /api/connections/mcp  DELETE /api/connections/mcp/{name}
+    POST /api/connections/mcp  DELETE /api/connections/mcp/{name}  PUT /api/connections/mcp/{name}/share {on}
     GET  /api/vault  PUT|DELETE /api/vault/{name}   (names only ever come back)
     POST /api/onboarded
     GET  /api/firstrun (?lang=en|zh)      the first conversation: phase, chips, the three opening lines
@@ -496,6 +496,12 @@ class MCPBody(BaseModel):
     risk: str = "moderate"
     egress: bool = True
     reads_private_data: bool = False
+    # on the account's other devices too; left out: as the person shares model providers
+    share: bool | None = None
+
+
+class ShareBody(BaseModel):
+    on: bool
 
 
 class ConnectorBody(BaseModel):
@@ -2066,6 +2072,16 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
         if not await conn.remove_mcp(name):
             raise HTTPException(404, "no such server (servers from config.toml are removed there)")
         return {"ok": True}
+
+    @app.put("/api/connections/mcp/{name}/share", dependencies=dep)
+    async def share_mcp(name: str, body: ShareBody) -> dict[str, Any]:
+        """On every device of the account (``{"on": true}``), or on this one alone."""
+        try:
+            return await conn.share_mcp(name, body.on)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except CloudError as exc:
+            raise HTTPException(502, str(exc)) from exc
 
     @app.get("/api/connectors", dependencies=dep)
     async def connectors_list() -> dict[str, Any]:

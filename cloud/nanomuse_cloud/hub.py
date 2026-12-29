@@ -414,6 +414,11 @@ class Hub:
             frame["enabled"] = bool(enabled)
         await asyncio.gather(*(c.send(frame) for c in conns))
 
+    async def broadcast_connectors(self, account_id: str, device: str) -> None:
+        """The account's shared MCP servers changed: the devices read the list again."""
+        conns = [c for c in self.online.get(account_id, {}).values() if c.device_id != device]
+        await asyncio.gather(*(c.send({"type": "connectors", "device": device}) for c in conns))
+
     async def notify_sync(self, account_id: str, cursor: int, from_device: str) -> None:
         """0.19: a device pushed conversation changes; every *other* connected device of the
         account hears the new cursor and pulls what it is missing (sync.py)."""
