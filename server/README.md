@@ -39,7 +39,7 @@ Apple only takes notifications from whoever built the app. For an app you built 
 1. In your Apple developer account under Keys, make a key for "Apple Push Notifications service" and download the `.p8` file.
 2. Save it as `server/apns/key.p8`.
 3. In `relay.env`, below "yours", set `APNS_KEY_FILE=/apns/key.p8`, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_TOPIC` (the app's bundle id), and run `install.sh` again.
-4. In the app: Settings, Background & notifications, Notifications from the server.
+4. The app asks after you sign in whether the server may notify you. To change it later: Settings, Background & notifications, Notifications from the server.
 
 If the app comes from somebody else, that person's relay can wake the phone: set `PUSH_GATEWAY` to its address. It only learns the phone's token and the kind of message, never a text.
 

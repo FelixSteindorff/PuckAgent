@@ -173432,6 +173432,124 @@
         }
       }
     },
+    "May Puck notify you?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Darf Puck dir Mitteilungen schicken?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "May Puck notify you?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Puede Puck enviarte notificaciones?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puck peut-il vous envoyer des notifications ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puck から通知を送ってもよいですか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puck이 알림을 보내도 될까요?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить Puck присылать уведомления?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许 Puck 给你发通知吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許 Puck 傳送通知給你嗎？"
+          }
+        }
+      }
+    },
+    "Your server tells this iPhone when Puck needs an approval, has a question or has something for you, also while the app is closed. The text passes through Apple. You can change this under Background & notifications." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Server meldet sich auf diesem iPhone, wenn Puck eine Freigabe braucht, eine Frage hat oder etwas für dich hat, auch wenn die App geschlossen ist. Der Text läuft über Apple. Ändern kannst du das unter „Hintergrund und Mitteilungen“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your server tells this iPhone when Puck needs an approval, has a question or has something for you, also while the app is closed. The text passes through Apple. You can change this under Background & notifications."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu servidor avisa a este iPhone cuando Puck necesita una aprobación, tiene una pregunta o tiene algo para ti, también con la app cerrada. El texto pasa por Apple. Puedes cambiarlo en «Segundo plano y notificaciones»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre serveur prévient cet iPhone quand Puck a besoin d’une approbation, a une question ou a quelque chose pour vous, même quand l’app est fermée. Le texte passe par Apple. Vous pouvez modifier ce choix sous « Arrière-plan et notifications »."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puck が承認を必要とするとき、質問があるとき、お知らせがあるときに、アプリを閉じていてもサーバーがこの iPhone に通知します。文面は Apple を経由します。「バックグラウンドと通知」でいつでも変更できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puck에 승인이 필요하거나 질문 또는 전할 내용이 있으면 앱이 닫혀 있어도 서버가 이 iPhone에 알립니다. 내용은 Apple을 거칩니다. ‘백그라운드 및 알림’에서 바꿀 수 있습니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваш сервер сообщит этому iPhone, когда Puck нужно разрешение, есть вопрос или что-то для вас, даже если приложение закрыто. Текст проходит через Apple. Изменить это можно в разделе «Фон и уведомления»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当 Puck 需要批准、有问题或有内容要告诉你时，即使应用已关闭，你的服务器也会通知这部 iPhone。文字会经过 Apple。你可以在“后台与通知”中更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當 Puck 需要核准、有問題或有內容要告訴你時，即使 App 已關閉，你的伺服器也會通知這部 iPhone。文字會經過 Apple。你可以在「背景與通知」中更改。"
+          }
+        }
+      }
+    },
     "Notifications from the server" : {
       "extractionState" : "manual",
       "localizations" : {

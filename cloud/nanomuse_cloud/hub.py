@@ -371,6 +371,12 @@ class Hub:
         frame = {"type": "profile", "rev": rev, "device": device}
         await asyncio.gather(*(c.send(frame) for c in conns))
 
+    async def broadcast_push(self, account_id: str) -> None:
+        """A phone was added or left: the runtime learns at once whom it can notify. A frame of
+        its own, so older clients ignore it."""
+        conns = list(self.online.get(account_id, {}).values())
+        await asyncio.gather(*(c.send({"type": "push"}) for c in conns))
+
     async def broadcast_docs(self, account_id: str, rev: int, names: list[str], device: str) -> None:
         """One or more synced living documents (SOUL.md, USER.md, MEMORY.md, IDENTITY.md,
         AGENTS.md) changed: notify connected devices with a dedicated frame type that older

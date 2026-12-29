@@ -2087,8 +2087,14 @@ class MuseService:
         if answer.get("error"):
             logger.warning("push: phones not reached: {}", str(answer["error"])[:200])
 
+    def count_phones_soon(self) -> None:
+        """The relay says a phone was added or left: count on the next round, which is now."""
+        self._next_phone_count = 0.0
+        self.wake()
+
     async def _count_phones(self) -> None:
-        """Every few minutes: does a phone of the account take notifications?"""
+        """Does a phone of the account take notifications? The relay says when that changes;
+        every few minutes for the one that does not."""
         if time.monotonic() < self._next_phone_count:
             return
         self._next_phone_count = time.monotonic() + 300

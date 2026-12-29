@@ -985,3 +985,14 @@ async def test_media_sync_is_on_by_default_isolates_accounts_and_cleans_up(tmp_p
             (acc_a, f"sync:{cid}"),
         ).fetchone()
         assert ref is None
+
+
+def test_the_runtime_hears_when_a_phone_takes_notifications(ws_client):
+    key = ws_sign_up(ws_client, SYNC_ACCOUNT, device_id="pc-desk", device_kind="computer")
+    with connect(ws_client, key) as desk:
+        desk.send_json(hello("computer", "pc-desk", "pc-desk"))
+        assert [desk.receive_json()["type"] for _ in range(2)] == ["welcome", "devices"]
+        ws_client.put("/v1/me/push/phone", headers=auth(key), json={"token": "ab" * 32})
+        assert desk.receive_json() == {"type": "push"}
+        ws_client.post("/v1/me/push/phone/remove", headers=auth(key), json={"token": "ab" * 32})
+        assert desk.receive_json() == {"type": "push"}

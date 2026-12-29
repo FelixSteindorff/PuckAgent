@@ -118,6 +118,7 @@ class HubClient:
         on_state: OnState | None = None,
         on_profile: OnProfile | None = None,
         on_docs: OnDocs | None = None,
+        on_push: Callable[[], None] | None = None,
         on_providers: OnDocs | None = None,
         on_sync: OnSync | None = None,
         llm: Callable[[], tuple[str, str]] | None = None,
@@ -136,6 +137,7 @@ class HubClient:
         self.on_state = on_state
         self.on_profile = on_profile
         self.on_docs = on_docs
+        self.on_push = on_push
         self.on_providers = on_providers
         self.on_sync = on_sync
         self.devices: list[dict[str, Any]] = []
@@ -337,6 +339,10 @@ class HubClient:
                 return
 
     # ------------------------------------------------------------------ frames
+    def _phones_changed(self) -> None:
+        if self.on_push is not None:
+            self.on_push()
+
     def _on_frame(self, frame: dict[str, Any]) -> None:
         kind = frame.get("type")
         if kind == "welcome":
@@ -344,9 +350,12 @@ class HubClient:
             self.connected.set()
             self._set_state("connected", str(frame.get("device_id") or self.device_id))
             self._devices_changed()
+            self._phones_changed()
         elif kind == "devices":
             self.devices = list(frame.get("devices") or [])
             self._devices_changed()
+        elif kind == "push":
+            self._phones_changed()
         elif kind == "profile":
             if self.on_profile is not None:
                 try:

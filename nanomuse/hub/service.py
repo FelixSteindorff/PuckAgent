@@ -274,6 +274,7 @@ class HubService:
             on_state=self._hub_state_changed,
             on_profile=self.profile.on_frame,
             on_docs=self.docs.on_frame,
+            on_push=self.svc.count_phones_soon,
             on_providers=self.providers.on_frame,
             on_sync=self.svc.sync.on_frame,
             llm=self.llm_ids,

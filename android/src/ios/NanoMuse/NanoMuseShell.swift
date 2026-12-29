@@ -101,6 +101,12 @@ struct NanoMuseRoot: View {
         return setupDone ? false : nil
     }
 
+    /// Signed in and past the setup: the question whether the server may notify this iPhone.
+    private func offerServerPush() {
+        guard needsSetup == false else { return }
+        Task { await PuckPush.shared.offer() }
+    }
+
     var body: some View {
         Group {
             if needsSetup == nil {
@@ -162,7 +168,10 @@ struct NanoMuseRoot: View {
             NanoMuseDocsSync.shared.pull()
             NanoMuseProviderSync.shared.pull()
             NanoMuseFeedSync.shared.sync()
+            offerServerPush()
         }
+        .nmOnChange(of: needsSetup) { _ in offerServerPush() }
+        .onReceive(NotificationCenter.default.publisher(for: .nanoMuseAccountSwitched)) { _ in offerServerPush() }
         .task {
             hasSessions = !NanoMuseSync.shared.visible(await ChatStore.shared.listSessions()).isEmpty // C12: another account's chats do not count
             // The feed's daily routine exists from the start, as on Android (a no-op without a model).

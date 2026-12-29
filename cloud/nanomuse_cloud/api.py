@@ -1107,12 +1107,15 @@ def create_app(
 
     @app.put("/v1/me/push/phone")
     async def me_push_phone(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
-        return app.state.phone_push.register(caller.account_id, await _json(request))
+        view = app.state.phone_push.register(caller.account_id, await _json(request))
+        await app.state.hub.broadcast_push(caller.account_id)
+        return view
 
     @app.post("/v1/me/push/phone/remove")
     async def me_push_phone_remove(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
         body = await _json(request)
         cloud.db.drop_phone(str(body.get("token") or "").lower(), caller.account_id)
+        await app.state.hub.broadcast_push(caller.account_id)
         return app.state.phone_push.view(caller.account_id)
 
     @app.post("/v1/me/push/send")

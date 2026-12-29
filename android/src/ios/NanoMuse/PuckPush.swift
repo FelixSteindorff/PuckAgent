@@ -27,8 +27,10 @@ final class PuckPush: ObservableObject {
     private static let wantedKey = "puck.push.wanted"
     private static let previewKey = "puck.push.preview"
     private static let sentKey = "puck.push.sent"
+    private static let askedKey = "puck.push.asked"
     private let defaults = UserDefaults.standard
     private var token = ""
+    private var offering = false
 
     var wanted: Bool { defaults.bool(forKey: Self.wantedKey) }
     var preview: Bool { defaults.object(forKey: Self.previewKey) as? Bool ?? true }
@@ -48,12 +50,55 @@ final class PuckPush: ObservableObject {
         UIApplication.shared.registerForRemoteNotifications()
     }
 
+    /// Once per sign-in, when the app is on screen: may the server notify this iPhone? Nothing is
+    /// asked, and nothing remembered, while the server cannot notify or the app is locked.
+    func offer() async {
+        guard !offering, !wanted, !defaults.bool(forKey: Self.askedKey), NanoMuseCloud.isSignedIn else { return }
+        offering = true
+        defer { offering = false }
+        guard let view = try? await NanoMuseCloud.push(), view["available"] as? Bool == true else { return }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard settings.authorizationStatus != .denied else { return }
+        // A sheet that is just closing (the sign-in's own) would take the question down with it.
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        guard !SessionLockStore.shared.appIsLocked, NanoMuseCloud.isSignedIn, !wanted,
+              UIApplication.shared.applicationState == .active, let top = Self.topController() else { return }
+        let yes = await withCheckedContinuation { (answer: CheckedContinuation<Bool, Never>) in
+            let alert = UIAlertController(
+                title: AppLocalized("May Puck notify you?"),
+                message: AppLocalized("Your server tells this iPhone when Puck needs an approval, has a question or has something for you, also while the app is closed. The text passes through Apple. You can change this under Background & notifications."),
+                preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: AppLocalized("Not now"), style: .cancel) { _ in answer.resume(returning: false) })
+            let allow = UIAlertAction(title: AppLocalized("Allow notifications"), style: .default) { _ in answer.resume(returning: true) }
+            alert.addAction(allow)
+            alert.preferredAction = allow
+            top.present(alert, animated: true)
+        }
+        defaults.set(true, forKey: Self.askedKey)
+        guard yes else { return }
+        await turn(on: true)
+        if case .failed(let reason) = state {
+            UIAccessibility.post(notification: .announcement, argument: reason)
+        }
+    }
+
+    /// The view controller on top, or nil while one is coming or going.
+    private static func topController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive }
+        var top = scene?.windows.first { $0.isKeyWindow }?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        guard let top, !top.isBeingDismissed, !top.isBeingPresented, !(top is UIAlertController) else { return nil }
+        return top
+    }
+
     func turn(on: Bool) async {
         guard !busy else { return }
         busy = true
         defer { busy = false }
         guard on else {
             await leave()
+            defaults.set(true, forKey: Self.askedKey) // switched off by hand: do not ask again
             return
         }
         guard NanoMuseCloud.isSignedIn else {
@@ -117,6 +162,7 @@ final class PuckPush: ObservableObject {
         }
         defaults.removeObject(forKey: Self.wantedKey)
         defaults.removeObject(forKey: Self.sentKey)
+        defaults.removeObject(forKey: Self.askedKey)
         token = ""
         UIApplication.shared.unregisterForRemoteNotifications()
         state = .off
