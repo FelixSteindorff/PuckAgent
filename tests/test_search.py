@@ -533,7 +533,9 @@ class FakeWebRouter:
         self.provider = "nimble"
         self.results = [
             FakeWebRouterResult(
-                "Puck", "https://github.com/FelixSteindorff/PuckAgent", "An agent.\nOn every device."
+                "Puck",
+                "https://github.com/FelixSteindorff/PuckAgent",
+                "An agent.\nOn every device.",
             ),
             FakeWebRouterResult("Docs", "https://nanomuse.cn/docs/", "", "d" * 600),
             FakeWebRouterResult("Three", "https://example.com/three", "third"),
@@ -842,7 +844,11 @@ async def test_specstream_without_a_key_sends_nothing(wire: Wire, ddg):
 
 
 AIMLAPI_ROWS = [
-    {"url": "https://github.com/FelixSteindorff/PuckAgent", "title": "Puck", "snippet": "An\n agent."},
+    {
+        "url": "https://github.com/FelixSteindorff/PuckAgent",
+        "title": "Puck",
+        "snippet": "An\n agent.",
+    },
     {"url": "https://nanomuse.cn/docs/", "title": "Docs", "snippet": "d" * 500},
     "not a result",
     {"url": "https://example.com/three", "title": "Three", "snippet": "third"},

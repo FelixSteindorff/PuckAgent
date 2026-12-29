@@ -19,9 +19,7 @@ TOKEN = "ab" * 32
 def with_key(app, settings, tmp_path, answers, **more):
     key = ec.generate_private_key(ec.SECP256R1())
     path = tmp_path / "key.p8"
-    path.write_bytes(
-        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-    )
+    path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     fields = {"apns_key_file": str(path), "apns_key_id": "K1", "apns_team_id": "T1", "apns_topic": "org.example.puck"} | more
     for name, value in fields.items():
         object.__setattr__(settings, name, value)

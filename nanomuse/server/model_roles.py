@@ -89,7 +89,9 @@ class ModelRoles:
         if row.get("source") == CHATGPT_PROVIDER:
             return LLMSettings(provider=CHATGPT_PROVIDER, model=row["model"], base_url=None)
         try:
-            fields: dict[str, Any] = self.svc.connections.endpoints.slot_fields(str(row.get("source") or ""))
+            fields: dict[str, Any] = self.svc.connections.endpoints.slot_fields(
+                str(row.get("source") or "")
+            )
         except ValueError:  # removed since
             return None
         return LLMSettings(**fields, model=row["model"])

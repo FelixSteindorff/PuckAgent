@@ -22,4 +22,6 @@ async def test_phones_hear_without_a_browser(tmp_path):
     push.phones = 1
     push.notify("Puck", "hello", kind="background", tag="t")
     await asyncio.sleep(0.01)
-    assert push.reachable and [(p["title"], p["body"], p["tag"]) for p in sent] == [("Puck", "hello", "t")]
+    assert push.reachable and [(p["title"], p["body"], p["tag"]) for p in sent] == [
+        ("Puck", "hello", "t")
+    ]
