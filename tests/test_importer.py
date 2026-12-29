@@ -108,6 +108,32 @@ ANSWER = [
 ]
 
 
+def test_the_same_thing_in_other_words_is_one_proposal(settings: Settings) -> None:
+    first = [
+        {"kind": "fact", "text": "Ana is Sam's sister", "category": "people"},
+        {"kind": "fact", "text": "Sam has a sister called Ana", "category": "people"},
+        {"kind": "fact", "text": "Sam eats no meat", "category": "preference"},
+        {"kind": "fact", "text": "Sam lives in Oslo", "category": "profile"},
+    ]
+    same = [
+        {"keep": "1", "drop": ["2", "1", "99"]},
+        {"keep": "k1", "drop": ["3"]},
+        {"keep": "k7", "drop": ["4"]},
+        {"keep": "77", "drop": ["4"]},
+    ]
+    svc, client = _client(settings, json.dumps(first), json.dumps(same))
+    with client:
+        assert svc.app.memory is not None
+        svc.app.memory.add("Is a vegetarian", "preference")
+        client.post("/api/import", json={"text": "notes"})
+        items = _wait(client)["items"]
+    assert [(i["text"], i["known"]) for i in items] == [
+        ("Ana is Sam's sister", False),
+        ("Sam eats no meat", True),
+        ("Sam lives in Oslo", False),
+    ]
+
+
 def _wait(client: TestClient) -> dict:
     for _ in range(200):
         state = client.get("/api/import").json()
