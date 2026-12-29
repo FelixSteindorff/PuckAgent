@@ -33,6 +33,10 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+#: Marks the occurrence of a routine started by hand before it was due.
+EXTRA_RUN = "extra:"
+
+
 def _iso(value: datetime) -> str:
     return value.astimezone(UTC).isoformat(timespec="seconds")
 
@@ -257,9 +261,17 @@ class ReminderStore:
         item = self.get(reminder_id)
         if item is None or item.status != "active":
             return None
+        now = now or _now()
+        if occurrence.startswith(EXTRA_RUN):
+            # a routine run by hand ahead of its time: that time still comes
+            self._conn.execute(
+                "UPDATE reminders SET last_fired_at = ?, fired = fired + 1 WHERE id = ?",
+                (_iso(now), reminder_id),
+            )
+            self._conn.commit()
+            return self.get(reminder_id)
         if occurrence and item.next_at != occurrence:
             return item
-        now = now or _now()
         nxt = next_check_in(item.repeat, now.astimezone()) if item.repeat else None
         self._conn.execute(
             "UPDATE reminders SET next_at = ?, status = ?, last_fired_at = ?, fired = fired + 1 "
@@ -297,6 +309,9 @@ class ReminderStore:
             (cutoff,),
         ).fetchall()
         return [self._row(r) for r in rows]
+
+    def is_due(self, item: Reminder, now: datetime | None = None) -> bool:
+        return bool(item.next_at) and item.next_at <= _iso(now or _now())
 
     def _prune(self) -> None:
         self._conn.execute(

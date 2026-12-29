@@ -89,7 +89,8 @@ jobs:
         os: [ubuntu-latest]
         python-version: ["3.11", "3.12", "3.13"]
         include:
-          - os: macos-latest
+          # GitHub had no arm64 Mac free for eight runs in a row; a job nobody picks up fails the run.
+          - os: macos-15-intel
             python-version: "3.12"
           - os: windows-latest
             python-version: "3.12"

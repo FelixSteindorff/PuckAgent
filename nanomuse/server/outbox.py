@@ -111,6 +111,17 @@ class DeliveryOutbox:
         ).fetchone()
         return self._delivery(row) if row else None
 
+    def done_before(self, source_key: str, moment: str) -> bool:
+        """The occurrence was claimed and finished before its own time (ISO, UTC) had come."""
+        return (
+            self._conn.execute(
+                "SELECT 1 FROM scheduled_deliveries "
+                "WHERE source_key=? AND status='done' AND created_at < ?",
+                (source_key, moment),
+            ).fetchone()
+            is not None
+        )
+
     def pending(self) -> list[Delivery]:
         rows = self._conn.execute(
             "SELECT * FROM scheduled_deliveries WHERE status='pending' ORDER BY created_at"

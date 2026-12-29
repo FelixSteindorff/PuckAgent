@@ -62,7 +62,7 @@ from nanomuse.memory.consolidate import TidyReport, tidy
 from nanomuse.nudges import NudgesPolicy
 from nanomuse.phone import PhoneLink
 from nanomuse.private import keep_private
-from nanomuse.reminders import Reminder
+from nanomuse.reminders import EXTRA_RUN, Reminder
 from nanomuse.schema import Attachment, Message
 from nanomuse.sentinel.grants import normalize_scope
 from nanomuse.server import firstrun, preparations
@@ -2419,11 +2419,18 @@ class MuseService:
         now = datetime.now().astimezone().strftime("%A, %Y-%m-%d %H:%M")
         template = prompts.REMINDER_PROMPT if item.kind == "remind" else prompts.ROUTINE_PROMPT
         label = ("Reminder: " if item.kind == "remind" else "Routine: ") + _short(item.text)
+        occurrence = item.next_at
+        if item.repeat and not self.app.reminders.is_due(item):
+            # by hand and early: a run of its own, so the next one still comes at its time
+            occurrence = EXTRA_RUN + new_id()
+        elif self.deliveries.done_before(f"reminder:{item.id}:{occurrence}", occurrence):
+            # up to 1.0.12 an early run used up the claim for this time and the routine stood still
+            occurrence = f"{occurrence}#late"
         delivery = self._claim_delivery(
-            f"reminder:{item.id}:{item.next_at}",
+            f"reminder:{item.id}:{occurrence}",
             kind="reminder",
             source_id=item.id,
-            occurrence=item.next_at,
+            occurrence=occurrence.removesuffix("#late"),
             thread=thread,
             text=template.format(now=now, text=item.text, quiet=prompts.QUIET_MARKER),
             label=label,
