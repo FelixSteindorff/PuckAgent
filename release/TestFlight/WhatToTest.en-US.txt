@@ -1,7 +1,7 @@
-New look:
-- A side menu with tabs, connectors, devices and side chats; settings, search and new chat at its foot. On wide screens it stands beside the chat.
-- Light blue and grey message bubbles, a two-row message field.
-- iPhone Duo: menu and options stand in the strip at the side, above the tabs.
-- VoiceOver calls the Goals tab selected only when it is.
+New:
+- On Feed, Ideas, Goals and Library the chat no longer lies behind the page.
+- VoiceOver reads in one order everywhere: menu button, More, the agent, the page, the message field, the tabs, and last the read-aloud button.
+- iPhone Duo unfolded: the menu button stands at the top left, and the side menu opens on the left beside the content and stays as you left it.
+- iPhone Duo: the read-aloud button no longer lies on Send. Refresh in the Library is in the More menu.
 
-Please try: opening and closing the menu, changing tabs, writing a message, turning the phone, and all of it with VoiceOver.
+Please try: switching tabs, opening and closing the side menu, folding and unfolding, turning the phone, all of it with VoiceOver too.

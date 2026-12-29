@@ -1,7 +1,7 @@
-Neue Gestaltung:
-- Seitenleiste mit Tabs, Konnektoren, Geräten und Nebenchats, unten Einstellungen, Suche und neuer Chat. Auf breiten Bildschirmen steht sie neben dem Chat.
-- Hellblaue und graue Nachrichtenblasen, Eingabefeld mit zwei Zeilen.
-- iPhone Duo: Menü und Optionen stehen im seitlichen Streifen über den Tabs.
-- VoiceOver nennt den Tab Ziele nur noch ausgewählt, wenn er es ist.
+Neu:
+- Auf Feed, Ideen, Ziele und Bibliothek liegt der Chat nicht mehr dahinter.
+- VoiceOver liest überall in einer Reihenfolge: Menüknopf, Mehr, Agent, Inhalt, Nachrichtenfeld, Tabs, zuletzt der Vorlese-Knopf.
+- iPhone Duo aufgeklappt: Der Menüknopf steht oben links, die Seitenleiste öffnet sich links neben dem Inhalt und bleibt, wie du sie gelassen hast.
+- iPhone Duo: Der Vorlese-Knopf liegt nicht mehr auf Senden. Aktualisieren in der Bibliothek steht im Menü Mehr.
 
-Bitte ausprobieren: Menü öffnen und schließen, Tabs wechseln, eine Nachricht schreiben, das iPhone drehen, alles auch mit VoiceOver.
+Bitte ausprobieren: Tabs wechseln, Seitenleiste öffnen und schließen, auf- und zuklappen, drehen, alles auch mit VoiceOver.

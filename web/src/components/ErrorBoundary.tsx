@@ -1,9 +1,12 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { t } from "../i18n";
+import { isMissingPage, reloadForUpdate } from "../new-version";
 
 interface Props {
   children: ReactNode;
   resetKey?: string;
+  /** The page inside, to come back to when the app has to load itself again. */
+  page?: string;
 }
 
 interface State {
@@ -18,6 +21,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
+    if (isMissingPage(error) && reloadForUpdate(this.props.page)) return;
     console.error("Puck view crashed:", error, info.componentStack);
   }
 
@@ -37,7 +41,7 @@ export class ErrorBoundary extends Component<Props, State> {
         )}
         <button
           type="button"
-          onClick={() => this.setState({ error: null })}
+          onClick={() => (isMissingPage(this.state.error) ? window.location.reload() : this.setState({ error: null }))}
           className="mt-5 rounded-full bg-fg px-5 py-2 text-[14px] font-medium text-bg"
         >
           {t("Try again")}

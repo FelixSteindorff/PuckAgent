@@ -28,6 +28,7 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 
 ### Runtime
 
+- The web app loads itself again when it was left open over a server update. Opening a page used to end in *error loading dynamically imported module*, and *Try again* could not help.
 - Added moving in from another assistant (*Memory → Move in from another assistant*): hand over an OpenClaw workspace as a ZIP, a memory export, text files or pasted notes. The model lists facts, interests with their evidence and open matters; you pick what is taken over. Credentials are removed before the model reads anything.
 - Added the connectors catalogue to the server and the web app (*Connections → Connectors*): the 78 services of the apps, with sign-in at the vendor, and services you host yourself: Home Assistant, OpenTodo, Paperless-ngx, Audiobookshelf, Miniflux and Emby. The Docker image now contains Node.js for the open programs some of them need.
 - Goals can wait: *Waiting for* names who or what a goal is waiting for and the day to look again, and the background passes leave it alone until then. *Done when* says how to tell it is reached. On the web, the desktop app and the iPhone.

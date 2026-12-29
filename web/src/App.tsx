@@ -88,6 +88,8 @@ export default function App() {
       const tab = window.location.hash.slice(1) as Tab;
       if (tab && TABS.some((x) => x.id === tab)) setTab(tab);
       else if (tab === "devices" || tab === "you" || tab === "memory" || tab === "connections" || tab === "channels" || tab === "skills" || tab === "account" || tab === "coding" || tab === "avatar") setTab(tab);
+      // said once: the next reload opens where the app opens, and the same link works again
+      if (tab) window.history.replaceState(null, "", window.location.pathname + window.location.search);
     };
     jump();
     window.addEventListener("hashchange", jump);
@@ -155,7 +157,7 @@ export default function App() {
         {/* `tabbar-room` keeps the screens, the chat's composer included, above the floating bar;
             a wide window has the sidebar instead and gives the room back. */}
         <main className={cx("tabbar-room mx-auto min-h-0 w-full flex-1 wide:max-w-[900px]", !state.lite && "wide:pb-0")}>
-          <ErrorBoundary resetKey={`${state.tab}:${state.activeThread}`}>
+          <ErrorBoundary resetKey={`${state.tab}:${state.activeThread}`} page={state.tab}>
             <Suspense fallback={<Loading />}>
               {state.tab === "chat" && <ChatScreen key={composerDrafts.scope} drafts={composerDrafts.texts} />}
               {state.tab === "feed" && <FeedScreen />}
