@@ -195,6 +195,9 @@ static int32_t _globalLiveReaders = 0;
 /// finalising it — i.e. a bug upstream of the sweeper, worth seeing in logs.
 static int32_t _sweptContexts = 0;
 
+static _Atomic int g_last_start_error = 0; // nanoMuse: named in the tool output
++ (int)lastStartError { return g_last_start_error; }
+
 + (void)initialize {
     if (self == [ISHShellExecutor class]) {
         _activeExecutions = [NSMutableDictionary dictionary];
@@ -356,6 +359,7 @@ static int32_t _sweptContexts = 0;
 
     // Create pipes for stdout and stderr
     if (pipe([ctx stdoutPipe]) < 0 || pipe([ctx stderrPipe]) < 0) {
+        g_last_start_error = -errno;
         NSLog(@"ISHShellExecutor: pipe() failed: %s", strerror(errno));
         [ctx cleanup];
         return ISHShellExecutorErrorProcessCreationFailed;
@@ -370,6 +374,7 @@ static int32_t _sweptContexts = 0;
     // Create new process
     int err = become_new_init_child();
     if (err < 0) {
+        g_last_start_error = err;
         current = saved_current;
         [ctx cleanup];
         NSLog(@"ISHShellExecutor: become_new_init_child failed: %d", err);
@@ -590,6 +595,7 @@ static int32_t _sweptContexts = 0;
     // Execute
     err = do_execve(exec_path, exec_argc, argv_buf, envp);
     if (err < 0) {
+        g_last_start_error = err;
         current = saved_current;
         [ctx cleanup];
         NSLog(@"ISHShellExecutor: do_execve failed: %d", err);

@@ -1,6 +1,6 @@
 Neu:
-- VoiceOver: Am Rand und ganz unten findest du beim Tippen und Streichen mit dem Finger wieder alles: Tabs, Nachrichtenfeld, Anhang, Senden und den Vorlese-Knopf.
-- Verbindungen zu Werkzeugen (MCP) gelten auf Wunsch für alle deine Geräte. Einmal einrichten, der Schalter heißt „Auf allen deinen Geräten“.
-- Puck fragt verbundene Dienste direkt ab. Der erste Aufruf nach einer Installation dauert nur noch einen Moment, und wenn etwas nicht klappt, nennt Puck den Grund.
+- Verbundene Dienste, zum Beispiel dein Postfach, fragt Puck jetzt ganz ohne das eingebaute Linux ab. Bisher schlug das auf manchen iPhones jedes Mal fehl.
+- Puck prüft das eingebaute Linux beim Start und repariert es selbst. Deine Dateien bleiben.
+- Wenn ein Befehl nicht starten kann, nennt Puck den Grund.
 
-Bitte ausprobieren: mit VoiceOver direkt auf den Rand und auf das Nachrichtenfeld tippen, auf- und zugeklappt. Frag Puck etwas, wofür es eine Verbindung braucht, zum Beispiel nach einer Mail.
+Bitte ausprobieren: Frag Puck etwas, wofür es eine Verbindung braucht, zum Beispiel nach einer Mail. Bitte Puck danach, den Befehl „echo ok“ auszuführen, und schick uns die Antwort, falls es nicht klappt.

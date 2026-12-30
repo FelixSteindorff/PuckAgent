@@ -50,6 +50,9 @@ typedef void (^ISHShellCompletionCallback)(ISHShellExecutionResult *result);
 
 @interface ISHShellExecutor : NSObject
 
+/// nanoMuse: why the last process did not start: a guest error (negative), or 0.
+@property (class, atomic, readonly) int lastStartError;
+
 /// Execute a shell command with line-by-line output callback
 /// @param command Shell command to execute (will be passed to /bin/sh -c)
 /// @param lineCallback Called for each line of output (on main queue), can be nil

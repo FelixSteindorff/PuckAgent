@@ -387,7 +387,7 @@ actor ISHExecutionCoordinator {
                     errorMsg = "Execution error (code: \(pid))"
                 }
                 logger.error("ISHShellExecutor failed: \(errorMsg)")
-                continuation.resume(returning: ISHCommandResult(output: "Error: \(errorMsg)", exitCode: -1))
+                continuation.resume(returning: ISHCommandResult(output: NanoMuseGuest.startFailure(errorMsg), exitCode: -1)) // nanoMuse: says why
                 return
             }
 

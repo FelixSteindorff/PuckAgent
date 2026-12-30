@@ -54,6 +54,22 @@ final class NanoMuseToolServersTests: XCTestCase {
         XCTAssertThrowsError(try NanoMuseToolServers.parse(["call", "mail", "search", "--input", "[1]"]))
     }
 
+    func testShellLineWithoutShell() async throws {
+        func words(_ line: String) -> [String]? { NanoMuseToolServers.words(shell: line) }
+        XCTAssertEqual(words("minis-mcp-cli tools mail"), ["tools", "mail"])
+        XCTAssertEqual(words(#" minis-mcp-cli call mail search --input '{"q": "a|b $x"}' days=2 2>&1"#), ["call", "mail", "search", "--input", #"{"q": "a|b $x"}"#, "days=2"])
+        XCTAssertEqual(words(#"minis-mcp-cli call mail search q="Frame \"work\" ä" to='' a\ b"#), ["call", "mail", "search", #"q=Frame "work" ä"#, "to=", "a b"])
+        for line in ["minis-mcp-cli tools mail | head", "minis-mcp-cli list; echo x", "minis-mcp-cli call a b q=$X", #"minis-mcp-cli call a b q="$(date)""#, "minis-mcp-cli list > f", "echo minis-mcp-cli", "minis-mcp-cli call a b 'q", "", "minis-mcp-cli list\nls"] {
+            XCTAssertNil(words(line), line)
+        }
+        let tools = try servers(["mail": ["url": "http://box.test/mcp"]])
+        Server.answer = { _, row in (200, ["Content-Type": "application/json"], self.reply(row, ["tools": [["name": "search"]]])) }
+        let direct = await tools.answer(shell: "minis-mcp-cli tools mail", stopped: { false })
+        XCTAssertEqual(try XCTUnwrap(direct).code, 0)
+        let shell = await tools.answer(shell: "minis-mcp-cli add x", stopped: { false })
+        XCTAssertNil(shell, "goes on to the Python client")
+    }
+
     func testCallsOverOneSession() async throws {
         let tools = try servers(["mail": ["url": "http://box.test/mcp", "headers": ["Authorization": "Bearer k"]]])
         Server.answer = { _, row in

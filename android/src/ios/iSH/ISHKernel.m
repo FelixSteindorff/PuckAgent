@@ -556,7 +556,14 @@ static void handle_process_exit(struct task *task, int code) {
     return _isBooted;
 }
 
+// nanoMuse: two chats opening at once must not boot it twice.
 - (int)bootWithRootPath:(NSString *)rootPath {
+    @synchronized(self) {
+        return [self bootOnceWithRootPath:rootPath];
+    }
+}
+
+- (int)bootOnceWithRootPath:(NSString *)rootPath {
     if (_isBooted) {
         NSLog(@"ISHKernel: Already booted");
         return 0;

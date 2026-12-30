@@ -2196,6 +2196,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     /// Set to `true` when the user explicitly stops a running command via the stop button.
     /// Checked after command completion so the tool_result can inform the model.
     var commandCancelledByUser = false
+    var directToolCalls = 0 // nanoMuse: tool server calls under way without a shell, for the stop button
 
     /// Number of shell_execute tools currently in their pre-execution `delay`
     /// countdown. Lets `stopCurrentCommand()` treat the stop button as a valid

@@ -32,7 +32,8 @@ extension AIChatViewModel {
 
                         let kernelStart = CFAbsoluteTimeGetCurrent()
                         let rootPath = RootfsManager.shared.rootfsPath.path
-                        let err = ISHKernel.shared.boot(withRootPath: rootPath)
+                        var err = ISHKernel.shared.boot(withRootPath: rootPath)
+                        if err < 0 { err = try NanoMuseGuest.bootAnew() } // nanoMuse: with a new system
                         let kernelElapsed = (CFAbsoluteTimeGetCurrent() - kernelStart) * 1000
                         logger.info("[KernelBoot] kernel boot call: \(String(format: "%.1f", kernelElapsed))ms")
                         if err < 0 {
@@ -47,6 +48,7 @@ extension AIChatViewModel {
                     if shouldApplyOverlay {
                         RootfsManager.shared.applyDefaultMountOverlay()
                     }
+                    NanoMuseGuest.checkOnce() // nanoMuse: a system that cannot start a shell is laid out again
                     return 0
                 }.value
                 if bootErr < 0 {

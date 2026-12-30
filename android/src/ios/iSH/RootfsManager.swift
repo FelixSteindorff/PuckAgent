@@ -30,6 +30,8 @@ class RootfsManager {
     /// process lifetime; it is reset naturally on the next cold launch.
     private(set) var didResetWhileBooted = false
 
+    private var overlayApplied = false // nanoMuse
+
     private init() {}
 
     var rootfsPath: URL {
@@ -166,17 +168,30 @@ class RootfsManager {
         }
     }
 
+    /// nanoMuse: installs in a folder of its own and moves the finished system into place, so neither
+    /// an interrupted installation nor two at once leave a half one behind. What the app had already
+    /// written under /var/minis (connections, skills) is carried over.
+    private let installLock = NSRecursiveLock()
+
+    private var replaced = false
+
     func installIfNeeded() throws {
-        if FileManager.default.fileExists(atPath: rootfsPath.path) && !isInstalled {
-            logger.warning("[Rootfs] arch tag missing or mismatched — will delete and reinstall \(currentArch). archTag=\(archTagDiagnostic()) path=\(rootfsPath.path)")
-            try discardOldRootfs()
-        }
+        guard try installOnce() else { return }
+        // outside the lock: views that follow a setting may have to run on the main thread first
+        NanoMuseGuest.wantsNewSystem = false
+        // Flag fresh install so first-boot tasks (e.g. mirror auto-detect) can trigger.
+        UserDefaults.standard.set(true, forKey: "rootfs.freshInstall")
+    }
 
-        guard !isInstalled else {
+    /// Whether a system was installed.
+    private func installOnce() throws -> Bool {
+        installLock.lock()
+        defer { installLock.unlock() }
+        if isInstalled && (replaced || !NanoMuseGuest.wantsNewSystem) {
             logger.info("[Rootfs] already installed (\(currentArch)) at \(rootfsPath.path)")
-            return
+            return false
         }
-
+        let fm = FileManager.default
         guard let zipURL = Bundle.main.url(forResource: "alpine-rootfs", withExtension: "zip") else {
             throw NSError(
                 domain: "RootfsManager",
@@ -184,33 +199,147 @@ class RootfsManager {
                 userInfo: [NSLocalizedDescriptionKey: "alpine-rootfs.zip not found in bundle"]
             )
         }
+        logger.info("[Rootfs] installing from \(zipURL.path), found: \(archTagDiagnostic())")
 
-        logger.info("[Rootfs] installing from \(zipURL.path)")
-
-        // Create destination directory
-        try FileManager.default.createDirectory(
-            at: rootfsPath,
-            withIntermediateDirectories: true,
-            attributes: nil
-        )
-
-        // Unzip using custom ZIP reader
-        try unzipFile(at: zipURL, to: rootfsPath)
-
-        // Write architecture tag so we detect mismatches on future launches
-        try currentArch.write(to: archTagPath, atomically: true, encoding: .utf8)
-
-        // Pre-create /var/minis/ shared directory structure
-        let minisSubdirs = ["var/minis/attachments", "var/minis/offloads", "var/minis/workspace", "var/minis/skills", "var/minis/shared"]
-        for subdir in minisSubdirs {
-            let dirPath = dataPath.appendingPathComponent(subdir)
-            try? FileManager.default.createDirectory(at: dirPath, withIntermediateDirectories: true)
+        let parent = rootfsPath.deletingLastPathComponent()
+        let fresh = parent.appendingPathComponent(".alpine-rootfs-new")
+        if fm.fileExists(atPath: fresh.path) { try fm.removeItem(at: fresh) }
+        try fm.createDirectory(at: fresh, withIntermediateDirectories: true)
+        try unzipFile(at: zipURL, to: fresh)
+        for subdir in ["attachments", "offloads", "workspace", "skills", "shared"] {
+            try? fm.createDirectory(at: fresh.appendingPathComponent("data/var/minis/\(subdir)"), withIntermediateDirectories: true)
         }
+        // Write architecture tag so we detect mismatches on future launches
+        try currentArch.write(to: fresh.appendingPathComponent(".arch"), atomically: true, encoding: .utf8)
 
-        // Flag fresh install so first-boot tasks (e.g. mirror auto-detect) can trigger.
-        UserDefaults.standard.set(true, forKey: "rootfs.freshInstall")
+        // the app may write into the old folder until it is gone, hence more than one try
+        var kept: [String] = []
+        for attempt in 1...3 {
+            kept += carryOver(to: fresh)
+            if fm.fileExists(atPath: rootfsPath.path) { try setAside() }
+            do {
+                try fm.moveItem(at: fresh, to: rootfsPath)
+                break
+            } catch where attempt < 3 {
+                logger.warning("[Rootfs] folder was there again, trying once more: \(error.localizedDescription)")
+            }
+        }
+        for path in Set(kept) {
+            ensureParentDirsInMetaDB(for: path)
+            ensureFakefsMetadata(for: path, isDirectory: false)
+        }
+        replaced = true
+        logger.info("[Rootfs] installation complete (\(currentArch)) at \(rootfsPath.path), \(kept.count) file(s) carried over")
+        return true
+    }
 
-        logger.info("[Rootfs] installation complete (\(currentArch)) at \(rootfsPath.path)")
+    /// nanoMuse: files under /var/minis and /root of the present folder that the new one lacks.
+    private func carryOver(to fresh: URL) -> [String] {
+        let fm = FileManager.default
+        var kept: [String] = []
+        for top in ["var/minis", "root"] {
+            let from = dataPath.appendingPathComponent(top).standardizedFileURL
+            guard let names = fm.enumerator(atPath: from.path) else { continue }
+            while let name = names.nextObject() as? String {
+                let source = from.appendingPathComponent(name)
+                let target = fresh.appendingPathComponent("data/\(top)/\(name)")
+                guard (try? source.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                      !fm.fileExists(atPath: target.path) else { continue }
+                try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if (try? fm.copyItem(at: source, to: target)) != nil { kept.append("/\(top)/\(name)") }
+            }
+        }
+        return kept
+    }
+
+    /// nanoMuse: a system that was in use and is replaced stays once as `alpine-rootfs-old`.
+    private func setAside() throws {
+        let fm = FileManager.default
+        guard isInstalled else { return try discardOldRootfs() }
+        let old = rootfsPath.deletingLastPathComponent().appendingPathComponent("alpine-rootfs-old")
+        try? fm.removeItem(at: old)
+        do { try fm.moveItem(at: rootfsPath, to: old) } catch { try discardOldRootfs() }
+    }
+
+    // MARK: - Repair (nanoMuse)
+
+    /// Files without which no shell starts.
+    static func isCore(_ path: String) -> Bool {
+        path == "/bin/sh" || path == "/bin/busybox" || path.hasPrefix("/lib/ld-musl") || path.hasPrefix("/lib/libc.musl")
+    }
+
+    /// Lays the shipped system over the installed one: the files a shell needs always, the others where
+    /// they are missing, and their rows in meta.db where these are missing or of another kind.
+    /// Works on a booted system, and leaves everything the user or a package added alone.
+    func repairBase() throws -> Int {
+        installLock.lock()
+        defer { installLock.unlock() }
+        guard let zipURL = Bundle.main.url(forResource: "alpine-rootfs", withExtension: "zip"), let archive = ZIPArchive(url: zipURL) else {
+            throw NSError(domain: "RootfsManager", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to open zip archive"])
+        }
+        let fm = FileManager.default
+        var changed = 0
+        let shippedDB = fm.temporaryDirectory.appendingPathComponent("rootfs-meta-\(UUID().uuidString).db")
+        defer { try? fm.removeItem(at: shippedDB) }
+        for entry in archive.entries {
+            guard let at = entry.path.range(of: "alpine-rootfs/") else { continue }
+            let name = String(entry.path[at.upperBound...])
+            if name == "meta.db" { try archive.extractData(for: entry).write(to: shippedDB) }
+            guard name.hasPrefix("data/"), name != "data/" else { continue }
+            let target = rootfsPath.appendingPathComponent(name)
+            if entry.isDirectory {
+                if !fm.fileExists(atPath: target.path) { try fm.createDirectory(at: target, withIntermediateDirectories: true); changed += 1 }
+                continue
+            }
+            let there = fm.fileExists(atPath: target.path)
+            guard !there || Self.isCore(String(name.dropFirst(4))) else { continue }
+            let data = try archive.extractData(for: entry)
+            if there, (try? Data(contentsOf: target)) == data { continue }
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: target, options: .atomic)
+            changed += 1
+        }
+        return changed + (try repairRows(from: shippedDB))
+    }
+
+    private func repairRows(from shipped: URL) throws -> Int {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        func fail() -> NSError {
+            NSError(domain: "RootfsManager", code: 4, userInfo: [NSLocalizedDescriptionKey: "meta.db: \(db.map { String(cString: sqlite3_errmsg($0)) } ?? "not opened")"])
+        }
+        guard sqlite3_open_v2(rootfsPath.appendingPathComponent("meta.db").path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else { throw fail() }
+        sqlite3_busy_timeout(db, 5000)
+        guard sqlite3_exec(db, "ATTACH '\(shipped.path.replacingOccurrences(of: "'", with: "''"))' AS shipped", nil, nil, nil) == SQLITE_OK else { throw fail() }
+        // the first two bytes of a stat hold the kind of file in their upper bits
+        let core = "s.path IN (CAST('/bin/sh' AS BLOB), CAST('/bin/busybox' AS BLOB)) OR CAST(s.path AS TEXT) LIKE '/lib/ld-musl%' OR CAST(s.path AS TEXT) LIKE '/lib/libc.musl%'"
+        let wanted = """
+            SELECT s.path, t.stat FROM shipped.paths s JOIN shipped.stats t ON t.inode = s.inode
+            LEFT JOIN main.paths p ON p.path = s.path LEFT JOIN main.stats q ON q.inode = p.inode
+            WHERE q.stat IS NULL OR substr(hex(q.stat), 3, 1) <> substr(hex(t.stat), 3, 1) OR ((\(core)) AND q.stat <> t.stat)
+            """
+        var rows: [(Data, Data)] = []
+        var read: OpaquePointer?
+        guard sqlite3_prepare_v2(db, wanted, -1, &read, nil) == SQLITE_OK else { throw fail() }
+        while sqlite3_step(read) == SQLITE_ROW {
+            func blob(_ at: Int32) -> Data { sqlite3_column_blob(read, at).map { Data(bytes: $0, count: Int(sqlite3_column_bytes(read, at))) } ?? Data() }
+            rows.append((blob(0), blob(1)))
+        }
+        sqlite3_finalize(read)
+        guard !rows.isEmpty else { return 0 }
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { throw fail() }
+        for (path, stat) in rows {
+            for (sql, value) in [("INSERT INTO main.stats (stat) VALUES (?)", stat), ("INSERT OR REPLACE INTO main.paths (path, inode) VALUES (?, last_insert_rowid())", path)] {
+                var write: OpaquePointer?
+                guard sqlite3_prepare_v2(db, sql, -1, &write, nil) == SQLITE_OK else { let e = fail(); sqlite3_exec(db, "ROLLBACK", nil, nil, nil); throw e }
+                _ = value.withUnsafeBytes { sqlite3_bind_blob(write, 1, $0.baseAddress ?? UnsafeRawPointer(bitPattern: 1), Int32(value.count), Self.SQLITE_TRANSIENT) }
+                let done = sqlite3_step(write)
+                sqlite3_finalize(write)
+                guard done == SQLITE_DONE else { let e = fail(); sqlite3_exec(db, "ROLLBACK", nil, nil, nil); throw e }
+            }
+        }
+        guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else { throw fail() }
+        return rows.count
     }
 
     /// Reset (delete) the rootfs, forcing a fresh install on next launch
@@ -291,6 +420,11 @@ class RootfsManager {
     /// Overlay default configuration files from the bundle onto the rootfs.
     /// Runs on every boot so app updates with new defaults take effect.
     func applyDefaultMountOverlay() {
+        // nanoMuse: once per launch, and never two at a time: it replaces files a command may be reading
+        installLock.lock()
+        defer { installLock.unlock() }
+        guard !overlayApplied else { return }
+        overlayApplied = true
         let totalStart = CFAbsoluteTimeGetCurrent()
         logger.info("[DefaultMount] applyDefaultMountOverlay() called")
 
@@ -621,9 +755,7 @@ class RootfsManager {
             if entry.isDirectory {
                 try fileManager.createDirectory(at: entryPath, withIntermediateDirectories: true)
             } else {
-                if let data = try archive.extractData(for: entry) {
-                    try data.write(to: entryPath)
-                }
+                try archive.extractData(for: entry).write(to: entryPath)
             }
         }
     }
@@ -748,11 +880,12 @@ private class ZIPArchive {
         )
     }
 
-    func extractData(for entry: Entry) throws -> Data? {
+    func extractData(for entry: Entry) throws -> Data { // nanoMuse: a file that cannot be read ends the installation instead of being left out
+        let broken = NSError(domain: "RootfsManager", code: 3, userInfo: [NSLocalizedDescriptionKey: "The Linux system in the app could not be unpacked: \(entry.path)"])
         fileHandle.seek(toFileOffset: entry.localHeaderOffset)
 
         let localHeader = fileHandle.readData(ofLength: 30)
-        guard localHeader.count == 30 else { return nil }
+        guard localHeader.count == 30 else { throw broken }
 
         let fileNameLen = readUInt16(localHeader, at: 26)
         let extraLen = readUInt16(localHeader, at: 28)
@@ -762,12 +895,14 @@ private class ZIPArchive {
         let compressedData = fileHandle.readData(ofLength: entry.compressedSize)
 
         if entry.compressionMethod == 0 {
+            guard compressedData.count == entry.uncompressedSize else { throw broken }
             return compressedData
         } else if entry.compressionMethod == 8 {
-            return decompressDeflate(compressedData, expectedSize: entry.uncompressedSize)
+            guard let data = decompressDeflate(compressedData, expectedSize: entry.uncompressedSize), data.count == entry.uncompressedSize else { throw broken }
+            return data
         } else {
             logger.error("[RootfsZIP] unsupported compression method: \(entry.compressionMethod)")
-            return nil
+            throw broken
         }
     }
 

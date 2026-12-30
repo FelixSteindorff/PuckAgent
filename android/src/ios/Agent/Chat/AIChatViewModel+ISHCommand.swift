@@ -24,6 +24,13 @@ extension AIChatViewModel {
             return CommandResult(output: "Error: no session", exitCode: -1)
         }
 
+        // nanoMuse: a plain call of a tool server needs no shell and no Linux system.
+        directToolCalls += 1
+        defer { directToolCalls -= 1 }
+        if let answer = await NanoMuseToolServers.shared.answer(shell: command, stopped: { [weak self] in await self?.commandCancelledByUser ?? true }) {
+            return CommandResult(output: answer.output, exitCode: answer.code)
+        }
+
         // [T-bash-on-demand] Detect busybox-ash-incompatible bash syntax and, if
         // found, transparently install + switch to bash. Install time is NOT
         // charged against `effectiveTimeout` (it has its own budget inside

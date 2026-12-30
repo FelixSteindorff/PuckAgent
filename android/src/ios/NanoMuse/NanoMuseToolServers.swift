@@ -6,6 +6,7 @@
 //  speak HTTP. The Python client in the guest first installs Python and a package, which takes
 //  minutes on a phone, needs the guest's own network, and fails without saying why. This path works
 //  in a freshly installed app, uses the phone's own network, and names the reason when it fails.
+//  A line that is only such a call is answered without starting a shell at all.
 //  What it does not handle (a server started as a command, `$VARIABLES`, a sign-in that has to be
 //  renewed) it hands back with exit code 75, and the wrapper goes on to the Python client.
 //
@@ -120,6 +121,61 @@ actor NanoMuseToolServers {
         }
         command.arguments = (try? JSONSerialization.data(withJSONObject: arguments)) ?? Data("{}".utf8)
         return command
+    }
+
+    /// The words of a shell line that is nothing but one call of `minis-mcp-cli`; nil for anything a
+    /// shell has to work out (pipes, variables, several commands).
+    nonisolated static func words(shell line: String) -> [String]? {
+        var words: [String] = [], word = "", open = false
+        var rest = Substring(line.trimmingCharacters(in: .whitespacesAndNewlines))
+        for end in ["2>&1", "2>/dev/null"] where rest.hasSuffix(" " + end) { rest = rest.dropLast(end.count + 1) }
+        while let c = rest.popFirst() {
+            switch c {
+            case "'":
+                guard let end = rest.firstIndex(of: "'") else { return nil }
+                word += rest[..<end]
+                rest = rest[rest.index(after: end)...]
+                open = true
+            case "\"":
+                open = true
+                while true {
+                    guard let d = rest.popFirst(), d != "$", d != "`" else { return nil }
+                    if d == "\"" { break }
+                    guard d == "\\" else { word.append(d); continue }
+                    guard let e = rest.popFirst() else { return nil }
+                    if "\"\\$`".contains(e) { word.append(e) } else if e != "\n" { word += "\\" + String(e) }
+                }
+            case "\\":
+                guard let d = rest.popFirst() else { return nil }
+                if d != "\n" { word.append(d); open = true }
+            case " ", "\t":
+                if open || !word.isEmpty { words.append(word) }
+                word = ""
+                open = false
+            case "|", "&", ";", "<", ">", "(", ")", "$", "`", "\n", "\r\n", "*", "?", "[", "{", "#", "~", "!":
+                return nil
+            default:
+                word.append(c)
+            }
+        }
+        if open || !word.isEmpty { words.append(word) }
+        guard let program = words.first, program == "minis-mcp-cli" || program == "/usr/local/bin/minis-mcp-cli" else { return nil }
+        return Array(words.dropFirst())
+    }
+
+    /// Answers a shell line without a shell, or nil when it needs one.
+    func answer(shell line: String, stopped: @escaping @Sendable () async -> Bool) async -> Answer? {
+        guard let words = Self.words(shell: line) else { return nil }
+        let work = Task { await run(words) }
+        let watch = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                if await stopped() { work.cancel() }
+            }
+        }
+        let answer = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        watch.cancel()
+        return answer == .notMine ? nil : answer
     }
 
     func run(_ arguments: [String]) async -> Answer {
