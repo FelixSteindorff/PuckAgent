@@ -394,30 +394,44 @@ final class NanoMuseLogicTests: XCTestCase {
 
     // MARK: - First run
 
+    func testFirstRunLeadsToTheServer() {
+        // A key of one's own answers nothing: without the account's server the setup is there.
+        XCTAssertTrue(NanoMuseFirstRun.needed(signedIn: false, hasProviders: true, hasSessions: true, done: true))
+        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasProviders: false, hasSessions: true, done: true))
+        func stage(signedIn: Bool, fresh: Bool = false, answered: Bool = false, notifications: Bool = false) -> NanoMuseFirstRun.Stage {
+            NanoMuseFirstRun.stage(signedIn: signedIn, hasProviders: true, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: fresh, passwordAnswered: answered, notificationsSeen: notifications)
+        }
+        XCTAssertEqual(stage(signedIn: false), .welcome)
+        XCTAssertEqual(stage(signedIn: true, fresh: true), .password)
+        // No page asks for a model or a key.
+        XCTAssertEqual(stage(signedIn: true, fresh: true, answered: true), .notifications)
+        XCTAssertEqual(stage(signedIn: true, notifications: true), .meet)
+    }
+
     func testFirstRunNeeded() {
         // Neither a sign-in nor a key of one's own: nothing could answer, the setup comes back.
-        XCTAssertTrue(NanoMuseFirstRun.needed(signedIn: false, hasProviders: false, hasSessions: true, done: true))
+        XCTAssertTrue(NanoMuseFirstRun.needed(signedIn: false, hasProviders: false, hasSessions: true, done: true, server: false))
         // Signed out with a key of one's own, the chat stays; so does a signed-in phone whose Cloud models are off.
-        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: false, hasProviders: true, hasSessions: true, done: true))
-        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasProviders: false, hasSessions: true, done: true))
-        XCTAssertTrue(NanoMuseFirstRun.needed(signedIn: true, hasProviders: true, hasSessions: false, done: false))
-        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasProviders: true, hasSessions: false, done: true))
-        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasProviders: true, hasSessions: true, done: false))
+        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: false, hasProviders: true, hasSessions: true, done: true, server: false))
+        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasProviders: false, hasSessions: true, done: true, server: false))
+        XCTAssertTrue(NanoMuseFirstRun.needed(signedIn: true, hasProviders: true, hasSessions: false, done: false, server: false))
+        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasProviders: true, hasSessions: false, done: true, server: false))
+        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasProviders: true, hasSessions: true, done: false, server: false))
     }
 
     func testFirstRunStages() {
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: false, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: false, passwordAnswered: false), .welcome)
+        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: false, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: false, passwordAnswered: false, server: false), .welcome)
         // Signed out with a key of one's own: past the welcome, and the account's pages (password, source) are skipped.
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: false, hasProviders: true, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: false, passwordAnswered: false), .models)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: false, hasProviders: true, hasGroups: true, sourceChosen: false, modelsSkipped: false, fresh: false, passwordAnswered: false), .meet)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: true, passwordAnswered: false), .password)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: true, passwordAnswered: true), .source)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false), .models)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: true, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false), .meet)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: true, modelsSkipped: true, fresh: false, passwordAnswered: false), .meet)
+        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: false, hasProviders: true, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: false, passwordAnswered: false, server: false), .models)
+        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: false, hasProviders: true, hasGroups: true, sourceChosen: false, modelsSkipped: false, fresh: false, passwordAnswered: false, server: false), .meet)
+        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: true, passwordAnswered: false, server: false), .password)
+        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: true, passwordAnswered: true, server: false), .source)
+        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false, server: false), .models)
+        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: true, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false, server: false), .meet)
+        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: true, modelsSkipped: true, fresh: false, passwordAnswered: false, server: false), .meet)
         // The phone page (notifications) sits between the model pages and Meet, as Android's Hands page does.
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: true, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false, notificationsSeen: false), .notifications)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false, notificationsSeen: false), .models)
+        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: true, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false, notificationsSeen: false, server: false), .notifications)
+        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false, notificationsSeen: false, server: false), .models)
         // Three dots: account · phone · meet.
         XCTAssertEqual(NanoMuseFirstRun.dot(.welcome), 0)
         XCTAssertEqual(NanoMuseFirstRun.dot(.password), 0)

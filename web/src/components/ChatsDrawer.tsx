@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { useStore } from "../store";
 import type { HubDevice, ThreadMeta } from "../types";
-import { intlLocale, useT } from "../i18n";
+import { chatTitle, intlLocale, useT } from "../i18n";
 import { cx } from "../util";
 import { useFocusTrap } from "./useFocusTrap";
 
@@ -40,7 +40,7 @@ export function ChatsDrawer() {
     const q = query.trim().toLowerCase();
     return state.threads
       .filter((th) => th.id !== "main")
-      .filter((th) => !q || (th.title || "").toLowerCase().includes(q))
+      .filter((th) => !q || chatTitle(th.title).toLowerCase().includes(q))
       .sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
   }, [state.threads, query]);
   const others: HubDevice[] = (state.hub?.devices ?? []).filter((d) => !d.this && d.kind !== "web");
@@ -213,7 +213,7 @@ function SideRow({
         ) : null}
         {/* a chat started on another device of the account is a normal chat here (C8): no
             badge in the list — the turns written elsewhere carry their caption instead */}
-        <span className="min-w-0 flex-1 truncate text-[15px]">{thread.title || t("New chat")}</span>
+        <span className="min-w-0 flex-1 truncate text-[15px]">{chatTitle(thread.title)}</span>
         {thread.busy && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-400" />}
         <span className="shrink-0 text-[12px] text-muted">{relativeDay(thread.updated_at)}</span>
       </button>

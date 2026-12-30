@@ -15,10 +15,10 @@ const store = vi.hoisted(() => ({
     feedSeenAt: "", pendingApprovals: [], loaded: true, connected: true,
     mishapAt: 0, finishedAt: 0, holds: [], working: {},
   },
-  markFeedSeen: () => {}, toast: vi.fn(), setTab: () => {}, setDrawer: () => {},
+  markFeedSeen: () => {}, toast: vi.fn(), changeRooms: vi.fn(async () => ""), setTab: () => {}, setDrawer: () => {},
   draft: vi.fn(), openGoal: vi.fn(), send: async () => {}, openThread: vi.fn(), openFile: () => {},
 }));
-vi.mock("../store", () => ({ useStore: () => store }));
+vi.mock("../store", () => ({ useStore: () => store, waitingCount: () => 0 }));
 vi.mock("../components/Sheet", () => ({
   Sheet: ({ open, children }: { open: boolean; children: unknown }) => open ? children : null,
 }));
@@ -155,18 +155,35 @@ it("opens the exact deadline, prepares an unsent calendar question and snoozes o
   expect(card("Calendar overlap")).toBeDefined();
 });
 
-it("shows the recorded reason for a plan review and honors the Feed preference", async () => {
-  const item = { kind: "review", id: "proposal", goal_id: "goal-7", reason: "proposal", title: "Slides",
+it("shows the recorded reason for a blocked step, leaves a changed plan to Tasks and honors the Feed preference", async () => {
+  const item = { kind: "review", id: "proposal", goal_id: "goal-7", reason: "blocked", title: "Slides",
     detail: "Use the available figures", note: "", observed_on: "2026-10-14" } as const;
-  vi.mocked(api.upcoming).mockResolvedValue({ ...upcoming, proactive: true, followups: [item] });
+  const plan = { ...item, id: "plan", reason: "proposal" } as const;
+  vi.mocked(api.upcoming).mockResolvedValue({ ...upcoming, proactive: true, followups: [item, plan] });
   await mount();
-  const review = screen.root.findByProps({ "aria-label": "Plan change to review" });
+  const review = screen.root.findByProps({ "aria-label": "A goal step is blocked" });
+  expect(screen.root.findAllByProps({ "aria-label": "Plan change to review" })).toHaveLength(0);
   expect(review.findAllByType("p").map((el) => el.children.join(""))).toContain("Use the available figures");
   await act(async () => { review.findAllByType("button")[0].props.onClick(); });
   expect(store.openGoal).toHaveBeenCalledWith("goal-7");
   vi.mocked(api.feedPosts).mockResolvedValue({ ...posts, followups_enabled: false });
   await act(async () => { store.state.feedVersion++; screen.update(createElement(FeedScreen)); });
-  expect(screen.root.findAllByProps({ "aria-label": "Plan change to review" })).toHaveLength(0);
+  expect(screen.root.findAllByProps({ "aria-label": "A goal step is blocked" })).toHaveLength(0);
+});
+
+it("leaves out what waits, runs or found nothing, and saves a post for every device", async () => {
+  vi.mocked(api.feed).mockResolvedValue([
+    ...activity,
+    { ...activity[0], id: "q", title: "Quiet pass", quiet: true },
+    { ...activity[0], id: "r", title: "Running pass", running: true },
+    { ...activity[0], id: "a", kind: "approval", title: "Waiting for your approval" },
+  ]);
+  await mount();
+  const text = JSON.stringify(screen.toJSON());
+  expect(text).toContain("Retained activity");
+  for (const gone of ["Quiet pass", "Running pass", "Waiting for your approval"]) expect(text).not.toContain(gone);
+  await act(async () => { screen.root.findByProps({ "aria-label": "Save: Retained post" }).props.onClick(); });
+  expect(store.changeRooms).toHaveBeenCalledWith(expect.objectContaining({ op: "post_save", on: true }));
 });
 
 it("shows verified excerpts, opens the prepared draft and remembers a handled matter", async () => {

@@ -54,6 +54,12 @@ _WORDS = {
         "would_merge": "Would merge",
         "would_drop": "Would drop",
     },
+    "de": {
+        "merged": "Zusammengeführt:",
+        "dropped": "Gelöscht:",
+        "would_merge": "Würde zusammenführen:",
+        "would_drop": "Würde löschen:",
+    },
     "zh": {"merged": "合并", "dropped": "删除", "would_merge": "将合并", "would_drop": "将删除"},
 }
 
@@ -77,9 +83,9 @@ class TidyReport:
         """Sound proposals were left for the next pass because this one hit its budget."""
         return any(s.endswith(BUDGET_NOTE) for s in self.skipped)
 
-    def lines(self, zh: bool = False) -> list[str]:
-        """The report as the user reads it: one line per change (English or 中文)."""
-        w = _WORDS["zh" if zh else "en"]
+    def lines(self, lang: str = "en") -> list[str]:
+        """The report as the user reads it: one line per change (English, German or 中文)."""
+        w = _WORDS[lang]
         out: list[str] = []
         for c in self.merged:
             olds = " + ".join(f"“{m.content}”" for m in c.before)

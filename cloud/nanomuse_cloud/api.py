@@ -130,7 +130,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, Request, Response, UploadFile, WebSocket
@@ -1126,6 +1126,45 @@ def create_app(
             raise CloudError(400, "bad_request", "Too long for one goal or routine")
         return await runtime_call("POST", "/plan", body)
 
+    @app.get("/v1/me/rooms")
+    async def me_rooms(caller: Caller = Depends(caller_dep)) -> dict:
+        """The runtime's tasks, ideas, triggers and saved posts; changed through ``/v1/me/plan``."""
+        return await runtime_call("GET", "/rooms")
+
+    @app.get("/v1/me/files")
+    async def me_files(caller: Caller = Depends(caller_dep)) -> dict:
+        """The library: what the runtime made, with the chat each file comes from."""
+        return await runtime_call("GET", "/files")
+
+    @app.get("/v1/me/files/{path:path}")
+    async def me_file(path: str, caller: Caller = Depends(caller_dep)) -> Response:
+        """One of these files, passed through and never stored here."""
+        if not settings.model_roles:
+            raise CloudError(404, "not_found", "This relay has no runtime behind it")
+        if ".." in path.split("/"):
+            raise CloudError(400, "bad_request", "Not a file of the library")
+        url = settings.upstream_base.rstrip("/") + "/files/" + quote(path)
+        request = app.state.http.build_request("GET", url, headers=upstream_headers(), timeout=60)
+        try:
+            r = await app.state.http.send(request, stream=True)
+        except httpx.HTTPError as e:
+            raise CloudError(502, "upstream", "The server did not answer") from e
+        if r.status_code != 200:
+            await r.aclose()
+            if r.status_code == 410:
+                raise CloudError(410, "gone", "The server no longer has this")
+            raise CloudError(502, "upstream", "The server did not answer")
+
+        async def pass_on() -> AsyncIterator[bytes]:
+            try:
+                async for chunk in r.aiter_bytes():
+                    yield chunk
+            finally:
+                await r.aclose()
+
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        return StreamingResponse(pass_on(), media_type="application/octet-stream", headers=headers)
+
     @app.get("/v1/me/push")
     async def me_push(caller: Caller = Depends(caller_dep)) -> dict:
         """Whether this relay can notify phones, and which of the account's take notifications."""
@@ -1316,7 +1355,7 @@ def create_app(
 
     @app.put("/v1/blobs/{sha256}")
     async def put_blob(sha256: str, request: Request, caller: Caller = Depends(caller_dep)) -> dict:
-        """A picture, an audio clip or a video, raw in the body with its `Content-Type`,
+        """A file (a picture, a clip, a document), raw in the body with its `Content-Type`,
         named by its SHA-256 (checked). Stored once however many devices send it; answers
         `known: true` when it already was. HEAD first saves the upload."""
         if not is_sha256(sha256.lower()):
@@ -1346,7 +1385,7 @@ def create_app(
         if found is None:
             raise CloudError(404, "not_found", "No such file on this account")
         path, mime = found
-        return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+        return FileResponse(path, media_type=mime, headers=cloud.blob_headers(mime))
 
     @app.get("/v1/me/sessions")
     async def me_sessions(caller: Caller = Depends(caller_dep)) -> dict:
@@ -3123,7 +3162,7 @@ def create_app(
         if found is None:
             raise CloudError(404, "not_found", "No such file")
         path, mime = found
-        return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+        return FileResponse(path, media_type=mime, headers=cloud.blob_headers(mime))
 
     @app.get("/v1/admin/samples/export", dependencies=[Depends(admin_data_read)])
     async def admin_samples_export(since: int = 0, account_id: str = "") -> Response:

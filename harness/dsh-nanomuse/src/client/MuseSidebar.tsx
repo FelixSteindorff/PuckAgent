@@ -227,6 +227,8 @@ export function MuseSidebar(props: MuseSidebarProps): ReactNode {
   const plugins = panels.find((p) => p.id === PLUGINS_PANEL)
   const others = panels.filter((p) => p.id !== SCHEDULES_PANEL && p.id !== PLUGINS_PANEL && !(ROOM_PANELS as readonly string[]).includes(p.id))
   const rooms = useRooms()
+  const { serverRooms } = rooms
+  const waiting = serverRooms ? (rooms.serverPlan?.rooms?.waiting ?? 0) : 0
   const freshFeed = rooms.feed.posts.some((p) => p.at > rooms.feedSeenAt)
 
   const showChats = () => { selectPanel(null) }
@@ -291,7 +293,7 @@ export function MuseSidebar(props: MuseSidebarProps): ReactNode {
     // Muse's rooms, in Muse's order: Feed, Ideas, Goals, Library.
     h(RailButton, { label: t('railFeed'), active: active === FEED_PANEL, dot: freshFeed && active !== FEED_PANEL, onClick: () => selectPanel(FEED_PANEL) }, h(IconFeed, { size: 21 })),
     h(RailButton, { label: t('railIdeas'), active: active === IDEAS_PANEL, onClick: () => selectPanel(IDEAS_PANEL) }, h(IconBulb, { size: 21 })),
-    h(RailButton, { label: t('railGoals'), active: active === GOALS_PANEL, onClick: () => selectPanel(GOALS_PANEL) }, h(IconTarget, { size: 21 })),
+    h(RailButton, { label: serverRooms ? (waiting ? t('tasksWaiting', { n: waiting }) : t('railTasks')) : t('railGoals'), dot: waiting > 0, active: active === GOALS_PANEL, onClick: () => selectPanel(GOALS_PANEL) }, h(IconTarget, { size: 21 })),
     h(RailButton, { label: t('railLibrary'), active: active === LIBRARY_PANEL, onClick: () => selectPanel(LIBRARY_PANEL) }, h(IconShapes, { size: 21 })),
     // Recent documents (IDENTITY.md, a Library text…): one glyph each, a menu on right-click.
     recent.length ? h('div', { className: 'nm-rail-recent', role: 'group', 'aria-label': t('recentDocs') },

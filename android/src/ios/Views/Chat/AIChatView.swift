@@ -896,7 +896,7 @@ struct AIChatView: View {
             MinisMarkdownPreviewView(fileURL: fileURL)
         }
         .sheet(item: $previewDocumentFile) { fileURL in
-            MinisDocumentPreviewView(fileURL: fileURL)
+            NanoMuseFilePreview(url: fileURL) { MinisDocumentPreviewView(fileURL: fileURL) } // nanoMuse: a bar with a way out
         }
         .sheet(item: $shareFile) { fileURL in
             MinisShareSheet(url: fileURL)
@@ -1229,7 +1229,7 @@ struct AIChatView: View {
                 }
             }
             if let sessionId { AIChatViewModel.activeSessionId = sessionId }
-            vm.ensureKernelBooted()
+            if !NanoMuseServerChat.thinks { vm.ensureKernelBooted() } // nanoMuse: a chat needs no Linux; the terminal starts it
             if let sessionId {
                 if cached.isNew || (vm.messages.isEmpty && !vm.isLoadingSession) {
                     // Load session if: (a) VM is freshly created, or (b) cache hit but messages
@@ -1940,7 +1940,7 @@ struct AIChatView: View {
         case .thinking: break // nanoMuse: NanoMuseChatHooks presents the session picker
         case .compactNow: vm.compactAll() // nanoMuse:
         case .clearChat: showClearChatConfirm = true // nanoMuse:
-        case .terminal: showTerminal = true // nanoMuse:
+        case .terminal: vm.ensureKernelBooted(); showTerminal = true // nanoMuse: the Linux system starts here, not with the chat
         case .browser: nmPresentBrowserForHandOver() // nanoMuse:
         case .files: showFileBrowser = true // nanoMuse:
         case .tokenUsage: showTokenUsage = true // nanoMuse:
@@ -2857,6 +2857,7 @@ struct AIChatView: View {
             }, onTakeoverDone: {
                 vm.resumeFromBrowserTakeover()
             })
+                .modifier(PuckStepsBarSilence()) // nanoMuse: with VoiceOver a reply's steps are in its rotor actions
                 .frame(maxWidth: nmPill ? NanoMuseColumn.pillWidth(for: hSizeClass, otherwise: nil) : maxContentWidth) // nanoMuse: in the shell the bar is the composer pill's width
                 .padding(.horizontal, nmPill ? 16 : 12) // nanoMuse: and keeps its 16 pt margins
                 // [T-ios-geometry-observer-crash] onGeometryChange replaces the

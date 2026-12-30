@@ -1,32 +1,35 @@
 /**
  * Small gettext-style i18n: the English source text is the key, `t()` looks it up in the
  * dictionary of the current locale and falls back to the key itself. No dependency, no
- * extraction step. Write each string in English and add it to zh-CN.ts and ja.ts.
+ * extraction step. Write each string in English and add it to zh-CN.ts, ja.ts and de.ts.
  *
  * The locale is a device setting (localStorage), separate from the agent's reply language
- * in Settings: "auto" follows the browser, otherwise English, 简体中文 or 日本語.
+ * in Settings: "auto" follows the browser, otherwise English, Deutsch, 简体中文 or
+ * 日本語.
  */
 import { useSyncExternalStore } from "react";
+import de from "./de";
 import ja from "./ja";
 import zhCN from "./zh-CN";
 
-export type Locale = "en" | "zh-CN" | "ja";
+export type Locale = "en" | "zh-CN" | "ja" | "de";
 export type LocaleSetting = Locale | "auto";
 
 export const LOCALES: Array<{ value: LocaleSetting; label: string }> = [
   { value: "auto", label: "Auto" },
   { value: "en", label: "English" },
+  { value: "de", label: "Deutsch" },
   { value: "zh-CN", label: "简体中文" },
   { value: "ja", label: "日本語" },
 ];
 
 const STORAGE_KEY = "nanomuse_locale";
-const DICTS: Record<Locale, Record<string, string>> = { en: {}, "zh-CN": zhCN, ja };
+const DICTS: Record<Locale, Record<string, string>> = { en: {}, "zh-CN": zhCN, ja, de };
 
 function load(): LocaleSetting {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
-    if (v === "en" || v === "zh-CN" || v === "ja" || v === "auto") return v;
+    if (v === "en" || v === "zh-CN" || v === "ja" || v === "de" || v === "auto") return v;
   } catch {
     // private mode / no storage: stay on auto
   }
@@ -41,6 +44,7 @@ export function detectLocale(): Locale {
   const langs = typeof navigator === "undefined" ? [] : [navigator.language, ...(navigator.languages ?? [])];
   for (const l of langs) {
     if (/^en\b/i.test(l ?? "")) return "en";
+    if (/^de\b/i.test(l ?? "")) return "de";
     if (/^ja\b/i.test(l ?? "")) return "ja";
     if (/^zh\b/i.test(l ?? "")) return "zh-CN";
   }
@@ -101,6 +105,11 @@ export function t(key: string, vars?: Vars): string {
   return interpolate(dict[key] ?? key, vars);
 }
 
+/** An untitled chat carries a placeholder the server wrote in English; every other title is somebody's own. */
+export function chatTitle(title: string): string {
+  return ["", "New chat", "Side chat", "Main chat"].includes(title) ? t(title || "New chat") : title;
+}
+
 /**
  * The server labels background work in English ("Working on your goal: Run a 10k",
  * "Check-in: …", "Reminder: …", "Routine: …", "Tidied memory"). Translate the fixed part
@@ -159,10 +168,16 @@ export function useT(): typeof t {
   return t;
 }
 
+const INTL: Record<Locale, string> = { en: "en-US", "zh-CN": "zh-CN", ja: "ja-JP", de: "de-DE" };
+
 /** Locale tag for Intl / toLocale*String, so dates and numbers follow the UI language. */
 export function intlLocale(): string {
-  const loc = getLocale();
-  return loc === "zh-CN" ? "zh-CN" : loc === "ja" ? "ja-JP" : "en-US";
+  return INTL[getLocale()];
+}
+
+/** A number for the eye: the decimal mark of the UI language, `digits` places, no grouping. */
+export function num(n: number, digits = 0): string {
+  return n.toLocaleString(intlLocale(), { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
 }
 
 /** Names of translated keys, for tests and for spotting strings that lack a translation. */

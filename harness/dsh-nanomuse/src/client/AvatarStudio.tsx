@@ -19,6 +19,7 @@ import { useOwnClipChooser } from './OwnClipChooser.tsx'
 import { UnavailableLine, useProviders } from './OwnKey.tsx'
 import { useRooms } from './rooms.ts'
 import { Sheet } from './ui.tsx'
+import { num } from './numbers.ts'
 
 export const STYLES: Record<string, string> = {
   muse: 'cute 3D character render in the style of a collectible vinyl toy, soft matte materials with subtle sheen, rounded simplified forms, big friendly eyes, soft studio lighting with gentle shadows, pastel accents',
@@ -250,9 +251,9 @@ export function AvatarStudioSheet({ t, initial, style: initialStyle, onClose }: 
           : !estimate ? t('stEstimating')
           : estimate.source === 'provider' ? t('stDrawnWith', { label: estimate.label ?? '', model: estimate.imageModel })
           : estimate.unlimited ? (estimate.clips ? t('stCostUnlimitedClips', { n: 8, clips: estimate.clips }) : t('stCostUnlimited', { n: 8 }))
-          : cannot ? t('stCannotAfford', { cost: estimate.cny.toFixed(2), left: estimate.leftCny.toFixed(2) })
-          : estimate.clips ? t('stCostClips', { cost: estimate.cny.toFixed(2), left: estimate.leftCny.toFixed(2) })
-          : t('stCost', { cost: estimate.cny.toFixed(2), left: estimate.leftCny.toFixed(2) })),
+          : cannot ? t('stCannotAfford', { cost: num(estimate.cny, 2), left: num(estimate.leftCny, 2) })
+          : estimate.clips ? t('stCostClips', { cost: num(estimate.cny, 2), left: num(estimate.leftCny, 2) })
+          : t('stCost', { cost: num(estimate.cny, 2), left: num(estimate.leftCny, 2) })),
       error ? h('div', { className: 'nm-room-error' }, error) : null,
       // a clip of the person's own instead (#324): this computer's alone
       h('div', { className: 'nm-oc-section' },

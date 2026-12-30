@@ -145,6 +145,8 @@ struct NanoMuseSpokenMessage: ViewModifier {
     var note = ""
     /// Besides copy, the links and the parts.
     let actions: [NanoMuseMessageAction]
+    /// "Show steps", when the reply took any (PuckSteps.swift).
+    var steps: NanoMuseMessageAction?
     @ObservedObject private var voiceOver = NanoMuseVoiceOver.shared
 
     private static let maxLinks = 6
@@ -160,7 +162,7 @@ struct NanoMuseSpokenMessage: ViewModifier {
             NanoMuseMessageAction(title: String(format: AppLocalized("Open link: %@"), link.title)) { UIApplication.shared.open(link.url) }
         }
         let parts = NanoMuseMessageAction(title: AppLocalized("Read in parts")) { read() }
-        return [copy] + actions.filter { !$0.last } + links + [parts] + actions.filter(\.last)
+        return [copy] + actions.filter { !$0.last } + links + [parts] + [steps].compactMap { $0 } + actions.filter(\.last)
     }
 
     @ViewBuilder

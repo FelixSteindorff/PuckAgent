@@ -13,7 +13,7 @@
 // `key_hint`), `auth[]` (key | none | oauth-chatgpt | oauth-claude | oauth-openrouter |
 // device-kimi), optional `auth_capabilities{auth: capabilities[]}` when a sign-in gives less
 // than the key does, `regions[]` (cn | global), `capabilities[]` (chat | vision | image |
-// video), `defaults{chat, hands, image, video}`, `note`/`note_zh`, `verified` (the month the
+// video), `defaults{chat, hands, image, video}`, `note`/`note_zh`/`note_de`, `verified` (the month the
 // facts were checked against the vendor's docs) and, for `custom`, `user_capabilities: true`.
 // An optional `reasoning` hint says how the vendor takes a thinking level, as its docs state
 // it: `doc` (the page checked), `wire` (reasoning_effort | thinking+reasoning_effort |
@@ -92,7 +92,7 @@ for (const p of catalogue.providers) {
   if (!/^[a-z][a-z0-9-]*$/.test(p.id ?? '')) problems.push(`${where}: bad id`)
   if (ids.has(p.id)) problems.push(`${where}: duplicate id`)
   ids.add(p.id)
-  for (const k of ['name', 'name_zh', 'note', 'note_zh', 'verified']) {
+  for (const k of ['name', 'name_zh', 'note', 'note_zh', 'note_de', 'verified']) {
     if (typeof p[k] !== 'string') problems.push(`${where}: ${k} must be a string`)
   }
   if (!/^\d{4}-\d{2}$/.test(p.verified ?? '')) problems.push(`${where}: verified must be YYYY-MM`)

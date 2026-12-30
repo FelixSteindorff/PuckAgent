@@ -11,6 +11,7 @@ import { call, type Translate, failureText } from './api.ts'
 import { IconCopy, IconGift } from './icons.tsx'
 import { useLive } from './live.ts'
 import { mainChatId } from './MuseChats.tsx'
+import { num } from './numbers.ts'
 
 interface Invite {
   code: string
@@ -77,6 +78,6 @@ function InviteDialog({ t, onClose }: { t: Translate; onClose(): void }): ReactN
                   h('div', null, invite.url, ' ',
                     h('button', { type: 'button', className: 'nm-ob-link nm-inline', onClick: () => copy('link', invite.url) }, copied === 'link' ? t('inviteCopied') : t('inviteCopy'))))
               : null,
-            h('div', { className: 'nm-invite-link' }, t('inviteStats', { n: invite.invites, earned: invite.earnedCny.toFixed(invite.earnedCny % 1 === 0 ? 0 : 2) })))
+            h('div', { className: 'nm-invite-link' }, t('inviteStats', { n: invite.invites, earned: num(invite.earnedCny, invite.earnedCny % 1 === 0 ? 0 : 2) })))
         : error ? null : h('div', { className: 'nm-spinner', style: { margin: '12px auto' } })))
 }

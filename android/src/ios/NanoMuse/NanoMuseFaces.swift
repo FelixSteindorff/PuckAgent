@@ -925,7 +925,16 @@ enum NanoMuseTones {
     static let disc = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.165, green: 0.165, blue: 0.18, alpha: 1) : UIColor(red: 0.945, green: 0.937, blue: 0.922, alpha: 1) })
     static let hairline = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.227, green: 0.227, blue: 0.235, alpha: 1) : UIColor(red: 0.898, green: 0.898, blue: 0.918, alpha: 1) })
     static let canvas = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(red: 0.953, green: 0.953, blue: 0.961, alpha: 1) })
-    static let action = Color(red: 0.039, green: 0.4, blue: 0.894)
+    /// Links, glyphs and marks: midnight blue on light, lavender on dark.
+    static let action = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? actionDark : actionLight })
+    /// The same accent under white text.
+    static let button = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? buttonDark : actionLight })
+    /// Amber: something waits for you. Never the only sign of it.
+    static let waiting = Color(uiColor: waitingAmber)
+    static let actionLight = UIColor(red: 0.169, green: 0.227, blue: 0.525, alpha: 1) // #2b3a86
+    static let actionDark = UIColor(red: 0.725, green: 0.678, blue: 0.961, alpha: 1) // #b9adf5
+    static let buttonDark = UIColor(red: 0.416, green: 0.361, blue: 0.784, alpha: 1) // #6a5cc8
+    static let waitingAmber = UIColor(red: 0.949, green: 0.702, blue: 0.239, alpha: 1) // #f2b33d
     /// Your message pill, the send disc and the scroll-to-latest disc: a light blue under black
     /// text, a deep blue under white text in the dark. `onInk` is what sits on it.
     static let ink = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.118, green: 0.243, blue: 0.392, alpha: 1) : UIColor(red: 0.749, green: 0.855, blue: 0.984, alpha: 1) })
@@ -956,5 +965,8 @@ enum NanoMuseLocale {
 
     static var isJapanese: Bool {
         tag.lowercased().hasPrefix("ja")
+    }
+    static var isGerman: Bool {
+        tag.lowercased().hasPrefix("de")
     }
 }

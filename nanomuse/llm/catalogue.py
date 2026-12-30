@@ -86,6 +86,7 @@ class Provider:
     defaults: dict[str, str] = field(default_factory=dict)
     note: str = ""
     note_zh: str = ""
+    note_de: str = ""
     verified: str = ""
     #: the person says what the endpoint can do (the `custom` row)
     user_capabilities: bool = False
@@ -165,6 +166,7 @@ class Provider:
             "defaults": dict(self.defaults),
             "note": self.note,
             "note_zh": self.note_zh,
+            "note_de": self.note_de,
             "verified": self.verified,
             "user_capabilities": self.user_capabilities,
             "session_header": self.session_header,

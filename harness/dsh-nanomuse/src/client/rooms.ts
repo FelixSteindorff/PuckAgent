@@ -6,6 +6,7 @@
  */
 import type { Preparation } from '../feed-preparation.ts'
 import type { ServerPlan } from '../server-plan.ts'
+import type { ServerRooms } from '../server-rooms.ts'
 import { useSyncExternalStore } from 'react'
 
 export interface FeedPost {
@@ -218,6 +219,8 @@ export interface Rooms {
   activity: ActivityRecord[]
   introducedAt: number
   serverPlan?: ServerPlan
+  /** What the account's server keeps for every device; absent without such a server. */
+  serverRooms?: ServerRooms | undefined
   busy: { feed: boolean; ideas: boolean }
   /** The chats of the batches running right now (the feed's): not listed, not searched. */
   batches: string[]
@@ -310,7 +313,7 @@ function open(): void {
     try {
       const data = JSON.parse(event.data) as Omit<Rooms, 'streaming'>
       // an older host sends no first run, nudges, routine or batches: the defaults stand in
-      publish({ ...snapshot, ...data, checkIns: data.checkIns ?? [], feed: { ...INITIAL.feed, ...data.feed, routine: data.feed?.routine ?? INITIAL.feed.routine }, firstRun: data.firstRun ?? FIRST_RUN_INITIAL, nudges: data.nudges ?? NUDGES_INITIAL, batches: data.batches ?? [], streaming: true })
+      publish({ ...snapshot, serverRooms: undefined, ...data, checkIns: data.checkIns ?? [], feed: { ...INITIAL.feed, ...data.feed, routine: data.feed?.routine ?? INITIAL.feed.routine }, firstRun: data.firstRun ?? FIRST_RUN_INITIAL, nudges: data.nudges ?? NUDGES_INITIAL, batches: data.batches ?? [], streaming: true })
       // The host writes the rooms in the person's language; tell it once which that is.
       if (!langSent && typeof navigator !== 'undefined' && navigator.language && data.lang !== navigator.language) {
         langSent = true
@@ -388,8 +391,8 @@ export async function roomsCall<T = undefined>(path: string, body?: unknown): Pr
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   if (res.status === 204) return undefined as T
-  const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } }
-  if (!res.ok) throw new Error(json.error?.message ?? `${res.status}`)
+  const json = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: string } }
+  if (!res.ok) throw Object.assign(new Error(json.error?.message ?? `${res.status}`), { code: json.error?.code ?? '' })
   return json as T
 }
 

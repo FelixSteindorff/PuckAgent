@@ -255,6 +255,9 @@ speaking as nanoMuse through the `nanomuse` preset, with:
   check finishes, the app asks the system to stop the runtime and its child processes.
   The connectors the runtime's `config.toml` turns on (mailbox, calendar, address book)
   arrive over the same server, and Settings → Connectors shows how to set each one up;
+- **the rooms with a server of your own**: Tasks (*Now*, *Goals*, *Routines*), Ideas, the Library's
+  files and the saved posts come from the account's server and are the same on every device; an
+  approval answered here is answered everywhere (`src/server-rooms.ts`);
 - **the rooms**: Feed, Ideas, Goals and Library as the phone has them, kept by the host in
   `nanomuse/rooms.json` and written by the agent in hidden chats (feed and ideas) or
   chats of their own (goals, with the harness's schedule plugin for their automations;

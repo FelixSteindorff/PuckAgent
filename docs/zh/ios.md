@@ -6,6 +6,12 @@ iPhone 版 nanoMuse 基于 OpenMinis 1.13 的 iOS 代码，采用 nanoMuse 的�
 
 下文的[配置与早期构建记录](#where-it-stands)记载了 2026 年 10 月的发布过程。那些构建号属于历史记录，不代表 TestFlight 当前提供的版本。
 
+## 由你自己的服务器工作 {#your-own-server-does-the-work}
+
+iPhone 上的 Puck 需要你自己的服务器（[server/README.md](../../server/README.md)）。首次启动会直接带你填写服务器地址并登录。之后由服务器思考、使用工具并保存对话；iPhone 负责显示、输入，并在应用打开时提供自己的数据（照片、位置、健康、HomeKit、日历等），遵守你在 iOS 里给的权限。
+
+连不上服务器时，对话会说明并保留消息，恢复后自动发送一次。断线后应用先询问消息的状态，所以不会重复执行。应用关闭时服务器继续工作，答案好了会发通知。只在 iPhone 应用里登录的账户、只有手机能访问的模型地址，以及 Linux 命令形式的工具服务器留在手机上，需要在服务器上另行设置。
+
 ## 源码位置 {#where-it-lives}
 
 `android/` 通过 `git subtree` 引入整个 OpenMinis 仓库，并非只有 Android。项目初期删除的 iOS 代码已恢复到上游原位置 `android/src/ios`，同时恢复 `android/deps/` 的 iOS 依赖脚本和 `android/deps/ish` 子模块，即 ARM64 iSH 分支。git subtree 是把另一仓库作为子目录维护的方式。保持两平台都位于同一上游子树，才能继续用 `git subtree pull` 一起更新。
@@ -56,7 +62,7 @@ scripts/puck_icons.py            两款备选 App 图标、启动画面标志和
 
 ## 思考强度 {#thinking-intensity}
 
-在 Muse 布局的本地主要聊天中，打开**更多 → 思考强度**，可关闭思考或选择当前模型支持的强度。在本地旁聊中，点击聊天页眉的灯泡，可打开同一个选择界面。选择只作用于当前聊天，并随聊天保存；草稿创建为对话时，也会保留你明确选择的「关闭」。没有明确选择时，新对话沿用模型组默认值。不支持思考的模型会显示说明；只读的远端聊天不提供此控件。模型组默认值仍在**设置 → 模型组 → 会话默认值**中。
+iPhone 上不再提供这个设置：回答由服务器给出，模型和思考强度也在那里设置。选择器仍留在代码里，供目前停用的手机本地运行使用。
 
 ## 清空同步副本 {#clearing-synced-conversations}
 

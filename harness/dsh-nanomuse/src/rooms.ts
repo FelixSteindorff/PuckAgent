@@ -26,6 +26,7 @@
  * are the preset row `dsh-nanomuse/rooms-tools`.
  */
 import { avatarFence, avatarMemoryLine } from './avatar-flow.ts'
+import { parseServerFiles, parseServerRooms, type ServerRooms } from './server-rooms.ts'
 import { parseServerPlan, serverCategory, serverCheckIn, type ServerGoal, type ServerPlan } from './server-plan.ts'
 import type { RemotePost } from './feed-sync.ts'
 import { FENCE_FEED, FENCE_GOAL, FENCE_GOAL_UPDATE, findFences, goalCategory, goalCheckPrompt, goalCreationNote, goalHomeNote, goalOpener, parseFeedDraft, parseGoalBlock, parseGoalUpdate, parseIdeas, type GoalBlock, type GoalUpdateBlock, type IdeaKind, type StaticIdea } from './fences.ts'
@@ -46,6 +47,7 @@ import { createReadStream, readFileSync } from 'node:fs'
 import { lstat, mkdir, open as openFile, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { deflateRawSync } from 'node:zlib'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { Readable } from 'node:stream'
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -74,9 +76,14 @@ const RUN_TIMEOUT_MS = 8 * 60_000
 /** The package's `assets/` (the curated ideas), found whichever file of `lib/` this code landed in. */
 export const ASSETS_DIR = packageAssetsDir(import.meta.url)
 
-function ideaLanguage(tag: string): 'en' | 'zh' | 'ja' {
+function ideaLanguage(tag: string): 'en' | 'zh' | 'ja' | 'de' {
   const lang = tag.toLowerCase().split('-')[0]
-  return lang === 'ja' || lang === 'zh' ? lang : 'en'
+  return lang === 'ja' || lang === 'zh' || lang === 'de' ? lang : 'en'
+}
+
+/** A line the app itself puts in front of the person: their language of the three that have one. */
+function own(lang: string, en: string, zh: string, de: string): string {
+  return lang.startsWith('zh') ? zh : lang.startsWith('de') ? de : en
 }
 
 /** A new feed batch is due this long after the last one. */
@@ -444,6 +451,7 @@ export interface RoomsView extends Omit<Store, 'activity' | 'mailboxes' | 'feed'
   checkIns: Array<Pick<ChatCheckIn, 'id' | 'sessionId' | 'at' | 'unread'>>
   /** Goals and routines the always-on runtime carries out (`server-plan.ts`). */
   serverPlan: ServerPlan
+  serverRooms?: ServerRooms
   busy: { feed: boolean; ideas: boolean }
   /** The chats of the batches running right now (the feed's): the chats column leaves them out. */
   batches: string[]
@@ -715,6 +723,7 @@ export default class NanomuseRooms extends Service {
       ideas: { ...this.store.ideas, items: this.ideaItems(ideasLang) },
       activity,
       serverPlan: this.serverPlan,
+      ...(this.serverRooms ? { serverRooms: this.serverRooms } : {}),
       busy: { ...this.busy },
       batches: [...this.runs.keys()],
       automations: this.automations,
@@ -773,7 +782,7 @@ export default class NanomuseRooms extends Service {
       return { sessionId: synced }
     }
     const created = await sc.create(await homeWorkspace(this.ctx, (error) => this.warn('home workspace', error)))
-    await sc.rename({ sessionId: created.sessionId, title: this.lang.startsWith('zh') ? '主要聊天' : 'Main chat' }).catch(() => undefined)
+    await sc.rename({ sessionId: created.sessionId, title: own(this.lang, 'Main chat', '主要聊天', 'Hauptchat') }).catch(() => undefined)
     // a conversation that already ran its course on an older chat stays over; a fresh install begins
     this.firstRun = startConversation(this.firstRun.phase === 'done' ? this.firstRun : { ...this.firstRun, phase: 'none' }, created.sessionId)
     await this.saveFirstRun()
@@ -1492,6 +1501,7 @@ export default class NanomuseRooms extends Service {
 
   applyRemotePlan(text: string): void {
     this.serverPlan = parseServerPlan(text)
+    void this.pullServerRooms().catch((error: unknown) => this.warn('the server\'s rooms', error))
     // kept with the routine, so a start without the relay does not write a day of its own
     const elsewhere = this.serverPlan.present === true
     if (Boolean(this.store.feed.routine.elsewhere) !== elsewhere) {
@@ -1507,7 +1517,36 @@ export default class NanomuseRooms extends Service {
     const answer = await this.ctx.nanomuseCloud.changePlan(change)
     this.serverPlan = parseServerPlan(JSON.stringify(answer.plan ?? {}))
     this.broadcast()
+    await this.pullServerRooms().catch((error: unknown) => this.warn('the server\'s rooms', error))
     return answer.id
+  }
+
+  private serverRooms: ServerRooms | undefined
+  private pullingRooms: Promise<void> | undefined
+
+  /** The tasks, ideas and saved posts, read again whenever the plan's stamp says they moved. */
+  private pullServerRooms(): Promise<void> {
+    const wanted = this.serverPlan.rooms?.stamp
+    if (!wanted) {
+      if (this.serverRooms) {
+        this.serverRooms = undefined
+        this.broadcast()
+      }
+      return Promise.resolve()
+    }
+    if (wanted === this.serverRooms?.stamp) return Promise.resolve()
+    this.pullingRooms ??= (async () => {
+      try {
+        const view = parseServerRooms(await this.ctx.nanomuseCloud.serverRooms())
+        // signed out, or another account, while the answer was on its way
+        if (!this.serverPlan.rooms) return
+        this.serverRooms = view
+        this.broadcast()
+      } finally {
+        this.pullingRooms = undefined
+      }
+    })()
+    return this.pullingRooms
   }
 
   private handingOver = false
@@ -1710,7 +1749,7 @@ export default class NanomuseRooms extends Service {
     try {
       const before = this.store.feed.posts.length
       const zh = this.lang.startsWith('zh')
-      const text = await this.run(zh ? '动态 · ' + today(this.lang) : 'Feed · ' + today(this.lang), this.feedPrompt(), zh ? '写今天的动态' : "Writing today's feed")
+      const text = await this.run((zh ? '动态 · ' : 'Feed · ') + today(this.lang), this.feedPrompt(), own(this.lang, "Writing today's feed", '写今天的动态', 'Schreibt den heutigen Feed'))
       const rows = parseArray(text)
       const now = Date.now()
       const posts: FeedPost[] = []
@@ -1773,7 +1812,7 @@ export default class NanomuseRooms extends Service {
     const framing = zh
       ? `[这是你之前写进这个人「动态」里的一条帖子，对方现在想聊聊它。先用一两句话说清楚最值得知道的，以及你接下来能帮上什么，然后听对方说。]`
       : `[A post you wrote for this person's feed earlier; they want to talk about it. Open with one or two sentences — what is worth knowing, what you could do next — and then listen.]`
-    return this.open(post.title, `${framing}\n\n**${post.title}**\n\n${post.body}`, { notice: zh ? `讨论动态 · ${post.title}` : `Discuss · ${post.title}` })
+    return this.open(post.title, `${framing}\n\n**${post.title}**\n\n${post.body}`, { notice: own(this.lang, `Discuss · ${post.title}`, `讨论动态 · ${post.title}`, `Besprechen · ${post.title}`) })
   }
 
   // ---- ideas -----------------------------------------------------------------------
@@ -1838,7 +1877,7 @@ export default class NanomuseRooms extends Service {
     if (mark?.started && (await this.alive(mark.started))) return { sessionId: mark.started }
     const zh = ideaLanguage(lang) === 'zh'
     if (idea.kind === 'routine' && this.serverPlan.writable) {
-      return { scheduleId: await this.changePlan({ op: 'routine_new', text: `${idea.title}: ${idea.prompt}`, repeat: `daily ${idea.time ?? '09:00'}` }) }
+      return { scheduleId: await this.changePlan({ op: 'routine_new', title: idea.title.slice(0, 80), text: idea.prompt, repeat: `daily ${idea.time ?? '09:00'}` }) }
     }
     let result: { sessionId: string; scheduleId?: string }
     if (idea.kind === 'goal') {
@@ -1890,7 +1929,7 @@ export default class NanomuseRooms extends Service {
     const framing = zh
       ? `[这是对方在「目标」里新建的一个目标（分类：${categoryLabel(category, true)}，id ${id}）。这个对话就是这个目标的家：先用几句话说清楚你打算怎么帮、需要对方给什么；如果定期检查有用（比如每天查一次价、每周回顾一次），就用 schedule_create 在这里建一个定时任务；第一轮就调用 goals_room_update（goal_id "${id}"）给目标起一个 12 字以内的短标题（title）和一句话 summary；之后每当有值得记下的进展，再调用 goals_room_update 加一条 activity。回复要短。]`
       : `[A goal the person set in their Goals room (category: ${categoryLabel(category, false)}, id ${id}). This chat is the goal's home: say in a few sentences how you will help and what you need from them; when a recurring check helps (a daily price check, a weekly review), set it up here with schedule_create; in this first turn call goals_room_update (goal_id "${id}") with a short title (eight words at most) and a one-line summary; and whenever something worth noting happens later, call goals_room_update again with an activity entry. Keep replies short.]`
-    const sessionId = await this.open(title, `${framing}\n\n${text}`, { notice: zh ? `新目标 · ${title}` : `New goal · ${title}` })
+    const sessionId = await this.open(title, `${framing}\n\n${text}`, { notice: own(this.lang, `New goal · ${title}`, `新目标 · ${title}`, `Neues Ziel · ${title}`) })
     const now = Date.now()
     const goal: Goal = { id, title, description: text.slice(0, 2000), category, ...(input.due ? { due: input.due } : {}), status: 'tracking', sessionId, createdAt: now, updatedAt: now, summary: '', activity: [], steps: [], progress: -1, attention: false }
     this.store.goals = [goal, ...this.store.goals]
@@ -1970,7 +2009,7 @@ export default class NanomuseRooms extends Service {
     const prompt = zh
       ? `[来自「目标」的进度确认] 「${goal.title}」进展如何？简短说明上次之后有什么变化、下一步是什么，并用 goals_room_update 更新一句话 summary。`
       : `[A check-in from the Goals room] How is "${goal.title}" going? Briefly: what changed since last time and what is next; update the one-line summary with goals_room_update.`
-    const notice = zh ? `进度确认 · ${goal.title}` : `Check-in · ${goal.title}`
+    const notice = own(this.lang, `Check-in · ${goal.title}`, `进度确认 · ${goal.title}`, `Zwischenstand · ${goal.title}`)
     if (!(await this.alive(goal.sessionId))) {
       goal.sessionId = await this.open(goal.title, prompt, { notice })
       this.goalBySession.set(goal.sessionId, goal.id)
@@ -2042,7 +2081,7 @@ export default class NanomuseRooms extends Service {
   async newDocument(name: string): Promise<LibraryItem> {
     const folder = this.libraryFolder()
     await mkdir(folder, { recursive: true })
-    const stem = safeStem(name) || (this.lang.startsWith('zh') ? '未命名' : 'Untitled')
+    const stem = safeStem(name) || own(this.lang, 'Untitled', '未命名', 'Ohne Titel')
     const path = await freePath(folder, stem, '.md')
     await writeFile(path, '', { encoding: 'utf8', flag: 'wx' })
     const item = await this.addToLibrary(path, '', '')
@@ -2101,19 +2140,19 @@ export default class NanomuseRooms extends Service {
     const folder = this.libraryFolder()
     await mkdir(folder, { recursive: true })
     const zh = this.lang.startsWith('zh')
-    const names: Record<string, [string, string]> = { document: ['New document', '新文档'], web: ['New web page', '新网页'], image: ['New image', '新图片'], video: ['New video', '新视频'], audio: ['New podcast', '新播客'] }
+    const names: Record<string, [string, string, string]> = { document: ['New document', '新文档', 'Neues Dokument'], web: ['New web page', '新网页', 'Neue Webseite'], image: ['New image', '新图片', 'Neues Bild'], video: ['New video', '新视频', 'Neues Video'], audio: ['New podcast', '新播客', 'Neuer Podcast'] }
     const pair = names[kind] ?? names.document!
     // The chat belongs to the Library folder as a workspace: an empty chat whose
     // folder is only a cwd shows the client's "pick a workspace" state instead of
     // the composer, and the person is meant to type first here.
     let workspaceId: string | undefined
     try {
-      workspaceId = (await (this.ctx.get('workspaceRegistry') as RegistryLike | undefined)?.create(folder, zh ? '资源库' : 'Library'))?.id
+      workspaceId = (await (this.ctx.get('workspaceRegistry') as RegistryLike | undefined)?.create(folder, own(this.lang, 'Library', '资源库', 'Bibliothek')))?.id
     } catch (error) {
       this.warn('library workspace', error)
     }
     const created = await sc.create(workspaceId ? { agentPreset: 'nanomuse', workspaceId: workspaceId as NonNullable<SessionCreateRequest['workspaceId']> } : { agentPreset: 'nanomuse', cwd: folder })
-    await sc.rename({ sessionId: created.sessionId, title: zh ? pair[1] : pair[0] }).catch(() => undefined)
+    await sc.rename({ sessionId: created.sessionId, title: own(this.lang, ...pair) }).catch(() => undefined)
     const resolved = await sc.resolveAgent(created.sessionId)
     if (!('error' in resolved)) {
       const presets = this.ctx.get('permissionPresets') as PresetsLike | undefined
@@ -2188,7 +2227,7 @@ export default class NanomuseRooms extends Service {
     const label = categoryLabel(category, zh)
     const opener = goalOpener(label, zh) + (seed?.trim() ? ` ${seed.trim()}` : '')
     const prompt = `${goalCreationNote(category, zh)}\n\n${opener}`
-    const notice = zh ? `新目标 · ${label}` : `New goal · ${label}`
+    const notice = own(this.lang, `New goal · ${label}`, `新目标 · ${label}`, `Neues Ziel · ${GERMAN_CATEGORY[category]}`)
     if (sessionId && (await this.alive(sessionId))) {
       try {
         await this.say(sessionId as SessionId, prompt, undefined, notice)
@@ -2246,7 +2285,7 @@ export default class NanomuseRooms extends Service {
     const zh = this.lang.startsWith('zh')
     const id = newId('goal')
     const home = this.goalBySession.has(sessionId) || !(await this.alive(sessionId))
-      ? await this.open(block.title, goalHomeNote({ ...block, id }, zh), { notice: zh ? `新目标 · ${block.title}` : `New goal · ${block.title}` })
+      ? await this.open(block.title, goalHomeNote({ ...block, id }, zh), { notice: own(this.lang, `New goal · ${block.title}`, `新目标 · ${block.title}`, `Neues Ziel · ${block.title}`) })
       : sessionId
     const now = Date.now()
     const description = [block.why, ...block.steps.map((step) => `- ${step}`)].filter(Boolean).join('\n')
@@ -3067,6 +3106,8 @@ You planned this for today. Would you like help preparing the next step?`
       if (req.method === 'GET' && route === '/docs') return send(res, 200, this.docs())
       if (req.method === 'GET' && route === '/files') return send(res, 200, { home: homeDir(), library: this.libraryFolder(), downloads: await downloadsDir(), state: join(dshHome(), 'nanomuse') })
       if (req.method === 'GET' && route === '/library/file') return this.serveFile(res, url.searchParams.get('id') ?? '', url.searchParams.get('raw') === '1')
+      if (req.method === 'GET' && route === '/server/files') return send(res, 200, { files: parseServerFiles(await this.ctx.nanomuseCloud.serverRooms('files')) })
+      if (req.method === 'GET' && route === '/server/file') return await this.serveServerFile(res, url.searchParams.get('path') ?? '')
       if (req.method !== 'POST') return send(res, 404, { error: { code: 'not_found', message: `No ${req.method ?? ''} ${route}` } })
       // Imports need room for UTF-8 and JSON escaping, including a full batch of memory lines.
       const body = await json(req, route === '/library/import' ? IMPORT_MAX_BYTES * 2 + 4096 : route === '/memory/import' ? 512 * 1024 : undefined)
@@ -3146,6 +3187,11 @@ You planned this for today. Would you like help preparing the next step?`
           return send(res, 204)
         case '/plan':
           return send(res, 200, { id: await this.changePlan(body) })
+        case '/server/chat': {
+          const sessionId = this.ctx.nanomuseCloud.sessionForChat(String(body.chat ?? ''))
+          if (!sessionId) throw new RelayError(404, 'no_chat', 'This chat is not on this computer')
+          return send(res, 200, { sessionId })
+        }
         case '/goals/create':
           return send(res, 200, await this.createGoal({ title: typeof body.title === 'string' ? body.title : undefined, category: typeof body.category === 'string' ? body.category : undefined, text: String(body.text ?? ''), due: typeof body.due === 'string' ? body.due : undefined }))
         case '/goals/begin':
@@ -3249,7 +3295,7 @@ You planned this for today. Would you like help preparing the next step?`
             const line = this.lang.startsWith('zh')
               ? `我的新形象刚刚换好了：${desc}。用一句话、以你自己的口吻告诉用户换好了（不要解释过程），然后另起一行原样写出这个代码块，不要改动它：\n${fence}`
               : `My new look was just adopted: ${desc}. Tell the person in one sentence, in your own voice, that the new look is on (no explanation of how), then write this code block on its own line exactly as it is:\n${fence}`
-            await this.say(sessionId as SessionId, line, undefined, this.lang.startsWith('zh') ? '形象已更换' : 'Look changed').catch((error: unknown) => this.warn('avatar notice', error))
+            await this.say(sessionId as SessionId, line, undefined, own(this.lang, 'Look changed', '形象已更换', 'Aussehen geändert')).catch((error: unknown) => this.warn('avatar notice', error))
           }
           return send(res, 204)
         }
@@ -3300,6 +3346,22 @@ You planned this for today. Would you like help preparing the next step?`
   }
 
   /** The file behind a Library item: its text for the editor, or the bytes for a preview. */
+  /** One file of the server's library, handed to the browser as a download. */
+  private async serveServerFile(res: ServerResponse, path: string): Promise<void> {
+    const stop = new AbortController()
+    res.on('close', () => stop.abort())
+    const file = await this.ctx.nanomuseCloud.serverFile(path, stop.signal)
+    const name = path.split('/').pop() || 'file'
+    res.writeHead(200, {
+      'content-type': MIME[extname(path).toLowerCase()] ?? 'application/octet-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+      'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
+    })
+    if (!file.body) return void res.end()
+    const stream = Readable.fromWeb(file.body as Parameters<typeof Readable.fromWeb>[0])
+    stream.on('error', () => res.destroy())
+    stream.pipe(res)
+  }
+
   private async serveFile(res: ServerResponse, id: string, raw: boolean): Promise<void> {
     const item = this.store.library.find((i) => i.id === id)
     if (!item) return send(res, 404, { error: { code: 'not_found', message: 'No such file' } })
@@ -3411,6 +3473,10 @@ export function languageName(lang: string): string {
   if (base.startsWith('fr')) return 'French'
   if (base.startsWith('es')) return 'Spanish'
   return 'English'
+}
+
+const GERMAN_CATEGORY: Record<Category, string> = {
+  health: 'Gesundheit', relationships: 'Beziehungen', finance: 'Finanzen', career: 'Beruf', hobbies: 'Hobbys', productivity: 'Produktivität', other: 'Sonstiges',
 }
 
 function categoryLabel(category: Category, zh: boolean): string {

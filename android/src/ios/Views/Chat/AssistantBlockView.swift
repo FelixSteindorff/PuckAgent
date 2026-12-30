@@ -433,8 +433,11 @@ struct ToolCapsuleView: View {
             .onTapGesture {
                 detailBlock = block
             }
-            .accessibilityElement(children: .combine) // nanoMuse: one stop per step, opened with a double tap
+            .accessibilityElement(children: .ignore) // nanoMuse: one stop per step, opened with a double tap
+            .accessibilityLabel(Text(verbatim: PuckSteps.name(block))) // nanoMuse: and how it went, which only the colour told
+            .accessibilityValue(Text(verbatim: PuckSteps.facts(block))) // nanoMuse:
             .accessibilityAddTraits(.isButton)
+            .nanoMuseRotorActions(block.toolStatus == .running && onStop != nil ? [.init(title: AppLocalized("Stop")) { onStop?() }] : []) // nanoMuse:
             .accessibilityAction { detailBlock = block }
             .contextMenu {
                 // [T-ios-msg-contextmenu-recursion-crash] Gate the eager menu

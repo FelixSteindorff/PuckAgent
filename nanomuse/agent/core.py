@@ -63,9 +63,10 @@ class Incoming:
     for *Use Puck Server this time*, the model client this one turn runs on (``llm``)
     and its id (``model``); None and "" for a turn on the configured model. ``run`` is what
     set the turn going, in the relay's word (``person``, ``schedule``, ``feed``, ``goal``,
-    ``hub``; docs/cloud.md "Provenance")."""
+    ``hub``; docs/cloud.md "Provenance"). ``mid`` is the message's id in the synced chat when
+    another device wrote it (nanomuse/hub/chat_turns.py)."""
 
-    __slots__ = ("delivery", "files", "language", "llm", "model", "run", "text")
+    __slots__ = ("delivery", "files", "language", "llm", "mid", "model", "run", "text")
 
     def __init__(
         self,
@@ -76,6 +77,7 @@ class Incoming:
         model: str = "",
         delivery: str = "",
         run: str = "person",
+        mid: str = "",
     ):
         self.text = text
         self.files = files or []
@@ -84,6 +86,7 @@ class Incoming:
         self.model = model
         self.delivery = delivery
         self.run = run
+        self.mid = mid
 
 
 class MuseAgent:
@@ -171,8 +174,10 @@ class MuseAgent:
             if incoming.language:
                 self.ui_language = incoming.language
             text = self._expand_skill(incoming.text)
-            self.messages.append(self.user_message(text, incoming.files))
+            self.messages.append(self.user_message(text, incoming.files, incoming.mid))
             self.audit.record("user_message", content=text, interjected=True)
+            if incoming.run == "person":
+                self.sentinel.heard(incoming.text)
             count += 1
         return count
 
@@ -184,15 +189,17 @@ class MuseAgent:
             return self.skills.expand(text)
         return text
 
-    def user_message(self, text: str, files: list[Attachment] | None = None) -> Message:
+    def user_message(
+        self, text: str, files: list[Attachment] | None = None, mid: str = ""
+    ) -> Message:
         """The user's message as the model gets it: the text, a line per attached file
-        (path and what it is), and the pictures as images when the model takes them."""
+        (path and what it is), and the pictures as images when the model takes them.
+        ``mid`` is its id in the synced chat, so a question asked anew replaces itself."""
+        meta = {"user_request": True, "request_id": new_id("message")}
+        if mid:
+            meta["mid"] = mid
         if not files:
-            return Message(
-                role=Role.USER,
-                content=text,
-                meta={"user_request": True, "request_id": new_id("message")},
-            )
+            return Message(role=Role.USER, content=text, meta=meta)
         lines = [f"- {a.path} ({a.describe()})" for a in files]
         note = "[Attached files]\n" + "\n".join(lines)
         if any(a.kind != "image" for a in files):
@@ -204,7 +211,7 @@ class MuseAgent:
             role=Role.USER,
             content=content,
             images=images or None,
-            meta={"user_request": True, "request_id": new_id("message")},
+            meta=meta,
         )
 
     # ------------------------------------------------------------------ prompt
@@ -509,6 +516,7 @@ class MuseAgent:
         files: list[Attachment] | None = None,
         language: str = "",
         run: str = "person",
+        mid: str = "",
     ) -> str:
         if self.state == AgentState.RUNNING:
             raise RuntimeError("agent is already running")
@@ -523,7 +531,12 @@ class MuseAgent:
         try:
             async with deadline:
                 return await self._run(
-                    user_input, purpose=purpose, files=files, language=language, run=run
+                    user_input,
+                    purpose=purpose,
+                    files=files,
+                    language=language,
+                    run=run,
+                    mid=mid,
                 )
         except (task_budget.BudgetExceeded, TimeoutError) as exc:
             if isinstance(exc, TimeoutError) and not deadline.expired():
@@ -681,6 +694,7 @@ class MuseAgent:
         files: list[Attachment] | None = None,
         language: str = "",
         run: str = "person",
+        mid: str = "",
     ) -> str:
         """One task: a user message (or a background prompt) worked to completion.
 
@@ -704,8 +718,9 @@ class MuseAgent:
         try:
             if language:
                 self.ui_language = language
+            typed = user_input
             user_input = self._expand_skill(user_input)
-            request = self.user_message(user_input, files)
+            request = self.user_message(user_input, files, mid)
             request.meta["turn_start"] = True
             self.messages.append(request)
             attached = {"files": [a.path for a in files]} if files else {}
@@ -719,6 +734,7 @@ class MuseAgent:
                 conversation=self.conversation_id,
                 execution_llm=self.llm,
                 run=run,
+                request=typed,
             )
             session_token = llm_session.enter(self.session_id)
             turn_token = llm_session.begin_turn(run, self.turns)
@@ -1018,6 +1034,7 @@ class MuseAgent:
         self.messages.clear()
         # only this conversation: the taint of the chats running beside this one is theirs
         self.sentinel.untaint(self.conversation_id or "")
+        self.sentinel.links.forget(self.conversation_id or "")
         self.state = AgentState.IDLE
 
     def _save_session(self) -> None:

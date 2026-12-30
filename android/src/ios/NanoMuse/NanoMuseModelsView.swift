@@ -516,7 +516,7 @@ struct NanoMuseUseItForView: View {
                             .padding(.vertical, 12)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(NanoMuseTones.action)
+                    .tint(NanoMuseTones.button)
                     .disabled(on.isEmpty)
                     Button(action: onDone) {
                         Text(AppLocalized("Not now"))

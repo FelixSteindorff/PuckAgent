@@ -45,7 +45,7 @@ function shell(phase = "ready") {
     process: { platform: "win32" }, log: noop, BrowserWindow: Window,
     nativeTheme: { shouldUseDarkColors: false }, BASE_DARK: "#000", BASE_LIGHT: "#fff",
     nativeImage: { createFromPath: noop }, iconPath: noop, overlayColors: noop,
-    join: (...parts) => parts.join("/"), __dirname: ".", ownResources: () => ".", zh: false,
+    join: (...parts) => parts.join("/"), __dirname: ".", ownResources: () => ".", zh: false, de: false,
     releaseAwake: noop, startWatch: null, child: null, operatorServer: null, macHelper: null,
     glowRearm: new GlowClickThrough(),
   });

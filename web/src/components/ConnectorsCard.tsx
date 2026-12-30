@@ -51,11 +51,11 @@ export function ConnectorsCard({ added, onChange }: { added: string[]; onChange:
     if (open && !list) api.connectors().then(setList).catch((e: Error) => toast(e.message));
   }, [open, list, toast]);
 
-  const about = (c: ConnectorEntry) => (getLocale().startsWith("zh") ? c.about.zh : c.about.en);
+  const about = (c: ConnectorEntry) => (getLocale().startsWith("zh") ? c.about.zh : (getLocale() === "de" && c.about.de) || c.about.en);
   const groups = useMemo(() => {
     if (!list) return [];
     const wanted = query.trim().toLowerCase();
-    const fits = (c: ConnectorEntry) => !wanted || `${c.name} ${c.about.en} ${c.about.zh}`.toLowerCase().includes(wanted);
+    const fits = (c: ConnectorEntry) => !wanted || `${c.name} ${c.about.en} ${c.about.zh} ${c.about.de ?? ""}`.toLowerCase().includes(wanted);
     return [
       { id: "own", rows: list.selfHosted.filter(fits) },
       ...list.categories.map((id) => ({ id, rows: list.connectors.filter((c) => c.category === id && fits(c)) })),

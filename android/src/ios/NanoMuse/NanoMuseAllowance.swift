@@ -143,7 +143,7 @@ final class NanoMuseAllowance: ObservableObject {
         var o: [String: Any] = [
             "id": v.id, "name": v.name, "name_zh": v.nameZh, "protocol": v.protocolName, "base_url": v.baseURL,
             "key_url": v.keyURL, "auth": v.auth, "regions": Array(v.regions).sorted(), "covers": Array(v.capabilities).sorted(),
-            "defaults": v.defaults, "note": v.note, "note_zh": v.noteZh, "verified": v.verified,
+            "defaults": v.defaults, "note": v.note, "note_zh": v.noteZh, "note_de": v.noteDe, "verified": v.verified,
         ]
         if let g = v.baseURLGlobal { o["base_url_global"] = g }
         if let g = v.keyURLGlobal { o["key_url_global"] = g }

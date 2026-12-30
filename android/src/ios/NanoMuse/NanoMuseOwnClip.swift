@@ -669,7 +669,7 @@ struct NanoMuseOwnClipPreview: View {
                     .padding(.vertical, 12)
             }
             .buttonStyle(.borderedProminent)
-            .tint(NanoMuseTones.action)
+            .tint(NanoMuseTones.button)
             Button(AppLocalized("Cancel")) {
                 onCancel()
             }

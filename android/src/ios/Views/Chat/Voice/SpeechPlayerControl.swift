@@ -28,6 +28,11 @@ struct SpeechPlayerControl: View {
     /// Keyboard / scroll-button placement signals so the capsule never covers a
     /// tappable element.
     @ObservedObject private var placement = SpeechCapsulePlacement.shared
+    /// nanoMuse: iPhone Duo, the way into the free part of the strip beside the content. Worked out in
+    /// `recompute`, never in `body`: asking the window for its insets there stopped this view's updates.
+    @State private var stripMove: CGSize?
+    /// nanoMuse: the opened capsule is too wide for the strip.
+    private var intoStrip: CGSize? { expanded ? nil : stripMove }
     /// Height reserved at the bottom (the control can be dragged DOWN until its
     /// bottom edge reaches just above this). App-root default = above the home
     /// indicator / tab area.
@@ -107,7 +112,7 @@ struct SpeechPlayerControl: View {
                 control
                     .accessibilityElement(children: .contain) // nanoMuse: read last, after the app under it
                     .accessibilitySortPriority(PuckReading.floating) // nanoMuse:
-                    .modifier(PuckInFront(name: "speech", shown: !spaceInsufficient)) // nanoMuse:
+                    .modifier(PuckInFront(name: "speech", shown: !spaceInsufficient || intoStrip != nil)) // nanoMuse:
                     .padding(.trailing, 16)
                     .padding(.bottom, Self.restingBottomGap)
                     .background(
@@ -117,15 +122,15 @@ struct SpeechPlayerControl: View {
                                 .onAppear { capsuleSize = cg.size; scheduleRecompute() }
                         }
                     )
-                    .offset(y: -avoidLift)
+                    .offset(intoStrip ?? CGSize(width: 0, height: -avoidLift)) // nanoMuse: intoStrip
                     .animation(.easeInOut(duration: 0.2), value: avoidLift)
                     // [T-voice-capsule-cramped-hide] Fade out when there's no
                     // stable place to lift the button into (keyboard + tall voice
                     // panel while editing the transcript). It fades smoothly back
                     // in once space recovers. `allowsHitTesting(false)` while
                     // hidden so the invisible button can't intercept taps.
-                    .opacity(spaceInsufficient ? 0 : 1)
-                    .allowsHitTesting(!spaceInsufficient)
+                    .opacity(spaceInsufficient && intoStrip == nil ? 0 : 1) // nanoMuse: intoStrip
+                    .allowsHitTesting(!spaceInsufficient || intoStrip != nil) // nanoMuse: intoStrip
                     .animation(.easeInOut(duration: 0.2), value: spaceInsufficient)
             }
         }
@@ -133,6 +138,7 @@ struct SpeechPlayerControl: View {
         .ignoresSafeArea(.keyboard)
         .animation(.easeInOut(duration: 0.2), value: isActive)
         .onReceive(placement.$protectedRects) { _ in scheduleRecompute() }
+        .onReceive(PuckStripRoom.shared.$free) { _ in scheduleRecompute() } // nanoMuse:
         // Window resize (rotation / iPad Stage Manager / Split View): the
         // resting corner moves with the layout, but a dragged offset that was
         // valid in the old size may now push the capsule outside the window —
@@ -179,6 +185,10 @@ struct SpeechPlayerControl: View {
     private func recompute(allowDescent: Bool = false) {
         let rf = restingFrame
         guard rf.width > 0 else { return }
+        if !expanded { // nanoMuse: the measured size counts the padding at the right and below
+            let button = CGRect(x: rf.minX + 16, y: rf.minY + Self.restingBottomGap, width: rf.width - 16, height: rf.height - Self.restingBottomGap)
+            stripMove = PuckStripRoom.move(button, to: PuckStripRoom.shared.free)
+        }
         let newLift = placement.requiredLift(forCapsule: rf)
 
         // [T-voice-capsule-cramped-hide] Decide whether a STABLE placement exists.

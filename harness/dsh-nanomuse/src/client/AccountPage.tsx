@@ -16,6 +16,7 @@ import { IconCopy, IconHeart } from './icons.tsx'
 import { REPO_URL } from './panels.ts'
 import { peekRooms, roomsCall, type NudgeAsk } from './rooms.ts'
 import { starText } from '../nudges.ts'
+import { num } from './numbers.ts'
 
 /** `GET /v1/me`, the parts this page reads (every field optional: an older relay sends fewer). */
 export interface AccountSheet {
@@ -47,7 +48,7 @@ export function useCloudConfig(): CloudConfig {
   return config
 }
 
-export const yuan = (t: Translate, n: number): string => t('acYuan', { amount: n.toFixed(n % 1 === 0 ? 0 : 2) })
+export const yuan = (t: Translate, n: number): string => t('acYuan', { amount: num(n, n % 1 === 0 ? 0 : 2) })
 const when = (ts: number | null | undefined, locale: string): string => (ts ? new Date(ts * 1000).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) : '—')
 
 // ---- the star, asked for at the moments the policy names (C1) ----------------------------
@@ -203,7 +204,7 @@ function Allowance({ t, sheet, member }: { t: Translate; sheet: AccountSheet; me
       h('span', { className: 'nm-usage-plan' }, t('gnPlanFree')),
       h('span', { className: 'nm-usage-pct' }, t('acLeftOf', { left: yuan(t, left), grant: yuan(t, grant) }))),
     h('div', { className: 'nm-usage-bar', role: 'progressbar', 'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('span', { style: { width: `${pct}%` } })),
-    h('div', { className: 'nm-usage-fine' }, s.usd_cny ? t('acSpentUsd', { total: yuan(t, s.total ?? 0), usd: ((s.total ?? 0) / s.usd_cny).toFixed(2) }) : t('acSpent', { total: yuan(t, s.total ?? 0) })),
+    h('div', { className: 'nm-usage-fine' }, s.usd_cny ? t('acSpentUsd', { total: yuan(t, s.total ?? 0), usd: num((s.total ?? 0) / s.usd_cny, 2) }) : t('acSpent', { total: yuan(t, s.total ?? 0) })),
     low ? h(WaysOn, { t, exhausted, sheet }) : null)
 }
 
@@ -243,7 +244,7 @@ function InviteBlock({ t, invite }: { t: Translate; invite: NonNullable<AccountS
             h('span', { className: 'nm-row-title', style: { fontWeight: 400, fontSize: 13 } }, invite.url)),
           h('button', { type: 'button', className: 'nm-pill nm-pill-ghost nm-pill-sm', onClick: () => copy('link', invite.url ?? '') }, h(IconCopy, { size: 14 }), copied === 'link' ? t('inviteCopied') : t('inviteCopy')))
       : null,
-    h('div', { className: 'nm-row' }, h('span', { className: 'nm-row-sub' }, t('inviteStats', { n: invite.invites ?? 0, earned: earned.toFixed(earned % 1 === 0 ? 0 : 2) }))))
+    h('div', { className: 'nm-row' }, h('span', { className: 'nm-row-sub' }, t('inviteStats', { n: invite.invites ?? 0, earned: num(earned, earned % 1 === 0 ? 0 : 2) }))))
 }
 
 // ---- usage by kind and by model -----------------------------------------------------------

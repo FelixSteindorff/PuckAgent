@@ -143,6 +143,7 @@ class NanoMuseApp:
             vault=self.vault,
             persistent_approvals_file=settings.data_dir / "approvals.json",
             memory=self.memory,
+            links_file=settings.data_dir / "links.db",
         )
         self.llm = llm or self.make_llm()
         self.reviewer = SentinelReviewer(
@@ -639,6 +640,7 @@ class NanoMuseApp:
         self.shadow_goals.close()
         self.reminders.close()
         self.triggers.close()
+        self.sentinel.links.close()
 
     async def __aenter__(self) -> NanoMuseApp:
         return await self.start()

@@ -28,6 +28,7 @@
 // Native Offloads (native offload handlers for iSH commands)
 #import "FFmpegOffload.h"
 #import "NativeOffloadUtils.h"
+#import "NanoMuseDeviceCommands.h" // nanoMuse: one of these commands without the guest
 #import "CalendarOffload.h"
 #import "LocationOffload.h"
 #import "WeatherOffload.h"

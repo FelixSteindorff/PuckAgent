@@ -1,199 +1,147 @@
 import { Clock, Flag, Loader2, MessageCircle, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api } from "../api";
-import { Sheet } from "../components/Sheet";
+import { useRef, useState } from "react";
 import { TabHeader } from "../components/TabHeader";
-import { useLocale, useT } from "../i18n";
+import { getLocale, useLocale, useT } from "../i18n";
 import { asIdea, catalogue } from "../ideas";
 import { useStore } from "../store";
-import type { Idea, IdeasData } from "../types";
+import type { Idea } from "../types";
 import { relativeTime } from "../util";
-import { CATEGORIES } from "../goals";
 
-/** The areas an idea can belong to, in the order they are listed; the emoji Muse puts in front of a row, and the label. */
-const AREAS: Array<{ id: string; label: string; emoji: string }> = [
-  { id: "planning", label: "Planning", emoji: "🗓️" },
-  { id: "goals", label: "Goals", emoji: "🎯" },
-  { id: "research", label: "Research", emoji: "🔍" },
-  { id: "money", label: "Money", emoji: "💰" },
-  { id: "health", label: "Health", emoji: "🌿" },
-  { id: "home", label: "Home", emoji: "🏠" },
-  { id: "learning", label: "Learning", emoji: "📚" },
-  { id: "people", label: "People", emoji: "👥" },
-  { id: "files", label: "Files & tools", emoji: "📄" },
-  { id: "fun", label: "Just for you", emoji: "🎈" },
-];
+const AREA_EMOJI: Record<string, string> = {
+  planning: "🗓️", goals: "🎯", research: "🔍", money: "💰", health: "🌿", home: "🏠", learning: "📚", people: "👥", files: "📄", fun: "🎈",
+};
+/** how many of the built-in list are shown before the person asks for all */
+const FEW = 5;
+
+type Shown = Idea & { id: string; emoji: string };
+interface Group {
+  id: string;
+  title: string;
+  ideas: Shown[];
+}
+
+/** A few of the built-in ideas: the first of each section that is still open. */
+export function someOf(sections: Group[], n: number): Shown[] {
+  const out: Shown[] = [];
+  for (let i = 0; out.length < n && sections.some((s) => s.ideas.length > i); i += 1) {
+    out.push(...sections.flatMap((s) => (s.ideas[i] ? [s.ideas[i]] : [])));
+  }
+  return out.slice(0, n);
+}
 
 /**
- * Muse "always thinks about what it can do for you" — suggestions from goals, memory and recent
- * chat once the model has written some; until then the curated catalogue every client ships
- * (contract C5), in the app's language.
+ * What the agent could do for you: its own proposals, the same on every device; until it has
+ * some, a few of the built-in list (contract C5). One taken up becomes a message, a routine or
+ * a goal; one turned down does not come back, on any device.
  */
 export function IdeasScreen() {
-  const { state, send, openThread, toast } = useStore();
-  const [data, setData] = useState<IdeasData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const name = state.profile?.name ?? "Puck";
+  const { state, changeRooms, openThread, openGoal, setTab, toast } = useStore();
+  const [busy, setBusy] = useState(false);
+  const [all, setAll] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
   const t = useT();
   const locale = useLocale();
+  const ideas = state.rooms?.ideas;
 
-  const load = async (refresh = false) => {
-    setLoading(true);
+  const own: Shown[] = (ideas?.ideas ?? []).map((idea) => ({ ...idea, emoji: AREA_EMOJI[idea.area ?? ""] ?? "💡" }));
+  const answered = new Set(ideas?.answered ?? []);
+  const sections: Group[] = catalogue(locale)
+    .sections.map((s) => ({ id: s.id, title: s.title, ideas: s.ideas.map(asIdea).map((i) => ({ ...i, id: `cat:${i.id}` })).filter((i) => !answered.has(i.id)) }))
+    .filter((s) => s.ideas.length > 0);
+  const total = sections.reduce((n, s) => n + s.ideas.length, 0);
+  const groups: Group[] = own.length > 0 ? [{ id: "own", title: "", ideas: own }] : all ? sections : [{ id: "few", title: "", ideas: someOf(sections, FEW) }];
+
+  const change = async (body: { op: string; [key: string]: unknown }): Promise<string | null> => {
+    setBusy(true);
     try {
-      const d = await api.ideas(refresh);
-      setData(d);
-      if (d.error) toast(t("Could not refresh ideas: {error}", { error: d.error }));
+      return await changeRooms(body);
     } catch (e) {
       toast((e as Error).message);
+      return null;
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
-
-  useEffect(() => {
-    void load(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // the model's ideas, grouped by area; or the catalogue's sections, each idea with its own emoji
-  const fromModel = data?.source === "model" && data.ideas.length > 0;
-  const groups: Group[] = fromModel
-    ? groupByArea(data.ideas)
-    : catalogue(locale).sections.map((s) => ({ id: s.id, title: s.title, ideas: s.ideas.map(asIdea) }));
-  const [selected, setSelected] = useState<{ idea: Idea; emoji: string } | null>(null);
-  const sendIdea = (idea: Idea) => {
-    setSelected(null);
-    send("main", idea.prompt).catch((e: Error) => toast(e.message || t("Could not send")));
-    openThread("main");
+  // a built-in idea is only known here, so its words go along
+  const about = (idea: Shown) => (idea.id.startsWith("cat:") ? { idea } : {});
+  const accept = async (idea: Shown) => {
+    const made = await change({ op: "idea_accept", id: idea.id, language: getLocale(), ...about(idea) });
+    if (made === null) return;
+    if (made.startsWith("goal:")) openGoal(made.slice(5));
+    else if (made.startsWith("routine:")) {
+      toast("The routine is set.");
+      setTab("tasks", "routines");
+    } else openThread("main");
   };
-  // A routine idea becomes a daily reminder that runs the prompt (the phone's "Create routine").
-  const createRoutine = async (idea: Idea) => {
-    setSelected(null);
-    const time = idea.time && /^([01]\d|2[0-3]):[0-5]\d$/.test(idea.time) ? idea.time : "09:00";
-    try {
-      await api.createReminder({ text: idea.prompt, kind: "task", repeat: `daily ${time}` });
-      toast(t("Routine set: every day at {time}. It is listed under Goals.", { time }));
-    } catch (e) {
-      toast((e as Error).message);
-    }
+  const dismiss = async (idea: Shown) => {
+    if ((await change({ op: "idea_dismiss", id: idea.id, ...about(idea) })) === null) return;
+    toast("It will not come back.");
+    list.current?.focus();
   };
-  // A goal idea opens the goal conversation in the chat, the way the Goals tab's categories do.
-  const startGoal = (idea: Idea) => {
-    setSelected(null);
-    const category = CATEGORIES.find((c) => c.id === idea.category) ?? CATEGORIES[CATEGORIES.length - 1];
-    const opener = t("I'd like to create a {category} goal. Ask me a few short questions, one at a time (what exactly I want, why and by when, how often to check in), then create it with concrete steps using the goals tool.", {
-      category: t(category.label),
-    });
-    send("main", `${opener} ${idea.prompt}`).catch((e: Error) => toast(e.message || t("Could not send")));
-    openThread("main");
-  };
-  const kindOf = (idea: Idea) => (idea.kind === "routine" || idea.kind === "goal" ? idea.kind : "chat");
 
-  // Muse's Ideas page: a big title, then rows of "emoji · bold pitch · grey detail" grouped under
-  // section headers (the first group has none). Tapping a row opens a small sheet that says what
-  // the idea will do and offers to do it.
   return (
     <div className="flex h-full flex-col">
       <TabHeader title={t("Ideas")}>
         <button
           type="button"
-          onClick={() => void load(true)}
-          disabled={loading}
+          onClick={() => void change({ op: "idea_refresh" })}
+          disabled={busy || ideas?.busy}
           aria-label={t("Refresh ideas")}
           className="flex h-10 w-10 items-center justify-center rounded-full bg-surface text-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)] disabled:opacity-60 dark:border dark:border-border dark:shadow-none"
         >
-          {loading ? <Loader2 size={20} className="animate-spin" /> : <RefreshCw size={19} />}
+          {ideas?.busy ? <Loader2 size={20} className="animate-spin" /> : <RefreshCw size={19} />}
         </button>
       </TabHeader>
-      <div className="flex-1 overflow-y-auto pb-6">
-        {groups.map(({ id, title, ideas }, index) => (
-          <section key={id}>
-            {(index > 0 || !fromModel) && <h2 className="px-5 pt-[22px] pb-1 text-[20px] font-bold">{fromModel ? t(title) : title}</h2>}
-            <ul>
-              {ideas.map((idea) => (
-                <li key={idea.title}>
-                  <button type="button" onClick={() => setSelected({ idea, emoji: idea.emoji })} className="flex w-full items-start gap-4 px-5 py-3.5 text-left active:bg-surface-2/70">
-                    <span className="flex w-10 shrink-0 justify-center text-[28px] leading-[34px]">{idea.emoji}</span>
-                    <span className="min-w-0 flex-1 space-y-1">
-                      <span className="block text-[16px] font-semibold leading-[22px]">{idea.title}</span>
-                      {idea.detail && <span className="line-clamp-4 block text-[13.5px] leading-[19px] text-muted">{idea.detail}</span>}
-                    </span>
-                  </button>
-                  <div className="ml-[76px] mr-5 border-b border-border/70" />
+      <div ref={list} tabIndex={-1} className="flex-1 overflow-y-auto px-4 pb-6 outline-none">
+        <p role="status" className="px-1 pb-2 text-[13px] text-muted">
+          {ideas?.busy ? t("Thinking about what I could do for you…") : own.length > 0 ? t("From your goals, your memory and your chats. Written {when}.", { when: relativeTime(ideas?.generated_at) }) : t("A few things to start with. Your own suggestions come once I know you better.")}
+        </p>
+        {groups.map(({ id, title, ideas: rows }) => (
+          <section key={id} className="pb-3">
+            {title && <h2 className="px-1 pb-1.5 pt-3 text-[17px] font-semibold">{title}</h2>}
+            <ul className="space-y-2">
+              {rows.map((idea) => (
+                <li key={idea.id}>
+                  <IdeaCard idea={idea} level={title ? 3 : 2} busy={busy} onAccept={() => void accept(idea)} onDismiss={() => void dismiss(idea)} />
                 </li>
               ))}
             </ul>
           </section>
         ))}
-        {data && (
-          <div className="px-5 pt-4 text-[12.5px] text-muted">
-            {data.source === "model" ? t("Generated {when}", { when: relativeTime(data.generated_at) }) : t("Starter ideas. Refresh once {name} knows you better.", { name })}
-          </div>
+        {own.length === 0 && !all && total > FEW && (
+          <button type="button" onClick={() => setAll(true)} className="px-1 py-2 text-[14px] font-medium text-accent">
+            {t("Show all {n} ideas", { n: total })}
+          </button>
         )}
       </div>
-
-      <Sheet open={selected !== null} onClose={() => setSelected(null)}>
-        {selected && (
-          <div className="px-1 pb-2">
-            <div className="flex items-center gap-3">
-              <span className="text-[30px] leading-none">{selected.emoji}</span>
-              <h3 className="flex-1 text-[18px] font-bold leading-6">{selected.idea.title}</h3>
-            </div>
-            {selected.idea.detail && <p className="mt-3 text-[15px] leading-[22px]">{selected.idea.detail}</p>}
-            <div className="mt-3.5 flex items-center gap-1.5 text-[13px] text-muted">
-              {kindOf(selected.idea) === "routine" && (
-                <>
-                  <Clock size={16} /> {t("Creates a routine")}
-                  {selected.idea.time ? ` · ${selected.idea.time}` : ""}
-                </>
-              )}
-              {kindOf(selected.idea) === "goal" && (
-                <>
-                  <Flag size={16} /> {t("Creates a goal")}
-                </>
-              )}
-              {kindOf(selected.idea) === "chat" && (
-                <>
-                  <MessageCircle size={16} /> {t("Starts a conversation")}
-                </>
-              )}
-            </div>
-            {kindOf(selected.idea) === "routine" && (
-              <button type="button" onClick={() => void createRoutine(selected.idea)} className="mt-[22px] flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-accent text-[16px] font-semibold text-accent-fg">
-                <Clock size={18} /> {t("Create routine")}
-              </button>
-            )}
-            {kindOf(selected.idea) === "goal" && (
-              <button type="button" onClick={() => startGoal(selected.idea)} className="mt-[22px] flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-accent text-[16px] font-semibold text-accent-fg">
-                <Flag size={18} /> {t("Start goal")}
-              </button>
-            )}
-            {kindOf(selected.idea) === "chat" && (
-              <button type="button" onClick={() => sendIdea(selected.idea)} className="mt-[22px] flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-accent text-[16px] font-semibold text-accent-fg">
-                <MessageCircle size={18} /> {t("Send to chat")}
-              </button>
-            )}
-          </div>
-        )}
-      </Sheet>
     </div>
   );
 }
 
-/** A section of the page: the model's area, or the catalogue's section; every idea with its emoji. */
-interface Group {
-  id: string;
-  title: string;
-  ideas: Array<Idea & { emoji: string }>;
-}
-
-function groupByArea(ideas: Idea[]): Group[] {
-  const fallback = AREAS[AREAS.length - 1];
-  const out = AREAS.map((area) => ({ id: area.id, title: area.label, ideas: [] as Array<Idea & { emoji: string }> }));
-  for (const idea of ideas) {
-    const area = AREAS.find((a) => a.id === (idea.area || fallback.id)) ?? fallback;
-    const hit = out.find((g) => g.id === area.id) ?? out[out.length - 1];
-    hit.ideas.push({ ...idea, emoji: area.emoji });
-  }
-  return out.filter((g) => g.ideas.length > 0);
+function IdeaCard({ idea, level, busy, onAccept, onDismiss }: { idea: Shown; level: 2 | 3; busy: boolean; onAccept: () => void; onDismiss: () => void }) {
+  const t = useT();
+  const Title = level === 2 ? "h2" : "h3";
+  const kind = idea.kind === "routine" ? "routine" : idea.kind === "goal" ? "goal" : "chat";
+  const Icon = kind === "routine" ? Clock : kind === "goal" ? Flag : MessageCircle;
+  const becomes = kind === "routine" ? t("Becomes a routine, daily at {time}", { time: idea.time || "09:00" }) : kind === "goal" ? t("Becomes a goal") : t("Becomes a task in the chat");
+  return (
+    <article aria-label={idea.title} className="flex items-start gap-3 rounded-[18px] bg-surface-2/60 px-3.5 py-3">
+      <span aria-hidden="true" className="w-9 shrink-0 text-center text-[26px] leading-8">{idea.emoji}</span>
+      <div className="min-w-0 flex-1">
+        <Title className="text-[16px] font-semibold leading-[22px]">{idea.title}</Title>
+        {idea.detail && <p className="mt-0.5 text-[13.5px] leading-[19px]">{idea.detail}</p>}
+        <p className="mt-1 flex items-center gap-1.5 text-[12.5px] text-muted">
+          <Icon size={14} aria-hidden="true" /> {becomes}
+        </p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" disabled={busy} onClick={onAccept} aria-label={`${t("Do it")}: ${idea.title}`} className="rounded-full bg-accent px-3.5 py-1.5 text-[13.5px] font-medium text-accent-fg disabled:opacity-60">
+            {t("Do it")}
+          </button>
+          <button type="button" disabled={busy} onClick={onDismiss} aria-label={`${t("Not interested")}: ${idea.title}`} className="rounded-full border border-border bg-surface px-3.5 py-1.5 text-[13.5px] font-medium disabled:opacity-60">
+            {t("Not interested")}
+          </button>
+        </div>
+      </div>
+    </article>
+  );
 }

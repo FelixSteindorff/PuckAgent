@@ -113,3 +113,26 @@ def test_reminders_tool(tmp_path: Path):
     assert tool.assess({"action": "list"}).risk == RiskLevel.SAFE
     assert tool.assess({"action": "cancel", "reminder_id": "r_x"}).risk == RiskLevel.MODERATE
     store.close()
+
+
+def test_a_name_comes_from_the_text_until_it_is_given_one(tmp_path):
+    from nanomuse.reminders.store import name_of
+
+    news = "Check today's news about the harbour bridge after the closing of 28.12.2026. Use two"
+    assert name_of("Call mum") == "Call mum"
+    assert name_of(news + " sources.") == "Check today's news about the harbour bridge"
+    assert name_of("Prüfe jeden Morgen die Nachrichten aus der Stadt und dem Umland für mich") == (
+        "Prüfe jeden Morgen die Nachrichten aus der Stadt"
+    )
+    # a store from before has no column for it
+    path = tmp_path / "old.db"
+    store = ReminderStore(path)
+    store.create("Look: " + "around " * 12, repeat="daily 08:00", kind="task")
+    store._conn.execute("ALTER TABLE reminders DROP COLUMN title")
+    store.close()
+    store = ReminderStore(path)
+    item = store.list()[0]
+    assert (item.title, item.name, item.to_dict()["title"]) == ("", "Look", "Look")
+    # a name that says what the text says is not kept, so it follows a new text
+    store.update(item.id, title="Look")
+    assert store.update(item.id, text="Rest").name == "Rest"

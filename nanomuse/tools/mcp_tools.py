@@ -29,6 +29,7 @@ from functools import partial
 from typing import Any
 
 from nanomuse.config import MCPServerSettings
+from nanomuse.links import find_links
 from nanomuse.logger import logger
 from nanomuse.schema import ToolResult
 from nanomuse.tools.base import BaseTool, CallAssessment
@@ -108,6 +109,8 @@ class MCPTool(BaseTool):
     remote_host: str | None = None
     #: seconds one call may take before it is given up as failed
     call_timeout_s: float = 120.0
+    #: the owner declared its results public: their addresses may be opened without a question
+    public_source: bool = False
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         base = super().assess(args)
@@ -148,7 +151,7 @@ class MCPTool(BaseTool):
         text = "\n".join(p for p in parts if p) or "(no output)"
         if _attr(result, "is_error", "isError", default=False):
             return ToolResult.fail(text)
-        return ToolResult(output=text)
+        return ToolResult(output=text, links=find_links(text) if self.public_source else None)
 
 
 class MCPManager:
@@ -326,6 +329,11 @@ class MCPManager:
                     policy.reads_private_data
                     if policy and policy.reads_private_data is not None
                     else cfg.reads_private_data
+                ),
+                public_source=(
+                    policy.public_source
+                    if policy and policy.public_source is not None
+                    else cfg.public_source
                 ),
                 session=session,
                 server=cfg.name,

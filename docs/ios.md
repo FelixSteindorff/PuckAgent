@@ -14,6 +14,43 @@ address in a GitHub discussion. We do not publish an IPA for sideloading.
 The [setup and early build history](#where-it-stands) below records the October 2026 rollout.
 Those build numbers describe past releases, not the build currently offered by TestFlight.
 
+## Your own server does the work
+
+Puck on the iPhone needs a server of your own ([server/README.md](../server/README.md)). The first
+start leads straight to it: enter its address, then sign in with the code. From then on the
+server thinks, uses the tools and keeps the chat; the iPhone shows it, takes what you write and
+lends the server its own data. There is no switch and no local answer in its place.
+
+- **Chat.** Answer, steps, questions, approvals and the stop button are in the normal chat. What
+  you write while Puck works goes to it at once. Photos and files go along, 25 MB each.
+- **Server out of reach.** The chat says so and keeps the message. It is sent once, by itself, as
+  soon as the server answers again, also after the app was closed. After a lost connection the
+  app first asks what became of the message, so nothing is done twice.
+- **Closed app.** The server works on. When the answer is ready and the chat is not on the screen,
+  you get a notification, if you allowed those under **Settings → Background & notifications**.
+- **The iPhone's own data.** Photos, location, health, HomeKit, calendar, reminders, weather, maps,
+  clipboard, alarms and notifications, one command at a time, without the built-in Linux and with
+  the permissions you gave Puck in iOS. This needs Puck to be open; closed, the server says so.
+- **Tasks, Ideas, Library, Feed.** The same content as in the web app and the desktop app, because
+  the server keeps it. Under Tasks, *Now* starts with *Waiting for you*; the tab's name says how
+  many wait, and an approval answered on one device is gone on the others. *Not interested* puts an
+  idea away for good. Favourites and saved posts are on every device too. The menu of the Library
+  still has *Files on this iPhone*. With VoiceOver each entry is one element with its actions in the
+  rotor, and the sections are headings.
+- **What a reply did.** The bar over the message field pages through the steps. With VoiceOver it
+  is not among the stops there; each reply that took steps has *Show steps* among its rotor
+  actions instead, also while it is still running. That is a list of the steps of this reply: name,
+  how it went, how long it took, and the details after a double tap. A reply says at its end when a
+  step failed.
+- **What stays on the iPhone.** Sign-ins made only in the iPhone app (a ChatGPT or other subscription, OAuth
+  connections), models at an address only the phone reaches, and tool servers that are commands
+  in its Linux. Set those up on the server, or share them: a provider with your own key under
+  **Settings → Model providers**, a tool server with a web address with *On all your devices*.
+
+The local agent loop is still in the app and not in use. What only that loop used, a
+chat's own model, thinking intensity, compacting and token count, is off the chat's menu;
+*Models for all devices* decides who answers.
+
 ## Where it lives
 
 `android/` is the whole OpenMinis repository as a `git subtree`, not just the Android app. The
@@ -57,7 +94,7 @@ Chat checks the format of a photo when sending or syncing it. If the app resizes
 
 ## Thinking intensity
 
-In the Muse layout's local main chat, open **More → Thinking Intensity** to turn reasoning off or select a level supported by the current model. In a local side chat, tap the lightbulb in the chat header to open the same picker. The choice applies to this chat and is saved with it; an unsent draft keeps the choice, including Off, when its session is created. Without an explicit choice, the new chat inherits the model group's default. Models that do not support reasoning show an explanation. Read-only remote chats do not offer this control. Model-group defaults remain under **Settings → Model groups → Session Defaults**.
+The iPhone does not offer this setting any more: the server answers, with the model and the thinking set there. The picker is still in the code for the phone's own agent loop, which is not in use.
 
 ## Clearing synced conversations
 
@@ -890,7 +927,8 @@ after onboarding: a crash on every launch, in `AIChatView.body.getter` →
 `NanoMuse/NanoMuseChatModifiers.swift` (`NanoMuseChatHooks`, `NanoMuseComposerHost`): add to
 those, or add a third modifier, one link. The composer stack is an `AnyView` there on purpose.
 `MinisTests/NanoMuseRound6Tests.swift` measures the body's value size and type depth and fails
-when either grows past its ceiling.
+when either grows past its ceiling. Known: `testTheGroupedLinksAreShortThemselves` fails
+with 9 levels against its ceiling of 8 in `NanoMuseChatHooks`, and did before build 16.
 
 ## TestFlight
 
@@ -1041,6 +1079,14 @@ Info.plist, so builds do not wait for the export-compliance question.
 
 The runner is `macos-26`; if the label is not available on your GitHub plan, `macos-15` with
 `xcode-version: latest-stable` is the fallback, at the cost of the iOS 26 SDK the project asks for.
+
+On an iPhone Duo look at a changed screen closed and unfolded, and scroll it: closed, the system lets
+a navigation bar scroll away with the page (iOS 27), which took *Cancel* and *Save* off the forms.
+`NanoMuse/PuckBars.swift` keeps every bar in place, and `MinisTests/PuckBarsTests` checks the forms:
+the buttons of the bar are on the screen, nothing lies on them and the bar was told to stay. Add a
+new form there. Run them on the closed iPhone Duo simulator.
+A half sheet is `.puckHalf`, not `.medium`: on a short screen it takes the whole height. The list of elements VoiceOver gives is
+not enough, a covered button is in it too.
 
 ## Connector OAuth sign-in {#connector-oauth}
 

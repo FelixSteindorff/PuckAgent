@@ -19,6 +19,7 @@ import { IconClose, IconImage, IconSpinner } from './icons.tsx'
 import { useLive } from './live.ts'
 import { MODELS_SECTION } from './ModelsSection.tsx'
 import { peekWin } from './win.ts'
+import { num } from './numbers.ts'
 
 type Phase = 'idle' | 'cost' | 'drawing' | 'pick' | 'finalizing' | 'done' | 'failed'
 
@@ -261,8 +262,8 @@ function Cost({ t, flow }: { t: Translate; flow: FlowState }): ReactNode {
   else if (flow.estimateError) line = h('p', null, t('fcUnknown', { what }))
   else if (!e) line = h('p', { className: 'nm-ac-status nm-live' }, h(IconSpinner, { size: 14 }), t('fcChecking'))
   else line = h('div', null,
-    h('p', null, t('fcAbout', { what, cny: e.cny.toFixed(2) })),
-    e.leftCny !== null && e.leftCny !== undefined ? h('p', null, e.affordable ? t('fcLeft', { cny: e.leftCny.toFixed(2) }) : t('fcShort')) : null)
+    h('p', null, t('fcAbout', { what, cny: num(e.cny, 2) })),
+    e.leftCny !== null && e.leftCny !== undefined ? h('p', null, e.affordable ? t('fcLeft', { cny: num(e.leftCny, 2) }) : t('fcShort')) : null)
   const can = flow.estimateError !== 'signed_out'
   return h('div', { className: 'nm-ac-cost' },
     h('p', { className: 'nm-ac-desc' }, `“${flow.desc}”`),

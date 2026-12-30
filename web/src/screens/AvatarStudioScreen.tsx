@@ -8,7 +8,7 @@ import { MuseRoundButton } from "../components/MuseHeader";
 import { primaryBtn, secondaryBtn } from "../components/Form";
 import { StarNudgeOnce } from "../components/StarNudge";
 import { useMenuKeys } from "../components/useMenuKeys";
-import { getLocale, useT } from "../i18n";
+import { getLocale, num, useT } from "../i18n";
 import { regionOf, unavailableLine } from "../providers";
 import { useStore } from "../store";
 import type { StudioSession, StudioView } from "../types";
@@ -130,11 +130,11 @@ export function AvatarStudioScreen() {
   const costLine = (() => {
     if (cost.error) return t("The cost could not be checked: {error}", { error: cost.error });
     if (typeof cost.cny !== "number") return t("Checking the cost…");
-    if (cost.unlimited) return t("About ¥{cny} for {what}; your account has no limit.", { cny: cost.cny.toFixed(2), what });
-    const left = typeof cost.left_cny === "number" ? cost.left_cny.toFixed(2) : "?";
+    if (cost.unlimited) return t("About ¥{cny} for {what}; your account has no limit.", { cny: num(cost.cny, 2), what });
+    const left = typeof cost.left_cny === "number" ? num(cost.left_cny, 2) : "?";
     return cost.affordable === false
-      ? t("About ¥{cny} for {what}, more than the ¥{left} left in your allowance.", { cny: cost.cny.toFixed(2), what, left })
-      : t("About ¥{cny} for {what}; ¥{left} left in your allowance.", { cny: cost.cny.toFixed(2), what, left });
+      ? t("About ¥{cny} for {what}, more than the ¥{left} left in your allowance.", { cny: num(cost.cny, 2), what, left })
+      : t("About ¥{cny} for {what}; ¥{left} left in your allowance.", { cny: num(cost.cny, 2), what, left });
   })();
 
   const styleLabel = (id: string | null | undefined) => AVATAR_STYLES.find((s) => s.id === id)?.label;

@@ -32,6 +32,7 @@ from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.tools.base import BaseTool, CallAssessment, int_arg
 from nanomuse.tools.shell import _DANGEROUS, _spliced, programs_of
 from nanomuse.ui import ApprovalRequest
+from nanomuse.workspace import is_private, private_dirs
 
 if TYPE_CHECKING:
     from nanomuse.hub.service import HubService
@@ -315,6 +316,10 @@ class DevicePut(_DeviceTool):
             local.relative_to(self.workspace.resolve())
         except ValueError:
             return ToolResult.fail("local_path must be inside the workspace")
+        if is_private(local, private_dirs(self.workspace)):
+            return ToolResult.fail(
+                "the browser's profile holds sign-ins and stays on this computer"
+            )
         if not local.is_file():
             return ToolResult.fail(f"{local_path} is not a file in the workspace")
         if local.stat().st_size > actions.FILE_LIMIT:
@@ -554,6 +559,8 @@ def _slug(name: str) -> str:
 
 
 def device_tools(hub: HubService, ui: Any, workspace: Path) -> list[BaseTool]:
+    from nanomuse.tools.phone_data import PhoneData
+
     return [
         Devices(hub=hub),
         DeviceShell(hub=hub),
@@ -564,6 +571,7 @@ def device_tools(hub: HubService, ui: Any, workspace: Path) -> list[BaseTool]:
         DeviceScreen(hub=hub, workspace=workspace),
         DeviceNotify(hub=hub),
         Delegate(hub=hub, ui=ui, workspace=workspace),
+        PhoneData(hub=hub, workspace=workspace),
     ]
 
 
@@ -577,6 +585,7 @@ DEVICE_TOOL_NAMES = (
     "device_screen",
     "device_notify",
     "delegate",
+    "phone_data",
 )
 
 __all__ = [

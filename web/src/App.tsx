@@ -14,7 +14,7 @@ import { ChatScreen } from "./screens/ChatScreen";
 import { FeedScreen } from "./screens/FeedScreen";
 import { SignInGate } from "./screens/SignInGate";
 import { signInDoorNeeded } from "./gate";
-import { useStore, type Tab } from "./store";
+import { namedTab, useStore, waitingCount, type Tab } from "./store";
 import { useT } from "./i18n";
 import { cx } from "./util";
 
@@ -27,7 +27,7 @@ const ChannelsScreen = lazy(() => import("./screens/ChannelsScreen").then((m) =>
 const CodingScreen = lazy(() => import("./screens/CodingScreen").then((m) => ({ default: m.CodingScreen })));
 const ConnectionsScreen = lazy(() => import("./screens/ConnectionsScreen").then((m) => ({ default: m.ConnectionsScreen })));
 const DevicesScreen = lazy(() => import("./screens/DevicesScreen").then((m) => ({ default: m.DevicesScreen })));
-const GoalsScreen = lazy(() => import("./screens/GoalsScreen").then((m) => ({ default: m.GoalsScreen })));
+const TasksScreen = lazy(() => import("./screens/TasksScreen").then((m) => ({ default: m.TasksScreen })));
 const IdeasScreen = lazy(() => import("./screens/IdeasScreen").then((m) => ({ default: m.IdeasScreen })));
 const LibraryScreen = lazy(() => import("./screens/LibraryScreen").then((m) => ({ default: m.LibraryScreen })));
 const MemoryScreen = lazy(() => import("./screens/MemoryScreen").then((m) => ({ default: m.MemoryScreen })));
@@ -49,7 +49,7 @@ const TABS: Array<{ id: Tab; label: string; icon: (active: boolean) => ReactNode
   { id: "chat", label: "Chat", icon: (a) => <MessageCircle {...glyph(a)} /> },
   { id: "feed", label: "Feed", icon: (a) => <Newspaper {...glyph(a)} /> },
   { id: "ideas", label: "Ideas", icon: (a) => <Lightbulb {...glyph(a)} /> },
-  { id: "goals", label: "Goals", icon: (a) => <SquareCheckBig {...glyph(a)} /> },
+  { id: "tasks", label: "Tasks", icon: (a) => <SquareCheckBig {...glyph(a)} /> },
   { id: "library", label: "Library", icon: (a) => <LayoutGrid {...glyph(a)} /> },
 ];
 
@@ -68,7 +68,7 @@ export default function App() {
   // The document title follows the agent's name.
   useEffect(() => {
     const name = state.profile?.name?.trim();
-    document.title = name && name.toLowerCase() !== "nanomuse" ? `${name} · Puck` : "Puck";
+    document.title = name && !["nanomuse", "puck"].includes(name.toLowerCase()) ? `${name} · Puck` : "Puck";
   }, [state.profile?.name]);
 
   // the desktop's quick-chat shortcut: to the chat, with the composer focused
@@ -85,9 +85,9 @@ export default function App() {
   // `#devices` etc. opens a section straight away — the desktop tray menu links here.
   useEffect(() => {
     const jump = () => {
-      const tab = window.location.hash.slice(1) as Tab;
-      if (tab && TABS.some((x) => x.id === tab)) setTab(tab);
-      else if (tab === "devices" || tab === "you" || tab === "memory" || tab === "connections" || tab === "channels" || tab === "skills" || tab === "account" || tab === "coding" || tab === "avatar") setTab(tab);
+      const tab = window.location.hash.slice(1);
+      const named = namedTab(tab);
+      if (named) setTab(named.tab, named.view);
       // said once: the next reload opens where the app opens, and the same link works again
       if (tab) window.history.replaceState(null, "", window.location.pathname + window.location.search);
     };
@@ -128,10 +128,7 @@ export default function App() {
     );
   }
 
-  const pendingApprovals = state.pendingApprovals.length;
-  // a plan change waiting for your answer is worth a red badge; the count of goals is not
-  const proposals = state.goals.filter((g) => g.proposal && g.status !== "cancelled").length;
-  const feedUnseen = state.pendingApprovals.filter((a) => a.ts > state.feedSeenAt).length;
+  const waiting = waitingCount(state);
 
   // One column on the phone; on a wide screen (a full browser) and in the desktop app at any
   // width, a sidebar takes over from the tab bar and the chats sheet — same screens either side.
@@ -162,7 +159,7 @@ export default function App() {
               {state.tab === "chat" && <ChatScreen key={composerDrafts.scope} drafts={composerDrafts.texts} />}
               {state.tab === "feed" && <FeedScreen />}
               {state.tab === "ideas" && <IdeasScreen />}
-              {state.tab === "goals" && <GoalsScreen />}
+              {state.tab === "tasks" && <TasksScreen />}
               {state.tab === "library" && <LibraryScreen />}
               {state.tab === "memory" && <MemoryScreen />}
               {state.tab === "skills" && <SkillsScreen />}
@@ -190,20 +187,20 @@ export default function App() {
           <ul className="pointer-events-auto flex w-full max-w-[420px] items-center gap-0.5 rounded-full bg-surface-2/55 px-3.5 py-1.5 ring-1 ring-border/50 backdrop-blur-2xl">
             {TABS.map((tab) => {
               const active = state.tab === tab.id;
-              const badge = tab.id === "chat" ? pendingApprovals : tab.id === "feed" ? feedUnseen : tab.id === "goals" ? proposals : 0;
+              const badge = tab.id === "tasks" ? waiting : 0;
               return (
                 <li key={tab.id} className="min-w-0 flex-1">
                   <button
                     type="button"
                     onClick={() => setTab(tab.id)}
-                    aria-label={t(tab.label)}
+                    aria-label={badge > 0 ? t("Tasks, {n} waiting for you", { n: badge }) : t(tab.label)}
                     aria-current={active ? "page" : undefined}
                     className={cx("flex h-[46px] w-full items-center justify-center", active ? "text-ink-fg" : "text-muted hover:text-fg")}
                   >
                     <span className={cx("relative flex h-[46px] w-full max-w-[60px] items-center justify-center rounded-full transition-colors duration-300", active && "bg-ink")}>
                       {tab.icon(active)}
                       {badge > 0 && (
-                        <span className="absolute right-2.5 top-1 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                        <span className="absolute right-2.5 top-1 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-waiting px-1 text-[10px] font-bold text-waiting-fg">
                           {badge}
                         </span>
                       )}

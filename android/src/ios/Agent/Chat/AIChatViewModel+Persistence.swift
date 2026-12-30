@@ -184,6 +184,7 @@ extension AIChatViewModel {
         defer {
             isLoadingSession = false
             hasCompletedInitialLoad = true
+            NanoMuseServerChat.shared.loaded(self) // nanoMuse: an answer still on its way goes on where it was
         }
 
         // Loop detector state is per-runtime; reload of a session clears it.

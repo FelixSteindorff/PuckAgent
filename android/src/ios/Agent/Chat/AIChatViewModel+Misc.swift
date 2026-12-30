@@ -76,6 +76,15 @@ extension AIChatViewModel {
     func enqueuePrompt() {
         let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty, isProcessing else { return }
+        if NanoMuseServerChat.thinks { // nanoMuse: the server takes it into the running work; nothing waits here
+            guard sessionId != nil else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            let files = attachments
+            inputText = ""
+            attachments = []
+            NanoMuseServerChat.shared.interject(text, attachments: files, in: self)
+            return
+        }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         let pendingAttachments = attachments
         let prompt = QueuedPrompt(text: text, attachments: pendingAttachments, directComposer: true) // nanoMuse: local input bar only.

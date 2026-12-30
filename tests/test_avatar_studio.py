@@ -323,7 +323,8 @@ def test_a_busy_provider_is_waited_out_two_pictures_at_a_time(studio_server, mon
     ev = _wait(lambda: (e := _avatar_event(client))["stage"] == "choose" and e)
     assert all(ev["candidates"]) and not ev["errors"]
     assert len(fake.generations) == 4
-    assert sorted(naps)[:1] == [3.0] and len(naps) == 3  # three 429s, three pauses
+    pauses = sorted(n for n in naps if n >= 3)  # the rooms' watcher takes shorter naps
+    assert pauses[:1] == [3.0] and len(pauses) == 3  # three 429s, three pauses
 
     # a provider that never clears: the sentence, not the status line
     fake.busy = 99

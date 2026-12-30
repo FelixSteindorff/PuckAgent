@@ -234,3 +234,15 @@ test('on Windows tool rooms and columns keep usable top drag strips out of full 
   const docBarRules = css.split('\n').filter((l) => l.startsWith(`${scope} .nm-doc-bar {`)).join(' ')
   assert.match(docBarRules, /padding-top:\s*22px/)
 })
+
+test('the accent keeps its contrast in light and dark', () => {
+  const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+  const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05) }
+  for (const [selector, base] of [['html[data-nanomuse] body', '#f9f9f9'], ['html[data-nanomuse] body[data-ds-dark-theme]', '#2d2d2d']]) {
+    const block = css.slice(css.indexOf(`\n${selector} {\n`)).split('\n}')[0]
+    const [blue, hover, on] = ['--nm-blue', '--nm-blue-hover', '--nm-on-blue'].map((name) => new RegExp(`${name}: (#[0-9a-f]{6});`).exec(block)[1])
+    assert.ok(contrast(blue, base) >= 4.5, `${selector}: text in the accent`)
+    assert.ok(contrast(on, blue) >= 4.5 && contrast(on, hover) >= 4.5, `${selector}: text on the accent`)
+  }
+  assert.doesNotMatch(css, /background: var\(--nm-blue\)[^}]*color: #fff/)
+})

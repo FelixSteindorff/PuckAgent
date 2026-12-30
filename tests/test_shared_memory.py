@@ -73,6 +73,7 @@ async def test_plan_goes_out_once_per_change(tmp_path: Path) -> None:
         signed_in=True,
         _key=lambda: "k",
     )
+    hub.svc.rooms = SimpleNamespace(badge=dict, ops=dict)
     hub.svc.shared_plan = SharedPlan(hub.svc)
     sync = DocsSync(hub)
     app.goals.create("Read more", "", ["Pick a book"])

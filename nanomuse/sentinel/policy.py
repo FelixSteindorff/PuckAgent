@@ -9,7 +9,8 @@ every decision and can only escalate it to ASK):
 4. risk level × mode  (``ask`` / ``strict`` / ``auto``)
 5. taint tracking: after private data has been read, network egress to a
    destination that is not on ``egress_allowlist`` requires approval,
-   whatever step 1–4 said and whatever the mode.
+   whatever step 1–4 said and whatever the mode. For reading a web page the gate
+   turns that question into a quiet refusal.
 """
 
 from __future__ import annotations
@@ -39,6 +40,8 @@ class PolicyResult:
     tainted_ask: bool = False
     # A configured rule is an explicit instruction to require a decision.
     rule_ask: bool = False
+    # Nothing but the private data read earlier made this an ASK.
+    only_tainted: bool = False
 
 
 def _match_any(name: str, patterns: list[str]) -> bool:
@@ -82,6 +85,7 @@ class Policy:
         args: dict[str, Any],
         assessment: CallAssessment,
         tainted: bool = False,
+        address_seen: bool = False,
     ) -> PolicyResult:
         s = self.settings
         reasons: list[str] = []
@@ -93,6 +97,7 @@ class Policy:
         decision: Decision | None = None
         from_rule = False
         tainted_ask = False
+        only_tainted = False
         rule_ask = False
 
         # 2. explicit rules
@@ -129,15 +134,18 @@ class Policy:
         # 5. taint tracking – can only escalate to ASK, whatever set the decision so far
         #    (mode, always_allow_tools, always_ask_tools or a rule): an ASK it taints
         #    carries `tainted_ask`, so a mode that skips questions does not wave it
-        #    through (step 6's warnings work the same way)
+        #    through (step 6's warnings work the same way). Reading an address the
+        #    conversation saw in a public place (`address_seen`) sends nothing of its own
         if (
             s.taint_tracking
             and tainted
             and assessment.egress
             and not assessment.egress_configured
+            and not address_seen
             and not host_allowed(assessment.egress_target, s.egress_allowlist)
         ):
             target = assessment.egress_target or "an unknown destination"
+            only_tainted = decision == Decision.ALLOW and not assessment.warnings
             decision = Decision.ASK
             tainted_ask = True
             reasons.append(
@@ -153,7 +161,7 @@ class Policy:
             if decision == Decision.ALLOW and not from_rule:
                 decision = Decision.ASK
             reasons.extend(assessment.warnings)
-        return PolicyResult(decision, reasons, tainted_ask, rule_ask)
+        return PolicyResult(decision, reasons, tainted_ask, rule_ask, only_tainted)
 
 
 __all__ = ["Decision", "Policy", "PolicyResult", "host_allowed"]

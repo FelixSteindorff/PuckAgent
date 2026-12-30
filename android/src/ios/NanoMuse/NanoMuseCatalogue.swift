@@ -37,6 +37,7 @@ struct NanoMuseVendor: Identifiable, Equatable, Sendable {
     var defaults: [String: String]
     var note: String
     var noteZh: String
+    var noteDe = ""
     var verified: String
 
     /// The sign-in this vendor offers, if any.
@@ -46,7 +47,10 @@ struct NanoMuseVendor: Identifiable, Equatable, Sendable {
     var local: Bool { auth.contains("none") && signIn == nil && baseURL.hasPrefix("http://") }
 
     func displayName(chinese: Bool) -> String { chinese && !nameZh.isEmpty ? nameZh : name }
-    func note(chinese: Bool) -> String { chinese && !noteZh.isEmpty ? noteZh : note }
+    func note(chinese: Bool, german: Bool = NanoMuseLocale.isGerman) -> String {
+        if chinese, !noteZh.isEmpty { return noteZh }
+        return !chinese && german && !noteDe.isEmpty ? noteDe : note
+    }
     func baseURL(mainland: Bool) -> String { !mainland && !(baseURLGlobal ?? "").isEmpty ? baseURLGlobal! : baseURL }
     func keyURL(mainland: Bool) -> String { !mainland && !(keyURLGlobal ?? "").isEmpty ? keyURLGlobal! : keyURL }
     func capabilitiesFor(_ auth: String?) -> Set<String> { auth.flatMap { authCapabilities[$0] } ?? capabilities }
@@ -125,6 +129,7 @@ enum NanoMuseCatalogue {
             defaults: defaults,
             note: p["note"] as? String ?? "",
             noteZh: p["note_zh"] as? String ?? "",
+            noteDe: p["note_de"] as? String ?? "",
             verified: p["verified"] as? String ?? ""
         )
     }

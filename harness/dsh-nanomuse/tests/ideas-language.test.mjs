@@ -12,7 +12,7 @@ import Rooms from '../lib/rooms.js'
 
 const require = createRequire(import.meta.url)
 
-function fixture(t, preference, existing = false) {
+function fixture(t, preference, existing = false, languages = ['en-US']) {
   const host = new Rooms({ reflect: { provide() {} }, get() {}, nanomuseCloud: {}, logger: { warn() {} } })
   host.store.lang = 'en-US'
   for (const method of ['syncReady', 'refreshAutomations', 'nudgeDay', 'refreshNudges']) host[method] = async () => {}
@@ -44,7 +44,7 @@ function fixture(t, preference, existing = false) {
     return client
   }
   const { LocaleRuntime } = load(require.resolve('@deepseek-ai/dsh-client-locale/client'))
-  const locale = new LocaleRuntime({ emit() {} }, undefined, { languages: ['en-US'], preference })
+  const locale = new LocaleRuntime({ emit() {} }, undefined, { languages, preference })
   if (existing) locale.addLanguage({ id: 'ja', label: '日本語', fallback: 'en' })
   const disposers = []
   let panel
@@ -112,4 +112,16 @@ test('unloading removes the dictionaries but leaves a language owned by the harn
   unload()
   locale.setLocale('ja')
   assert.equal(translate('langTag'), 'langTag')
+})
+
+test('a German system opens in German, with its own ideas, and the language can be chosen', async t => {
+  const { host, locale, unload } = fixture(t, undefined, false, ['de-AT', 'en'])
+  assert.equal(locale.getSnapshot().active, 'de')
+  assert.equal(locale.bind('nanomuse')('langTag'), 'de')
+  assert.notEqual(host.view('de').ideas.items[0].title, host.view('en').ideas.items[0].title)
+  locale.setLocale('en')
+  assert.equal(locale.bind('nanomuse')('langTag'), 'en')
+  locale.setLocale('de')
+  unload()
+  assert.throws(() => locale.setLocale('de'), /not registered/)
 })

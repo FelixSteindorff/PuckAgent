@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dictionaryKeys, getLocale, setLocaleSetting, t } from "./index";
+import { dictionaryKeys, getLocale, intlLocale, LOCALES, num, setLocaleSetting, t } from "./index";
+import de from "./de";
 import ja from "./ja";
 import zhCN from "./zh-CN";
 
@@ -19,7 +20,10 @@ describe("automatic language", () => {
   it.each([
     [["en-US", "ja-JP"], "en"],
     [["en-GB", "zh-CN"], "en"],
-    [["de-DE", "ja-JP", "en"], "ja"],
+    [["fr-FR", "ja-JP", "en"], "ja"],
+    [["de-DE", "ja-JP", "en"], "de"],
+    [["de-AT"], "de"],
+    [["den"], "en"],
     [["zh-TW", "ja-JP"], "zh-CN"],
     [["fr"], "en"],
   ] as const)("uses the first supported browser preference in %j", (languages, expected) => {
@@ -52,6 +56,33 @@ describe("t", () => {
     expect(t("{n} frames", { n: 3 })).toBe("3 フレーム");
   });
 
+  it("translates into German, with the words of the iPhone app, and keeps placeholders", () => {
+    setLocaleSetting("de");
+    expect(getLocale()).toBe("de");
+    expect(["Chat", "Feed", "Ideas", "Tasks", "Now", "Goals", "Routines", "Library"].map((k) => t(k))).toEqual([
+      "Chat", "Feed", "Ideen", "Aufgaben", "Aktuell", "Ziele", "Routinen", "Bibliothek",
+    ]);
+    expect(t("{n} waiting for you", { n: 3 })).toBe("3 warten auf dich");
+  });
+
+  it("writes dates and numbers as the language does", () => {
+    setLocaleSetting("de");
+    expect(intlLocale()).toBe("de-DE");
+    expect(num(1234.5, 2)).toBe("1234,50");
+    setLocaleSetting("en");
+    expect(num(1234.5, 2)).toBe("1234.50");
+    expect(num(10)).toBe("10");
+  });
+
+  it("tells the page its language, so a screen reader takes the right voice", () => {
+    const html = { lang: "" };
+    vi.stubGlobal("document", { documentElement: html });
+    for (const { value } of LOCALES) {
+      setLocaleSetting(value);
+      expect(html.lang).toBe(getLocale());
+    }
+  });
+
   it("leaves unknown placeholders alone rather than printing undefined", () => {
     setLocaleSetting("en");
     expect(t("Due in {n} days")).toBe("Due in {n} days");
@@ -65,6 +96,10 @@ function sourceKeys(): Set<string> {
   for (const src of Object.values(SOURCES)) {
     for (const m of src.matchAll(re)) keys.add(m[1].replace(/\\"/g, '"'));
   }
+  // the task rows pass their words on as data
+  const tasks = SOURCES["../screens/TasksScreen.tsx"] ?? "";
+  for (const m of tasks.matchAll(/\b(?:label|title|said|approval|question|hold|proposal|routine|reminder): "([A-Z][^"]*)"/g)) keys.add(m[1]);
+  for (const src of Object.values(SOURCES)) for (const m of src.matchAll(/\btoast\(\s*(?:\w+ \? )?"([^"]+)"(?: : "([^"]+)")?/g)) for (const k of m.slice(1)) if (k) keys.add(k);
   return keys;
 }
 
@@ -107,6 +142,31 @@ describe("ja dictionary", () => {
 
   it("has no empty translations", () => {
     expect(dictionaryKeys("ja").filter((k) => !ja[k].trim())).toEqual([]);
+  });
+});
+
+describe("de dictionary", () => {
+  it("covers the same keys as Chinese and Japanese, including notices sent by the runtime", () => {
+    expect(dictionaryKeys("de").sort()).toEqual(dictionaryKeys("zh-CN").sort());
+  });
+
+  it("covers every literal string the app translates", () => {
+    const missing = [...sourceKeys()].filter((k) => !(k in de)).sort();
+    expect(missing, `strings without a German translation:\n${missing.join("\n")}`).toEqual([]);
+  });
+
+  it("keeps the same placeholders as the English text", () => {
+    const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+    const broken = dictionaryKeys("de").filter((k) => JSON.stringify(vars(k)) !== JSON.stringify(vars(de[k])));
+    expect(broken, `placeholders differ:\n${broken.join("\n")}`).toEqual([]);
+  });
+
+  it("has no empty translations", () => {
+    expect(dictionaryKeys("de").filter((k) => !de[k].trim())).toEqual([]);
+  });
+
+  it("says du", () => {
+    expect(dictionaryKeys("de").filter((k) => /(?<![.:?„] )(?<!^)\b(Sie|Ihnen|Ihrer?|Ihrem)\b/.test(de[k]))).toEqual([]);
   });
 });
 

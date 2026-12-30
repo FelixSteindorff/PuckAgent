@@ -106,8 +106,10 @@ phone in the morning is on the computer at the desk, and continuing it there
 runs the turn on *that* device with the synced transcript as its history; what
 it answers goes back the same way. Chats addressed to a device, or run on this
 device for another, stay where they are. Rename or delete a chat anywhere and
-it is renamed or deleted everywhere. Text only: files and images stay on the
-device they were made on, and a synced message shows their names and sizes.
+it is renamed or deleted everywhere. The runtime and the iPhone send a message's files
+along; from the other apps files and images stay on the device they were made on, and a
+synced message shows their names and sizes. A message written on the iPhone always runs on
+the account's server ([ios.md](ios.md#your-own-server-does-the-work)).
 
 Since 0.1.37 it is **one thread**. The main chat is one conversation across
 all devices: what you say to the muse on the phone is in the main chat on the
@@ -397,7 +399,7 @@ the project's server since 0.1.26. Details and the settings in
 
 ## iOS, the web console, glasses
 
-iOS speaks the hub (`info`, `open`, `notify`, `task`) and has had the shape
+iOS speaks the hub (`info`, `open`, `notify`, `phone.tool`) and has had the shape
 since 0.1.34 ([ios.md](ios.md)). The cloud console (`/app/`) is a front door with no hands
 of its own and stays that way. Glasses are a sentence in and a sentence back,
 the hands elsewhere; the hub is already enough for them.

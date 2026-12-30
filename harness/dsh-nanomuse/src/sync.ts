@@ -2038,6 +2038,12 @@ export class SyncEngine {
     return undefined
   }
 
+  /** The session showing a conversation the server names: `main`, or its cid. */
+  sessionForChat(chat: string): string | undefined {
+    if (chat !== 'main') return this.sessionOf(chat)
+    return this.state.mainSession && !this.isCleared(this.state.mainSession) ? this.state.mainSession : undefined
+  }
+
   // ---- errors -------------------------------------------------------------------------------
 
   /** Rule 7: network errors are silent; `sync_off` flips the switch here; a refused key pauses until the next sign-in. */

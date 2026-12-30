@@ -46,7 +46,8 @@ import { makeLibraryPanel } from './LibraryPanel.tsx'
 import { IconPanelLeft, IconPlus } from './icons.tsx'
 import { makeInviteButton } from './Invite.tsx'
 import { useLive } from './live.ts'
-import { en, zh, ja } from './locales.ts'
+import { harnessGerman } from './harness-de.ts'
+import { de, en, zh, ja } from './locales.ts'
 import { mainChatId, type ChatActions, type ChatListState, type UseSessionList } from './MuseChats.tsx'
 import { chatNavigation, chatWorkspace, type ChatWorkspaces } from './new-chat.ts'
 import { MuseHeader, type UseSessionStatus } from './MuseHeader.tsx'
@@ -82,6 +83,7 @@ interface SlotRegistrar {
 }
 interface LocaleTable {
   register(ns: string, dicts: Record<string, Record<string, string>>): () => void
+  register(ns: string, locale: string, dict: Record<string, string>): () => void
   addLanguage(input: { id: string; label: string; fallback: string }): () => void
   bind(ns: string): (key: string, values?: Record<string, string | number>) => string
   subscribe(listener: () => void): () => void
@@ -172,12 +174,24 @@ export function apply(ctx: ClientContext): void {
   const getService = (name: string): unknown => (ctx as unknown as { get(name: string): unknown }).get(name)
   const shell = createShellStore()
 
-  ctx.effect(() => locale.register('nanomuse', { en, zh, ja }), 'nanomuse: dictionaries')
+  ctx.effect(() => locale.register('nanomuse', { en, zh, ja, de }), 'nanomuse: dictionaries')
   // The harness or another language pack may already own the shared entry.
-  ctx.effect(() => {
-    if (locale.getSnapshot().locales.some(({ id }) => id.toLowerCase() === 'ja')) return () => undefined
-    return locale.addLanguage({ id: 'ja', label: '日本語', fallback: 'en' })
-  }, 'nanomuse: Japanese language')
+  const offer = (language: { id: string; label: string }) => () => {
+    if (locale.getSnapshot().locales.some(({ id }) => id.toLowerCase() === language.id)) return () => undefined
+    return locale.addLanguage({ ...language, fallback: 'en' })
+  }
+  ctx.effect(offer({ id: 'ja', label: '日本語' }), 'nanomuse: Japanese language')
+  ctx.effect(offer({ id: 'de', label: 'Deutsch' }), 'nanomuse: German language')
+  // The harness knows English and Chinese only; its message box and buttons are read out too.
+  for (const [ns, dict] of Object.entries(harnessGerman)) {
+    ctx.effect(() => {
+      try {
+        return locale.register(ns, 'de', dict)
+      } catch {
+        return () => undefined // the harness or a language pack brought its own German
+      }
+    }, `nanomuse: German for ${ns}`)
+  }
   const t = locale.bind('nanomuse') as Translate
   ctx.effect(() => {
     const sync = () => setIdeasLanguage(t('langTag'))

@@ -36,10 +36,20 @@ describe("the Ideas catalogue", () => {
     expect(text(ours) === text(harness), `web/src/ideas/ideas.${lang}.json differs from the harness asset`).toBe(true);
   });
 
+  it("ideas.de.json matches the iPhone and the harness", () => {
+    const ours = copy("./ideas.de.json");
+    expect(ours).toBeTruthy();
+    expect(text(ours) === text(copy("/NanoMuse/Resources/ideas.de.json")), "differs from the iPhone asset").toBe(true);
+    expect(text(ours) === text(copy("/dsh-nanomuse/assets/ideas.de.json")), "differs from the harness asset").toBe(true);
+  });
+
   it("has six sections of four ideas in every language, with the same ids", () => {
     const en = catalogue("en");
     const zh = catalogue("zh-CN");
     const ja = catalogue("ja-JP");
+    const de = catalogue("de-DE");
+    expect(de.sections.map((s) => s.ideas.map((x) => x.id))).toEqual(en.sections.map((s) => s.ideas.map((x) => x.id)));
+    expect(de.sections[0].title).toBe("Reisen");
     expect(catalogue("ja")).toBe(ja);
     expect(ja.sections[0].title).toBe("旅行");
     expect(en.sections.map((s) => s.id)).toEqual(["travel", "work", "life", "learn", "family", "more"]);

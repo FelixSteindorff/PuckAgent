@@ -278,6 +278,23 @@ class CloudClient:
             out = {}
         return out if isinstance(out, dict) else {}
 
+    async def get_blob(self, sha256: str) -> tuple[bytes, str]:
+        """A file of the account's by its hash (``GET /v1/blobs/{sha256}``): the bytes and the type."""
+        try:
+            response = await self._client.get(
+                f"{self.base_url}/v1/blobs/{sha256}",
+                headers={"Authorization": f"Bearer {self.api_key}"},
+            )
+        except httpx.TimeoutException:
+            raise CloudError(0, "timeout", f"{self.base_url} did not answer in time") from None
+        except httpx.HTTPError as exc:
+            raise CloudError(0, "offline", f"Cannot reach {self.base_url}: {exc}") from None
+        if response.status_code != 200:
+            raise CloudError(
+                response.status_code, "no_file", "The file is not on the relay (any more)"
+            )
+        return response.content, response.headers.get("content-type", "").split(";")[0]
+
     async def sessions(self) -> list[dict[str, Any]]:
         data = await self._request("GET", "/v1/me/sessions")
         sessions = data.get("sessions")

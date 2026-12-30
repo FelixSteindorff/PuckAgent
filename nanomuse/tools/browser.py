@@ -27,6 +27,7 @@ from urllib.parse import urljoin, urlparse
 from pydantic import PrivateAttr
 
 from nanomuse.agent.holds import HAND_OVER_TIMEOUT_S, took_over_note
+from nanomuse.links import may_redirect
 from nanomuse.logger import logger
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.tools.base import BaseTool, CallAssessment
@@ -38,7 +39,8 @@ from nanomuse.tools.browser_backends import (
     PlaywrightBackend,
     profile_named,
 )
-from nanomuse.tools.web import _is_private_host, host_of
+from nanomuse.tools.web import REDIRECT_REFUSED, _is_private_host, host_of
+from nanomuse.workspace import browser_profile
 
 # the default (desktop) viewport; the frame the user sees is whatever the backend's profile is
 VIEWPORT = PROFILES["desktop"].viewport
@@ -207,7 +209,7 @@ class Browser(BaseTool):
     @property
     def profile_dir(self) -> Path:
         """Playwright's persistent profile: cookies and logins, kept under the workspace."""
-        return self.workspace / "browser-profile"
+        return browser_profile(self.workspace)
 
     async def _acquire_backend(self) -> BrowserBackend:
         current = self._backend
@@ -362,6 +364,15 @@ class Browser(BaseTool):
             risk=RiskLevel.MODERATE,
             egress=action not in ("extract", "screenshot", "close", "scroll", "profile"),
             egress_target=target,
+            # reading a page with a plain GET; a click, a form or a POST never counts as that
+            reads_address=(
+                norm_url
+                if action == "fetch"
+                and str(args.get("method") or "GET").upper() == "GET"
+                and not args.get("body")
+                else None
+            )
+            or None,
             summary=f"browser.{action} {str(detail)[:120]}".strip(),
         )
 
@@ -558,6 +569,8 @@ class Browser(BaseTool):
                 return ToolResult.fail(
                     f"refusing to follow a redirect to a private or local address: {location}"
                 )
+            if not may_redirect(url, location):
+                return ToolResult.fail(REDIRECT_REFUSED.format(url=location))
             url = location
             result = await backend.fetch(url, method="GET")
         text = str(result.get("body") or "")

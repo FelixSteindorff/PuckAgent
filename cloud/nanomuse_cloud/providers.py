@@ -79,6 +79,7 @@ def _public(p: dict[str, Any], region: str) -> dict[str, Any]:
         "one_key": all(c in p["capabilities"] for c in CAPABILITIES),
         "note": p.get("note", ""),
         "note_zh": p.get("note_zh", ""),
+        "note_de": p.get("note_de", ""),
     }
 
 

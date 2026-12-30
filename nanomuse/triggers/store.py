@@ -42,8 +42,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from nanomuse.reminders.store import name_of
+
 KINDS = ("mail", "event", "watch", "hook", "device")
-STATUSES = ("active", "cancelled")
+STATUSES = ("active", "paused", "cancelled")
 MAX_LEAD_MINUTES = 24 * 60
 
 
@@ -102,10 +104,18 @@ class Trigger:
     created_at: str
     last_fired_at: str
     fired: int
+    title: str = ""
+
+    @property
+    def name(self) -> str:
+        """Its short name, given or taken from the instruction. A ``watch`` without one has
+        none here: each client calls it by its own word (*Mail and calendar watch*)."""
+        return self.title or ("" if self.kind == "watch" else name_of(self.text))
 
     def to_dict(self) -> dict[str, object]:
         return {
             "id": self.id,
+            "title": self.name,
             "kind": self.kind,
             "match": self.match,
             "text": self.text,
@@ -171,6 +181,9 @@ class TriggerStore:
             );
             """
         )
+        columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(triggers)")}
+        if "title" not in columns:  # up to 1.0.12 a trigger had no name of its own
+            self._conn.execute("ALTER TABLE triggers ADD COLUMN title TEXT NOT NULL DEFAULT ''")
         self._conn.commit()
 
     def close(self) -> None:
@@ -184,6 +197,7 @@ class TriggerStore:
         match: str = "",
         lead_minutes: int = 30,
         thread: str = "main",
+        title: str = "",
     ) -> Trigger:
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {', '.join(KINDS)}")
@@ -209,10 +223,11 @@ class TriggerStore:
             created_at=_now(),
             last_fired_at="",
             fired=0,
+            title=" ".join((title or "").split())[:80],
         )
         self._conn.execute(
             "INSERT INTO triggers (id, kind, match, text, thread, status, lead_minutes, secret,"
-            " created_at, last_fired_at, fired) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            " created_at, last_fired_at, fired, title) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 trigger.id,
                 trigger.kind,
@@ -225,29 +240,60 @@ class TriggerStore:
                 trigger.created_at,
                 "",
                 0,
+                trigger.title,
             ),
         )
         self._conn.commit()
         return trigger
 
     def update(
-        self, trigger_id: str, text: str | None = None, match: str | None = None
+        self,
+        trigger_id: str,
+        text: str | None = None,
+        match: str | None = None,
+        title: str | None = None,
+        lead_minutes: int | None = None,
     ) -> Trigger | None:
-        """Change an active trigger's instruction or its words; everything else stays."""
+        """Change a trigger's instruction, words, name or lead time; everything else stays.
+        An empty ``title`` goes back to the name it has by itself."""
         item = self.get(trigger_id)
-        if item is None or item.status != "active":
+        if item is None or item.status == "cancelled":
             return None
         text = item.text if text is None else text.strip()
         if not text:
             raise ValueError("what should happen when it fires?")
         match = item.match if match is None else " ".join(match.split())
-        self._conn.execute("UPDATE triggers SET text=?, match=? WHERE id=?", (text, match, item.id))
+        title = item.title if title is None else " ".join(title.split())[:80]
+        if title and title == name_of(text):
+            title = ""  # the name it has anyway, sent back by a form: it goes on following the text
+        lead = item.lead_minutes
+        if lead_minutes is not None and item.kind == "event":
+            lead = lead_minutes
+            if not 0 <= lead <= MAX_LEAD_MINUTES:
+                raise ValueError("lead_minutes must be between 0 and 1440")
+        self._conn.execute(
+            "UPDATE triggers SET text=?, match=?, title=?, lead_minutes=? WHERE id=?",
+            (text, match, title, lead, item.id),
+        )
+        self._conn.commit()
+        return self.get(trigger_id)
+
+    def set_paused(self, trigger_id: str, paused: bool) -> Trigger | None:
+        """A paused trigger keeps its words and its place and does not fire; what happens
+        meanwhile is not made up for."""
+        item = self.get(trigger_id)
+        if item is None or item.status == "cancelled":
+            return None
+        self._conn.execute(
+            "UPDATE triggers SET status=? WHERE id=?",
+            ("paused" if paused else "active", trigger_id),
+        )
         self._conn.commit()
         return self.get(trigger_id)
 
     def cancel(self, trigger_id: str) -> Trigger | None:
         item = self.get(trigger_id)
-        if item is None or item.status != "active":
+        if item is None or item.status == "cancelled":
             return None
         self._conn.execute("UPDATE triggers SET status='cancelled' WHERE id=?", (trigger_id,))
         self._conn.commit()
@@ -310,6 +356,10 @@ class TriggerStore:
     def active(self, kind: str) -> builtins.list[Trigger]:
         return self.list("active", kind)
 
+    def standing(self, kind: str | None = None) -> builtins.list[Trigger]:
+        """The active and the paused ones, in the order they were made."""
+        return [t for t in self.list(None, kind) if t.status != "cancelled"]
+
     # ------------------------------------------------------------------ meta
     def get_meta(self, key: str, default: str = "") -> str:
         row = self._conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
@@ -322,6 +372,14 @@ class TriggerStore:
             (key, value),
         )
         self._conn.commit()
+
+    def forget_marks(self, prefix: str) -> None:
+        """Delete every note whose key starts with ``prefix``."""
+        rows = self._conn.execute("SELECT key FROM meta").fetchall()
+        keys = [(r["key"],) for r in rows if r["key"].startswith(prefix)]
+        if keys:
+            self._conn.executemany("DELETE FROM meta WHERE key=?", keys)
+            self._conn.commit()
 
     def delete_meta(self, key: str) -> None:
         self._conn.execute("DELETE FROM meta WHERE key=?", (key,))
@@ -341,6 +399,7 @@ def _from_row(row: sqlite3.Row) -> Trigger:
         created_at=row["created_at"],
         last_fired_at=row["last_fired_at"],
         fired=int(row["fired"]),
+        title=row["title"],
     )
 
 

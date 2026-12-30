@@ -45,7 +45,7 @@ const store = vi.hoisted(() => ({
   openThread: () => {},
   dismissOnboarding: () => {},
 }));
-vi.mock("../store", () => ({ useStore: () => store }));
+vi.mock("../store", () => ({ useStore: () => store, waitingCount: () => 0 }));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

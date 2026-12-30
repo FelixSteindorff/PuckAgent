@@ -16,7 +16,7 @@ class Reminders(BaseTool):
         "Schedule something for later, on the user's behalf. Two kinds: kind=`remind`, at that "
         'time you simply tell the user the text ("call mum", "the parking runs out"); '
         'kind=`task`, at that time you do the work described and report the result ("summarise '
-        'unread email", "check the weather for the ride"). Actions: `create` (text, kind, and '
+        'unread email", "check the weather for the ride"). Actions: `create` (title, text, kind, and '
         "either `at` = 'YYYY-MM-DD HH:MM' local time for a one-off, or `repeat` = 'daily 08:00' | "
         "'weekdays 07:30' | 'weekly mon 09:00' | 'monthly 1 09:00' for a routine), `list`, "
         "`cancel` (reminder_id). Work out the exact time from the current date/time in your "
@@ -31,6 +31,13 @@ class Reminders(BaseTool):
             "text": {
                 "type": "string",
                 "description": "What to remind about, or what to do, in the user's words.",
+            },
+            "title": {
+                "type": "string",
+                "description": (
+                    "A short name for it in the user's language, two to six words, as the lists "
+                    "show it: 'Morning mail'. Not the instruction itself."
+                ),
             },
             "kind": {"type": "string", "enum": ["remind", "task"]},
             "at": {
@@ -81,6 +88,7 @@ class Reminders(BaseTool):
         at: str | None = None,
         repeat: str | None = None,
         reminder_id: str | None = None,
+        title: str | None = None,
         **_: Any,
     ) -> ToolResult:
         try:
@@ -95,6 +103,7 @@ class Reminders(BaseTool):
                     repeat=repeat or "",
                     kind=kind or "remind",
                     thread=self.thread_of(),
+                    title=title or "",
                 )
                 self._changed()
                 verb = "Routine set" if item.repeating else "Reminder set"

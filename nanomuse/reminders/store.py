@@ -15,6 +15,7 @@ happened; repeating ones use the same cadence grammar as goal check-ins
 from __future__ import annotations
 
 import builtins  # ``list`` is a method name below; the class body needs the type
+import re
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -63,6 +64,45 @@ def parse_when(value: str) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.astimezone()
 
 
+NAME_MAX = 60
+#: words a shortened name does not end on
+_LOOSE = frozenset(
+    "a about after an and at before by for from in of on or the to with "
+    "am an auf aus bei beim das dem den der des die ein eine einem einen einer für im in ins "
+    "mit nach oder über um und unter vom von vor zu zum zur".split()
+)
+
+
+def name_of(text: str) -> str:
+    """A short name for an instruction: the words before its colon, else its first sentence, cut
+    at a word. A text that is short already is its own name."""
+    whole = " ".join(text.split())
+    if len(whole) <= NAME_MAX and not whole.endswith("…"):
+        return whole
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    first = " ".join(first.lstrip("#>*- ").replace("**", "").split())
+    head = first.split(": ", 1)[0]
+    if len(head) < len(first) and 4 <= len(head) <= NAME_MAX and not re.search(r"[.!?] ", head):
+        return head
+    first = re.split(r"(?<=\w{3}[.!?])\s+(?=[^\W\d_a-zäöüß])", first, maxsplit=1)[0]
+    cut = first.endswith("…") or len(first) > NAME_MAX
+    if not cut:
+        return first.rstrip(".")
+    words = first.split()
+    while words and (len(" ".join(words)) > NAME_MAX or words[-1].endswith("…")):
+        words.pop()
+    while len(words) > 1 and words[-1].casefold().strip(",;") in _LOOSE:
+        words.pop()
+    return " ".join(words).rstrip(",;.:") or first[:NAME_MAX]
+
+
+def _title(title: str, text: str) -> str:
+    """The name to keep; nothing when it is the one the text gives anyway, so that a changed
+    text changes it too."""
+    title = " ".join(title.split())[:80]
+    return "" if title == name_of(text) else title
+
+
 @dataclass
 class Reminder:
     id: str
@@ -75,6 +115,12 @@ class Reminder:
     created_at: str
     last_fired_at: str
     fired: int
+    title: str = ""  # the name the person or the agent gave it; "" for one from the text
+
+    @property
+    def name(self) -> str:
+        """What every list and notice calls it."""
+        return self.title or name_of(self.text)
 
     @property
     def repeating(self) -> bool:
@@ -83,6 +129,7 @@ class Reminder:
     def to_dict(self) -> dict[str, object]:
         return {
             "id": self.id,
+            "title": self.name,
             "text": self.text,
             "kind": self.kind,
             "thread": self.thread,
@@ -97,7 +144,8 @@ class Reminder:
     def render(self) -> str:
         when = self.repeat or (self.next_at and _local(self.next_at)) or "(no time)"
         what = "remind" if self.kind == "remind" else "do"
-        return f"[{self.id}] {when} · {what}: {self.text} ({self.status})"
+        label = f"“{self.title}”: " if self.title else ""
+        return f"[{self.id}] {when} · {what}: {label}{self.text} ({self.status})"
 
 
 def _local(iso: str) -> str:
@@ -128,6 +176,9 @@ class ReminderStore:
             );
             """
         )
+        columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(reminders)")}
+        if "title" not in columns:  # up to 1.0.12 a reminder had no name of its own
+            self._conn.execute("ALTER TABLE reminders ADD COLUMN title TEXT NOT NULL DEFAULT ''")
         self._conn.commit()
 
     def close(self) -> None:
@@ -141,6 +192,7 @@ class ReminderStore:
         repeat: str = "",
         kind: str = "remind",
         thread: str = "main",
+        title: str = "",
     ) -> Reminder:
         """``at`` for a one-off (any time in the future), ``repeat`` for a routine (the first
         occurrence is computed; ``at`` is ignored). One of the two is required."""
@@ -170,8 +222,11 @@ class ReminderStore:
         rid = "r_" + uuid.uuid4().hex[:6]
         self._conn.execute(
             "INSERT INTO reminders (id,text,kind,thread,status,next_at,repeat,created_at,"
-            "last_fired_at,fired) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (rid, text, kind, thread or "main", "active", _iso(first), repeat, _iso(_now()), "", 0),
+            "last_fired_at,fired,title) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                *(rid, text, kind, thread or "main", "active", _iso(first), repeat),
+                *(_iso(_now()), "", 0, _title(title, text)),
+            ),
         )
         self._conn.commit()
         return self.get(rid)  # type: ignore[return-value]
@@ -183,8 +238,10 @@ class ReminderStore:
         text: str | None = None,
         at: str | None = None,
         repeat: str | None = None,
+        title: str | None = None,
     ) -> Reminder | None:
-        """Change what it says or when it runs. A new ``repeat`` or ``at`` sets the next time;
+        """Change what it says, its name or when it runs. ``title`` = "" takes the name from the
+        text again. A new ``repeat`` or ``at`` sets the next time;
         ``repeat`` = "" makes it a one-off and needs ``at``."""
         item = self.get(reminder_id)
         if item is None or item.status not in ("active", "paused"):
@@ -192,6 +249,7 @@ class ReminderStore:
         new_text = item.text if text is None else text.strip()
         if not new_text:
             raise ValueError("what should the reminder say?")
+        new_title = item.title if title is None else _title(title, new_text)
         new_repeat = item.repeat if repeat is None else repeat.strip().lower()
         next_at = item.next_at
         if new_repeat:
@@ -206,8 +264,8 @@ class ReminderStore:
                 raise ValueError("give a time that is still to come")
             next_at = _iso(parsed)
         self._conn.execute(
-            "UPDATE reminders SET text = ?, repeat = ?, next_at = ? WHERE id = ?",
-            (new_text, new_repeat, next_at, reminder_id),
+            "UPDATE reminders SET text = ?, repeat = ?, next_at = ?, title = ? WHERE id = ?",
+            (new_text, new_repeat, next_at, new_title, reminder_id),
         )
         self._conn.commit()
         return self.get(reminder_id)
@@ -339,4 +397,5 @@ class ReminderStore:
             created_at=row["created_at"],
             last_fired_at=row["last_fired_at"],
             fired=int(row["fired"]),
+            title=row["title"],
         )

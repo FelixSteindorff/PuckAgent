@@ -70,6 +70,7 @@ export interface ProviderEntry {
   defaults: Partial<Record<'chat' | 'hands' | 'image' | 'video', string>>
   note: string
   note_zh: string
+  note_de?: string
   /** The month the row was checked against the vendor's documentation; empty for a draft. */
   verified: string
   /** How the vendor takes a thinking level, when it documents one; absent: no control is offered. */

@@ -2,9 +2,10 @@
  * The curated Ideas catalogue (contract C5): the same `ideas.en.json` / `ideas.zh.json` /
  * `ideas.ja.json` both phone apps and the harness ship, byte for byte (a test holds them
  * identical). It is what the Ideas page shows until the model has written ideas of its own
- * from what it knows.
+ * from what it knows. German is in the web, the harness and the iPhone app, not on Android.
  */
 import type { Idea } from "../types";
+import de from "./ideas.de.json";
 import en from "./ideas.en.json";
 import ja from "./ideas.ja.json";
 import zh from "./ideas.zh.json";
@@ -30,10 +31,10 @@ export interface Catalogue {
   sections: CatalogueSection[];
 }
 
-/** The catalogue in the app's language: Chinese for any `zh` locale, Japanese for any `ja` locale, English otherwise. */
+/** The catalogue in the app's language: Chinese for any `zh` locale, Japanese for any `ja` locale, German for any `de` locale, English otherwise. */
 export function catalogue(locale: string): Catalogue {
   const l = locale.toLowerCase();
-  return (l.startsWith("zh") ? zh : l.startsWith("ja") ? ja : en) as Catalogue;
+  return (l.startsWith("zh") ? zh : l.startsWith("ja") ? ja : l.startsWith("de") ? de : en) as Catalogue;
 }
 
 /** A catalogue idea in the shape the page renders (the runtime's `Idea`), with its own emoji. */

@@ -16,6 +16,12 @@ import { peekWin } from './win.ts'
 import { dayLabel, Empty, MoreButton, RoomToggle, Sheet } from './ui.tsx'
 import type { Words } from './locales.ts'
 import { ServerPlanSection } from './ServerPlan.tsx'
+import { NowView, Tabs } from './ServerRooms.tsx'
+import { RoutineList } from './ServerRoutines.tsx'
+
+type View = 'now' | 'goals' | 'routines'
+/** The view stays when the room re-mounts (beside a chat, then back). */
+let lastView: View = 'now'
 
 const CATEGORIES: { id: Category; label: Words; icon: (p: { size: number }) => ReactNode; examples: Words[] }[] = [
   { id: 'health', label: 'catHealth', icon: IconHeartLine, examples: ['exHealth1', 'exHealth2', 'exHealth3'] },
@@ -30,6 +36,10 @@ const CATEGORIES: { id: Category; label: Words; icon: (p: { size: number }) => R
 export function makeGoalsPanel(t: Translate) {
   return function GoalsPanel(): ReactNode {
     const rooms = useRooms()
+    const [picked, setPicked] = useState<View>(lastView)
+    const setView = (next: View) => { lastView = next; setPicked(next) }
+    // without an always-on server the room is the goals of this computer, as before
+    const view: View = rooms.serverRooms ? picked : 'goals'
     const [openId, setOpenId] = useState<string | undefined>()
     const [creating, setCreating] = useState<Category | undefined>()
     const [beginning, setBeginning] = useState<Category | undefined>()
@@ -66,8 +76,8 @@ export function makeGoalsPanel(t: Translate) {
       h('div', { className: 'nm-room-top', 'data-window-drag': true }),
       h('div', { className: 'nm-room-head', 'data-window-drag': true },
         h(RoomToggle, { t, panel: GOALS_PANEL }),
-        h('h1', { className: 'nm-room-title' }, t('railGoals')),
-        h('div', { className: 'nm-room-actions' },
+        h('h1', { className: 'nm-room-title' }, t(rooms.serverRooms ? 'railTasks' : 'railGoals')),
+        view !== 'goals' ? null : h('div', { className: 'nm-room-actions' },
           h(MoreButton, { label: t('more'), size: 36, items: [
             { id: 'done', label: showDone ? t('goalsHideDone') : t('goalsShowDone', { n: done.length }), onSelect: () => setShowDone((v) => !v) },
             { id: 'typed', label: t('goalTypeOut'), onSelect: () => setCreating('other') },
@@ -75,8 +85,11 @@ export function makeGoalsPanel(t: Translate) {
       h('div', { className: 'nm-room-body' },
         h('div', { className: 'nm-room-inner nm-goals' },
           error ? h('div', { className: 'nm-room-error', role: 'alert' }, error) : null,
-          rooms.serverPlan ? h(ServerPlanSection, { t, plan: rooms.serverPlan, lang: rooms.lang, onFail: fail }) : null,
-          rooms.serverPlan?.writable && rooms.goals.length === 0 ? null : tracking.length === 0 && !showDone
+          rooms.serverRooms ? h(Tabs<View>, { label: t('railTasks'), selected: view, onSelect: setView, items: [{ id: 'now', label: t('tasksNow') }, { id: 'goals', label: t('railGoals') }, { id: 'routines', label: t('tasksRoutines') }] }) : null,
+          rooms.serverRooms && view === 'now' ? h(NowView, { t, rooms: rooms.serverRooms, lang: rooms.lang, panel: GOALS_PANEL, onGoals: () => setView('goals') }) : null,
+          rooms.serverPlan && (view === 'goals' || !rooms.serverRooms) ? h(ServerPlanSection, { t, plan: rooms.serverPlan, lang: rooms.lang, onFail: fail, ...(rooms.serverRooms ? { part: 'goals' as const } : {}) }) : null,
+          rooms.serverRooms && rooms.serverPlan && view === 'routines' ? h(RoutineList, { t, plan: rooms.serverPlan, rooms: rooms.serverRooms, lang: rooms.lang }) : null,
+          view !== 'goals' || rooms.serverPlan?.writable && rooms.goals.length === 0 ? null : tracking.length === 0 && !showDone
             ? h(Empty, { icon: h(IconTarget, { size: 28 }), text: t('goalsEmptyTitle') }, h('p', { className: 'nm-empty-sub' }, t('goalsEmptyBody')))
             : h('section', null,
                 h('div', { className: 'nm-goals-label' }, h('span', { className: 'nm-status-dot nm-on' }), t('goalsTracking')),
@@ -86,7 +99,7 @@ export function makeGoalsPanel(t: Translate) {
                       h('div', { className: 'nm-goals-label nm-muted' }, t('goalsDone')),
                       done.map((goal) => h(GoalRow, { key: goal.id, t, goal, onOpen: () => setOpenId(goal.id), onToggle: () => setStatus(goal, 'tracking'), onCheckIn: () => checkIn(goal), onChat: () => openChat(goal), onDelete: () => remove(goal) })))
                   : null),
-          h('section', { className: 'nm-goals-create' },
+          view !== 'goals' ? null : h('section', { className: 'nm-goals-create' },
             h('h2', { className: 'nm-room-h2' }, t('goalsCreate')),
             CATEGORIES.map((c) => h('button', { key: c.id, type: 'button', className: 'nm-cat-row', disabled: beginning !== undefined, 'aria-busy': beginning === c.id, onClick: () => begin(c.id) },
               h('span', { className: 'nm-cat-icon' }, h(c.icon, { size: 19 })),

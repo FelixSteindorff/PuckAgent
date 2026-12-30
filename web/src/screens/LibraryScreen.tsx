@@ -1,35 +1,31 @@
-import { CalendarDays, Code2, FileImage, FileSpreadsheet, FileText, Globe, LibraryBig, Loader2, Search } from "lucide-react";
+import { CalendarDays, Code2, Download, FileImage, FileSpreadsheet, FileText, Globe, LibraryBig, Loader2, MessageCircle, Search, Star } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, fileUrl } from "../api";
 import { TabHeader } from "../components/TabHeader";
 import { LoadError } from "../components/LoadError";
-import { useT } from "../i18n";
+import { num, useT } from "../i18n";
 import { useStore } from "../store";
-import type { FileInfo } from "../types";
+import type { LibraryFile } from "../types";
 import { relativeDay } from "../components/ChatsDrawer";
 import { cx, fileKind } from "../util";
 
-const MEDIA_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "mp3", "wav", "m4a", "ogg", "flac", "mp4", "mov", "webm", "mkv"]);
-function isMedia(name: string): boolean {
-  return MEDIA_EXT.has(name.toLowerCase().split(".").pop() ?? "");
-}
+const KINDS: Array<LibraryFile["kind"]> = ["artifact", "media", "space"];
 
-/** Spaces get a separate listing so older pages survive the recent-files limit. */
+/** What the agent made or you gave it: the search goes through every kind, the favourites have their own list. */
 export function LibraryScreen() {
-  const { state, openFile } = useStore();
-  const [files, setFiles] = useState<FileInfo[] | null>(null);
+  const { state, openFile, openThread, changeRooms, toast } = useStore();
+  const [files, setFiles] = useState<LibraryFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [segment, setSegment] = useState(0);
-  const spaces = segment === 2;
   const [query, setQuery] = useState("");
   const t = useT();
 
-  // Reload whenever the agent finishes a step (the timeline moves) or the tab is opened.
+  // the stamp moves with every change on any device, a new file bumps the feed or the timeline
   const version = Object.values(state.events).reduce((n, list) => n + list.length, 0);
   useEffect(() => {
     let alive = true;
-    (spaces ? api.spaces() : api.files(500))
+    api.library()
       .then((d) => {
         if (!alive) return;
         setFiles(d);
@@ -39,37 +35,37 @@ export function LibraryScreen() {
     return () => {
       alive = false;
     };
-  }, [version, state.feedVersion, attempt, spaces]);
+  }, [version, state.feedVersion, state.rooms?.stamp, attempt]);
 
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (files ?? []).filter(
-      (f) => (spaces || isMedia(f.name) === (segment === 1)) && (!q || (spaces ? f.name : f.path).toLowerCase().includes(q)),
-    );
-  }, [files, segment, spaces, query]);
+  const q = query.trim().toLowerCase();
+  const shown = useMemo(
+    () => (files ?? []).filter((f) => (q ? `${f.name}\n${f.path}\n${f.thread_title ?? ""}`.toLowerCase().includes(q) : segment === 3 ? f.starred : f.kind === KINDS[segment])),
+    [files, segment, q],
+  );
+  const star = async (file: LibraryFile) => {
+    const on = !file.starred;
+    const mark = (value: boolean) => setFiles((all) => all && all.map((f) => (f.path === file.path ? { ...f, starred: value } : f)));
+    mark(on);
+    try {
+      await changeRooms({ op: "file_star", path: file.path, on });
+    } catch (e) {
+      mark(!on);
+      toast((e as Error).message);
+    }
+  };
 
   return (
     <div className="flex h-full flex-col">
       <TabHeader title={t("Library")} />
       <div className="shrink-0 px-4 pt-1 pb-2.5">
-        <Segmented
-          labels={[t("Artifacts"), t("Media"), t("Spaces")]}
-          selected={segment}
-          onSelect={(i) => {
-            if (spaces !== (i === 2)) {
-              setFiles(null);
-              setError(null);
-              setQuery("");
-            }
-            setSegment(i);
-          }}
-        />
-        {((files?.length ?? 0) > 8 || query) && (
-          <label className="mt-2.5 flex items-center gap-2 rounded-full bg-surface-2 px-3.5 py-2">
-            <Search size={16} className="text-muted" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t("Search files")} placeholder={t("Search files")} className="flex-1 bg-transparent text-[14.5px] outline-none" />
-          </label>
-        )}
+        <label className="mb-2.5 flex items-center gap-2 rounded-full bg-surface-2 px-3.5 py-2">
+          <Search size={16} className="text-muted" aria-hidden="true" />
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t("Search files")} placeholder={t("Search files")} className="flex-1 bg-transparent text-[14.5px] outline-none" />
+        </label>
+        {!q && <Segmented label={t("Library")} labels={[t("Artifacts"), t("Media"), t("Spaces"), t("Favourites")]} selected={segment} onSelect={setSegment} />}
+        <p role="status" className={q ? "px-1 pt-1 text-[12.5px] text-muted" : "sr-only"}>
+          {q && files ? (shown.length === 1 ? t("1 file found") : t("{n} files found", { n: shown.length })) : ""}
+        </p>
       </div>
 
       <div className="flex-1 overflow-y-auto pb-6">
@@ -81,17 +77,19 @@ export function LibraryScreen() {
         )}
         {files !== null && shown.length === 0 && (
           <div className="flex flex-col items-center px-8 pt-9 text-center">
-            <LibraryBig size={34} className="text-muted" />
+            <LibraryBig size={34} className="text-muted" aria-hidden="true" />
             <div className="mt-3.5 text-[16px] font-medium text-muted">
-              {query ? t("No files match.") : segment === 1 ? t("No media yet") : t("Nothing created yet")}
+              {q ? t("No files match.") : segment === 3 ? t("No favourites yet") : segment === 1 ? t("No media yet") : t("Nothing created yet")}
             </div>
-            {!query && (
+            {!q && (
               <p className="mt-1 text-[12px] text-muted">
-                {spaces
-                  ? t("Ask me to create a space for a page you want to reopen.")
-                  : segment === 0
-                    ? t("Documents, tables and pages I write for you will show up here.")
-                    : t("Photos, screenshots and recordings I produce will show up here.")}
+                {segment === 3
+                  ? t("Mark a file as a favourite and it stays here, on every device.")
+                  : segment === 2
+                    ? t("Ask me to create a space for a page you want to reopen.")
+                    : segment === 0
+                      ? t("Documents, tables and pages I write for you will show up here.")
+                      : t("Photos, screenshots and recordings I produce will show up here.")}
               </p>
             )}
           </div>
@@ -99,7 +97,7 @@ export function LibraryScreen() {
         <ul>
           {shown.map((f) => (
             <li key={f.path}>
-              <FileRow file={f} onOpen={() => openFile(f.path)} />
+              <FileRow file={f} onOpen={() => openFile(f.path)} onStar={() => void star(f)} onChat={f.thread ? () => openThread(f.thread) : undefined} />
             </li>
           ))}
         </ul>
@@ -109,9 +107,9 @@ export function LibraryScreen() {
 }
 
 /** Muse's pill-shaped control: white track with a hairline, grey pill on the active side. */
-export function Segmented({ labels, selected, onSelect }: { labels: string[]; selected: number; onSelect: (i: number) => void }) {
+export function Segmented({ label, labels, selected, onSelect }: { label?: string; labels: string[]; selected: number; onSelect: (i: number) => void }) {
   return (
-    <div role="tablist" className="flex h-12 w-full rounded-full border border-border bg-surface p-1">
+    <div role="tablist" aria-label={label} className="flex h-12 w-full rounded-full border border-border bg-surface p-1">
       {labels.map((label, i) => (
         <button
           key={label}
@@ -128,8 +126,9 @@ export function Segmented({ labels, selected, onSelect }: { labels: string[]; se
   );
 }
 
-/** One file the way Muse lists it: a tile (the picture itself for images, a glyph otherwise), the name, when · size · folder. */
-function FileRow({ file, onOpen }: { file: FileInfo; onOpen: () => void }) {
+/** One file: a tile, the name, when · size · folder; a star, a copy to keep, and the way back to its chat. */
+function FileRow({ file, onOpen, onStar, onChat }: { file: LibraryFile; onOpen: () => void; onStar: () => void; onChat?: () => void }) {
+  const t = useT();
   const kind = fileKind(file.path);
   const icon =
     kind === "html" ? (
@@ -146,21 +145,36 @@ function FileRow({ file, onOpen }: { file: FileInfo; onOpen: () => void }) {
       <FileText size={22} />
     );
   const dir = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
+  const round = "flex h-10 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg";
+  const chat = file.thread === "main" ? t("Main chat") : file.thread_title ?? "";
   return (
-    <button type="button" onClick={onOpen} className="flex w-full items-center gap-3.5 px-4 py-2 text-left active:bg-surface-2/70">
-      <span className="flex h-[46px] w-[46px] shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-surface-2 text-muted">
-        {kind === "image" ? <img src={fileUrl(file.path)} alt="" loading="lazy" className="h-full w-full object-cover" /> : icon}
-      </span>
-      <span className="min-w-0 flex-1 space-y-0.5">
-        <span className="block truncate text-[15px] font-medium">{file.name}</span>
-        <span className="block truncate text-[12px] text-muted">{[relativeDay(file.modified), formatSize(file.size), dir].filter(Boolean).join(" · ")}</span>
-      </span>
-    </button>
+    <article aria-label={file.name} className="flex items-center pr-2">
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3.5 py-2 pl-4 text-left active:bg-surface-2/70">
+        <span aria-hidden="true" className="flex h-[46px] w-[46px] shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-surface-2 text-muted">
+          {kind === "image" ? <img src={fileUrl(file.path)} alt="" loading="lazy" className="h-full w-full object-cover" /> : icon}
+        </span>
+        <span className="min-w-0 flex-1 space-y-0.5">
+          <span className="block truncate text-[15px] font-medium">{file.name}</span>
+          <span className="block truncate text-[12px] text-muted">{[relativeDay(file.modified), formatSize(file.size), dir].filter(Boolean).join(" · ")}</span>
+        </span>
+      </button>
+      {onChat && (
+        <button type="button" onClick={onChat} aria-label={t("Open its chat “{chat}”: {name}", { chat, name: file.name })} title={chat} className={round}>
+          <MessageCircle size={19} />
+        </button>
+      )}
+      <a href={fileUrl(file.path, true)} download aria-label={t("Download: {name}", { name: file.name })} className={round}>
+        <Download size={19} />
+      </a>
+      <button type="button" onClick={onStar} aria-pressed={file.starred} aria-label={t("Favourite: {name}", { name: file.name })} className={cx(round, file.starred && "text-waiting-ink")}>
+        <Star size={19} fill={file.starred ? "currentColor" : "none"} />
+      </button>
+    </article>
   );
 }
 
 function formatSize(n: number): string {
   if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n < 1024 * 1024) return `${num(n / 1024, n < 10 * 1024 ? 1 : 0)} KB`;
+  return `${num(n / 1024 / 1024, 1)} MB`;
 }

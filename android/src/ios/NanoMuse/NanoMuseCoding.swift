@@ -400,7 +400,7 @@ struct NanoMuseCodingView: View {
                     show(NanoMuseCodingBridge.Session(agent: a.id, id: "", title: "", workspace: workspace, updatedAt: nil, messages: 0, status: "idle", lastUser: "", lastAssistant: "", resumable: true, scope: a.richHistory ? scope : "projects"), on: computer)
                 }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.puckHalf])
         }
     }
 

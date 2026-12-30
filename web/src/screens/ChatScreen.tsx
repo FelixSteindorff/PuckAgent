@@ -12,7 +12,7 @@ import { Markdown, splitBlocks } from "../components/Markdown";
 import { MuseHeader, MuseRoundButton } from "../components/MuseHeader";
 import { MoreMenu } from "../components/TabHeader";
 import { stripNamingFence } from "../fences";
-import { localDetail, localLabel, useLocale, useT } from "../i18n";
+import { chatTitle, localDetail, localLabel, num, useLocale, useT } from "../i18n";
 import { mentionSuggestions, mentionTarget } from "../mention";
 import { WORKING_TTL_MS } from "../presence";
 import { useStore, type Stream } from "../store";
@@ -71,7 +71,7 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
   const bound = !!fr && fr.phase !== "none" && fr.session_id === activeThread;
   const firstRunning = bound && fr.running;
   const locale = useLocale();
-  const lang = locale === "zh-CN" ? "zh" : "en";
+  const lang = locale === "zh-CN" ? "zh" : locale === "de" ? "de" : "en";
   const [intro, setIntro] = useState<{ lang: string; lines: string[] } | null>(null);
   useEffect(() => {
     if (!bound || intro?.lang === lang) return;
@@ -194,9 +194,8 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
 
-  const queued = state.pendingApprovals.length;
   const waitingHere = state.pendingApprovals.filter((a) => a.thread === activeThread).length;
-  // The status under the name is about this chat; other chats show on the avatar badge.
+  // The status under the name is about this chat; what waits in other chats is under Tasks.
   const statusLine = useMemo(() => {
     const here = !status.thread || status.thread === activeThread;
     if (waitingHere > 0 && !(here && status.state === "working")) {
@@ -241,7 +240,6 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
           statusLine={statusLine}
           statusTone={status.state === "idle" && !thread?.busy ? "muted" : "accent"}
           spinning={((status.state === "working" && status.thread === activeThread) || !!thread?.busy) && waitingHere === 0}
-          badge={queued}
           onAvatar={() => setActivityOpen(true)}
           leading={
             <MuseRoundButton onClick={() => setDrawer(true)} label={t("Chats")} dot={threads.length > 1 && activeThread !== "main"} className="wide:invisible">
@@ -261,7 +259,7 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
                   <MonitorSmartphone size={11} /> <span className="truncate">{t("from {device}", { device: thread.remote_from.name })}</span>
                 </span>
               ) : (
-                <span className="truncate rounded-full bg-surface-2 px-2.5 py-0.5 text-[11.5px] font-medium text-fg/80">{thread.title}</span>
+                <span className="truncate rounded-full bg-surface-2 px-2.5 py-0.5 text-[11.5px] font-medium text-fg/80">{chatTitle(thread.title)}</span>
               )
             ) : undefined
           }
@@ -531,7 +529,7 @@ function UserBubble({ event, onOpenFile }: { event: UserEvent; onOpenFile: (path
 function fileSize(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${num(n / (1024 * 1024), 1)} MB`;
 }
 
 /** A file picked in the composer: uploading, uploaded, or failed. */
@@ -1189,7 +1187,7 @@ export function ThreadList({
                 ) : th.remote_from ? (
                   <MonitorSmartphone size={14} className="text-muted" />
                 ) : null}
-                <span className="truncate">{th.id === "main" ? t(th.title) : th.title}</span>
+                <span className="truncate">{th.id === "main" ? t(th.title) : chatTitle(th.title)}</span>
                 {th.busy && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 animate-pulse" />}
               </div>
               <div className={cx("text-muted", compact ? "text-[11.5px]" : "text-[12px]")}>

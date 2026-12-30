@@ -18,6 +18,7 @@ import { IconChevronRight, IconClose, IconCopy, IconGift, IconHeart, IconKey, Ic
 import { useLive } from './live.ts'
 import { ACCOUNT_SECTION, ChatGptRow, coverage, groupsOf, useProviders, WaysOnRows } from './OwnKey.tsx'
 import { roomsCall, type NudgeAsk } from './rooms.ts'
+import { num } from './numbers.ts'
 
 /** `spend.guidance` (relay 0.21, contract C11): the own-key card as data. Every field optional: an older relay sends none of it. */
 export interface Guidance {
@@ -97,7 +98,7 @@ export function AllowanceHeadsUp({ t }: { t: Translate }): ReactNode {
   return h('div', { className: 'nm-headsup', role: 'status', 'data-testid': 'nm-headsup' },
     h('span', { className: 'nm-headsup-icon' }, h(IconSparkle, { size: 14 })),
     h('span', { className: 'nm-headsup-text' },
-      t('huText', { left: up.left.toFixed(2), grant: up.grant.toFixed(0), bonus: up.bonus.toFixed(0) }), ' ',
+      t('huText', { left: num(up.left, 2), grant: num(up.grant), bonus: num(up.bonus) }), ' ',
       h('button', { type: 'button', className: 'nm-ob-link nm-inline', onClick: () => { seen(); settingsBus.openSection?.(ACCOUNT_SECTION) } }, t('huSee'))),
     h('button', { type: 'button', className: 'nm-icon-btn nm-headsup-close', 'aria-label': t('huDismiss'), title: t('huDismiss'), onClick: seen }, h(IconClose, { size: 14 })))
 }
@@ -149,7 +150,7 @@ export function AllowanceWays({ t, info, sheet, exhausted, lead, inSettings = fa
   const changed = () => onChanged?.()
 
   return h('div', { className: 'nm-ways nm-allowance', 'data-testid': 'nm-allowance-ways' },
-    h('div', { className: 'nm-ways-lead' }, lead ?? (exhausted ? t('awExhausted') : t('awNearlyOut', { left: (info.left ?? 0).toFixed(2), grant: (info.grant ?? 0).toFixed(0) }))),
+    h('div', { className: 'nm-ways-lead' }, lead ?? (exhausted ? t('awExhausted') : t('awNearlyOut', { left: num(info.left ?? 0, 2), grant: num(info.grant ?? 0) }))),
     h('div', { className: 'nm-way-sub nm-wrap', style: muted }, t('awThreeWays')),
     // 1. your own key
     h('div', { className: 'nm-way' },
@@ -190,7 +191,7 @@ export function AllowanceWays({ t, info, sheet, exhausted, lead, inSettings = fa
     h('div', { className: 'nm-way' },
       h('span', { className: 'nm-way-icon' }, h(IconGift, { size: 15 })),
       h('div', { className: 'nm-way-main' },
-        h('div', { className: 'nm-way-title' }, t('awInvite', { bonus: bonus.toFixed(0) })),
+        h('div', { className: 'nm-way-title' }, t('awInvite', { bonus: num(bonus) })),
         link
           ? h('div', { style: row },
               h('button', { type: 'button', className: 'nm-pill nm-pill-ghost nm-pill-sm', onClick: () => void copy() }, h(IconCopy, { size: 14 }), copied ? t('inviteCopied') : t('awCopyLink')),

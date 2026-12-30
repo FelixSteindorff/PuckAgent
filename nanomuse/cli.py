@@ -1100,7 +1100,8 @@ def triggers_list(
     from nanomuse.triggers import TriggerStore
 
     s = _settings(config)
-    items = TriggerStore(s.triggers_db).list(None if all else "active")
+    store = TriggerStore(s.triggers_db)
+    items = store.list(None) if all else store.standing()
     if not items:
         console.print("[dim]no triggers[/dim]")
         return

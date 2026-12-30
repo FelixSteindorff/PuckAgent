@@ -47,7 +47,7 @@ extension AIChatViewModel {
     func nmInterceptSend(_ text: String) -> Bool {
         guard !text.isEmpty else { return false }
         if NanoMuseAvatarFlow.shared.handle(text, in: self) { return true }
-        if NanoMuseFirstConversation.shared.handle(text, in: self) { return true }
+        if !NanoMuseServerChat.thinks, NanoMuseFirstConversation.shared.handle(text, in: self) { return true }
         // C7: "@Pixel 8 open the calendar" — the task runs on that device, its answer comes back here.
         if NanoMuseDeviceMention.handle(text, in: self) { return true }
         return false
@@ -59,6 +59,11 @@ extension AIChatViewModel {
         let reply = nmLastAssistantText()
         // the record hears a turn that ended in an error (a Stop was told at the Stop); the next turn is the person's again
         NanoMuseFeedback.shared.turnEnded(session: key, errored: messages.last.map { $0.role == .assistant && !($0.error ?? "").isEmpty } ?? false)
+        if NanoMuseServerChat.thinks {
+            // Goals, the feed, names and addenda are read where the answer was written.
+            NanoMuseSync.shared.turnFinished(session: key)
+            return
+        }
         NanoMuseGoalFlow.afterTurn(session: key, assistantText: reply)
         NanoMuseFeedFlow.afterTurn(session: key, assistantText: reply)
         NanoMuseFirstConversation.shared.afterTurn(session: key, assistantText: reply, vm: self)
@@ -66,6 +71,23 @@ extension AIChatViewModel {
         NanoMuseSync.shared.turnFinished(session: key)
         // "Use nanoMuse Cloud this time" covered this one turn; where the turn ran decides whether the next failure offers it
         NanoMuseCloudOnce.turnEnded(onCloud: resolveCurrentEntry()?.providerInstanceId == NanoMuseCloud.instance?.id)
+    }
+
+    /// A turn the server answered is over: the baseline the sync compares with, the haptic, the composer.
+    func nmServerTurnEnded() async {
+        guard !Task.isCancelled else {
+            userDidCancel = false
+            return
+        }
+        if let sid = sessionId {
+            let rows = await ChatStore.shared.loadMessages(sessionId: sid)
+            lastKnownDbSortOrder = rows.last?.sortOrder ?? lastKnownDbSortOrder
+            lastKnownDbCount = rows.count
+            lastKnownDbOrderHash = Self.computeOrderHash(of: rows)
+        }
+        guard !Task.isCancelled else { return }
+        if messages.last?.error == nil { playCompletionHaptic() }
+        isProcessing = false
     }
 
     /// Appended to the system prompt of this session (empty when there is nothing to add).
@@ -123,14 +145,14 @@ extension AIChatViewModel {
     }
 
     /// Into the history and the store, after the session exists: rows the chat already shows.
-    func nmRecord(_ agentMessages: [AgentMessage]) async {
+    func nmRecord(_ agentMessages: [AgentMessage], snapshots: [String: (toolName: String, snapshot: ToolSnapshot)] = [:]) async {
         let before = nmSessionKey
         await ensureSession()
         if before != nmSessionKey { nmRebind(from: before, to: nmSessionKey) }
         for var m in agentMessages {
             let idx = agentHistory.count
             agentHistory.append(m)
-            if let id = await persistAgentMessage(m), idx < agentHistory.count {
+            if let id = await persistAgentMessage(m, snapshots: snapshots), idx < agentHistory.count {
                 m.dbMessageId = id
                 agentHistory[idx].dbMessageId = id
             }

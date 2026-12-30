@@ -8,11 +8,12 @@
 import { failureText } from './api.ts'
 import { createElement as h, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { Translate } from './api.ts'
-import { IconComment, IconCopy, IconFeed, IconHeart, IconRefresh, IconSliders } from './icons.tsx'
+import { IconCheck, IconComment, IconCopy, IconFeed, IconHeart, IconRefresh, IconSliders } from './icons.tsx'
 import { PublicWatchSettings } from './PublicWatchSettings.tsx'
 import { FEED_PANEL } from './panels.ts'
 import { setPrefs, usePrefs } from './prefs.ts'
 import { markFeedSeen, nav, roomsCall, useRooms, type FeedPost, type FeedRoutine, type RemotePost } from './rooms.ts'
+import { savedPost, SavedPosts, savePost } from './ServerRooms.tsx'
 import { ago, Empty, Markdown, MoreButton, RoomToggle, Sheet } from './ui.tsx'
 
 export function makeFeedPanel(t: Translate) {
@@ -21,6 +22,7 @@ export function makeFeedPanel(t: Translate) {
     const prefs = usePrefs()
     const [quiet, setQuiet] = useState(false)
     const [settings, setSettings] = useState(false)
+    const [saved, setSaved] = useState(false)
     const [error, setError] = useState<string | undefined>()
     // An open window drops date-sensitive cards at the host's local midnight, even offline.
     const [, setExpiryTick] = useState(0)
@@ -35,7 +37,8 @@ export function makeFeedPanel(t: Translate) {
       return () => window.clearTimeout(timer)
     }, [expiry])
     const displayPosts = reminder ? [reminder, ...posts.filter((post) => post.id !== reminder.id)] : posts
-    const remote = rooms.feed.remote ?? []
+    // a quiet entry says that something ran; the Feed is for news
+    const remote = (rooms.feed.remote ?? []).filter((post) => !post.quiet)
     // The reminder stays on top; the rest is one list across the devices, newest first.
     const rows: (FeedPost | RemotePost)[] = [
       ...(reminder ? [reminder] : []),
@@ -47,6 +50,8 @@ export function makeFeedPanel(t: Translate) {
     const routine = rooms.feed.routine
 
     const fail = (err: unknown) => setError(failureText(t, err))
+    const saving = (post: FeedPost | RemotePost) => rooms.serverRooms
+      ? { saved: savedPost(rooms.serverRooms, post) !== undefined, onSave: () => { setError(undefined); savePost(rooms.serverRooms, post).catch(fail) } } : {}
     const prepare = () => {
       setQuiet(false)
       setError(undefined)
@@ -72,6 +77,7 @@ export function makeFeedPanel(t: Translate) {
         h('div', { className: 'nm-room-actions' },
           rooms.busy.feed ? h('span', { className: 'nm-room-busy' }, h('span', { className: 'nm-spinner nm-spinner-sm' }), t('feedWriting')) : null,
           rooms.ready && posts.length > 0 ? h('button', { type: 'button', className: 'nm-round-btn', title: t('feedPrepare'), 'aria-label': t('feedPrepare'), disabled: rooms.busy.feed, onClick: prepare }, h(IconRefresh, { size: 18 })) : null,
+          rooms.serverRooms ? h('button', { type: 'button', className: 'nm-pill nm-pill-ghost nm-pill-sm', onClick: () => setSaved(true) }, t('fdSaved')) : null,
           h('button', { type: 'button', className: 'nm-round-btn', title: t('feedSettings'), 'aria-label': t('feedSettings'), onClick: () => setSettings(true) }, h(IconSliders, { size: 18 })))),
       h('div', { className: 'nm-room-body' },
         h('div', { className: 'nm-room-inner nm-feed' },
@@ -98,13 +104,21 @@ export function makeFeedPanel(t: Translate) {
                   ? h('button', { type: 'button', className: 'nm-pill nm-pill-sm', onClick: () => write('write', rooms.feed.instructions).catch(fail) }, t('feedWriteNow')) : null,
                 rooms.ready && !rooms.busy.feed ? h('button', { type: 'button', className: 'nm-pill nm-pill-ghost nm-pill-sm', onClick: prepare }, t('feedPrepare')) : null)
             : rows.map((post) => 'device' in post
-              ? h(RemoteCard, { key: post.id, t, post, lang: rooms.lang, onDiscuss: () => discuss(post), onFail: fail })
-              : h(PostCard, { key: post.id, t, post, lang: rooms.lang, onDiscuss: () => discuss(post), onFail: fail })))),
+              ? h(RemoteCard, { key: post.id, t, post, lang: rooms.lang, ...saving(post), onDiscuss: () => discuss(post), onFail: fail })
+              : h(PostCard, { key: post.id, t, post, lang: rooms.lang, ...saving(post), onDiscuss: () => discuss(post), onFail: fail })))),
+      saved && rooms.serverRooms ? h(SavedPosts, { t, rooms: rooms.serverRooms, onClose: () => setSaved(false) }) : null,
       settings ? h(FeedSettings, { key: routine.checkInScope, t, instructions: rooms.feed.instructions, routine, busy: rooms.busy.feed, ready: rooms.ready, onClose: () => setSettings(false), onWrite: write }) : null)
   }
 }
 
-function PostCard({ t, post, lang, onDiscuss, onFail }: { t: Translate; post: FeedPost; lang: string; onDiscuss(): void; onFail(err: unknown): void }): ReactNode {
+interface Saving { saved?: boolean; onSave?(): void }
+
+/** Keep this post, on every device; the server holds the copy. */
+function SaveButton({ t, title, saved, onSave }: Saving & { t: Translate; title: string }): ReactNode {
+  return onSave ? h('button', { type: 'button', className: 'nm-post-action', 'aria-pressed': saved === true, 'aria-label': `${t('save')}: ${title}`, onClick: onSave }, saved ? h(IconCheck, { size: 16 }) : null, h('span', null, t('save'))) : null
+}
+
+function PostCard({ t, post, lang, onDiscuss, onFail, saved, onSave }: Saving & { t: Translate; post: FeedPost; lang: string; onDiscuss(): void; onFail(err: unknown): void }): ReactNode {
   const [hideImage, setHideImage] = useState(false)
   const [copied, setCopied] = useState(false)
   const like = () => { roomsCall('feed/like', { id: post.id, on: !post.liked }).catch(onFail) }
@@ -144,11 +158,12 @@ function PostCard({ t, post, lang, onDiscuss, onFail }: { t: Translate; post: Fe
           h(IconCopy, { size: 16 }), h('span', null, t(copied ? 'cnCopied' : 'cnCopy'))) : null,
         h('button', { type: 'button', className: `nm-post-action${post.liked ? ' nm-liked' : ''}`, 'aria-pressed': post.liked, 'aria-label': t('feedLike'), title: t('feedLike'), onClick: like }, h(IconHeart, { size: 18, filled: post.liked })),
         h('button', { type: 'button', className: 'nm-post-action', onClick: onDiscuss }, h(IconComment, { size: 18 }), h('span', null, discussLabel)),
+        h(SaveButton, { t, title: post.title, ...(onSave ? { saved: saved === true, onSave } : {}) }),
         h('span', { className: 'nm-post-time-full' }, new Date(post.at).toLocaleString(lang || undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })))))
 }
 
 /** Another device's entry: like, discuss and remove work as on an own post; likes and removals go everywhere. */
-function RemoteCard({ t, post, lang, onDiscuss, onFail }: { t: Translate; post: RemotePost; lang: string; onDiscuss(): void; onFail(err: unknown): void }): ReactNode {
+function RemoteCard({ t, post, lang, onDiscuss, onFail, saved, onSave }: Saving & { t: Translate; post: RemotePost; lang: string; onDiscuss(): void; onFail(err: unknown): void }): ReactNode {
   const like = () => { roomsCall('feed/like', { id: post.id, on: !post.liked, remote: true }).catch(onFail) }
   return h('article', { className: 'nm-post', 'aria-label': post.title },
     h('div', { className: 'nm-post-mark', 'aria-hidden': true }, '✦'),
@@ -160,6 +175,7 @@ function RemoteCard({ t, post, lang, onDiscuss, onFail }: { t: Translate; post: 
       h('div', { className: 'nm-post-actions' },
         h('button', { type: 'button', className: `nm-post-action${post.liked ? ' nm-liked' : ''}`, 'aria-pressed': post.liked === true, 'aria-label': t('feedLike'), title: t('feedLike'), onClick: like }, h(IconHeart, { size: 18, filled: post.liked })),
         h('button', { type: 'button', className: 'nm-post-action', onClick: onDiscuss }, h(IconComment, { size: 18 }), h('span', null, t('feedDiscuss'))),
+        h(SaveButton, { t, title: post.title, ...(onSave ? { saved: saved === true, onSave } : {}) }),
         h('button', { type: 'button', className: 'nm-post-action', onClick: () => { roomsCall('feed/delete', { id: post.id, remote: true }).catch(onFail) } }, h('span', null, t('feedRemove'))),
         h('span', null, t('feedFrom', { device: post.device })),
         h('span', { className: 'nm-post-time-full' }, new Date(post.at).toLocaleString(lang || undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })))))

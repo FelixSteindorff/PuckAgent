@@ -26,6 +26,7 @@ import type {
   HoldEvent,
   HubView,
   IdeasData,
+  LibraryFile,
   MediaSlotData,
   ConnectorCatalogue,
   ImportState,
@@ -42,6 +43,7 @@ import type {
   PublicWatchView,
   Reminder,
   ReminderKind,
+  RoomsData,
   SettingsView,
   SkillDetail,
   SkillInfo,
@@ -341,19 +343,26 @@ export const api = {
   deleteFeedPost: (id: string) => request<{ ok: boolean }>(`/api/feed/posts/${id}`, { method: "DELETE" }),
   upcoming: () => request<UpcomingData>("/api/upcoming"),
   reminders: (all = false) => request<Reminder[]>(`/api/reminders${all ? "?all=1" : ""}`),
-  createReminder: (body: { text: string; kind?: ReminderKind; at?: string; repeat?: string; thread?: string }) =>
+  createReminder: (body: { title?: string; text: string; kind?: ReminderKind; at?: string; repeat?: string; thread?: string }) =>
     request<Reminder>("/api/reminders", { method: "POST", body: JSON.stringify(body) }),
   fireReminder: (id: string) => request<Reminder>(`/api/reminders/${id}/fire`, { method: "POST" }),
   pauseReminder: (id: string, paused: boolean) =>
     request<Reminder>(`/api/reminders/${id}`, { method: "PATCH", body: JSON.stringify({ paused }) }),
+  editReminder: (id: string, body: { title?: string; text: string; repeat?: string }) =>
+    request<Reminder>(`/api/reminders/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   cancelReminder: (id: string) => request<Reminder>(`/api/reminders/${id}`, { method: "DELETE" }),
   triggers: () => request<TriggersData>("/api/triggers"),
-  createTrigger: (body: { kind: TriggerKind; text: string; match?: string; lead_minutes?: number; thread?: string; language?: string }) =>
+  createTrigger: (body: { kind: TriggerKind; title?: string; text: string; match?: string; lead_minutes?: number; thread?: string; language?: string }) =>
     request<Trigger>("/api/triggers", { method: "POST", body: JSON.stringify(body) }),
   fireTrigger: (id: string) => request<Trigger>(`/api/triggers/${id}/fire`, { method: "POST" }),
-  changeTrigger: (id: string, body: { text?: string; match?: string }) =>
+  changeTrigger: (id: string, body: { title?: string; text?: string; match?: string; lead_minutes?: number; paused?: boolean }) =>
     request<Trigger>(`/api/triggers/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   cancelTrigger: (id: string) => request<Trigger>(`/api/triggers/${id}`, { method: "DELETE" }),
+  rooms: () => request<RoomsData>("/api/rooms"),
+  /** One change to a room, the same `op` the other devices send (docs/cloud.md). */
+  changeRooms: (body: { op: string; [key: string]: unknown }) =>
+    request<{ id: string; rooms: RoomsData }>("/api/rooms", { method: "POST", body: JSON.stringify(body) }),
+  library: () => request<LibraryFile[]>("/api/library"),
   spaces: () => request<FileInfo[]>("/api/spaces"),
   files: (limit = 300) => request<FileInfo[]>(`/api/files?limit=${limit}`),
   /** Raw contents of a workspace file, fetched with the token in a header (never in a URL). */

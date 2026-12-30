@@ -43,10 +43,13 @@ export function nextGoalFollowUp(goals: readonly Goal[], day: string, now: numbe
 
 export function followUpText(goal: Goal, reason: GoalFollowUpReason, lang: string): string {
   const zh = lang.startsWith('zh')
-  const date = validGoalDate(goal.due) ? new Date(goal.due + 'T12:00:00').toLocaleDateString(zh ? 'zh' : 'en', { year: 'numeric', month: 'short', day: 'numeric' }) : ''
+  const de = lang.startsWith('de')
+  const date = validGoalDate(goal.due) ? new Date(goal.due + 'T12:00:00').toLocaleDateString(zh ? 'zh' : de ? 'de' : 'en', { year: 'numeric', month: 'short', day: 'numeric' }) : ''
   const reasons: Record<GoalFollowUpReason, string> = zh
     ? { today: `这项目标今天到期（${date}）。`, tomorrow: `这项目标明天到期（${date}）。`, overdue: `截止日期是${date}，目标仍在追踪中。`, attention: '最近一次目标检查有事需要你留意。' }
+    : de
+    ? { today: `Dieses Ziel ist heute fällig (${date}).`, tomorrow: `Dieses Ziel ist morgen fällig (${date}).`, overdue: `Dieses Ziel ist nach dem Termin am ${date} noch offen.`, attention: 'Bei der letzten Prüfung des Ziels ist etwas aufgefallen, das deine Aufmerksamkeit braucht.' }
     : { today: `This goal is due today (${date}).`, tomorrow: `This goal is due tomorrow (${date}).`, overdue: `This goal is still open after its ${date} deadline.`, attention: 'The latest goal check flagged something for your attention.' }
-  const detail = goal.nextStep ? (zh ? `计划的下一步：${goal.nextStep}` : `Planned next step: ${goal.nextStep}`) : ''
+  const detail = goal.nextStep ? (zh ? `计划的下一步：${goal.nextStep}` : de ? `Geplanter nächster Schritt: ${goal.nextStep}` : `Planned next step: ${goal.nextStep}`) : ''
   return [reasons[reason], goal.summary, detail].filter(Boolean).join('\n\n')
 }

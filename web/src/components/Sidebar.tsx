@@ -2,10 +2,10 @@ import { Bug, LayoutGrid, Lightbulb, Menu, MessageCircle, MonitorSmartphone, New
 import { useRef, useState, type ReactNode } from "react";
 import { desktopBridge } from "../desktop";
 import { useDeveloperTools } from "../devtools";
-import { useT } from "../i18n";
+import { chatTitle, useT } from "../i18n";
 import { ThreadList } from "../screens/ChatScreen";
 import { MuseSheet } from "../screens/MuseSheet";
-import { useStore, type Tab } from "../store";
+import { useStore, waitingCount, type Tab } from "../store";
 import { cx } from "../util";
 import { Avatar } from "./Avatar";
 import { useMenuKeys } from "./useMenuKeys";
@@ -37,16 +37,12 @@ export function Sidebar() {
   const { profile, status } = state;
   const name = profile?.name ?? "Puck";
 
-  const pendingApprovals = state.pendingApprovals.length;
-  const proposals = state.goals.filter((g) => g.proposal && g.status !== "cancelled").length;
-  const feedUnseen = state.pendingApprovals.filter((a) => a.ts > state.feedSeenAt).length;
+  const waiting = waitingCount(state);
   const online = (state.hub?.devices ?? []).filter((d) => !d.this && d.kind !== "web" && d.online).length;
 
   const statusLine =
-    pendingApprovals > 0
-      ? pendingApprovals > 1
-        ? t("{n} approvals waiting for you", { n: pendingApprovals })
-        : t("1 approval waiting for you")
+    waiting > 0
+      ? t(waiting > 1 ? "{n} waiting for you" : "1 waiting for you", { n: waiting })
       : status.state === "idle"
         ? t("Idle")
         : status.detail || (status.state === "waiting" ? t("Waiting for you") : t("Working…"));
@@ -55,10 +51,10 @@ export function Sidebar() {
   useMenuKeys(menuRef, menuOpen, () => setMenuOpen(false));
 
   const rail: Array<{ id: Tab; label: string; icon: ReactNode; badge?: number; dot?: boolean }> = [
-    { id: "chat", label: "Chat", icon: <MessageCircle size={21} />, badge: pendingApprovals },
-    { id: "feed", label: "Feed", icon: <Newspaper size={21} />, badge: feedUnseen },
+    { id: "chat", label: "Chat", icon: <MessageCircle size={21} /> },
+    { id: "feed", label: "Feed", icon: <Newspaper size={21} /> },
     { id: "ideas", label: "Ideas", icon: <Lightbulb size={21} /> },
-    { id: "goals", label: "Goals", icon: <SquareCheckBig size={21} />, badge: proposals },
+    { id: "tasks", label: "Tasks", icon: <SquareCheckBig size={21} />, badge: waiting },
     { id: "library", label: "Library", icon: <LayoutGrid size={21} /> },
     { id: "devices", label: "Devices", icon: <MonitorSmartphone size={21} />, dot: online > 0 },
     ...(developer ? [{ id: "coding" as Tab, label: "Coding", icon: <TerminalSquare size={21} /> }] : []),
@@ -66,7 +62,7 @@ export function Sidebar() {
 
   const q = query.trim().toLowerCase();
   const threads = q
-    ? state.threads.filter((th) => (th.id === "main" ? t(th.title) : th.title).toLowerCase().includes(q) || (th.device_name ?? "").toLowerCase().includes(q))
+    ? state.threads.filter((th) => (th.id === "main" ? t(th.title) : chatTitle(th.title)).toLowerCase().includes(q) || (th.device_name ?? "").toLowerCase().includes(q))
     : state.threads;
 
   const railButton = (active: boolean) =>
@@ -88,11 +84,6 @@ export function Sidebar() {
           title={`${name} · ${statusLine}`}
         >
           <Avatar profile={profile} status={status} size={44} />
-          {pendingApprovals > 0 && (
-            <span className="pointer-events-none absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-surface bg-rose-500 px-1 text-[10.5px] font-bold text-white">
-              {pendingApprovals}
-            </span>
-          )}
         </button>
         <span className="mt-1.5 max-w-[68px] truncate px-1 text-[11px] font-semibold leading-tight">{name}</span>
 
@@ -100,11 +91,11 @@ export function Sidebar() {
           {rail.map((item) => {
             const active = state.tab === item.id;
             return (
-              <button key={item.id} type="button" onClick={() => setTab(item.id)} aria-current={active ? "page" : undefined} className={railButton(active)}>
+              <button key={item.id} type="button" onClick={() => setTab(item.id)} aria-current={active ? "page" : undefined} aria-label={item.badge ? t("Tasks, {n} waiting for you", { n: item.badge }) : undefined} className={railButton(active)}>
                 <span className={cx(active ? "text-accent" : "text-fg/60")}>{item.icon}</span>
                 <span className="max-w-full truncate">{t(item.label)}</span>
                 {item.badge ? (
-                  <span className="absolute right-1.5 top-1 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                  <span className="absolute right-1.5 top-1 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-waiting px-1 text-[10px] font-bold text-waiting-fg">
                     {item.badge}
                   </span>
                 ) : item.dot ? (

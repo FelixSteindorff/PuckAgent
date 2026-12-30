@@ -527,6 +527,8 @@ struct ToolLiveSheet: View {
                         .frame(width: 32, height: 32)
                         .background(ChatColors.secondaryBg)
                         .clipShape(Circle())
+                        .accessibilityElement(children: .ignore) // nanoMuse:
+                        .accessibilityLabel(Text(AppLocalized("Close"))) // nanoMuse:
                 }
 
                 Spacer()
@@ -536,7 +538,7 @@ struct ToolLiveSheet: View {
                 // out to the step pill's trailing column (under the
                 // elapsed-duration "5s" text) so it lives next to where the
                 // user is already scanning timing info.
-                Text("Puck Computer")
+                Text(String(format: AppLocalized("%@'s computer"), NanoMuseSpeaker.agent)) // nanoMuse: in the app's language
                     .font(.system(size: 15, weight: .semibold))
 
                 Spacer()
@@ -564,6 +566,7 @@ struct ToolLiveSheet: View {
                 } else if case .browserTool = block.kind, browserPool != nil {
                     Button { activeSheet = .takeoverBrowser } label: {
                         toolIcon
+                            .accessibilityLabel(Text(AppLocalized("Browser"))) // nanoMuse: an icon says nothing to VoiceOver
                             .font(.system(size: 14))
                             .foregroundStyle(ChatColors.primaryText)
                             .frame(width: 32, height: 32)
@@ -651,6 +654,7 @@ struct ToolLiveSheet: View {
                 } else {
                     Button { showTerminal = true } label: {
                         toolIcon
+                            .accessibilityLabel(Text(AppLocalized("Open terminal"))) // nanoMuse: an icon says nothing to VoiceOver
                             .font(.system(size: 14))
                             .foregroundStyle(ChatColors.primaryText)
                             .frame(width: 32, height: 32)
@@ -1921,6 +1925,7 @@ struct ToolLiveSheet: View {
                     if currentIdx > 0 { withAnimation { currentIdx -= 1 } }
                 } label: {
                     Image(systemName: "backward.end.fill")
+                        .accessibilityLabel(Text(AppLocalized("Previous"))) // nanoMuse: an icon says nothing to VoiceOver
                         .font(.system(size: 18))
                         .foregroundStyle(currentIdx > 0 ? ChatColors.primaryText : ChatColors.tertiaryText)
                 }
@@ -1933,7 +1938,7 @@ struct ToolLiveSheet: View {
                         Circle()
                             .fill(.green)
                             .frame(width: 7, height: 7)
-                        Text("Live")
+                        Text(AppLocalized("Live"))
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(ChatColors.primaryText)
                     }
@@ -1988,17 +1993,17 @@ struct ToolLiveSheet: View {
     }
 
     private var toolTitle: String {
+        // nanoMuse: in the app's language and under the agent's own name
+        let agent = NanoMuseSpeaker.agent
         switch block.kind {
-        case .shellTool: return "Puck is using Shell"
-        case .fileReadTool: return "Puck is reading File"
-        case .fileWriteTool: return "Puck is using Editor"
-        case .fileEditTool: return "Puck is editing File"
-        case .browserTool: return "Puck is using Browser"
-        case .readImageTool: return "Puck is reading Image"
-        case .memoryTool: return "Puck is using Memory"
-        case .info: return "Puck"
-        case .text: return "Puck"
-        case .thinking: return "Puck"
+        case .shellTool: return String(format: AppLocalized("%@ is using the shell"), agent)
+        case .fileReadTool: return String(format: AppLocalized("%@ is reading a file"), agent)
+        case .fileWriteTool: return String(format: AppLocalized("%@ is writing a file"), agent)
+        case .fileEditTool: return String(format: AppLocalized("%@ is editing a file"), agent)
+        case .browserTool: return String(format: AppLocalized("%@ is using the browser"), agent)
+        case .readImageTool: return String(format: AppLocalized("%@ is looking at an image"), agent)
+        case .memoryTool: return String(format: AppLocalized("%@ is using its memory"), agent)
+        case .info, .text, .thinking: return agent
         }
     }
 
@@ -2479,6 +2484,7 @@ private struct ToolStatusBar: View {
                         if prev >= 0 { withAnimation { selectedIdx = prev } }
                     } label: {
                         Image(systemName: "chevron.left")
+                            .accessibilityLabel(Text(AppLocalized("Previous"))) // nanoMuse: an icon says nothing to VoiceOver
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(displayedIdx > 0 ? ChatColors.primaryText : ChatColors.tertiaryText)
                             .frame(width: 26, height: 38) // nanoMuse: full bar-height hit target

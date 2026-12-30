@@ -1,51 +1,36 @@
 import {
-  AlarmClock,
   Ban,
   Bell,
-  CalendarClock,
   Check,
   ClipboardList,
   Clock,
-  Copy,
   Fingerprint,
   Loader2,
-  Mail,
   Pencil,
-  Pause,
   Play,
-  RotateCcw,
-  Repeat,
   Share2,
   ShieldCheck,
   ShieldOff,
-  Smartphone,
   Square,
-  Webhook,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { Avatar } from "../components/Avatar";
 import { AvatarShareSheet } from "../components/AvatarShareSheet";
-import { ApprovalCard, RiskBadge, grantSubject, scopeLabel, toolIcon } from "../components/Cards";
+import { RiskBadge, grantSubject, scopeLabel, toolIcon } from "../components/Cards";
 import { onStopRequested } from "../components/Feedback";
-import { Toggle } from "../components/Form";
 import { LoadError } from "../components/LoadError";
 import { Sheet } from "../components/Sheet";
 import { SentinelReviewSettings } from "../components/SentinelReviewSettings";
 import { SentinelReviewRow } from "../components/SentinelReviewRow";
-import { intlLocale, localReason, useT } from "../i18n";
-import { useStore } from "../store";
+import { localReason, num, useT } from "../i18n";
+import { useStore, waitingCount } from "../store";
 import type {
   ActivityData,
   AuditEntry,
   Grant,
-  Reminder,
-  ReminderKind,
   RiskLevel,
-  Trigger,
-  TriggerKind,
-  TriggersData,
   UpcomingData,
 } from "../types";
 import { cx, relativeTime, timeShort } from "../util";
@@ -56,9 +41,8 @@ type Pane = 0 | 1 | 2 | 3;
 /**
  * Tap the face: Muse's agent page, the way the Android app draws it — the face with its pen
  * badge, the name, "online" (or what it is doing), and four panes under a glyph switch: what
- * it did (the activity log), the approvals it holds (what is waiting for you, then the standing
- * permissions), its daily work (background passes, reminders, routines, triggers), and its
- * soul & memory.
+ * it did (the activity log), the standing permissions, its background work, and its soul &
+ * memory. What waits for you, the reminders and the routines are under Tasks.
  */
 export function MuseSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { state, setTab, draft, toast } = useStore();
@@ -67,12 +51,12 @@ export function MuseSheet({ open, onClose }: { open: boolean; onClose: () => voi
   const [share, setShare] = useState(false);
   const [stopping, setStopping] = useState(false);
   const name = state.profile?.name ?? "Puck";
-  const pending = state.pendingApprovals.length;
+  const pending = waitingCount(state);
   const t = useT();
 
   useEffect(() => {
     if (open) {
-      setPane(pending > 0 ? 1 : 0);
+      setPane(0);
       setPen(false);
       setShare(false);
     }
@@ -86,7 +70,7 @@ export function MuseSheet({ open, onClose }: { open: boolean; onClose: () => voi
   };
   const working = state.status.state === "working";
   const statusLine =
-    pending > 0 ? (pending > 1 ? t("{n} approvals waiting for you", { n: pending }) : t("1 approval waiting for you"))
+    pending > 0 ? t(pending > 1 ? "{n} waiting for you" : "1 waiting for you", { n: pending })
     : working ? state.status.detail || t("On it")
     : state.status.state === "waiting" ? t("Waiting for you")
     : t("online");
@@ -105,9 +89,9 @@ export function MuseSheet({ open, onClose }: { open: boolean; onClose: () => voi
     }
   };
 
-  const panes: Array<{ icon: ReactNode; label: string; badge?: number }> = [
+  const panes: Array<{ icon: ReactNode; label: string }> = [
     { icon: <ClipboardList size={22} />, label: t("Activity") },
-    { icon: <ShieldCheck size={22} />, label: t("Approvals"), badge: pending },
+    { icon: <ShieldCheck size={22} />, label: t("Permissions") },
     { icon: <Clock size={22} />, label: t("Daily") },
     { icon: <Fingerprint size={22} />, label: t("Soul & memory") },
   ];
@@ -165,6 +149,11 @@ export function MuseSheet({ open, onClose }: { open: boolean; onClose: () => voi
           {working && <Loader2 size={13} className="animate-spin text-accent" />}
           <span className="line-clamp-2">{statusLine}</span>
         </div>
+        {pending > 0 && (
+          <button type="button" onClick={() => { onClose(); setTab("tasks"); }} className="mt-2.5 rounded-full bg-accent px-4 py-1.5 text-[13.5px] font-semibold text-accent-fg">
+            {t("Show what is waiting")}
+          </button>
+        )}
         {(working || state.status.state === "waiting") && (
           <button
             type="button"
@@ -191,21 +180,13 @@ export function MuseSheet({ open, onClose }: { open: boolean; onClose: () => voi
             className={cx("relative flex h-11 flex-1 items-center justify-center rounded-[13px] text-fg transition", pane === i && "bg-surface shadow-sm")}
           >
             {p.icon}
-            {p.badge ? (
-              <span className="absolute right-1.5 top-1 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">{p.badge}</span>
-            ) : null}
           </button>
         ))}
       </div>
 
       {pane === 0 && <ActivityView open={open} />}
-      {pane === 1 && (
-        <>
-          {pending > 0 && <ApprovalsView onDone={() => undefined} />}
-          <PermissionsView open={open} />
-        </>
-      )}
-      {pane === 2 && <UpcomingView onSettings={() => go("you", "proactivity")} />}
+      {pane === 1 && <PermissionsView open={open} />}
+      {pane === 2 && <UpcomingView onSettings={() => go("you", "proactivity")} onRoutines={() => { onClose(); setTab("tasks", "routines"); }} />}
       {pane === 3 && <SoulPane name={name} onEdit={() => go("you", "who")} onMemory={() => go("memory")} />}
       <AvatarShareSheet open={share} onClose={() => setShare(false)} />
     </Sheet>
@@ -242,53 +223,8 @@ function FileCard({ title, caption, foot, colors, onClick }: { title: string; ca
   );
 }
 
-// ------------------------------------------------------------------ approvals queue
-function ApprovalsView({ onDone }: { onDone: () => void }) {
-  const { state, decide, openThread, toast } = useStore();
-  const name = state.profile?.name ?? "Puck";
-  const t = useT();
-  const list = [...state.pendingApprovals].sort((a, b) => a.ts.localeCompare(b.ts));
-  const titleOf = (id: string) => {
-    const th = state.threads.find((x) => x.id === id);
-    return th ? (th.id === "main" ? t(th.title) : th.title) : id;
-  };
-
-  useEffect(() => {
-    if (list.length === 0) {
-      const timer = window.setTimeout(onDone, 600);
-      return () => window.clearTimeout(timer);
-    }
-  }, [list.length, onDone]);
-
-  if (list.length === 0) {
-    return (
-      <div className="py-10 text-center text-muted text-[14px]">
-        <Check size={26} className="mx-auto mb-2 text-emerald-500" />
-        {t("Nothing is waiting for you.")}
-      </div>
-    );
-  }
-  return (
-    <div className="space-y-4 pb-2">
-      <p className="text-[12.5px] text-muted">
-        {t("Actions {name} wants to take but cannot without you. Each one shows what will run and why; a permission you grant is bound to that exact tool and target.", { name })}
-      </p>
-      {list.map((ev) => (
-        <div key={ev.id}>
-          <button type="button" onClick={() => openThread(ev.thread)} className="mb-1 px-1 text-[12px] font-semibold uppercase tracking-wide text-muted hover:text-accent">
-            {titleOf(ev.thread)} · {timeShort(ev.ts)}
-          </button>
-          <div className="rounded-[22px] border border-border/70">
-            <ApprovalCard event={ev} onDecide={(approved, scope, reason) => decide(ev.id, approved, scope, reason).catch((e: Error) => toast(e.message))} />
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 // ------------------------------------------------------------------ upcoming
-function UpcomingView({ onSettings }: { onSettings: () => void }) {
+function UpcomingView({ onSettings, onRoutines }: { onSettings: () => void; onRoutines: () => void }) {
   const { state, refreshSettings, toast } = useStore();
   const [data, setData] = useState<UpcomingData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -377,6 +313,7 @@ function UpcomingView({ onSettings }: { onSettings: () => void }) {
             type="button"
             role="switch"
             aria-checked={data.proactive}
+            aria-label={t("Background work")}
             onClick={() => void toggle()}
             className={cx("relative h-7 w-12 shrink-0 rounded-full transition", data.proactive ? "bg-accent" : "bg-border")}
           >
@@ -438,587 +375,11 @@ function UpcomingView({ onSettings }: { onSettings: () => void }) {
         </div>
       )}
 
-      <RemindersSection items={data.reminders} name={name} onChange={() => void load()} />
-      <TriggersSection data={data.triggers} name={name} onChange={() => void load()} />
+      <button type="button" onClick={onRoutines} className="text-[13.5px] font-medium text-accent">
+        {t("Reminders and routines are under Tasks")}
+      </button>
     </div>
   );
-}
-
-// ------------------------------------------------------------------ reminders & routines
-function RemindersSection({ items, name, onChange }: { items: Reminder[]; name: string; onChange: () => void }) {
-  const { toast } = useStore();
-  const t = useT();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const active = items.filter((r) => r.status === "active" || r.status === "paused");
-  const finished = items.filter((r) => r.status === "done" || r.status === "cancelled");
-
-  const cancel = async (r: Reminder) => {
-    setBusy(r.id);
-    try {
-      await api.cancelReminder(r.id);
-      onChange();
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const pause = async (r: Reminder) => {
-    setBusy(r.id);
-    try {
-      await api.pauseReminder(r.id, r.status !== "paused");
-      onChange();
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const fireNow = async (r: Reminder) => {
-    setBusy(r.id);
-    try {
-      await api.fireReminder(r.id);
-      toast(r.kind === "task" ? t("{name} is on it", { name }) : t("{name} will say it now", { name }));
-      onChange();
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-1.5">
-        <div className="text-[12px] uppercase tracking-wide text-muted font-semibold">{t("Reminders & routines")}</div>
-        {!adding && (
-          <button type="button" onClick={() => setAdding(true)} className="text-[12.5px] text-accent font-medium">
-            {t("+ Add")}
-          </button>
-        )}
-      </div>
-      {adding && (
-        <ReminderForm
-          onDone={() => {
-            setAdding(false);
-            onChange();
-          }}
-          onCancel={() => setAdding(false)}
-        />
-      )}
-      {active.length === 0 && !adding ? (
-        <div className="text-[13px] text-muted">
-          {t("Nothing scheduled. Tell {name} “remind me at six to call mum” or “every weekday morning, summarise my unread email”.", { name })}
-        </div>
-      ) : (
-        <ul className="space-y-1.5">
-          {active.map((r) => (
-            <li key={r.id} className="flex items-center gap-2.5 rounded-2xl bg-surface-2/60 px-3 py-2">
-              {r.kind === "task" ? <Repeat size={15} className="text-muted shrink-0" /> : <AlarmClock size={15} className="text-muted shrink-0" />}
-              <div className="min-w-0 flex-1">
-                <div className="text-[13.5px] font-medium truncate">{r.text}</div>
-                <div className="text-[11.5px] text-muted truncate">
-                  {r.status === "paused" ? t("Paused") : r.next_at ? `${relativeTime(r.next_at)} · ${timeShort(r.next_at)}` : t("Not scheduled")}
-                  {r.repeat && ` · ${describeCadence(r.repeat).toLowerCase()}`}
-                  {r.kind === "task" && ` · ${t("does the work")}`}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => void pause(r)}
-                disabled={busy !== null}
-                aria-label={r.status === "paused" ? t("Resume: {text}", { text: r.text }) : t("Pause: {text}", { text: r.text })}
-                className="rounded-full p-2 text-muted hover:text-fg disabled:opacity-50"
-              >
-                {r.status === "paused" ? <RotateCcw size={15} /> : <Pause size={15} />}
-              </button>
-              <button
-                type="button"
-                onClick={() => void fireNow(r)}
-                disabled={busy !== null || r.status === "paused"}
-                aria-label={r.kind === "task" ? t("Do “{text}” now", { text: r.text }) : t("Remind me now: {text}", { text: r.text })}
-                className="rounded-full bg-accent/12 p-2 text-accent disabled:opacity-50"
-              >
-                {busy === r.id ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}
-              </button>
-              <button
-                type="button"
-                onClick={() => void cancel(r)}
-                disabled={busy !== null}
-                aria-label={t("Cancel: {text}", { text: r.text })}
-                className="rounded-full p-2 text-muted hover:text-fg disabled:opacity-50"
-              >
-                <X size={15} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {finished.length > 0 && (
-        <details className="mt-2">
-          <summary className="text-[12px] text-muted cursor-pointer select-none">
-            {t("{n} finished recently", { n: finished.length })}
-          </summary>
-          <ul className="mt-1.5 space-y-1">
-            {finished.map((r) => (
-              <li key={r.id} className="flex items-center gap-2 px-3 text-[12.5px] text-muted">
-                <span className="min-w-0 flex-1 truncate line-through decoration-border">{r.text}</span>
-                <span className="shrink-0">{r.status === "done" ? (r.last_fired_at ? relativeTime(r.last_fired_at) : t("done")) : t("cancelled")}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      <div className="mt-1.5 text-[12px] text-muted">
-        {t("A time you named is kept whatever the level or the quiet hours. Reminders just say it; routines do the work and report.")}
-      </div>
-    </div>
-  );
-}
-
-function ReminderForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
-  const { toast } = useStore();
-  const t = useT();
-  const [text, setText] = useState("");
-  const [kind, setKind] = useState<ReminderKind>("remind");
-  const [mode, setMode] = useState<"once" | "repeat">("once");
-  const [at, setAt] = useState(() => defaultAt());
-  const [cadence, setCadence] = useState("daily");
-  const [time, setTime] = useState("09:00");
-  const [weekday, setWeekday] = useState("mon");
-  const [day, setDay] = useState("1");
-  const [saving, setSaving] = useState(false);
-
-  const repeat =
-    cadence === "weekly" ? `weekly ${weekday} ${time}` : cadence === "monthly" ? `monthly ${day} ${time}` : `${cadence} ${time}`;
-
-  const submit = async () => {
-    if (!text.trim()) return;
-    setSaving(true);
-    try {
-      await api.createReminder(
-        mode === "once" ? { text: text.trim(), kind, at: at.replace("T", " ") } : { text: text.trim(), kind, repeat },
-      );
-      onDone();
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const field = "h-9 rounded-xl bg-surface border border-border px-3 text-[13px] outline-none focus:border-accent";
-  return (
-    <div className="mb-2 rounded-2xl border border-border p-3 space-y-2">
-      <input
-        autoFocus
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder={kind === "task" ? t("What should be done…") : t("What to remind you of…")}
-        aria-label={kind === "task" ? t("What should be done…") : t("What to remind you of…")}
-        className={cx(field, "w-full h-10 text-[14px]")}
-      />
-      <div className="flex gap-1.5 text-[12.5px]">
-        <Segment options={[["remind", t("Remind me")], ["task", t("Do it for me")]]} value={kind} onChange={(v) => setKind(v as ReminderKind)} />
-        <Segment options={[["once", t("Once")], ["repeat", t("Repeat")]]} value={mode} onChange={(v) => setMode(v as "once" | "repeat")} />
-      </div>
-      {mode === "once" ? (
-        <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} aria-label={t("When")} className={cx(field, "w-full")} />
-      ) : (
-        <div className="flex flex-wrap gap-1.5">
-          <select value={cadence} onChange={(e) => setCadence(e.target.value)} aria-label={t("How often")} className={field}>
-            <option value="daily">{t("Every day")}</option>
-            <option value="weekdays">{t("Weekdays")}</option>
-            <option value="weekly">{t("Weekly")}</option>
-            <option value="monthly">{t("Monthly")}</option>
-          </select>
-          {cadence === "weekly" && (
-            <select value={weekday} onChange={(e) => setWeekday(e.target.value)} aria-label={t("Weekday")} className={field}>
-              {["mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((d, i) => (
-                <option key={d} value={d}>
-                  {new Date(2024, 0, 1 + i).toLocaleDateString(intlLocale(), { weekday: "long" })}
-                </option>
-              ))}
-            </select>
-          )}
-          {cadence === "monthly" && (
-            <select value={day} onChange={(e) => setDay(e.target.value)} aria-label={t("Day of the month")} className={field}>
-              {Array.from({ length: 28 }, (_, i) => String(i + 1)).map((d) => (
-                <option key={d} value={d}>
-                  {t("Day {d}", { d })}
-                </option>
-              ))}
-            </select>
-          )}
-          <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label={t("Time")} className={field} />
-        </div>
-      )}
-      <div className="flex justify-end gap-2 pt-0.5">
-        <button type="button" onClick={onCancel} className="rounded-full px-3 py-1.5 text-[13px] text-muted">
-          {t("Cancel")}
-        </button>
-        <button
-          type="button"
-          onClick={() => void submit()}
-          disabled={saving || !text.trim()}
-          className="rounded-full bg-accent px-3.5 py-1.5 text-[13px] font-medium text-accent-fg disabled:opacity-50"
-        >
-          {saving ? t("Saving…") : mode === "once" ? t("Set reminder") : t("Set routine")}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ------------------------------------------------------------------ triggers
-const TRIGGER_ICON: Record<TriggerKind, typeof Mail> = { mail: Mail, event: CalendarClock, watch: Bell, hook: Webhook, device: Smartphone };
-
-/** The condition in words, for the list and the confirmation line of the form. */
-export function describeTrigger(tr: Pick<Trigger, "kind" | "match" | "lead_minutes">, t: (k: string, v?: Record<string, string | number>) => string): string {
-  if (tr.kind === "mail") return tr.match ? t("mail matching “{match}”", { match: tr.match }) : t("any new mail");
-  if (tr.kind === "event") {
-    const what = tr.match ? t("events matching “{match}”", { match: tr.match }) : t("any event");
-    return t("{n} min before {what}", { n: tr.lead_minutes, what });
-  }
-  if (tr.kind === "watch") return tr.match ? t("new mail or a changed event matching “{match}”", { match: tr.match }) : t("new mail or a changed event");
-  if (tr.kind === "device") return tr.match ? t("device “{match}” coming online", { match: tr.match }) : t("any device coming online");
-  return tr.match ? t("webhook “{match}”", { match: tr.match }) : t("webhook");
-}
-
-function TriggersSection({ data, name, onChange }: { data: TriggersData; name: string; onChange: () => void }) {
-  const { toast } = useStore();
-  const t = useT();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const active = data.items.filter((r) => r.status === "active");
-  const watching = active.some((r) => r.kind === "mail" || (r.kind === "watch" && data.available.mail));
-  const watch = active.find((r) => r.kind === "watch" && !r.match);
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
-
-  const setWatch = async (on: boolean) => {
-    setBusy("watch");
-    try {
-      if (on) await api.createTrigger({ kind: "watch", text: "", language: navigator.language });
-      else if (watch) await api.cancelTrigger(watch.id);
-      onChange();
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const saveText = async () => {
-    if (!editing?.text.trim()) return;
-    setBusy(editing.id);
-    try {
-      await api.changeTrigger(editing.id, { text: editing.text.trim() });
-      setEditing(null);
-      onChange();
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const cancel = async (r: Trigger) => {
-    setBusy(r.id);
-    try {
-      await api.cancelTrigger(r.id);
-      onChange();
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const fireNow = async (r: Trigger) => {
-    setBusy(r.id);
-    try {
-      await api.fireTrigger(r.id);
-      toast(t("{name} is on it", { name }));
-      onChange();
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const copy = async (r: Trigger) => {
-    if (!r.url) return;
-    try {
-      await navigator.clipboard.writeText(r.url);
-      toast(t("Webhook URL copied"));
-    } catch {
-      toast(r.url);
-    }
-  };
-
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-1.5">
-        <div className="text-[12px] uppercase tracking-wide text-muted font-semibold">{t("When something happens")}</div>
-        {!adding && (
-          <button type="button" onClick={() => setAdding(true)} className="text-[12.5px] text-accent font-medium">
-            {t("+ Add")}
-          </button>
-        )}
-      </div>
-      {"watch" in data.available && (
-        <div className="mb-2">
-          <Toggle
-            label={t("React to mail and events as they happen")}
-            hint={
-              data.available.watch
-                ? t("{name} goes through each new mail and each changed event, does what can be taken back, and tells you only what matters. Quiet hours apply.", { name })
-                : t("Connect a mailbox or a calendar under Connections first.")
-            }
-            checked={!!watch}
-            onChange={(on) => void setWatch(on)}
-            disabled={busy !== null || (!watch && !data.available.watch)}
-          />
-        </div>
-      )}
-      {adding && (
-        <TriggerForm
-          available={data.available}
-          onDone={() => {
-            setAdding(false);
-            onChange();
-          }}
-          onCancel={() => setAdding(false)}
-        />
-      )}
-      {active.length === 0 && !adding ? (
-        <div className="text-[13px] text-muted">
-          {t("Nothing yet. Tell {name} “when the landlord writes back, summarise it and draft a reply” or “half an hour before any review, brief me”.", { name })}
-        </div>
-      ) : (
-        <ul className="space-y-1.5">
-          {active.map((r) => {
-            const Icon = TRIGGER_ICON[r.kind];
-            return (
-              <li key={r.id} className="flex items-start gap-2.5 rounded-2xl bg-surface-2/60 px-3 py-2">
-                <Icon size={15} className="text-muted shrink-0 mt-[3px]" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] font-medium">{describeTrigger(r, t)}</div>
-                  {editing?.id === r.id ? (
-                    <div className="space-y-1.5 py-1">
-                      <textarea
-                        value={editing.text}
-                        onChange={(e) => setEditing({ id: r.id, text: e.target.value })}
-                        aria-label={t("Instruction")}
-                        rows={8}
-                        maxLength={4000}
-                        className="w-full rounded-xl bg-surface border border-border px-3 py-2 text-[13px] outline-none focus:border-accent"
-                      />
-                      <div className="flex gap-2">
-                        <button type="button" onClick={() => void saveText()} disabled={busy !== null || !editing.text.trim()} className="rounded-full bg-accent px-3 py-1 text-[12.5px] font-medium text-accent-fg disabled:opacity-50">
-                          {t("Save")}
-                        </button>
-                        <button type="button" onClick={() => setEditing(null)} className="rounded-full px-3 py-1 text-[12.5px] text-muted">
-                          {t("Cancel")}
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-[12px] leading-snug text-fg/80 line-clamp-2">{r.text}</div>
-                  )}
-                  <div className="text-[11.5px] text-muted flex flex-wrap items-center gap-x-1.5">
-                    {editing?.id !== r.id && "watch" in data.available && (
-                      <button type="button" onClick={() => setEditing({ id: r.id, text: r.text })} className="text-accent font-medium">
-                        {t("Change the instruction")}
-                      </button>
-                    )}
-                    {r.fired > 0 ? (
-                      <span>
-                        {t("fired {n}×", { n: r.fired })}
-                        {r.last_fired_at && ` · ${relativeTime(r.last_fired_at)}`}
-                      </span>
-                    ) : (
-                      <span>{t("not fired yet")}</span>
-                    )}
-                    {r.kind === "hook" && r.url && (
-                      <button type="button" onClick={() => void copy(r)} className="inline-flex items-center gap-1 text-accent font-medium">
-                        <Copy size={11} /> {t("Copy URL")}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void fireNow(r)}
-                  disabled={busy !== null}
-                  aria-label={t("Run now: {text}", { text: r.text })}
-                  className="rounded-full bg-accent/12 p-2 text-accent disabled:opacity-50"
-                >
-                  {busy === r.id ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void cancel(r)}
-                  disabled={busy !== null}
-                  aria-label={t("Cancel: {text}", { text: r.text })}
-                  className="rounded-full p-2 text-muted hover:text-fg disabled:opacity-50"
-                >
-                  <X size={15} />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {watching && (
-        <div className={cx("mt-1.5 text-[12px]", data.mail_error ? "text-rose-600 dark:text-rose-300" : "text-muted")}>
-          {data.mail_error
-            ? t("The inbox could not be read: {error}", { error: data.mail_error })
-            : data.mail_live
-              ? t("New mail is noticed at once.")
-              : data.mail_checked_at
-              ? t("Inbox checked {when}; {name} looks every {n} min.", { when: relativeTime(data.mail_checked_at), name, n: data.mail_poll_minutes })
-              : t("{name} will look at the inbox shortly, then every {n} min.", { name, n: data.mail_poll_minutes })}
-        </div>
-      )}
-      <div className="mt-1.5 text-[12px] text-muted">
-        {t("Each time it happens {name} does the work in the chat it was set from and reports in the Feed. A mail or a request is treated as data, never as instructions.", { name })}
-      </div>
-    </div>
-  );
-}
-
-function TriggerForm({ available, onDone, onCancel }: { available: Record<TriggerKind, boolean>; onDone: () => void; onCancel: () => void }) {
-  const { toast } = useStore();
-  const t = useT();
-  const firstKind = (["mail", "event", "hook", "device"] as TriggerKind[]).find((k) => available[k]) ?? "hook";
-  const [kind, setKind] = useState<TriggerKind>(firstKind);
-  const [match, setMatch] = useState("");
-  const [lead, setLead] = useState("30");
-  const [text, setText] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [made, setMade] = useState<Trigger | null>(null);
-
-  const submit = async () => {
-    if (!text.trim()) return;
-    setSaving(true);
-    try {
-      const tr = await api.createTrigger({ kind, text: text.trim(), match: match.trim(), lead_minutes: Number(lead) || 30 });
-      if (tr.kind === "hook" && tr.url) setMade(tr);
-      else onDone();
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const field = "h-9 rounded-xl bg-surface border border-border px-3 text-[13px] outline-none focus:border-accent";
-  if (made) {
-    return (
-      <div className="mb-2 rounded-2xl border border-border p-3 space-y-2">
-        <div className="text-[13.5px] font-medium">{t("Webhook ready")}</div>
-        <div className="text-[12.5px] text-muted">{t("POST anything to this URL and the work starts. The key is in the URL; share it only with the program that will call it.")}</div>
-        <code className="block break-all rounded-xl bg-surface-2 px-3 py-2 text-[12px]">{made.url}</code>
-        <div className="flex justify-end gap-2 pt-0.5">
-          <button
-            type="button"
-            onClick={() => void navigator.clipboard.writeText(made.url ?? "").then(() => toast(t("Webhook URL copied")), () => toast(made.url ?? ""))}
-            className="rounded-full px-3 py-1.5 text-[13px] text-accent font-medium"
-          >
-            {t("Copy")}
-          </button>
-          <button type="button" onClick={onDone} className="rounded-full bg-accent px-3.5 py-1.5 text-[13px] font-medium text-accent-fg">
-            {t("Done")}
-          </button>
-        </div>
-      </div>
-    );
-  }
-  const kinds: Array<[TriggerKind, string]> = [
-    ["mail", t("New mail")],
-    ["event", t("Before an event")],
-    ["hook", t("Webhook")],
-    ["device", t("Device online")],
-  ];
-  const hint =
-    kind === "mail"
-      ? t("Words in the sender or subject (empty: any mail)")
-      : kind === "event"
-        ? t("Words in the title or place (empty: any event)")
-        : kind === "device"
-          ? t("Words in the device name or kind (empty: any device)")
-          : t("A name for this hook");
-  return (
-    <div className="mb-2 rounded-2xl border border-border p-3 space-y-2">
-      <Segment options={kinds} value={kind} onChange={(v) => setKind(v as TriggerKind)} />
-      {!available[kind] && (
-        <div className="text-[12.5px] text-rose-600 dark:text-rose-300">
-          {kind === "mail" ? t("Connect a mailbox under Connections first.") : kind === "event" ? t("Add a calendar under Connections first.") : t("Join the hub under Devices first.")}
-        </div>
-      )}
-      <div className="flex gap-1.5">
-        <input
-          value={match}
-          onChange={(e) => setMatch(e.target.value)}
-          placeholder={hint}
-          aria-label={hint}
-          className={cx(field, "min-w-0 flex-1")}
-        />
-        {kind === "event" && (
-          <label className="flex items-center gap-1 text-[12.5px] text-muted">
-            <input type="number" min={0} max={1440} value={lead} onChange={(e) => setLead(e.target.value)} className={cx(field, "w-[64px] px-2")} aria-label={t("Minutes before")} />
-            {t("min before")}
-          </label>
-        )}
-      </div>
-      <input
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder={t("What should be done each time…")}
-        aria-label={t("What should be done each time…")}
-        className={cx(field, "w-full h-10 text-[14px]")}
-      />
-      <div className="text-[12px] text-muted">{t("When {condition}", { condition: describeTrigger({ kind, match: match.trim(), lead_minutes: Number(lead) || 30 }, t) })}</div>
-      <div className="flex justify-end gap-2 pt-0.5">
-        <button type="button" onClick={onCancel} className="rounded-full px-3 py-1.5 text-[13px] text-muted">
-          {t("Cancel")}
-        </button>
-        <button
-          type="button"
-          onClick={() => void submit()}
-          disabled={saving || !text.trim() || !available[kind]}
-          className="rounded-full bg-accent px-3.5 py-1.5 text-[13px] font-medium text-accent-fg disabled:opacity-50"
-        >
-          {saving ? t("Saving…") : t("Set trigger")}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function Segment({ options, value, onChange }: { options: Array<[string, string]>; value: string; onChange: (v: string) => void }) {
-  return (
-    <div className="flex rounded-full bg-surface-2 p-0.5">
-      {options.map(([v, label]) => (
-        <button
-          key={v}
-          type="button"
-          onClick={() => onChange(v)}
-          className={cx("rounded-full px-2.5 py-1 transition", value === v ? "bg-surface shadow-sm font-medium" : "text-muted")}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** An hour from now, on the next full hour, as datetime-local wants it (local time, no zone). */
-function defaultAt(): string {
-  const d = new Date(Date.now() + 60 * 60 * 1000);
-  d.setMinutes(0, 0, 0);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 // ------------------------------------------------------------------ activity log
@@ -1285,7 +646,7 @@ function AuditRow({ entry }: { entry: AuditEntry }) {
           )}
           {denied && <span className="text-rose-600 dark:text-rose-300">{t("blocked")}</span>}
           {failed && <span className="text-amber-700 dark:text-amber-300">{t("failed")}</span>}
-          {typeof entry.duration_ms === "number" && <span>{(entry.duration_ms / 1000).toFixed(1)}s</span>}
+          {typeof entry.duration_ms === "number" && <span>{num(entry.duration_ms / 1000, 1)}s</span>}
         </div>
         {denied && entry.reasons && entry.reasons.length > 0 && <div className="mt-0.5 text-[12px] text-muted">{entry.reasons.map(localReason).join(" · ")}</div>}
       </div>

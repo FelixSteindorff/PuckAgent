@@ -64,7 +64,7 @@ import {
   slotValue,
   type MediaChoice,
 } from "../models";
-import { CATALOGUE, catalogueIdFor, coversLine, editionFor, invalidateProviders, presetFor, providerName, regionOf, unavailableLine, type Capability } from "../providers";
+import { CATALOGUE, catalogueIdFor, coversLine, editionFor, invalidateProviders, presetFor, providerName, providerNote, regionOf, unavailableLine, type Capability } from "../providers";
 import { modelSees, orderPresets } from "../region";
 import type { Contact, ConnectionsData, CustomEndpoint, MailboxView, ProviderPreset, SharedConnector, TestResult } from "../types";
 import { cx, relativeTime } from "../util";
@@ -586,7 +586,7 @@ export function ModelCard({
             <p className="text-[12px] text-muted">
               <span className="font-medium text-fg">{providerName(catalogueEntry, locale)}</span> · {coversLine(t, catalogueEntry.capabilities)}
               {". "}
-              {locale === "zh-CN" ? catalogueEntry.note_zh : catalogueEntry.note}
+              {providerNote(catalogueEntry, locale)}
             </p>
           )}
           <div>
@@ -1454,7 +1454,7 @@ export function MediaSlotCard({
           <p className="mt-1.5 text-[12px] text-muted">
             <span className="font-medium text-fg">{providerName(entry, locale)}</span> · {coversLine(t, entry.capabilities)}
             {". "}
-            {locale === "zh-CN" ? entry.note_zh : entry.note}
+            {providerNote(entry, locale)}
           </p>
         )}
       </Field>
@@ -3355,6 +3355,7 @@ function BrowserCard({
           type="button"
           role="switch"
           aria-checked={b.enabled}
+          aria-label={t("Browser")}
           disabled={busy}
           onClick={() => void flip()}
           className={cx(
@@ -3493,6 +3494,7 @@ function PhoneCard({
           type="button"
           role="switch"
           aria-checked={g.enabled}
+          aria-label={t("Operate the phone")}
           disabled={busy}
           onClick={() => void flip()}
           className={cx(
@@ -3539,7 +3541,7 @@ function PhoneCard({
                 <button
                   type="button"
                   onClick={() => androidApp()?.openAccessibilitySettings?.()}
-                  className="rounded-full bg-accent px-3 py-1.5 text-[12.5px] font-medium text-white"
+                  className="rounded-full bg-accent px-3 py-1.5 text-[12.5px] font-medium text-accent-fg"
                 >
                   {t("Open Accessibility settings")}
                 </button>
@@ -4094,9 +4096,9 @@ function VaultCard({
       title={t("Vault")}
       summary={
         data.vault.length
-          ? t("{n} secrets · encrypted on your machine", {
-              n: data.vault.length,
-            })
+          ? data.vault.length === 1
+            ? t("1 secret · encrypted on your machine")
+            : t("{n} secrets · encrypted on your machine", { n: data.vault.length })
           : t("Encrypted secrets the model never sees")
       }
       status={{ text: `${data.vault.length}`, tone: "off" }}

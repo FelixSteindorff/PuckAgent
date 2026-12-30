@@ -354,7 +354,7 @@ private struct BridgedAssistantBlockV3: View {
         .frame(maxWidth: maxWidth > 0 ? maxWidth : nil, alignment: .leading)
         .frame(maxWidth: .infinity)
         .opacity(message.isCompactedHistory ? 0.5 : 1.0)
-        .modifier(NanoMuseSpokenReply(block: block, bridge: bridge)) // nanoMuse: one element per message with VoiceOver
+        .modifier(NanoMuseSpokenReply(block: block, message: message, bridge: bridge)) // nanoMuse: one element per message with VoiceOver
         .accessibilityIdentifier(blockAccessibilityId)
         // Context menu on zero-size overlay so it doesn't inflate self-sizing
         // (same pattern as BridgedAssistantFooterV3).
@@ -450,11 +450,17 @@ private struct BridgedAssistantBlockV3: View {
 // A step, a card and an empty block stay as they are.
 private struct NanoMuseSpokenReply: ViewModifier {
     @ObservedObject var block: AssistantBlock
+    @ObservedObject var message: ChatMessage
     @ObservedObject var bridge: CellStateBridgeV2
 
     private var isProse: Bool {
         guard case .text = block.kind else { return false }
         return NanoMuseSteps.hasVisibleText(block.content) && !NanoMuseFences.contains(block.content)
+    }
+
+    /// Failed steps are said once, with the reply's last words, when it is finished.
+    private var note: String {
+        bridge.isActiveMessage ? "" : PuckSteps.failures(in: message, endingWith: block)
     }
 
     private var actions: [NanoMuseMessageAction] {
@@ -467,9 +473,10 @@ private struct NanoMuseSpokenReply: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if isProse {
-            content.modifier(NanoMuseSpokenMessage(speaker: NanoMuseSpeaker.agent, markdown: block.content, actions: actions))
+            content.modifier(NanoMuseSpokenMessage(speaker: NanoMuseSpeaker.agent, markdown: block.content, note: note, actions: actions,
+                                                   steps: PuckSteps.action(for: message, around: block) { bridge.toolSnapshots }))
         } else {
-            content
+            content.modifier(PuckStepsAction(message: message, block: block) { bridge.toolSnapshots })
         }
     }
 }
@@ -508,6 +515,9 @@ private struct BridgedAssistantFooterV3: View {
             // ROUND. See `ChatMessage.shouldShowTypingIndicator`.
             if showsTypingIndicator {
                 TypingIndicator()
+                    .accessibilityElement(children: .ignore) // nanoMuse: one line, not a name and three dots
+                    .accessibilityLabel(Text(String(format: AppLocalized("%@ is on it"), NanoMuseSpeaker.agent)))
+                    .modifier(PuckStepsAction(message: message) { bridge.toolSnapshots }) // nanoMuse:
             }
 
             // Inline error
@@ -615,7 +625,8 @@ private struct BridgedAssistantFooterV3: View {
             error: error, // nanoMuse:
             autoRetryAttempt: bridge.autoRetryAttempt, // nanoMuse:
             autoRetryCountdown: bridge.autoRetryCountdown, // nanoMuse:
-            onRetry: bridge.onRetry // nanoMuse:
+            onRetry: bridge.onRetry, // nanoMuse:
+            steps: PuckSteps.action(for: message) { bridge.toolSnapshots } // nanoMuse:
         ) // nanoMuse:
     }
 

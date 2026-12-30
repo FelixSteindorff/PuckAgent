@@ -208,6 +208,18 @@ def test_what_comes_in_together_is_one_run(tmp_path: Any, monkeypatch: pytest.Mo
     assert arrivals._waiting() == [] and len(service.fired) == 2
 
 
+async def test_mail_that_came_while_everything_was_paused_is_not_told_afterwards(tmp_path: Any):
+    service = _Service(tmp_path)
+    arrivals, store = Arrivals(service), service.app.triggers  # type: ignore[arg-type]
+    watch = store.create("watch", "only what matters")
+    store.set_meta("mail_uid:imap.example.com:abc", "41")
+    store.set_paused(watch.id, True)
+    arrivals._tune_bells = lambda boxes: None  # type: ignore[method-assign]
+    await arrivals._mail()
+    # no mark: the next look only notes where the inbox stands
+    assert store.get_meta("mail_uid:imap.example.com:abc") == ""
+
+
 def test_the_usual_instruction_comes_in_the_persons_language():
     assert watch_text("de") == watch_text("German") == WATCH_TEXTS["de"]
     assert watch_text("zh-CN") == WATCH_TEXTS["zh"] and watch_text("ja") == WATCH_TEXTS["ja"]

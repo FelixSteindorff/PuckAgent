@@ -16,7 +16,6 @@ export function MuseHeader({
   statusLine,
   statusTone = "muted",
   spinning = false,
-  badge,
   onAvatar,
   onName,
   leading,
@@ -34,8 +33,6 @@ export function MuseHeader({
   statusTone?: "muted" | "accent";
   /** a small spinner before the status line */
   spinning?: boolean;
-  /** a count on the face's shoulder (queued messages, pending approvals) */
-  badge?: number;
   onAvatar?: () => void;
   onName?: () => void;
   leading?: ReactNode;
@@ -52,11 +49,6 @@ export function MuseHeader({
       <div className="flex flex-col items-center px-16">
         <button type="button" onClick={onAvatar} aria-label={name} className="relative rounded-full">
           <Avatar profile={profile} status={status} size={size} />
-          {badge !== undefined && badge > 0 && (
-            <span className="pointer-events-none absolute -right-0.5 top-0 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-bg bg-rose-500 px-1 text-[10.5px] font-bold text-white">
-              {badge}
-            </span>
-          )}
         </button>
         {/* the tag rides up over the chin; its area is fixed so the bar keeps its height */}
         <div className="relative z-10 -mt-2.5 flex min-h-[44px] flex-col items-center">

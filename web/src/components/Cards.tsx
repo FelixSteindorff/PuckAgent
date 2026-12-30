@@ -96,6 +96,7 @@ export function toolIcon(tool: string, size = 15): ReactNode {
     case "computer_task":
     case "computer_app":
       return <Hand size={size} />;
+    case "phone_data":
     case "phone_screen":
     case "phone_act":
     case "phone_task":
@@ -294,7 +295,7 @@ export function ApprovalCard({
                 <Mail size={12} /> <span className="truncate">{t("to {recipient}", { recipient })}</span>
               </div>
             ) : null}
-            {event.purpose && <div className="mt-1.5 break-words text-[13px] leading-snug text-muted line-clamp-2">{event.purpose}</div>}
+            {event.purpose && <div className="mt-1.5 break-words text-[13px] leading-snug text-muted line-clamp-2">{localLabel(event.purpose)}</div>}
             {sensitive && (
               <div className="mt-1.5">
                 <RiskBadge risk={event.risk} />
@@ -444,7 +445,7 @@ export function QuestionCard({ event, name }: { event: QuestionEvent; name: stri
  */
 function noticeText(event: NoticeEvent): string {
   if (event.source === "reminder" || event.source === "memory") return localLabel(event.text);
-  return t(event.text, event.vars);
+  return event.vars ? t(event.text, event.vars) : localLabel(t(event.text));
 }
 
 /**

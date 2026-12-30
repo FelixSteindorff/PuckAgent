@@ -201,6 +201,14 @@ def test_tidy_summary_follows_the_reply_language():
         en.startswith("I tidied your memory: dropped 1:")
         and "Dropped “Asked for the weather”" in en
     )
+    de_report = TidyReport(
+        dropped=[MemoryChange(id="c4", at="", action="drop", before=[item("Fragte nach Wetter")])]
+    )
+    de = _tidy_summary(de_report, "Deutsch")
+    assert de.startswith("Ich habe mein Gedächtnis aufgeräumt: 1 gelöscht.")
+    assert "- Gelöscht: “Fragte nach Wetter”" in de and "zurücknehmen" in de
+    de_report.dropped[0].before = [item("Der Hund heißt Bello und ist müde")]
+    assert _tidy_summary(de_report, "auto").startswith("Ich habe")
     # a fixed reply language wins over the script of the memories
     assert _tidy_summary(en_report, "中文").startswith("我整理了一下记忆，删除了 1 条：")
     assert _tidy_summary(zh_report, "English").startswith(

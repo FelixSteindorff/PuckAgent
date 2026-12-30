@@ -68,3 +68,47 @@ test('goals made here move to the server once, and the agent changes them there'
   await new Promise((done) => setTimeout(done, 5))
   assert.equal(sent.length, before)
 })
+
+const ANSWER = {
+  stamp: 's2',
+  tasks: { waiting: [{ id: 'card_1', kind: 'approval', title: 'Send the mail', detail: 'to the landlord', state: 'waiting', thread: 'main', chat: 'main', risk: 'sensitive' }, { title: 'no id' }], done: 5 },
+  ideas: { ideas: [{ id: 'idea_1', title: 'Compare trains', kind: 'chat' }, { id: 'x' }], answered: ['cat:a', 3] },
+  triggers: { items: [{ id: 't1', kind: 'event', match: 'review', text: 'Brief me', lead_minutes: 30, title: 'Briefing', status: 'paused' }, { id: 't2', kind: 'watch', text: 'x' }], available: { mail: true, watch: false } },
+  posts: [{ id: 'post_1', title: 'Night trains', body: 'More of them' }],
+}
+
+test('the server rooms are read defensively', async () => {
+  const { inOrder, parseServerFiles, parseServerRooms } = await import('../lib/server-rooms.js')
+  assert.deepEqual(parseServerPlan('{"goals":[],"rooms":{"stamp":"s1","waiting":2}}').rooms, { stamp: 's1', waiting: 2 })
+  assert.equal(parseServerPlan('{"goals":[]}').rooms, undefined, 'an older server')
+  const rooms = parseServerRooms(ANSWER)
+  assert.deepEqual(rooms.tasks.waiting.map((t) => [t.id, t.chat, t.sensitive]), [['card_1', 'main', true]])
+  assert.deepEqual([rooms.tasks.running, rooms.tasks.done], [[], []])
+  assert.deepEqual([rooms.ideas.items.length, rooms.ideas.answered], [1, ['cat:a']])
+  assert.equal(rooms.triggers.items[0].leadMinutes, 30)
+  assert.deepEqual(rooms.triggers.items.map((i) => [i.title, i.paused]), [['Briefing', true], ['', false]], 'an older server names none and pauses none')
+  assert.deepEqual(inOrder([{ id: 'r1', paused: true }, { id: 'r2', paused: false }], rooms.triggers.items).map((i) => i.id), ['r2', 't2', 'r1', 't1'])
+  for (const bad of [null, 3, 'x', { tasks: [], ideas: 1, triggers: null, posts: {} }]) assert.deepEqual(parseServerRooms(bad).tasks.waiting, [])
+  assert.deepEqual(parseServerFiles({ files: [{ path: 'a/b.md', name: 'b.md', size: 3, kind: 'artifact', starred: true }, {}] }).map((f) => [f.path, f.starred]), [['a/b.md', true]])
+})
+
+test('the rooms are read when the stamp moves, and forgotten with the account', async () => {
+  const { default: Rooms } = await import('../lib/rooms.js')
+  let asked = 0
+  let shown = 0
+  const rooms = Object.create(Rooms.prototype)
+  Object.assign(rooms, {
+    ctx: { nanomuseCloud: { serverRooms: async () => { asked++; return ANSWER } }, get: () => undefined }, store: { goals: [], feed: { posts: [], routine: { elsewhere: true } } },
+    serverPlan: { goals: [], routines: [] }, save: async () => {}, broadcast: () => { shown++ }, warn: () => {},
+  })
+  const plan = (stamp) => { rooms.applyRemotePlan(JSON.stringify({ goals: [], routines: [], ...(stamp ? { rooms: { stamp, waiting: 1 } } : {}) })); return new Promise((done) => setTimeout(done, 10)) }
+  await plan('s2')
+  await plan('s2')
+  assert.equal(asked, 1, 'the same stamp asks nothing')
+  assert.equal(rooms.serverRooms.tasks.waiting.length, 1)
+  await plan('s3')
+  assert.equal(asked, 2)
+  await plan('')
+  assert.equal(rooms.serverRooms, undefined)
+  assert.ok(shown > 2)
+})

@@ -1,13 +1,13 @@
 import { Menu, MoreHorizontal } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
-import { useStore, type Tab } from "../store";
+import { useStore, waitingCount, type Tab } from "../store";
 import { MuseHeader, MusePageTitle, MuseRoundButton } from "./MuseHeader";
 import { useMenuKeys } from "./useMenuKeys";
 import { MuseSheet } from "../screens/MuseSheet";
 
 /**
- * The big-face header the Android app puts on the Feed, Ideas, Goals and Library tabs: the
+ * The big-face header the Android app puts on the Feed, Ideas, Tasks and Library tabs: the
  * face and the name tag with what the agent is doing, Muse's round hamburger (the chats
  * drawer) at the left, "•••" at the right — a menu of the page's own actions, then System
  * files and Settings, the way the phone's reads — and the big left-aligned page title under
@@ -31,9 +31,9 @@ export function TabHeader({
   const [activityOpen, setActivityOpen] = useState(false);
 
   const name = state.profile?.name || "Puck";
-  const waiting = state.pendingApprovals.length;
+  const waiting = waitingCount(state);
   const statusLine =
-    waiting > 0 ? (waiting > 1 ? t("{n} approvals waiting for you", { n: waiting }) : t("1 approval waiting for you"))
+    waiting > 0 ? t(waiting > 1 ? "{n} waiting for you" : "1 waiting for you", { n: waiting })
     : state.status.state === "working" ? state.status.detail || t("On it")
     : state.status.state === "waiting" ? t("Waiting for you")
     : null;
@@ -47,7 +47,6 @@ export function TabHeader({
         statusLine={statusLine}
         statusTone={statusLine ? "accent" : "muted"}
         spinning={state.status.state === "working" && waiting === 0}
-        badge={waiting}
         onAvatar={() => setActivityOpen(true)}
         leading={
           <MuseRoundButton onClick={() => setDrawer(true)} label={t("Chats")} className="wide:invisible">

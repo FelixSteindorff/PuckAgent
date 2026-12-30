@@ -6,6 +6,8 @@ export function timeShort(ts: string | undefined): string {
   if (Number.isNaN(d.getTime())) return "";
   const now = new Date();
   const sameDay = d.toDateString() === now.toDateString();
+  // a day without a time ("2026-09-12") is that day here, whatever the time zone
+  if (/^\d{4}-\d{2}-\d{2}$/.test(ts)) return new Date(`${ts}T00:00`).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" });
   const time = d.toLocaleTimeString(intlLocale(), { hour: "2-digit", minute: "2-digit" });
   if (sameDay) return time;
   return `${d.toLocaleDateString(intlLocale(), { month: "short", day: "numeric" })} ${time}`;

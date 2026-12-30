@@ -887,6 +887,43 @@ enum NanoMuseCloud {
         return try await call("POST", "/v1/me/plan", body: change, token: key)
     }
 
+    /// The runtime's tasks, ideas, triggers and saved posts (`GET /v1/me/rooms`), or its files (`GET /v1/me/files`).
+    static func serverRooms(_ what: String) async throws -> [String: Any] {
+        guard let key = apiKey, !key.isEmpty else {
+            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
+        }
+        return try await call("GET", "/v1/me/\(what)", body: nil, token: key)
+    }
+
+    /// One of the runtime's files, copied to this phone's temporary folder (`GET /v1/me/files/{path}`).
+    static func serverFile(_ path: String) async throws -> URL {
+        guard let key = apiKey, !key.isEmpty else {
+            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
+        }
+        let segment = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/;?#"))
+        let safe = path.split(separator: "/").compactMap { String($0).addingPercentEncoding(withAllowedCharacters: segment) }.joined(separator: "/")
+        guard let url = URL(string: baseURL + "/v1/me/files/" + safe) else {
+            throw CloudError(code: "bad_base", message: "Bad relay address", status: 0)
+        }
+        var request = URLRequest(url: url, timeoutInterval: 120)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let (file, response): (URL, URLResponse)
+        do { (file, response) = try await URLSession(configuration: .ephemeral).download(for: request) } catch {
+            throw CloudError(code: "unreachable", message: error.localizedDescription, status: 0)
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw CloudError(code: "http_\(status)", message: "HTTP \(status)", status: status)
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("server-files/" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = path.split(separator: "/").last.map(String.init) ?? "file"
+        let copy = folder.appendingPathComponent(name)
+        try FileManager.default.moveItem(at: file, to: copy)
+        return copy
+    }
+
     /// The MCP servers this relay hands to the account's phones (`GET /v1/me/connectors`).
     static func accountConnectors() async throws -> [String: Any] {
         guard let key = apiKey, !key.isEmpty else {

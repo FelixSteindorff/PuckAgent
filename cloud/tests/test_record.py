@@ -493,6 +493,27 @@ async def test_failed_record_does_not_block_the_accounts_next_turn(tmp_path, mon
     assert [t["conversation"] for t in turns] == ["next"]
 
 
+async def test_a_document_is_kept_and_only_handed_out_as_a_download(tmp_path):
+    app, client, sender, up, cloud = relay(tmp_path)
+    data = await sign_up(client, sender, identifier="doc-a@example.com")
+    headers = {"Authorization": f"Bearer {data['api_key']}"}
+    for mime, stored, download in (
+        ("application/pdf", "application/pdf", True),
+        ("text/html; charset=utf-8", "text/html", True),
+        ("image/svg+xml", "image/svg+xml", True),
+        ("not a type", "application/octet-stream", True),
+        ("audio/mp4", "audio/mp4", False),
+    ):
+        body = f"a file of type {mime}".encode()
+        sha = hashlib.sha256(body).hexdigest()
+        r = await client.put(f"/v1/blobs/{sha}", headers={**headers, "Content-Type": mime}, content=body)
+        assert r.status_code == 200 and r.json()["mime"] == stored
+        got = await client.get(f"/v1/blobs/{sha}", headers=headers)
+        assert got.content == body and got.headers["content-type"].startswith(stored)
+        assert got.headers["x-content-type-options"] == "nosniff"
+        assert (got.headers.get("content-disposition") == "attachment") is download
+
+
 async def test_a_turn_on_an_own_key_is_put_up_with_its_files(tmp_path):
     app, client, sender, up, cloud = relay(tmp_path)
     data = await sign_up(client, sender, identifier="own-a@example.com")
@@ -501,7 +522,7 @@ async def test_a_turn_on_an_own_key_is_put_up_with_its_files(tmp_path):
     assert (await client.head(f"/v1/blobs/{PNG_SHA}", headers=headers)).status_code == 404
     r = await client.put(f"/v1/blobs/{PNG_SHA}", headers={**headers, "Content-Type": "image/png"}, content=b"not the picture")
     assert r.status_code == 400 and r.json()["error"]["code"] == "hash_mismatch"
-    r = await client.put(f"/v1/blobs/{PNG_SHA}", headers={**headers, "Content-Type": "application/zip"}, content=PNG_1PX)
+    r = await client.put(f"/v1/blobs/{PNG_SHA}", headers={**headers, "Content-Type": "image/png"}, content=b"")
     assert r.status_code == 400
     r = await client.put("/v1/blobs/nothex", headers={**headers, "Content-Type": "image/png"}, content=PNG_1PX)
     assert r.status_code == 400
@@ -676,8 +697,20 @@ async def test_a_relay_that_keeps_no_record(tmp_path):
         "/v1/turns", headers=ha, json={"model": "m", "messages": msgs, "response": {"message": {"role": "assistant", "content": "x"}}}
     )
     assert r.status_code == 404
-    assert (await client.put(f"/v1/blobs/{PNG_SHA}", headers={**ha, "Content-Type": "image/png"}, content=PNG_1PX)).status_code == 404
     assert (await client.get("/v1/admin/record", headers=ADMIN)).json()["on"] is False
+    # a chat's files still travel between the devices; what nothing names goes after a week
+    named = b"in a chat"
+    named_sha = hashlib.sha256(named).hexdigest()
+    for sha, data in ((PNG_SHA, PNG_1PX), (named_sha, named)):
+        assert (await client.put(f"/v1/blobs/{sha}", headers={**ha, "Content-Type": "image/png"}, content=data)).status_code == 200
+        assert (await client.get(f"/v1/blobs/{sha}", headers=ha)).content == data
+    account = cloud.db._conn.execute("SELECT id FROM accounts").fetchone()[0]
+    cloud.db.set_blob_refs(account, "sync:chat-1", [named_sha])
+    assert cloud.sweep_record() == {"turns": 0, "files": 0, "trimmed": 0}
+    cloud.db._conn.execute("UPDATE blobs SET last_used_at=last_used_at-8*86400")
+    assert cloud.sweep_record() == {"turns": 0, "files": 1, "trimmed": 0}
+    assert (await client.get(f"/v1/blobs/{PNG_SHA}", headers=ha)).status_code == 404 and not cloud.media.has(PNG_SHA)
+    assert (await client.get(f"/v1/blobs/{named_sha}", headers=ha)).content == named
 
 
 async def test_the_faces_clips_travel_with_the_profile(tmp_path):

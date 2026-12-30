@@ -938,6 +938,20 @@ export class Relay {
     return (await res.json()) as { id: string; plan: Record<string, unknown> }
   }
 
+  /** The runtime's tasks, ideas, triggers and saved posts (`GET /v1/me/rooms`), or its files (`GET /v1/me/files`). */
+  async serverRooms(apiKey: string, what: 'rooms' | 'files' = 'rooms'): Promise<Record<string, unknown>> {
+    const res = await this.fetchImpl(`${this.origin}/v1/me/${what}`, { operation: 'Relay.serverRooms', headers: this.auth(apiKey), signal: AbortSignal.timeout(25_000) })
+    if (!res.ok) await fail(res)
+    return (await res.json()) as Record<string, unknown>
+  }
+
+  /** One of these files, as a stream (`GET /v1/me/files/{path}`). */
+  async serverFile(apiKey: string, path: string, signal?: AbortSignal): Promise<Response> {
+    const res = await this.fetchImpl(`${this.origin}/v1/me/files/${path.split('/').map(encodeURIComponent).join('/')}`, { operation: 'Relay.serverFile', headers: this.auth(apiKey), signal: signal ?? null })
+    if (!res.ok) await fail(res)
+    return res
+  }
+
   /** Upsert one synced own-key API provider (`PUT /v1/me/providers/{id}`). */
   async putProvider(
     apiKey: string,

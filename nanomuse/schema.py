@@ -213,6 +213,9 @@ class ToolResult(BaseModel):
     # Pictures that go with the output (absolute paths in the workspace): a phone screenshot.
     # The agent shows them to the model when it takes images; the text stands alone otherwise.
     images: list[str] | None = None
+    # Web addresses this result names, when it comes from a public source (a search, a public
+    # page): the Sentinel remembers them, so opening one later does not ask. Never for the model.
+    links: list[str] | None = Field(default=None, exclude=True)
 
     @property
     def ok(self) -> bool:

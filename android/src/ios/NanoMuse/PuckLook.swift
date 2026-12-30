@@ -30,6 +30,41 @@ struct PuckStrip: Equatable {
     func tabHeight(_ full: CGFloat, tabs: Int) -> CGFloat {
         min(full, max(34, ((length - 104) / CGFloat(tabs)).rounded(.down)))
     }
+
+    /// What is left between the header's buttons and the tabs, from the strip's own top; nil when
+    /// that is too little for a button.
+    func gap(tabs: Int) -> ClosedRange<CGFloat>? {
+        let from = top + (wide ? 48 : 96) + 8
+        let to = top + length - CGFloat(tabs) * tabHeight(NanoMuseBottomBar.columnTabSize.height, tabs: tabs)
+            - 2 * NanoMuseBottomBar.pillPadding - NanoMuseBottomBar.bottomGap - 8
+        return to - from >= 40 ? from...to : nil
+    }
+}
+
+/// The room left in the strip, in the window. The button that reads replies aloud stands there: it
+/// belongs to the app, not to a page, and over a page it covered the menus at the end of the rows.
+@MainActor
+final class PuckStripRoom: ObservableObject {
+    static let shared = PuckStripRoom()
+    @Published private(set) var free: CGRect?
+
+    private var wanted: CGRect?
+
+    /// On the next turn of the run loop: the shell measures while the views are being updated, and a
+    /// change published right then left the button's view standing still, over the send button.
+    func set(_ rect: CGRect?) {
+        wanted = rect
+        DispatchQueue.main.async { [self] in
+            if free != wanted { free = wanted }
+        }
+    }
+
+    /// How far a button of `size` resting at `frame` has to move to stand at the upper end of the
+    /// room, where the keyboard does not reach.
+    nonisolated static func move(_ frame: CGRect, to free: CGRect?) -> CGSize? {
+        guard let free, frame.width <= free.width, frame.height <= free.height else { return nil }
+        return CGSize(width: free.midX - frame.midX, height: free.minY - frame.minY)
+    }
 }
 
 private struct PuckStripKey: EnvironmentKey {
@@ -167,6 +202,46 @@ struct PuckReadingGroup: ViewModifier {
     }
 }
 
+// MARK: - The chat behind the menu
+
+/// The chat is hidden from VoiceOver while the menu covers it. `accessibilityHidden` does not do for
+/// that: SwiftUI passes it on to the UIKit view of the NavigationStack and does not always take it back.
+/// After the menu had closed the chat was on the screen and VoiceOver found nothing in it. So the view
+/// is told directly.
+@MainActor
+enum PuckHiddenChat {
+    private static var wanted = false
+
+    static func settle(hidden: Bool) {
+        wanted = hidden
+        // Once after SwiftUI's own pass, once after the menu has slid away.
+        for delay in [0, 0.4] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { apply() }
+        }
+    }
+
+    private static func apply() {
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for window in scene.windows {
+                guard let stack = stack(under: window.rootViewController), stack.view.accessibilityElementsHidden != wanted
+                else { continue }
+                stack.view.accessibilityElementsHidden = wanted
+                UIAccessibility.post(notification: .layoutChanged, argument: nil)
+            }
+        }
+    }
+
+    /// The chat's stack: the first one in the window itself. Sheets are presented, not children.
+    static func stack(under root: UIViewController?) -> UINavigationController? {
+        guard let root else { return nil }
+        if let found = root as? UINavigationController { return found }
+        for child in root.children {
+            if let found = stack(under: child) { return found }
+        }
+        return nil
+    }
+}
+
 // MARK: - What a finger finds
 
 /// With VoiceOver on, a finger finds what is read first, not what lies on top, as soon as a UIKit
@@ -177,7 +252,7 @@ struct PuckReadingGroup: ViewModifier {
 final class PuckFront {
     static let shared = PuckFront()
     /// name → frame in the window.
-    private var frames: [String: CGRect] = [:]
+    private(set) var frames: [String: CGRect] = [:]
 
     func set(_ name: String, _ frame: CGRect?) { frames[name] = frame }
 

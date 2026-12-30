@@ -8,7 +8,7 @@ import { inputCls, primaryBtn, secondaryBtn } from "../components/Form";
 import { LoadError } from "../components/LoadError";
 import { SignIn } from "../components/SignIn";
 import { StarNudgeOnce, useCloudConfig } from "../components/StarNudge";
-import { useT, intlLocale } from "../i18n";
+import { intlLocale, num, useT } from "../i18n";
 import { invalidateProviders } from "../providers";
 import { useStore } from "../store";
 import { ownKeyLine } from "../region";
@@ -65,7 +65,7 @@ export function AccountScreen() {
           <Section>
             <p className="text-[13.5px] text-muted leading-relaxed">
               {t("Free. One account for all your devices, with a model and ¥{allowance} of use to start; a code the first time, a password afterwards if you like.", {
-                allowance: (cfg.allowance_cny ?? 10).toFixed(0),
+                allowance: num(cfg.allowance_cny ?? 10),
               })}
             </p>
             <SignIn onSignedIn={() => toast(t("Signed in to Puck Server."))} />
@@ -153,7 +153,7 @@ function Allowance({ me, onChanged }: { me: CloudMe; onChanged: () => void }) {
   const limited = !spend.unlimited && grant > 0;
   const pct = limited ? Math.min(100, Math.round((spent / grant) * 100)) : 0;
   const rate = spend.usd_cny ?? 0;
-  const usd = (cny: number) => (rate > 0 ? ` ≈ $${(cny / rate).toFixed(2)}` : "");
+  const usd = (cny: number) => (rate > 0 ? ` ≈ $${num(cny / rate, 2)}` : "");
   const exhausted = limited && (left ?? 0) <= 0;
   const warn = limited && !exhausted && (spend.warn ?? pct >= 80);
   const info = {
@@ -172,23 +172,23 @@ function Allowance({ me, onChanged }: { me: CloudMe; onChanged: () => void }) {
           <div className="text-[28px] font-bold tracking-tight leading-none">
             {limited ? (
               <>
-                {t("¥{amount}", { amount: (left ?? 0).toFixed(2) })}
-                <span className="text-[14px] font-medium text-muted"> {t("left of ¥{grant}", { grant: grant.toFixed(0) })}</span>
+                {t("¥{amount}", { amount: num(left ?? 0, 2) })}
+                <span className="text-[14px] font-medium text-muted"> {t("left of ¥{grant}", { grant: num(grant) })}</span>
               </>
             ) : (
-              t("¥{amount}", { amount: spent.toFixed(2) })
+              t("¥{amount}", { amount: num(spent, 2) })
             )}
           </div>
           <div className="mt-1 text-[12.5px] text-muted">
             {limited
-              ? t("¥{spent} used{usd}; the allowance does not reset.", { spent: spent.toFixed(2), usd: usd(spent) })
+              ? t("¥{spent} used{usd}; the allowance does not reset.", { spent: num(spent, 2), usd: usd(spent) })
               : t("No limit on this account.")}
           </div>
         </div>
         <div className="text-right text-[12.5px] text-muted">
           <div>{t("All time")}</div>
-          <div className="text-[15px] font-semibold text-fg">{t("¥{amount}", { amount: spend.total.toFixed(2) })}</div>
-          {rate > 0 && <div className="text-[11.5px]">≈ ${(spend.total / rate).toFixed(2)}</div>}
+          <div className="text-[15px] font-semibold text-fg">{t("¥{amount}", { amount: num(spend.total, 2) })}</div>
+          {rate > 0 && <div className="text-[11.5px]">≈ ${num(spend.total / rate, 2)}</div>}
         </div>
       </div>
       {limited && (
@@ -199,8 +199,8 @@ function Allowance({ me, onChanged }: { me: CloudMe; onChanged: () => void }) {
       {limited && (
         <p className="text-[12.5px] text-muted">
           {t("¥{allowance} to start, +¥{invite} for each friend you invite, and +¥{invite} for them; after that, your own key keeps the model going.", {
-            allowance: (spend.allowance_cny ?? 10).toFixed(0),
-            invite: (info.invite_bonus_cny ?? 5).toFixed(0),
+            allowance: num(spend.allowance_cny ?? 10),
+            invite: num(info.invite_bonus_cny ?? 5),
           })}{" "}
           {!exhausted && !warn && ownKeyLine(t, { signed_in: true, channel: me.account.channel, region: me.account.region })}
         </p>
@@ -271,7 +271,7 @@ function Invite({ invite: inv }: { invite: NonNullable<CloudMe["invite"]> }) {
   return (
     <Section title={t("Invite a friend")}>
       <p className="text-[12.5px] text-muted">
-        {t("When a friend signs up with your code and makes their first request, you both get ¥{bonus}. It never expires.", { bonus: inv.bonus_cny.toFixed(0) })}
+        {t("When a friend signs up with your code and makes their first request, you both get ¥{bonus}. It never expires.", { bonus: num(inv.bonus_cny) })}
       </p>
       <div className="flex items-center justify-between gap-3 rounded-2xl bg-surface-2/70 px-3 py-2">
         <div>
@@ -292,7 +292,7 @@ function Invite({ invite: inv }: { invite: NonNullable<CloudMe["invite"]> }) {
       </div>
       <p className="text-[12.5px] text-muted">
         {t("{n} friends joined", { n: String(inv.invites) })}
-        {earned > 0 && <> · {t("¥{amount} added by invitations", { amount: earned.toFixed(0) })}</>}
+        {earned > 0 && <> · {t("¥{amount} added by invitations", { amount: num(earned) })}</>}
       </p>
     </Section>
   );
@@ -345,7 +345,7 @@ function Usage({ me }: { me: CloudMe }) {
                 <span className={cx("flex h-5 w-5 items-center justify-center rounded-md text-white", meta?.tone ?? "bg-fg/40")}>{meta?.icon}</span>
                 {t(meta?.label ?? k)}
               </div>
-              <div className="mt-1.5 text-[17px] font-semibold tracking-tight">{t("¥{amount}", { amount: (r?.cost_cny ?? 0).toFixed(2) })}</div>
+              <div className="mt-1.5 text-[17px] font-semibold tracking-tight">{t("¥{amount}", { amount: num(r?.cost_cny ?? 0, 2) })}</div>
               <div className="text-[11.5px] text-muted">
                 {r
                   ? k === "realtime"
@@ -368,7 +368,7 @@ function Usage({ me }: { me: CloudMe }) {
                 <span className={cx("h-2 w-2 shrink-0 rounded-full", KIND_META[m.kind]?.tone ?? "bg-fg/40")} />
                 <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{m.model}</span>
                 <span className="text-muted">{fmtTokens(m.prompt_tokens + m.completion_tokens)}</span>
-                <span className="min-w-16 whitespace-nowrap text-right font-medium">{t("¥{amount}", { amount: m.cost_cny.toFixed(2) })}</span>
+                <span className="min-w-16 whitespace-nowrap text-right font-medium">{t("¥{amount}", { amount: num(m.cost_cny, 2) })}</span>
               </li>
             ))}
           </ul>
@@ -379,8 +379,8 @@ function Usage({ me }: { me: CloudMe }) {
 }
 
 function fmtTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1)}k`;
+  if (n >= 1_000_000) return `${num(n / 1_000_000, 1)}M`;
+  if (n >= 1_000) return `${num(n / 1_000, n >= 100_000 ? 0 : 1)}k`;
   return String(n);
 }
 

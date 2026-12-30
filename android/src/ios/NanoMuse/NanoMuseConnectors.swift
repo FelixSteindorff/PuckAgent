@@ -35,8 +35,12 @@ struct NanoMuseConnector: Identifiable, Equatable {
     let color: Color
     private let aboutEn: String
     private let aboutZh: String
+    private let aboutDe: String
 
-    var about: String { NanoMuseLocale.isChinese && !aboutZh.isEmpty ? aboutZh : aboutEn }
+    var about: String {
+        if NanoMuseLocale.isChinese, !aboutZh.isEmpty { return aboutZh }
+        return NanoMuseLocale.isGerman && !aboutDe.isEmpty ? aboutDe : aboutEn
+    }
     var serverId: String { id }
 
     func isCustom(_ savedURL: String?) -> Bool {
@@ -54,6 +58,7 @@ struct NanoMuseConnector: Identifiable, Equatable {
         let about = json["about"] as? [String: String] ?? [:]
         aboutEn = about["en"] ?? ""
         aboutZh = about["zh"] ?? ""
+        aboutDe = about["de"] ?? ""
         color = Self.color(hex: json["color"] as? String)
         let a = json["auth"] as? [String: Any] ?? [:]
         clientSecretRequired = (a["clientSecretRequired"] as? Bool) ?? false

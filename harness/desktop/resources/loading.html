@@ -47,32 +47,34 @@
     (function () {
       var params = new URLSearchParams(location.search);
       var zh = params.get("lang") === "zh" || (!params.get("lang") && /^zh/i.test(navigator.language));
+      var de = params.get("lang") === "de" || (!params.get("lang") && /^de/i.test(navigator.language));
+      document.documentElement.lang = zh ? "zh" : de ? "de" : "en";
       var line = document.getElementById("line");
       var slow = document.getElementById("slow");
       var tail = document.getElementById("tail");
       var error = document.getElementById("error");
-      var starting = zh ? "正在启动" : "Starting";
+      var starting = zh ? "正在启动" : de ? "Puck startet" : "Starting";
       line.textContent = starting;
       window.__installing = function (waiting) {
         line.textContent = waiting
-          ? (zh ? "正在等待 Windows 安装完成" : "Waiting for Windows to finish installing Puck")
+          ? (zh ? "正在等待 Windows 安装完成" : de ? "Warte, bis Windows Puck fertig installiert hat" : "Waiting for Windows to finish installing Puck")
           : starting;
       };
       // after two minutes without the host's address, while its process runs (src/host-start.ts)
       window.__slow = function (lines) {
         if (document.body.classList.contains("failed")) return;
         document.body.classList.add("waiting");
-        line.textContent = zh ? "还在启动" : "Still starting";
+        line.textContent = zh ? "还在启动" : de ? "Startet noch" : "Still starting";
         slow.textContent = zh
           ? "第一次启动可能要几分钟：系统会把应用的每个文件检查一遍。后台最近的输出："
-          : "The first start can take a few minutes: the system checks each of the app's files once. The last lines from the host:";
-        tail.textContent = Array.isArray(lines) && lines.length ? lines.join("\n") : (zh ? "（还没有输出）" : "(nothing yet)");
+          : de ? "Der erste Start kann ein paar Minuten dauern: Das System prüft jede Datei der App einmal. Die letzten Zeilen des Hintergrunddienstes:" : "The first start can take a few minutes: the system checks each of the app's files once. The last lines from the host:";
+        tail.textContent = Array.isArray(lines) && lines.length ? lines.join("\n") : (zh ? "（还没有输出）" : de ? "(noch nichts)" : "(nothing yet)");
         tail.scrollTop = tail.scrollHeight;
       };
       window.__failed = function (message) {
         document.body.classList.remove("waiting");
         document.body.classList.add("failed");
-        line.textContent = zh ? "没能启动" : "Could not start";
+        line.textContent = zh ? "没能启动" : de ? "Start fehlgeschlagen" : "Could not start";
         error.textContent = message || "";
       };
     })();

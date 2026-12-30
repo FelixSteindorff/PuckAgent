@@ -92,7 +92,7 @@ enum NanoMuseIdeas {
     private struct File: Decodable { var sections: [NanoMuseIdeaSection] }
 
     static func load() -> [NanoMuseIdeaSection] {
-        let name = NanoMuseLocale.isChinese ? "ideas.zh" : NanoMuseLocale.isJapanese ? "ideas.ja" : "ideas.en"
+        let name = NanoMuseLocale.isChinese ? "ideas.zh" : NanoMuseLocale.isJapanese ? "ideas.ja" : NanoMuseLocale.isGerman ? "ideas.de" : "ideas.en"
         guard let url = Bundle.main.url(forResource: name, withExtension: "json")
                 ?? Bundle.main.url(forResource: "ideas.en", withExtension: "json"),
               let data = try? Data(contentsOf: url),
@@ -154,7 +154,7 @@ struct NanoMuseIdeasRoom: View {
                 case .goal: onStartGoal(NanoMuseGoalCategory.from(idea.category), idea.prompt)
                 }
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.puckHalf, .large])
         }
     }
 
@@ -208,7 +208,7 @@ private struct NanoMuseIdeaSheet: View {
                     .padding(.vertical, 12)
             }
             .buttonStyle(.borderedProminent)
-            .tint(NanoMuseTones.action)
+            .tint(NanoMuseTones.button)
             if idea.kind != .chat {
                 Button {
                     onAct(.chat)
@@ -365,6 +365,8 @@ enum NanoMuseLibraryIndex {
 struct NanoMuseLibraryRoom: View {
     var chrome: NanoMuseRoomChrome
     var sessionId: String?
+    /// Back to the server's files, when there are some.
+    var onServer: (() -> Void)?
 
     @Environment(\.puckStrip) private var strip
     @State private var entries: [NanoMuseLibraryEntry] = []
@@ -388,6 +390,7 @@ struct NanoMuseLibraryRoom: View {
                         NanoMuseRoundButton(symbol: "arrow.clockwise", label: AppLocalized("Refresh")) { Task { await refresh() } }
                     }
                     NanoMuseRoomMenu(chrome: chrome) {
+                        if let onServer { Button(action: onServer) { Label(AppLocalized("Files on the server"), systemImage: "server.rack") } }
                         if strip != nil {
                             Button { Task { await refresh() } } label: { Label(AppLocalized("Refresh"), systemImage: "arrow.clockwise") }
                         }
@@ -456,8 +459,7 @@ struct NanoMuseLibraryRoom: View {
             if entry.kind == .space {
                 MinisHTMLPreviewView(fileURL: entry.url, sourceSessionId: entry.sessionId)
             } else {
-                NanoMuseQuickLook(url: entry.url)
-                    .ignoresSafeArea()
+                NanoMuseFilePreview(url: entry.url)
             }
         }
         .sheet(item: $shareItem) { target in
@@ -524,6 +526,31 @@ struct NanoMuseLibraryRoom: View {
 struct NanoMuseShareTarget: Identifiable {
     var url: URL
     var id: String { url.absoluteString }
+}
+
+/// A file in a sheet, with its name and a way out: the system's preview brings a bar of its own only
+/// when it is presented by itself, inside a sheet it had no button at all.
+struct NanoMuseFilePreview<Page: View>: View {
+    let url: URL
+    @ViewBuilder var page: Page
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            page
+                .ignoresSafeArea(edges: .bottom)
+                .navigationTitle(url.lastPathComponent)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { ShareLink(item: url) }
+                    ToolbarItem(placement: .confirmationAction) { Button(AppLocalized("Done")) { dismiss() } }
+                }
+        }
+    }
+}
+
+extension NanoMuseFilePreview where Page == NanoMuseQuickLook {
+    init(url: URL) { self.init(url: url) { NanoMuseQuickLook(url: url) } }
 }
 
 struct NanoMuseQuickLook: UIViewControllerRepresentable {

@@ -15,12 +15,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import re
 import time
 from typing import TYPE_CHECKING, Any
 
 from nanomuse.cloud import CloudError
 from nanomuse.logger import logger
+from nanomuse.reminders.store import name_of
 
 if TYPE_CHECKING:
     from nanomuse.server.service import MuseService
@@ -39,12 +39,11 @@ KEEP = 500
 
 def _headline(label: str) -> str:
     """ "Working on your goal: X" is the step's label; X says enough elsewhere. A routine's
-    label is the start of its instructions: their first words name it."""
+    label is its name; up to 1.0.12 it was the start of its instructions."""
     if label.startswith("Working on your goal: "):
         return label.split(": ", 1)[1]
     if label.startswith("Routine: "):
-        text = label.split(": ", 1)[1]
-        return re.split(r"[:.\n]", text, maxsplit=1)[0].strip() or text
+        return name_of(label.split(": ", 1)[1])
     return label
 
 

@@ -57,6 +57,7 @@ relay flips the local switch, ``bad_key`` pauses until the next sign-in."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 import uuid
@@ -82,6 +83,9 @@ TAIL = 300
 WORKING_TTL_S = 10 * 60
 # how many POSTs one push may make before it lets go (a brand-new device with a long history)
 MAX_ROUNDS = 50
+# the largest file that travels with a message, and how many of a pull are fetched
+MAX_FILE_BYTES = 16 * 1024 * 1024
+MAX_FETCHED = 20
 # the quietest gap between two presence posts of one run (0.31): a step that changes
 # every second still reads on the other devices as one moving line, not a stream
 PRESENCE_INTERVAL_S = 2.0
@@ -869,18 +873,121 @@ class ConversationSync:
         self.last_error = exc.code
         logger.debug("sync: {}", exc.describe())
 
+    # ------------------------------------------------------------------ chats from a phone
+    async def thread_for(
+        self, cid: str, kind: str, title: str, device: str, device_name: str
+    ) -> Thread | None:
+        """The chat a phone writes in (nanomuse/hub/chat_turns.py), as the sync knows it; the
+        phone may be ahead of our last pull. None when it is another account's."""
+        thread = self.svc.threads.get(MAIN_THREAD) if kind == "main" else self.thread_of(cid)
+        if thread is None and self.active:
+            try:
+                await self.pull()
+            except CloudError:
+                pass  # noted by pull(); the chat begins here then
+            thread = self.thread_of(cid)
+        if thread is None:
+            thread = self._new_thread(cid, title, device, device_name)
+        elif not self._mine(thread):
+            return None
+        if self.cid_of(thread.id) is None:
+            self.state["cids"][thread.id] = cid
+            self.state["titles"][thread.id] = thread.title
+            self._save()
+            self._adopt(thread.id)
+        return thread
+
+    def claim(self, thread: Thread, mid: str) -> dict[str, Any] | None:
+        """The bubble the sync already brought for a message that is about to run: its text
+        reaches the agent by the run, not a second time through the pulled history."""
+        event = self._find_event(thread, mid)
+        if event is None:
+            return None
+        event.pop("sync_pending_history", None)
+        if not thread.busy:
+            thread.agent.messages = [m for m in thread.agent.messages if m.meta.get("mid") != mid]
+        return event
+
+    def find(self, mid: str) -> tuple[Thread, dict[str, Any]] | None:
+        """A message by its id, in whichever chat it is."""
+        for thread in self.svc.threads.values():
+            event = self._find_event(thread, mid)
+            if event is not None:
+                return thread, event
+        return None
+
+    def mid_of(self, thread: Thread, event: dict[str, Any]) -> str:
+        """The id a message has on every device, given now when it has none yet."""
+        if not event.get("mid"):
+            event["mid"] = new_cid()
+            thread.timeline.save()
+        return str(event["mid"])
+
+    # ------------------------------------------------------------------ files
+    async def upload(self, event: dict[str, Any]) -> None:
+        """The files of one message onto the relay, each under its hash. What cannot go
+        (too large, gone, refused) stays a name."""
+        for f in [*(event.get("files") or []), *(event.get("made") or [])]:
+            if not isinstance(f, dict) or f.get("sha256") or not f.get("path"):
+                continue
+            try:
+                path = self.svc.resolve_workspace_path(str(f["path"]))
+                if not 0 < path.stat().st_size <= MAX_FILE_BYTES:
+                    continue
+                data = await asyncio.to_thread(path.read_bytes)
+                sha = (await asyncio.to_thread(hashlib.sha256, data)).hexdigest()
+                cloud = self.client.cloud
+                if not await cloud.has_blob(sha):
+                    await cloud.put_blob(sha, f.get("mime") or "application/octet-stream", data)
+                f["sha256"], f["size"] = sha, len(data)
+            except (CloudError, OSError, ValueError) as exc:
+                logger.debug("sync: {} stays here: {}", f.get("name"), exc)
+
+    async def _fetch_files(
+        self, wanted: list[tuple[Thread, dict[str, Any]]], session: tuple[int, int]
+    ) -> None:
+        """The files of messages from the other devices, so they open here too."""
+        for thread, event in wanted:
+            for f in event.get("files") or []:
+                if f.get("kind") != "remote" or not f.get("sha256"):
+                    continue
+                try:
+                    data, _mime = await self.client.cloud.get_blob(f["sha256"])
+                except CloudError as exc:
+                    logger.debug("sync: {} not fetched: {}", f.get("name"), exc)
+                    continue
+                if not self._current(session) or self.svc.threads.get(thread.id) is not thread:
+                    return
+                if hashlib.sha256(data).hexdigest() != f["sha256"] or f.get("kind") != "remote":
+                    continue
+                try:
+                    saved = self.svc.save_upload(str(f.get("name") or "file"), data)
+                except (OSError, ValueError):
+                    continue
+                f.update(path=saved.path, kind=saved.kind, size=saved.size)
+                f["mime"] = saved.mime or f.get("mime") or ""
+                self.svc.ui.patch(thread.id, event["id"], files=event["files"])
+
+    async def _files_travel(self) -> bool:
+        """Whether the account lets files travel with the chats (the relay's switch)."""
+        try:
+            return bool((await self.client.state()).get("media_enabled"))
+        except CloudError:
+            return False
+
     # ------------------------------------------------------------------ push
     def _attachments(self, ev: dict[str, Any]) -> list[dict[str, Any]]:
         out = []
-        for f in ev.get("files") or []:
+        for f in [*(ev.get("files") or []), *(ev.get("made") or [])]:
             if isinstance(f, dict):
-                out.append(
-                    {
-                        "name": str(f.get("name") or "")[:200],
-                        "mime": str(f.get("mime") or "")[:100],
-                        "size": int(f.get("size") or 0),
-                    }
-                )
+                item = {
+                    "name": str(f.get("name") or "")[:200],
+                    "mime": str(f.get("mime") or "")[:100],
+                    "size": int(f.get("size") or 0),
+                }
+                if f.get("sha256"):
+                    item["sha256"] = str(f["sha256"])
+                out.append(item)
         return out
 
     def _unsynced(self, thread: Thread, cid: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
@@ -1020,6 +1127,15 @@ class ConversationSync:
                     pending.append((thread, ev))
             if not conversations and not messages:
                 break
+            with_files = [
+                (e, w) for (_, e), w in zip(pending, messages, strict=True) if "attachments" in w
+            ]
+            if with_files and await self._files_travel():
+                for ev, wire in with_files:
+                    await self.upload(ev)
+                    wire["attachments"] = self._attachments(ev)
+                if not self._current(session):
+                    return {"pushed": pushed}
             sent = True
             # Keep stable message IDs even if the server commits and its reply is lost.
             for thread in {t.id: t for t, _ in pending}.values():
@@ -1163,12 +1279,13 @@ class ConversationSync:
             convs.sort(key=lambda c: int(c.get("seq") or 0))
             msgs.sort(key=lambda m: int(m.get("seq") or 0))
             self._applying = True
+            brought: list[tuple[Thread, dict[str, Any]]] = []
             try:
                 for row in convs:
                     self._apply_conversation(row)
                     applied += 1
                 for row in msgs:
-                    self._apply_message(row)
+                    self._apply_message(row, brought)
                     applied += 1
             finally:
                 self._applying = False
@@ -1177,6 +1294,9 @@ class ConversationSync:
                 if thread is not None and self._eligible(thread):
                     self.restore_pending_history(thread)
                     self._checkpoint(thread)
+            if brought:
+                fetch = self._fetch_files(brought[-MAX_FETCHED:], session)
+                self._keep(asyncio.create_task(fetch, name="sync-files"))
             self.state.pop("refresh_sides", None)
             if not replay:
                 cursor = int(out.get("cursor") or 0)
@@ -1246,17 +1366,28 @@ class ConversationSync:
         if device and device == self.svc.hub.device_id:
             # ours, but the mapping was lost (a reset): no second copy
             return
-        created = self.svc.create_thread(title or "Side chat")
-        created.origin_device = device
-        created.origin_device_name = str(row.get("device_name") or "")
+        created = self._new_thread(cid, title, device, str(row.get("device_name") or ""))
         created.created_at = _iso(row.get("created_at"))
         created.updated_at = _iso(row.get("updated_at"))
+        self.svc._save_index()
+        self.svc.bus.publish({"kind": "thread", "thread": created.meta()})
+
+    def _new_thread(self, cid: str, title: str, device: str, device_name: str) -> Thread:
+        """A side chat that began on another device, tied to its ``cid``."""
+        applying, self._applying = self._applying, True
+        try:
+            created = self.svc.create_thread(title or "Side chat")
+        finally:
+            self._applying = applying
+        created.origin_device = device
+        created.origin_device_name = device_name
         self.state["cids"][created.id] = cid
         self.state["titles"][created.id] = created.title
         self._save()
         self._adopt(created.id)
         self.svc._save_index()
         self.svc.bus.publish({"kind": "thread", "thread": created.meta()})
+        return created
 
     def _find_event(self, thread: Thread, mid: str) -> dict[str, Any] | None:
         for ev in thread.timeline.events:
@@ -1264,7 +1395,9 @@ class ConversationSync:
                 return ev
         return None
 
-    def _apply_message(self, row: dict[str, Any]) -> None:
+    def _apply_message(
+        self, row: dict[str, Any], brought: list[tuple[Thread, dict[str, Any]]] | None = None
+    ) -> None:
         cid = str(row.get("cid") or "")
         mid = str(row.get("mid") or "")
         if not cid or not mid:
@@ -1307,7 +1440,7 @@ class ConversationSync:
             event["truncated"] = True
         attachments = row.get("attachments")
         if isinstance(attachments, list) and attachments:
-            # names and sizes only: the files stayed on the device they were made on
+            # the files themselves follow when they are on the relay (:meth:`_fetch_files`)
             event["files"] = [
                 {
                     "name": str(a.get("name") or ""),
@@ -1315,11 +1448,14 @@ class ConversationSync:
                     "mime": str(a.get("mime") or ""),
                     "path": "",
                     "kind": "remote",
+                    **({"sha256": str(a["sha256"])} if a.get("sha256") else {}),
                 }
                 for a in attachments
                 if isinstance(a, dict)
             ]
         ev = thread.timeline.add(event)
+        if brought is not None and any(f.get("sha256") for f in event.get("files") or []):
+            brought.append((thread, ev))
         # in time order with what is here already (add() appends; the sort is stable, so a
         # local event with the same second stays in front — C8: ties, local first)
         thread.timeline.events.sort(key=lambda e: str(e.get("ts") or ""))

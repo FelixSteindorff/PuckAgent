@@ -134,7 +134,7 @@ enum NanoMusePlanHandover {
         let prompt = routine.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         var body: [String: Any] = [
             "op": "routine_new", "kind": "task", "paused": !routine.enabled,
-            "text": label.isEmpty || prompt.hasPrefix(label) ? prompt : "\(label): \(prompt)",
+            "title": String(label.prefix(80)), "text": prompt.isEmpty ? label : prompt,
         ]
         let time = NanoMuseDay.clock(hour: routine.hour, minute: routine.minute)
         switch routine.repeatMode {
@@ -163,9 +163,14 @@ enum NanoMusePlanHandover {
 
 /// One VoiceOver stop per entry: a double tap edits it, the actions do the rest.
 struct NanoMuseServerPlanSection: View {
+    enum Part { case all, goals, routines }
+    /// Only the goals with what matters to the person, or only what repeats.
+    var part = Part.all
     var onNewGoal: (() -> Void)?
     var onNewRoutine: () -> Void = {}
     @ObservedObject private var store = NanoMuseServerPlan.shared
+    @ObservedObject private var rooms = NanoMuseServerRooms.shared
+    @State private var editingEvent: NanoMuseServerRoomsData.Trigger?
     @State private var editingGoal: NanoMuseServerPlan.Goal?
     @State private var editingRoutine: NanoMuseServerPlan.Routine?
     @State private var deleting: Removal?
@@ -186,34 +191,85 @@ struct NanoMuseServerPlanSection: View {
         let run: () -> Void
     }
 
+    private var goals: [NanoMuseServerPlan.Goal] { part == .routines ? [] : store.plan.goals }
+    /// What comes once is under Now, in *Planned or waiting*.
+    private var routines: [NanoMuseServerPlan.Routine] {
+        part == .goals ? [] : part == .all ? store.plan.routines : store.plan.routines.filter { !($0.repeat ?? "").isEmpty }
+    }
+
+    /// Running ones first, those at a time before those on an event; the paused ones last.
+    private enum Entry: Identifiable {
+        case timed(NanoMuseServerPlan.Routine)
+        case event(NanoMuseServerRoomsData.Trigger)
+
+        var id: String {
+            switch self {
+            case .timed(let routine): return routine.id
+            case .event(let event): return event.id
+            }
+        }
+
+        var paused: Bool {
+            switch self {
+            case .timed(let routine): return routine.paused
+            case .event(let event): return event.paused
+            }
+        }
+    }
+
+    private var entries: [Entry] {
+        let events = part == .goals ? [] : rooms.data?.triggers.items.items ?? []
+        let all = routines.map(Entry.timed) + events.map(Entry.event)
+        return all.filter { !$0.paused } + all.filter(\.paused)
+    }
+
+    private func routineRow(_ entry: Entry) -> some View {
+        switch entry {
+        case .timed(let routine):
+            return row(symbol: "clock", kind: AppLocalized("Routine"), title: routine.name, detail: routine.detail, open: { editingRoutine = routine }, acts: acts(routine))
+        case .event(let event):
+            return row(symbol: "bolt", kind: AppLocalized("Routine"), title: event.name, detail: event.detail, open: { editingEvent = event }, acts: acts(event))
+        }
+    }
+
     var body: some View {
         if store.writable || !store.plan.goals.isEmpty || !store.plan.routines.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text(AppLocalized("On the server")).font(.headline).accessibilityAddTraits(.isHeader)
-                Text(store.plan.goals.isEmpty && store.plan.routines.isEmpty
+                Text(part == .routines ? AppLocalized("Routines") : AppLocalized("On the server")).font(.headline).accessibilityAddTraits(.isHeader)
+                Text(part == .routines ? AppLocalized("I do these by myself: at a time, or when something happens. What comes only once is under Now.")
+                     : goals.isEmpty && entries.isEmpty
                      ? AppLocalized("Nothing here yet. A goal is something I work on over days, a routine something I do at a set time.")
                      : AppLocalized("The server works on these by itself, day and night. You can change them here or on any other device."))
                     .font(.subheadline).foregroundStyle(.secondary)
+                if part == .routines, store.writable {
+                    Button(AppLocalized("New routine"), action: onNewRoutine)
+                        .buttonStyle(.bordered)
+                        .tint(NanoMuseTones.action)
+                }
+                if part == .routines, entries.isEmpty {
+                    Text(AppLocalized("Nothing yet. For example: every weekday morning, summarize the unread mail; or when the landlord writes, draft a reply."))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(store.plan.goals) { goal in
+                    ForEach(goals) { goal in
                         row(symbol: "target", kind: AppLocalized("Goal"), title: goal.title, detail: goal.detail, open: { editingGoal = goal }, acts: acts(goal))
                     }
-                    ForEach(store.plan.routines) { routine in
-                        row(symbol: "clock", kind: AppLocalized("Routine"), title: routine.text, detail: routine.detail, open: { editingRoutine = routine }, acts: acts(routine))
-                    }
+                    ForEach(entries) { routineRow($0) }
                 }
-                if store.writable {
+                if store.writable, part != .routines {
                     HStack(spacing: 12) {
                         if let onNewGoal { Button(AppLocalized("New goal"), action: onNewGoal) }
-                        Button(AppLocalized("New routine"), action: onNewRoutine)
+                        if part != .goals { Button(AppLocalized("New routine"), action: onNewRoutine) }
                     }
                     .buttonStyle(.bordered)
                     .tint(NanoMuseTones.action)
                 }
-                if let interests = store.plan.interests { interestList(interests) }
+                if part != .routines, let interests = store.plan.interests { interestList(interests) }
             }
             .sheet(item: $editingGoal) { NanoMuseServerGoalEditor(goal: $0) }
             .sheet(item: $editingRoutine) { NanoMuseServerRoutineEditor(routine: $0) }
+            .sheet(item: $editingEvent) { NanoMuseServerEventEditor(event: $0) }
+            .onAppear { if part != .goals { rooms.refresh() } }
             .alert(deleting?.title ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
                 Button(AppLocalized("Delete"), role: .destructive) {
                     if let gone = deleting { change(["op": gone.op, "id": gone.id], said: AppLocalized("Deleted")) }
@@ -291,14 +347,23 @@ struct NanoMuseServerPlanSection: View {
     }
 
     private func acts(_ routine: NanoMuseServerPlan.Routine) -> [Act] {
-        var all = [Act(title: AppLocalized("Edit"), symbol: "pencil") { editingRoutine = routine }]
-        if !routine.paused {
-            all.append(Act(title: AppLocalized("Run now"), symbol: "play") { change(["op": "routine_run", "id": routine.id], said: AppLocalized("The server is on it")) })
+        acts(op: "routine", id: routine.id, name: routine.name, paused: routine.paused) { editingRoutine = routine }
+    }
+
+    private func acts(_ event: NanoMuseServerRoomsData.Trigger) -> [Act] {
+        acts(op: "trigger", id: event.id, name: event.name, paused: event.paused) { editingEvent = event }
+    }
+
+    /// The same for every routine, whatever sets it going.
+    private func acts(op: String, id: String, name: String, paused: Bool, edit: @escaping () -> Void) -> [Act] {
+        var all = [Act(title: AppLocalized("Edit"), symbol: "pencil", run: edit)]
+        if !paused {
+            all.append(Act(title: AppLocalized("Run now"), symbol: "play") { change(["op": op + "_run", "id": id], said: AppLocalized("The server is on it")) })
         }
-        all.append(Act(title: routine.paused ? AppLocalized("Resume") : AppLocalized("Pause"), symbol: routine.paused ? "play.circle" : "pause") {
-            change(["op": "routine_change", "id": routine.id, "paused": !routine.paused], said: routine.paused ? AppLocalized("Goes on") : AppLocalized("Paused"))
+        all.append(Act(title: paused ? AppLocalized("Resume") : AppLocalized("Pause"), symbol: paused ? "play.circle" : "pause") {
+            change(["op": op + "_change", "id": id, "paused": !paused], said: paused ? AppLocalized("Goes on") : AppLocalized("Paused"))
         })
-        all.append(Act(title: AppLocalized("Delete"), symbol: "trash", destructive: true) { deleting = Removal(op: "routine_delete", id: routine.id, title: String(routine.text.prefix(80))) })
+        all.append(Act(title: AppLocalized("Delete"), symbol: "trash", destructive: true) { deleting = Removal(op: op + "_delete", id: id, title: String(name.prefix(80))) })
         return all
     }
 
@@ -505,12 +570,14 @@ struct NanoMuseServerGoalEditor: View {
 
 struct NanoMuseServerRoutineEditor: View {
     let routine: NanoMuseServerPlan.Routine
+    @State private var name: String
     @State private var text: String
     @State private var cadence: NanoMuseCadence
     @State private var at: Date
 
     init(routine: NanoMuseServerPlan.Routine) {
         self.routine = routine
+        _name = State(initialValue: String(routine.name.prefix(80)))
         _text = State(initialValue: routine.text)
         _cadence = State(initialValue: NanoMuseCadence(spec: routine.repeat ?? ""))
         _at = State(initialValue: routine.nextDate ?? Date().addingTimeInterval(3600))
@@ -518,6 +585,9 @@ struct NanoMuseServerRoutineEditor: View {
 
     var body: some View {
         NanoMusePlanForm(title: AppLocalized("Edit routine"), ready: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, body_: change) {
+            Section(AppLocalized("Name")) {
+                TextField(AppLocalized("Name"), text: $name)
+            }
             Section(AppLocalized("What to do")) {
                 TextEditor(text: $text).frame(minHeight: 120).accessibilityLabel(Text(AppLocalized("What to do")))
             }
@@ -529,12 +599,48 @@ struct NanoMuseServerRoutineEditor: View {
     }
 
     private func change() -> [String: Any] {
-        var body: [String: Any] = ["op": "routine_change", "id": routine.id, "text": text]
+        var body: [String: Any] = ["op": "routine_change", "id": routine.id, "text": text, "title": name]
         let spec = cadence.spec
         if spec != routine.repeat ?? "" || (spec.isEmpty && at != routine.nextDate) {
             body["repeat"] = spec
             if spec.isEmpty { body["at"] = ISO8601DateFormatter().string(from: at) }
         }
+        return body
+    }
+}
+
+/// A routine that runs when something happens, opened for a change.
+struct NanoMuseServerEventEditor: View {
+    let event: NanoMuseServerRoomsData.Trigger
+    @State private var name: String
+    @State private var text: String
+    @State private var choice: NanoMuseEventChoice
+
+    init(event: NanoMuseServerRoomsData.Trigger) {
+        self.event = event
+        _name = State(initialValue: String(event.name.prefix(80)))
+        _text = State(initialValue: event.text ?? "")
+        _choice = State(initialValue: NanoMuseEventChoice(kind: event.kind, match: event.match ?? "", lead: event.lead_minutes ?? 30))
+    }
+
+    var body: some View {
+        NanoMusePlanForm(title: AppLocalized("Edit routine"), ready: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, body_: change) {
+            Section(AppLocalized("Name")) {
+                TextField(AppLocalized("Name"), text: $name)
+            }
+            Section(AppLocalized("What to do")) {
+                TextEditor(text: $text).frame(minHeight: 120).accessibilityLabel(Text(AppLocalized("What to do")))
+            }
+            Section(AppLocalized("When it runs")) { Text(event.when) }
+            NanoMuseEventFields(choice: $choice, available: nil)
+        }
+    }
+
+    private func change() -> [String: Any] {
+        var body: [String: Any] = ["op": "trigger_change", "id": event.id, "text": text, "match": choice.match.trimmingCharacters(in: .whitespacesAndNewlines)]
+        // A name left as it was goes on following the text, or the language.
+        if name != String(event.name.prefix(80)) { body["title"] = name }
+        if event.kind == "event" { body["lead_minutes"] = choice.lead }
         return body
     }
 }

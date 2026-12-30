@@ -16,6 +16,7 @@ import { IconCheck, IconImage, IconVideo } from './icons.tsx'
 import { useLive, type LiveMotion, type MotionMood } from './live.ts'
 import { SlotPicker, useModels } from './ModelsSection.tsx'
 import { UnavailableLine, useProviders } from './OwnKey.tsx'
+import { num } from './numbers.ts'
 
 export interface MediaView {
   imageModel: string
@@ -34,7 +35,7 @@ function Switch({ checked, onChange, label, disabled }: { checked: boolean; onCh
 }
 
 function sizeOf(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes >= 1024 * 1024) return `${num(bytes / (1024 * 1024), 1)} MB`
   return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 

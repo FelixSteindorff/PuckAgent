@@ -17,10 +17,26 @@ import { IconAlarm, IconBulb, IconCheckCircle, IconMessage, IconTarget } from '.
 import { IDEAS_PANEL } from './panels.ts'
 import { nav, roomsCall, useRooms, type Idea } from './rooms.ts'
 import { peekWin } from './win.ts'
+import { ServerIdeas } from './ServerRooms.tsx'
 import { Empty, MoreButton, RoomToggle, Sheet } from './ui.tsx'
 
 export function makeIdeasPanel(t: Translate) {
+  const LocalIdeas = makeLocalIdeas(t)
+  /** With an always-on server the ideas are its own, the same on every device. */
   return function IdeasPanel(): ReactNode {
+    const { serverRooms, ideas } = useRooms()
+    if (!serverRooms) return h(LocalIdeas)
+    return h('div', { className: 'nm-room' },
+      h('div', { className: 'nm-room-top', 'data-window-drag': true }),
+      h('div', { className: 'nm-room-head', 'data-window-drag': true },
+        h(RoomToggle, { t, panel: IDEAS_PANEL }),
+        h('h1', { className: 'nm-room-title' }, t('railIdeas'))),
+      h('div', { className: 'nm-room-body' }, h('div', { className: 'nm-room-inner' }, h(ServerIdeas, { t, rooms: serverRooms, catalogue: ideas.items }))))
+  }
+}
+
+function makeLocalIdeas(t: Translate) {
+  return function LocalIdeas(): ReactNode {
     const rooms = useRooms()
     const [openId, setOpenId] = useState<string | undefined>()
     const [error, setError] = useState<string | undefined>()

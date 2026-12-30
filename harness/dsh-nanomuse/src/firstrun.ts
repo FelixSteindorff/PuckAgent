@@ -148,6 +148,10 @@ export function isZh(lang: string): boolean {
   return lang.toLowerCase().startsWith('zh')
 }
 
+export function isDe(lang: string): boolean {
+  return lang.toLowerCase().startsWith('de')
+}
+
 /** The three opening paragraphs, in the person's language; the phone's words, with the computer in the phone's place. */
 export function introLines(lang: string): [string, string, string] {
   if (isZh(lang)) {
@@ -155,6 +159,13 @@ export function introLines(lang: string): [string, string, string] {
       '你好，我是 Puck，住在你电脑里的私人助理。让我替你分担几件事。',
       '先说说我怎么工作：\n\n- 我就在这台电脑上工作，能跑命令、打开网页、填表单。\n- 你指给我的文件和文件夹，我能读、能整理；提醒和定时任务也可以交给我。\n- 我会按你的权限设置，在需要时请你确认。\n- 对话会发给你使用的模型。开启对话同步后，Puck Server 也会将对话同步到其他设备。你可以在「数据控制」里关闭同步。',
       '开始之前，我该怎么称呼你？',
+    ]
+  }
+  if (isDe(lang)) {
+    return [
+      'Hallo, ich bin Puck, der Assistent, der auf deinem Computer wohnt. Lass mich dir ein paar Dinge abnehmen.',
+      'Kurz dazu, wie ich arbeite:\n\n- Ich arbeite auf diesem Computer: Ich kann Befehle ausführen, Websites öffnen und Formulare ausfüllen.\n- Ich kann die Dateien und Ordner lesen und ordnen, die du mir zeigst, und mich um Erinnerungen und geplante Aufgaben kümmern.\n- Deine Berechtigungen bestimmen, wann ich um Bestätigung bitte.\n- Deine Nachrichten gehen an das Modell, das du nutzt. Ist der Abgleich der Chats an, gleicht Puck Server sie auch zwischen deinen Geräten ab. Unter „Datenkontrolle“ kannst du ihn ausschalten.',
+      'Bevor wir anfangen: Wie soll ich dich nennen?',
     ]
   }
   return [

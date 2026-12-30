@@ -170,7 +170,8 @@ function groupLabel(t: Translate, group: Group): string {
 const GROUP_ORDER: Group[] = ['builtin', 'preset', ...CATEGORY_ORDER, 'infra']
 
 export function makeConnectorsSection(t: Translate) {
-  const lang = t('langTag') === 'zh' ? 'zh' : 'en'
+  const tag: string = t('langTag')
+  const lang = tag === 'zh' || tag === 'de' ? tag : 'en'
   const about = (service: CatalogueEntry) => service.about[lang]
 
   return function ConnectorsSection(): ReactNode {

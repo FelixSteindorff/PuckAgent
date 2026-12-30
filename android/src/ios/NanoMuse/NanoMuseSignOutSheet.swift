@@ -46,6 +46,6 @@ struct NanoMuseSignOutSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.puckHalf, .large])
     }
 }

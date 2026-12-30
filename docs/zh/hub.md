@@ -95,6 +95,17 @@ hub 传递以下请求：
 
 Python 运行时把 `notify` 的标题和正文作为普通文本交给系统，包括引号、换行和开头的连字符。每个字段会移除 NUL 字符并限制为 400 个字符；空标题使用 `nanoMuse`。系统无法显示通知时，结果仍返回 `shown: false`。通知权限和 Hub 消息格式不变。
 
+### 账户的服务器 {#the-account-s-server}
+
+账户里可以有一台常开的服务器：设置了 `[server] share_url` 的那个 runtime，`server/install.sh` 会设置好。只有它会声明 `chat.send`、`chat.watch`、`chat.status`、`chat.stop` 和 `chat.seen`，所以手机不会把普通电脑当成服务器。iPhone 自己不思考：在手机上写的消息会在服务器上的同一个同步对话里运行，手机只显示过程。
+
+- `chat.send {chat {cid, kind, title}, mid, text, attachments, language, attempt}` 保存消息并立即返回。同一个 `mid` 再发一次不会重复运行；只有更大的 `attempt`（用户自己点“重试”）才会再运行一次。附件先用 `PUT /v1/blobs/{sha256}` 上传。
+- `chat.watch {mid}` 回放并跟随各个步骤，每次最多十分钟；运行本身没有 Hub 的时间限制。
+- `chat.status {mid}` 返回 `unknown`、`accepted`、`completed`、`failed`、`cancelled` 或 `interrupted`。断线后手机先问这个。
+- `chat.stop {mid, attempt}` 是停止按钮，对正在接收附件或尚未到达的消息同样有效，这次尝试不会运行；`chat.seen {mid}` 表示答案已经显示，否则服务器会在四秒后发通知。
+
+`phone.tool {area, args[], file?}` 方向相反：服务器向 iPhone 要一样它自己的数据，例如照片、位置、健康、HomeKit 或日历。应用直接执行这一条命令，不启动 Linux，并遵守手机上已给的权限。应用关闭时，工具会明确说明，不会一直等待。
+
 ### 在手机上回答电脑自身任务的审批 {#a-computer-s-own-cards-on-the-phone}
 
 桌面版执行定时任务时，电脑旁可能没人，因此会把审批卡片推送给账号下的手机。这些卡片没有对应的远程调用，使用中继 0.31 的推送机制，见[消息帧](#frames)。只有 `welcome.server.features` 包含 `event_push` 时，电脑才发送；中继只交给 `hello` 中声明了 `approve.any` 的设备，目前是 Android 和 iPhone App。

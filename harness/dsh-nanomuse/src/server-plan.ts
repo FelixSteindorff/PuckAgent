@@ -31,6 +31,8 @@ export interface ServerGoal {
 
 export interface ServerRoutine {
   id: string
+  /** Its short name; the text, from a runtime that sends none. */
+  title: string
   text: string
   repeat: string
   /** ISO time of the next run. */
@@ -56,6 +58,8 @@ export interface ServerPlan {
   present?: boolean
   /** It takes changes from the account's devices, so new goals and routines go there. */
   writable?: boolean
+  /** Its other rooms (server-rooms.ts): a stamp that moves when they change, and how much waits for the person. */
+  rooms?: { stamp: string; waiting: number }
 }
 
 const text = (value: unknown, max: number): string => (typeof value === 'string' ? value.trim().slice(0, max) : '')
@@ -71,9 +75,11 @@ export function parseServerPlan(content: string): ServerPlan {
   } catch {
     // an older or damaged document: show nothing rather than fail the sync
   }
+  const rooms = raw.rooms && typeof raw.rooms === 'object' ? (raw.rooms as Record<string, unknown>) : undefined
   return {
     ...(Array.isArray(raw.goals) ? { present: true } : {}),
     ...(raw.writable === true ? { writable: true } : {}),
+    ...(rooms && text(rooms.stamp, 80) ? { rooms: { stamp: text(rooms.stamp, 80), waiting: Math.max(0, Number(rooms.waiting) || 0) } } : {}),
     ...(Array.isArray(raw.interests) ? { interests: rows(raw.interests).filter((i) => text(i.topic, 1)).map((i) => ({ id: text(i.id, 80), topic: text(i.topic, 200), level: Math.min(5, Math.max(1, Number(i.level) || 2)), chosen: i.chosen === true })) } : {}),
     goals: rows(raw.goals).filter((g) => text(g.title, 1)).map((g) => {
       const progress = text(g.progress, 12)
@@ -84,7 +90,7 @@ export function parseServerPlan(content: string): ServerPlan {
         steps: rows(g.steps, 20).map((s) => ({ index: Number(s.index) || 0, title: text(s.title, 200), done: s.status === 'done' || s.status === 'skipped' })),
       }
     }),
-    routines: rows(raw.routines).filter((r) => text(r.text, 1)).map((r) => ({ id: text(r.id, 80), text: text(r.text, 2000), repeat: text(r.repeat, 60), nextAt: text(r.next_at, 40), paused: r.status === 'paused' })),
+    routines: rows(raw.routines).filter((r) => text(r.text, 1)).map((r) => ({ id: text(r.id, 80), title: text(r.title, 80) || text(r.text, 2000), text: text(r.text, 2000), repeat: text(r.repeat, 60), nextAt: text(r.next_at, 40), paused: r.status === 'paused' })),
   }
 }
 

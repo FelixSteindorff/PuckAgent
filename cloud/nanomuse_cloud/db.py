@@ -2823,6 +2823,25 @@ class Database:
                 c.execute(f"DELETE FROM blobs WHERE sha256 IN ({marks})", page)
             return n, gone
 
+    def sweep_uploads(self, before: int, limit: int = 2000) -> list[str]:
+        """Files put up on their own and not used since ``before`` that no turn, profile or
+        synced conversation names: their rows and references removed, the hashes answered."""
+        with self.tx() as c:
+            gone = [
+                r[0]
+                for r in c.execute(
+                    "SELECT sha256 FROM blobs b WHERE last_used_at<? "
+                    "AND NOT EXISTS (SELECT 1 FROM blob_refs r WHERE r.sha256=b.sha256 AND r.owner<>'upload') LIMIT ?",
+                    (before, limit),
+                ).fetchall()
+            ]
+            for i in range(0, len(gone), 500):
+                page = gone[i : i + 500]
+                marks = ",".join("?" * len(page))
+                c.execute(f"DELETE FROM blob_refs WHERE sha256 IN ({marks})", page)
+                c.execute(f"DELETE FROM blobs WHERE sha256 IN ({marks})", page)
+            return gone
+
     @staticmethod
     def _drop_orphans(c: sqlite3.Cursor, candidates: list[str]) -> list[str]:
         """Of ``candidates``, the files nobody references any more: their rows removed, the

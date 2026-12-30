@@ -77,6 +77,7 @@ export function parseCatalogue(raw: unknown): ProviderEntry[] {
       defaults,
       note: typeof r.note === 'string' ? r.note : '',
       note_zh: typeof r.note_zh === 'string' ? r.note_zh : '',
+      note_de: typeof r.note_de === 'string' ? r.note_de : '',
       verified: typeof r.verified === 'string' ? r.verified : '',
     }
     if (url(r.base_url_global)) entry.base_url_global = url(r.base_url_global)

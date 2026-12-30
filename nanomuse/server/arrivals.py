@@ -118,6 +118,9 @@ class Arrivals:
         store = self.service.app.triggers
         if not store.active("mail") and not store.active("watch"):
             self._tune_bells([])
+            # nothing looks at the inbox: mail that comes until one does again is not told
+            # afterwards, as with the calendar below
+            store.forget_marks("mail_uid:")
             return
         self._tune_bells(self.service.settings.connectors.email.mailboxes())
         await self.service._poll_mail()

@@ -628,6 +628,8 @@ class MCPToolPolicy(BaseModel):
     risk: RiskLevel | None = None
     egress: bool | None = None
     reads_private_data: bool | None = None
+    # What it returns is public (news, a search): opening an address from it does not ask
+    public_source: bool | None = None
 
 
 class MCPServerSettings(BaseModel):
@@ -650,6 +652,8 @@ class MCPServerSettings(BaseModel):
     # address does not. Set it to say otherwise.
     egress: bool | None = None
     reads_private_data: bool = False
+    # every tool of the server only returns public content; see MCPToolPolicy
+    public_source: bool = False
     # per-tool overrides, by the tool's own name on the server
     tools: dict[str, MCPToolPolicy] = Field(default_factory=dict)
     # seconds the handshake (connect, initialize, the tool list) and one call may take; a

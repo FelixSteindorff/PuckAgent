@@ -38,6 +38,9 @@ class CallAssessment(BaseModel):
     # The destination was set by the owner in the settings (the search provider, the
     # mail server), not chosen by the model: taint tracking treats it like the allowlist.
     egress_configured: bool = False
+    # The full address, when the call only reads it (a plain GET): one this conversation has
+    # already seen in a public place is opened without a question (nanomuse/links.py).
+    reads_address: str | None = None
     # What a standing approval for this call should be bound to: a host, a recipient, a
     # program name. Defaults to ``egress_target``; ``None`` means "the whole tool".
     target: str | None = None

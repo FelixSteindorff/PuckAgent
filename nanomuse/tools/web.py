@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import re
 import socket
 from typing import Any
 from urllib.parse import urlparse
@@ -15,6 +16,7 @@ from pydantic import Field
 
 from nanomuse import __version__
 from nanomuse.config import SearchSettings
+from nanomuse.links import find_links, may_redirect, page_links
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.search import WebSearchProvider
 from nanomuse.tools.base import BaseTool, CallAssessment, int_arg
@@ -61,6 +63,10 @@ def _is_private_host(host: str) -> bool:
 
 
 MAX_REDIRECTS = 5
+REDIRECT_REFUSED = (
+    "the page sends on to {url}, a host that is not on the allowlist, and private data was read "
+    "in this conversation; nothing was sent there"
+)
 # a page is read up to here (8 MB); `max_chars` cuts the text further
 MAX_BODY_BYTES = 8 * 1024 * 1024
 
@@ -91,11 +97,14 @@ async def fetch_public(
             resp = await c.send(c.build_request("GET", url), stream=True)
             try:
                 if resp.is_redirect and "location" in resp.headers:
-                    url = (
+                    onward = (
                         str(resp.next_request.url)
                         if resp.next_request
                         else resp.headers["location"]
                     )
+                    if not may_redirect(url, onward):
+                        raise PermissionError(REDIRECT_REFUSED.format(url=onward))
+                    url = onward
                     continue
                 body = await read_capped(resp, MAX_BODY_BYTES)
             finally:
@@ -134,7 +143,7 @@ class WebSearch(BaseTool):
     name: str = "web_search"
     description: str = (
         "Search the web. Returns titles, URLs and snippets. Use `web_fetch` to read a result in "
-        "full."
+        "full, with its address exactly as given."
     )
     parameters: dict[str, Any] = {
         "type": "object",
@@ -179,7 +188,7 @@ class WebSearch(BaseTool):
         lines = [r.render(i) for i, r in enumerate(results, 1)]
         if note:
             lines.insert(0, f"({note})")
-        return ToolResult(output="\n".join(lines))
+        return ToolResult(output="\n".join(lines), links=[r.url for r in results])
 
 
 class WebFetch(BaseTool):
@@ -187,7 +196,8 @@ class WebFetch(BaseTool):
     description: str = (
         "Fetch a public web page or API (HTTP GET only) and return its readable content as "
         "markdown/text (HTML is converted, JSON is pretty-printed). Use for reading articles, docs, "
-        "prices, schedules."
+        "prices, schedules. Pass an address exactly as a search result, a page or the user gave "
+        "it; one you change or make up may not be opened."
     )
     parameters: dict[str, Any] = {
         "type": "object",
@@ -208,6 +218,7 @@ class WebFetch(BaseTool):
             risk=RiskLevel.MODERATE,
             egress=True,
             egress_target=host_of(norm_url),
+            reads_address=norm_url or None,
             summary=f"web_fetch: {url[:160]}",
         )
 
@@ -233,12 +244,32 @@ class WebFetch(BaseTool):
         ctype = resp.headers.get("content-type", "")
         # parsing a page of a few megabytes takes seconds; off the loop so the server
         # keeps answering meanwhile
-        text = await asyncio.to_thread(_to_text, resp, ctype)
+        text, links = await asyncio.to_thread(_read, resp, ctype)
         if resp.status_code >= 400:
             return ToolResult(output=text[:max_chars], error=f"HTTP {resp.status_code}")
         if len(text) > max_chars:
             text = text[:max_chars] + f"\n... [truncated, {len(text)} chars total]"
-        return ToolResult(output=f"URL: {resp.url}\nContent-Type: {ctype}\n\n{text}")
+        return ToolResult(output=f"URL: {resp.url}\nContent-Type: {ctype}\n\n{text}", links=links)
+
+
+_ESCAPED = re.compile(r"\\([^\w\s])")
+
+
+def _is_html(resp: httpx.Response, ctype: str) -> bool:
+    start = resp.text.lstrip()[:15].lower()
+    return "html" in ctype or start.startswith(("<!doctype html", "<html"))
+
+
+def _read(resp: httpx.Response, ctype: str) -> tuple[str, list[str]]:
+    """The readable text and the addresses the page names or links to."""
+    text = _to_text(resp, ctype)
+    address = str(resp.url)
+    if "json" not in ctype and _is_html(resp, ctype):
+        # the addresses written out as text count like the links; html2text puts a backslash
+        # in front of some punctuation, which is not part of them
+        written = find_links(_ESCAPED.sub(r"\1", text))
+        return text, [address, *written, *page_links(resp.text, address)]
+    return text, [address, *find_links(resp.text.replace("\\/", "/"))]
 
 
 def _to_text(resp: httpx.Response, ctype: str) -> str:
@@ -247,7 +278,7 @@ def _to_text(resp: httpx.Response, ctype: str) -> str:
             return json.dumps(resp.json(), ensure_ascii=False, indent=2)
         except ValueError:
             return resp.text
-    if "html" in ctype or resp.text.lstrip()[:15].lower().startswith(("<!doctype html", "<html")):
+    if _is_html(resp, ctype):
         return html_to_markdown(resp.text)
     return resp.text
 

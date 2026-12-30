@@ -17,7 +17,7 @@ Where the browser sits in the order of things: the agent reaches a service throu
 | --- | --- | --- |
 | Runs | on the server, headless Chromium | in the nanoMuse app on the phone, an offscreen WebView |
 | Needs | `pip install "nanomuse[browser]" && playwright install chromium` (or the `-browser` Docker image) | the app connected, either flavour; the local build always has it |
-| Logins live in | `<workspace>/browser-profile/`, a persistent profile, so a login survives a restart | the app's WebView cookie store, on the phone |
+| Logins live in | `<workspace>/browser-profile/`, a persistent profile, so a login survives a restart; it is never listed, served or sent to another device | the app's WebView cookie store, on the phone |
 | Take over | from the browser card: tap the picture to click, type, press Enter | the same WebView slides up in the app: no reload, same cookies, your fingers on the real page |
 | Sites see | Chrome on Linux (or the profile's user agent) | Android WebView (or the profile's user agent) |
 

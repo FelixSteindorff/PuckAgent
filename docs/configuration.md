@@ -403,7 +403,7 @@ The approval card lists every host that may receive the query. If another provid
 
 DuckDuckGo searches, including fallback searches, use only `html.duckduckgo.com`. If the DuckDuckGo engine is unavailable, the search stops. The `region` argument (`cn-zh`, `us-en`) goes to providers that support it. Tavily, Parallel, Keenable and WebRouter take none.
 
-The Sentinel treats a configured search service as a destination you chose. If the provider is not configured, [taint tracking](sentinel.md#taint-tracking) checks the fallback host against your allowlist. Opening a result with `web_fetch` is a separate action.
+The Sentinel treats a configured search service as a destination you chose. If the provider is not configured, [taint tracking](sentinel.md#taint-tracking) checks the fallback host against your allowlist. Opening a result with `web_fetch` is a separate action, which works as long as the address is the one the search gave.
 
 ## `[triggers]`
 
@@ -497,10 +497,14 @@ call_timeout_s     = 120          # one call; over it the call fails and the run
 # one tool of a server may differ from the server's defaults
 [mcp.servers.tools.list_events]
 risk               = "moderate"
+[mcp.servers.tools.headlines]
+public_source      = true         # only public content: its links may be opened
 [mcp.servers.tools.delete_event]
 risk               = "sensitive"
 reads_private_data = false
 ```
+
+`public_source = true` says that what a tool returns is public: news, a search, a catalogue. After private data was read, an address from its result can then be opened with `web_fetch` ([seen addresses](sentinel.md#seen-addresses)). Set it only for tools that do nothing but read public content, never for one that stores what the agent gives it. It is off unless set, for the server or for one tool, and `reads_private_data` wins over it.
 
 `egress` left out is read from the address: a `url` on another host sends every argument of a call there, so it counts as egress to that host (taint tracking asks before a call that follows private data, unless the host is on `egress_allowlist`); a `command` or a loopback address does not. Set `egress` to say otherwise. The approval card and the audit log name the tool and the shape of its arguments (a string's length, a list's length, an object's keys), never their values.
 

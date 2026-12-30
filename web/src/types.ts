@@ -510,6 +510,8 @@ export interface CatalogueProvider {
   user_capabilities?: boolean;
   note: string;
   note_zh: string;
+  /** Missing on a runtime before 1.0.13. */
+  note_de?: string;
   verified: string;
   /** from the runtime: the slots using this provider today */
   configured?: string[];
@@ -546,6 +548,7 @@ export interface Guidance {
     one_key?: boolean;
     note?: string;
     note_zh?: string;
+    note_de?: string;
   }>;
   plans: Array<{ id: string; provider: string; name: string; auth: string; clients: string[]; covers: Capability[] }>;
   local?: Array<{ id: string; name: string; name_zh: string }>;
@@ -808,7 +811,7 @@ export interface ConnectorEntry {
   id: string;
   name: string;
   category?: string;
-  about: { en: string; zh: string };
+  about: { en: string; zh: string; de?: string };
   docs: string;
   /** how it lets the server in; missing for a service of the person's own */
   auth?: { kind: "oauth" | "key" | "none" | "auto"; where?: string; clientIdRequired?: boolean; clientSecretRequired?: boolean; developer?: string };
@@ -1523,6 +1526,8 @@ export interface FeedItem {
   quiet?: boolean;
   /** it happened on another device; `thread` is "" when that chat is not synced here */
   device_name?: string;
+  /** still at it: listed under Tasks, not in the Feed */
+  running?: boolean;
 }
 
 export interface WaitingFollowup {
@@ -1578,10 +1583,12 @@ export interface MailboxView {
 }
 
 export type TriggerKind = "mail" | "event" | "watch" | "hook" | "device";
-export type TriggerStatus = "active" | "cancelled";
+export type TriggerStatus = "active" | "paused" | "cancelled";
 
 export interface Trigger {
   id: string;
+  /** Its short name; "" for a watch nobody named, which each client calls by its own word. */
+  title?: string;
   kind: TriggerKind;
   /** Words that must all appear in the sender/subject (mail), title/place (event) or the device's name and kind (device); a hook's name. */
   match: string;
@@ -1617,6 +1624,8 @@ export type ReminderStatus = "active" | "paused" | "done" | "cancelled";
 
 export interface Reminder {
   id: string;
+  /** Its short name, given or taken from the text; a server up to 1.0.12 sends none. */
+  title?: string;
   text: string;
   kind: ReminderKind;
   thread: string;
@@ -1646,7 +1655,57 @@ export interface FileInfo {
   modified: string;
 }
 
+/** What a task is, and where it stands (nanomuse/server/tasks.py). */
+export type TaskKind = "approval" | "question" | "hold" | "proposal" | "step" | "routine" | "reminder" | "event" | "chat";
+export type TaskState = "waiting" | "running" | "elsewhere" | "queued" | "planned" | "paused" | "waiting_for" | "done" | "failed" | "stopped";
+export interface TaskRow {
+  id: string;
+  kind: TaskKind;
+  title: string;
+  detail: string;
+  /** steps: the goal they are for */
+  goal_id: string;
+  goal: string;
+  at: string | null;
+  state: TaskState;
+  thread: string;
+  thread_title: string;
+  event: string;
+  purpose?: string;
+  risk?: string;
+  /** a planned reminder or routine: its id and how it repeats ("" once) */
+  routine_id?: string;
+  repeat?: string;
+}
+export type TaskSection = "waiting" | "running" | "planned" | "done";
+
+export interface SavedPost {
+  id: string;
+  title: string;
+  body: string;
+  area: string;
+  ts: string;
+  saved_at: string;
+}
+
+/** `GET /api/rooms`: what every device of the account shows beside the chat. */
+export interface RoomsData {
+  stamp: string;
+  tasks: Record<TaskSection, TaskRow[]>;
+  ideas: { generated_at: string | null; source: string; busy: boolean; ideas: Array<Idea & { id: string }>; answered: string[] };
+  posts: SavedPost[];
+}
+
+/** A file of the Library, the chat it comes from and whether it is a favourite. */
+export interface LibraryFile extends FileInfo {
+  kind: "artifact" | "media" | "space";
+  starred: boolean;
+  thread: string;
+  thread_title?: string;
+}
+
 export type WsMessage =
+  | { kind: "rooms"; stamp: string; waiting: number }
   | { kind: "hello"; state: StateSnapshot }
   | { kind: "event"; event: TimelineEvent }
   | { kind: "update"; event: TimelineEvent }

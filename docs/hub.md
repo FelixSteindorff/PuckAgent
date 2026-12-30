@@ -199,6 +199,46 @@ any device of the account may answer.
 
 The Python runtime sends `notify` titles and messages as literal data to the operating system, including quotes, newlines and leading hyphens. It removes NUL characters and limits each field to 400 characters; an empty title uses `nanoMuse`. The response still reports `shown: false` if the operating system cannot display the notification. This does not change notification permissions or the Hub frame format.
 
+### The account's server
+
+One runtime of the account can be its always-on server: the one with `[server] share_url` set, as
+`server/install.sh` does. Only that one announces the five `chat.` actions, so a phone tells it
+from a computer that merely runs the runtime. The iPhone does not think for itself: a message
+written there runs in the same synced chat on the server, and the phone shows what happens. A
+`task` is something else, with a conversation of its own per device.
+
+- `chat.send {chat {cid, kind, title}, mid, text, attachments[{name, mime, size, sha256}],
+  language, attempt}` puts the message into that chat under the `mid` the phone gave it, saves it
+  and answers at once: `{state, attempt}`. The files are on the relay already
+  (`PUT /v1/blobs/{sha256}`). The same `mid` again never starts a second run; it answers what
+  became of the first. Only a higher `attempt`, the person's own *Try again*, runs a message that
+  ended once more. The same `mid` with other words is a `conflict`.
+- `chat.watch {mid}` replays the run's steps and follows it, ten minutes per call; the phone
+  calls again while the state is `accepted`. A run itself has no time limit of the hub's. The
+  `event` frames carry an `id`, so a repeated one changes a card and adds none. Stages: `status`,
+  `tool`, `tool_result`, `text {text, growing}` (the whole text so far; empty takes a draft
+  away), `question {text, pending}`, `approval`, `approval_result`.
+- `chat.status {mid}` answers `{state, attempt}`, where `state` is `unknown`, `accepted`,
+  `completed` (with the answer's `mid`, `text` and `attachments`), `failed`, `cancelled` or
+  `interrupted` (the server restarted). A phone that lost the connection asks this first.
+- `chat.stop {mid, attempt}` is the stop button. It also counts for a message whose files the
+  server is still fetching (`accepted` meanwhile) and for one that has not arrived yet: that
+  attempt ends as `cancelled` without a run. `chat.seen {mid}` says the answer is on the screen; without
+  it the server sends a notification four seconds after the answer.
+
+A message sent while the chat is at work joins that run, or answers its question. Cards go back
+with `approve`, and only the device that was shown a card may answer it. The question and the
+answer also arrive by [conversation sync](cloud.md#conversation-sync) under the same `mid`s, so
+every device has them once.
+
+`phone.tool {area, args[], file? {name, data}}` is the other direction: the server asks the
+iPhone for one thing of its own. The areas are `photos`, `location`, `health`, `homekit`,
+`calendar`, `reminders`, `weather`, `maps`, `clipboard`, `alarm`, `notification` and `device`.
+The app runs that one command without its Linux system, behind the permissions given on the
+phone, and answers `{ok, output, error?, files[{name, mime, data}]}` with the files in base64.
+The agent's tool for it is `phone_data`; what is deleted there or operates the home asks first.
+With Puck closed on the phone the tool says so instead of waiting.
+
 ### A computer's own cards on the phone
 
 A scheduled task on nanoMuse Desktop runs while nobody may be at the computer, so the cards of
@@ -477,10 +517,15 @@ computer's own hands) is in [every-device.md](every-device.md).
   (the socket, reconnect), [`harness/dsh-nanomuse/src/actions.ts`](../harness/dsh-nanomuse/src/actions.ts)
   (what this computer does for others, the card before a remote action); see [desktop.md](desktop.md).
 - iOS: [`NanoMuse/NanoMuseHub.swift`](../android/src/ios/NanoMuse/NanoMuseHub.swift):
-  `info`, `open`, `notify`, `task` (its `language` is honoured), `stop`; `screen` is
-  refused (`no_screen`), the shell and files actions with `not_supported`. A step of a
-  `task` that needs approval is not sent back as an `event`: with nanoMuse in front the
-  phone shows its own card, in the background the step is declined and the answer says so.
+  `info`, `open`, `notify`, `phone.tool`; `screen` is refused (`no_screen`), the shell and files
+  actions and `task` with `not_supported`, since the phone does not think for itself
+  ([above](#the-account-s-server)). Its own side of that is
+  [`NanoMuseServerChat.swift`](../android/src/ios/NanoMuse/NanoMuseServerChat.swift) (sending once,
+  following, asking after a disconnect),
+  [`NanoMuseServerOutbox.swift`](../android/src/ios/NanoMuse/NanoMuseServerOutbox.swift) (what still
+  waits), [`NanoMuseServerReply.swift`](../android/src/ios/NanoMuse/NanoMuseServerReply.swift) (the
+  steps in the chat) and
+  [`NanoMuseDeviceTools.swift`](../android/src/ios/NanoMuse/NanoMuseDeviceTools.swift) (`phone.tool`).
   The other way round, a `task` the phone sends (`@〈device〉`,
   [`NanoMuseDeviceMention.swift`](../android/src/ios/NanoMuse/NanoMuseDeviceMention.swift))
   has its `approval` events answered on the phone's card
@@ -496,7 +541,8 @@ computer's own hands) is in [every-device.md](every-device.md).
   (what this computer does for others), [`nanomuse/hub/service.py`](../nanomuse/hub/service.py)
   (incoming `task`s in a visible side chat, the `tool`/`tool_result`/`approval`/
   `approval_result` stages both ways, device threads), [`nanomuse/tools/devices.py`](../nanomuse/tools/devices.py)
-  (`devices`, `device_*`, `delegate`); `/api/cloud/*` and `/api/hub/*` in
+  (`devices`, `device_*`, `delegate`), [`nanomuse/hub/chat_turns.py`](../nanomuse/hub/chat_turns.py)
+  (`chat.*`), [`nanomuse/tools/phone_data.py`](../nanomuse/tools/phone_data.py) (`phone_data`); `/api/cloud/*` and `/api/hub/*` in
   [`nanomuse/server/api.py`](../nanomuse/server/api.py). Tests:
   `tests/test_hub.py` with a fake relay.
 - Web app: `DevicesScreen`, the device chats and the relayed approval cards in

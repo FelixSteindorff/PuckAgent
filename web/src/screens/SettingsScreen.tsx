@@ -383,7 +383,7 @@ export function SettingsScreen() {
               <div>
                 <div className="font-medium text-fg">
                   {s.sandbox.active ? t("Commands run in a sandbox") : t("Commands run without a sandbox")}
-                  <span className="text-muted font-normal"> · {s.sandbox.status}</span>
+                  <span className="text-muted font-normal"> · {t(s.sandbox.status)}</span>
                 </div>
                 <div className="text-muted mt-0.5">
                   {s.sandbox.active
@@ -515,7 +515,7 @@ export function SettingsScreen() {
               className="rounded-2xl bg-surface-2 px-3 py-2 text-[13.5px] outline-none"
             >
               {LOCALES.map((l) => (
-                <option key={l.value} value={l.value}>
+                <option key={l.value} value={l.value} lang={l.value === "auto" ? undefined : l.value}>
                   {l.value === "auto" ? t("Auto") : l.label}
                 </option>
               ))}
@@ -533,12 +533,12 @@ export function SettingsScreen() {
               className="rounded-2xl bg-surface-2 px-3 py-2 text-[13.5px] outline-none"
             >
               <option value="auto">{t("Match mine")}</option>
-              <option value="English">English</option>
-              <option value="中文">中文</option>
-              <option value="日本語">日本語</option>
-              <option value="Español">Español</option>
-              <option value="Deutsch">Deutsch</option>
-              <option value="Français">Français</option>
+              <option value="English" lang="en">English</option>
+              <option value="中文" lang="zh">中文</option>
+              <option value="日本語" lang="ja">日本語</option>
+              <option value="Español" lang="es">Español</option>
+              <option value="Deutsch" lang="de">Deutsch</option>
+              <option value="Français" lang="fr">Français</option>
             </select>
           </div>
         </Section>
@@ -990,7 +990,7 @@ function Row({
         {hint && <div className="text-[12.5px] text-muted leading-snug">{hint}</div>}
       </div>
       {action && (
-        <button type="button" onClick={action.onClick} className="shrink-0 rounded-full bg-accent px-3 py-1.5 text-[12.5px] font-medium text-white">
+        <button type="button" onClick={action.onClick} className="shrink-0 rounded-full bg-accent px-3 py-1.5 text-[12.5px] font-medium text-accent-fg">
           {action.label}
         </button>
       )}

@@ -286,7 +286,8 @@ guessing from counts. A turn is:
 It is written after the answer has left, off the request's path, and is never
 the reason a chat fails. It does not depend on *Help improve* (that switch is
 about the training set) or on *Sync conversations* (that is the apps' own
-copy of a chat); `RECORD_TURNS=0` on a relay you run keeps none of it.
+copy of a chat); `RECORD_TURNS=0` on a relay you run keeps none of it. The files of synced
+chats still travel there; one that no chat or profile names any more goes after seven days.
 The timestamp is captured when the reply finishes. Records from the same account
 are saved in that order, including replies with media, while other accounts can
 record independently. A failed write does not block that account's later turns.
@@ -619,7 +620,7 @@ keeps the same conversation ID.
 A conversation is `{cid, kind: main | side, title, device, device_name,
 created_at, updated_at, deleted, seq}` and a message `{mid, cid, seq, device,
 device_name, role: user | assistant, text, truncated, attachments[{name, mime,
-size}], created_at, deleted}`; `cid` and `mid` are opaque IDs the device makes (4–64
+size, sha256?}], created_at, deleted}` (`sha256` names the file at `/v1/blobs`); `cid` and `mid` are opaque IDs the device makes (4–64
 characters of `a-z 0-9 . _ : -`, folded to lower case), times are Unix seconds.
 Every accepted change takes the account's next `seq`; a device keeps the
 highest `cursor` it has pulled and asks for `since=` that. A push is idempotent
@@ -905,7 +906,10 @@ DELETE /v1/me/docs/{name}   Bearer                            → {deleted}
 GET  /v1/me/models/roles    Bearer                            → which model answers the chat and which the background work; only with `CLOUD_MODEL_ROLES=1` and a runtime's `/models/v1` as `UPSTREAM_BASE`
 PUT  /v1/me/models/roles    Bearer  {role, source, model}     → the same view; `role` is `chat` or `background`, an empty `source` goes back to the stand-in
 GET  /v1/me/plan             Bearer                            → the goals, routines and reminders the runtime keeps and carries out; same conditions as the model roles
-POST /v1/me/plan             Bearer  {op, id?, ...}            → the plan after the change; `op` is `goal_new`, `goal_change`, `goal_delete`, `goal_run` or the same with `routine_`; 400 bad change, 410 the entry is gone
+POST /v1/me/plan             Bearer  {op, id?, ...}            → the plan after the change; `op` is `goal_new`, `goal_change`, `goal_delete`, `goal_run` or the same with `routine_`, or one of the rooms' changes below; 400 bad change, 410 the entry is gone or already answered
+GET  /v1/me/rooms            Bearer                            → {stamp, tasks{waiting[], running[], planned[], done[]}, ideas{source, busy, ideas[], answered[]}, triggers{items[], available}, posts[]}; what the runtime works on, proposes and keeps, the same on every device
+GET  /v1/me/files            Bearer                            → {files: [{path, name, size, modified, kind, starred, thread, thread_title, chat}]}; what the runtime made, and what is starred; never the browser's profile
+GET  /v1/me/files/{path}     Bearer                            → the file's bytes; 410 for one that is gone, hidden or in the browser's profile
 GET  /v1/me/providers       Bearer  ?since_rev=0              → {enabled, rev, count, providers: [{id, rev, updated_at, device, deleted, provider?, label?, protocol?, base_url?, append_v1?, api_key?, models?, custom_models?, capabilities?, custom_user_agent?, azure_mode?, enabled?}]}
 PUT  /v1/me/providers/state Bearer  {enabled, device?}        → {enabled, rev, count}; false deletes every stored provider entry immediately
 PUT  /v1/me/providers/{id}  Bearer  {provider, label, protocol, base_url, api_key, ...} → {id, rev, updated_at, device, deleted, changed}; AES-256-GCM at rest; 400 local_url, url_userinfo, bad_api_key; 409 providers_sync_off, provider_limit
@@ -920,6 +924,19 @@ POST /v1/auth/delete        Bearer                            → 204
 GET  /v1/devices            Bearer                            → {devices: [{id, name, kind, os, version, actions[], online, last_seen, controllable, ip}]}; 503 hub_paused
 DELETE /v1/devices/{id}     Bearer                            → 204; 409 device_online
 ```
+
+The rooms' changes go to `POST /v1/me/plan` as well, so a device has one way to change anything:
+`approval_decide {id, approved}`, `proposal_decide {id, approved}`, `task_stop {thread}`,
+`idea_accept {id, idea?, language?}` (answers with `chat:<thread>`, `routine:<id>` or `goal:<id>`),
+`idea_dismiss {id, idea?}`, `idea_refresh`, `trigger_new`, `trigger_change`, `trigger_delete`,
+`trigger_run`, `file_star {path, on}` and `post_save {id?, title, body, area, ts, on}`. A routine carries a short `title`
+beside its `text`; `routine_new` and `routine_change` take one, and an empty one goes back to the
+name from the text. A routine that runs when something happens is a `trigger`: its row in `/v1/me/rooms`
+carries `title` (empty for a watch nobody named, which each client calls by its own word) and `status`
+(`active` or `paused`), and `trigger_change` takes `text`, `match`, `title`, `lead_minutes` and `paused`. An answer
+counts once: the second device gets 410 and shows that it has been answered. The synced `plan`
+document carries `rooms {stamp, waiting}`; a device reads `/v1/me/rooms` again when the stamp changes,
+and `waiting` is the number in the tab's name.
 
 `code_ttl_s` and `password_min_len` in `/v1/config` are the relay's `CODE_TTL_S`
 and `PASSWORD_MIN_LEN`; the web console prints them in its sign-in and password

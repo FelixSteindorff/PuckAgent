@@ -81,7 +81,8 @@ struct NanoMuseChatCardsHost: View {
             if (note.userInfo?["send"] as? Bool) == true { vm.nmSendNow(text) } else { vm.nmPrefill(text) }
         }
         .task(id: key) {
-            await naming.seedIfNeeded(vm: vm)
+            // The first conversation is the server's own; the phone has no words of its own to open with.
+            if !NanoMuseServerChat.thinks { await naming.seedIfNeeded(vm: vm) }
         }
     }
 }
@@ -281,6 +282,7 @@ struct NanoMuseInlineErrorBanner: View {
     let autoRetryAttempt: Int
     let autoRetryCountdown: Int
     var onRetry: (() -> Void)?
+    var steps: NanoMuseMessageAction?
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -302,6 +304,7 @@ struct NanoMuseInlineErrorBanner: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .nanoMuseRotorActions([steps].compactMap { $0 })
             .contextMenu {
                 Button {
                     UIPasteboard.general.string = error

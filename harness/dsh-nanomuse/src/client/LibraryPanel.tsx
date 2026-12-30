@@ -16,6 +16,7 @@ import { IconCheck, IconChevronLeft, IconDoc, IconExternal, IconFile, IconFilter
 import type { Words } from './locales.ts'
 import { LIBRARY_PANEL } from './panels.ts'
 import { fileUrl, nav, roomsCall, useRooms, type LibraryItem, type LibraryKind } from './rooms.ts'
+import { SERVER_SHELVES, ServerFiles, type ServerShelf } from './ServerRooms.tsx'
 import { ago, Empty, Markdown, MoreButton, plain, RoomToggle } from './ui.tsx'
 import { win } from './win.ts'
 
@@ -43,13 +44,18 @@ const KIND_ICON: Record<LibraryKind, (p: { size: number }) => ReactNode> = { doc
 const TEXT = /\.(md|markdown|txt|csv|json|tex|html?|svg)$/i
 
 /** The shelf stays when the room re-mounts (beside a chat, then back). */
-let lastShelf: Shelf = 'all'
+let lastShelf: Shelf | undefined
+let lastServerShelf: ServerShelf = 'artifact'
 
 export function makeLibraryPanel(t: Translate) {
   return function LibraryPanel(): ReactNode {
     const rooms = useRooms()
-    const [shelf, setShelfState] = useState<Shelf>(lastShelf)
-    const setShelf = (next: Shelf) => { lastShelf = next; setShelfState(next) }
+    const [picked, setPicked] = useState(lastShelf)
+    const setShelf = (next: Shelf | undefined) => { lastShelf = next; setPicked(next) }
+    const [serverShelf, setServerShelf] = useState(lastServerShelf)
+    // the server's files come first; the shelves of this computer are one step away
+    const onServer = rooms.serverRooms !== undefined && picked === undefined
+    const shelf = picked ?? 'all'
     const [query, setQuery] = useState('')
     const [sort, setSort] = useState<'newest' | 'name'>('newest')
     const [selecting, setSelecting] = useState(false)
@@ -137,11 +143,15 @@ export function makeLibraryPanel(t: Translate) {
     const column = h('aside', { className: 'nm-lib-col' },
       h('div', { className: 'nm-lib-col-top', 'data-window-drag': true }),
       h('div', { className: 'nm-lib-col-tools' }, h(RoomToggle, { t, panel: LIBRARY_PANEL })),
-      h('label', { className: 'nm-lib-search' }, h(IconSearch, { size: 15 }), h('input', { type: 'search', value: query, placeholder: t('libSearch'), onChange: (e: FormEvent<HTMLInputElement>) => setQuery(e.currentTarget.value) })),
-      h('div', { className: 'nm-lib-group' }, t('libArtifacts')),
-      SHELVES.map((s) => h(ShelfButton, { key: s.id, t, shelf: s, active: shelf === s.id, onClick: () => { setShelf(s.id); setSelecting(false) } })),
+      h('label', { className: 'nm-lib-search' }, h(IconSearch, { size: 15 }), h('input', { type: 'search', value: query, 'aria-label': t('libSearch'), placeholder: t('libSearch'), onChange: (e: FormEvent<HTMLInputElement>) => setQuery(e.currentTarget.value) })),
+      rooms.serverRooms ? [
+        h('h2', { key: 'server', className: 'nm-lib-group' }, t('serverPlan')),
+        ...SERVER_SHELVES.map((s) => h('button', { key: s.id, type: 'button', className: `nm-lib-shelf${onServer && serverShelf === s.id ? ' nm-active' : ''}`, 'aria-current': onServer && serverShelf === s.id ? 'page' : undefined, onClick: () => { lastServerShelf = s.id; setServerShelf(s.id); setShelf(undefined); setSelecting(false) } }, h('span', null, t(s.label)))),
+        h('h2', { key: 'local', className: 'nm-lib-group' }, t('lbLocal')),
+      ] : h('div', { className: 'nm-lib-group' }, t('libArtifacts')),
+      SHELVES.map((s) => h(ShelfButton, { key: s.id, t, shelf: s, active: !onServer && shelf === s.id, onClick: () => { setShelf(s.id); setSelecting(false) } })),
       h('div', { className: 'nm-lib-group' }, t('libMedia')),
-      MEDIA.map((s) => h(ShelfButton, { key: s.id, t, shelf: s, active: shelf === s.id, onClick: () => { setShelf(s.id); setSelecting(false) } })),
+      MEDIA.map((s) => h(ShelfButton, { key: s.id, t, shelf: s, active: !onServer && shelf === s.id, onClick: () => { setShelf(s.id); setSelecting(false) } })),
       h('div', { className: 'nm-lib-spacer' }),
       h('button', { type: 'button', className: 'nm-lib-shelf', onClick: () => { roomsCall('library/folder', {}).catch(fail) } }, h(IconFolder, { size: 17 }), h('span', null, t('libSystemFiles'))))
 
@@ -180,6 +190,13 @@ export function makeLibraryPanel(t: Translate) {
           h('div', { className: 'nm-lib-recent' }, query ? t('libResults') : t(current.heading)),
           h('div', { className: 'nm-lib-grid' }, items.map(card)))
 
+    if (onServer) {
+      return h('div', { className: 'nm-room nm-lib' }, column,
+        h('div', { className: 'nm-lib-main' },
+          h('div', { className: 'nm-room-top', 'data-window-drag': true }),
+          h('div', { className: 'nm-room-head', 'data-window-drag': true }, h('h1', { className: 'nm-room-title' }, query.trim() ? t('libResults') : t(SERVER_SHELVES.find((s) => s.id === serverShelf)!.label))),
+          h('div', { className: 'nm-room-body' }, h('div', { className: 'nm-room-inner nm-lib-inner' }, h(ServerFiles, { t, shelf: serverShelf, query, panel: LIBRARY_PANEL })))))
+    }
     return h('div', { className: 'nm-room nm-lib' },
       column,
       h('div', { className: 'nm-lib-main' },

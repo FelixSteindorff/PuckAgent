@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 运行位置 | 服务器上的无头 Chromium，即不显示本地窗口的浏览器 | nanoMuse 手机 App 中的离屏 WebView |
 | 使用条件 | `pip install "nanomuse[browser]" && playwright install chromium`，或使用 `-browser` Docker 镜像 | App 保持连接，两个构建变体都支持；local 构建始终具备此功能 |
-| 登录状态存放位置 | `<workspace>/browser-profile/` 持久配置目录，重启后可保留登录 | 手机上的 App WebView cookie 存储 |
+| 登录状态存放位置 | `<workspace>/browser-profile/` 持久配置目录，重启后可保留登录；不会被列出、下载或发送到其他设备 | 手机上的 App WebView cookie 存储 |
 | 接管方式 | 在浏览器卡片中点击画面、输入文字或按 Enter | 将原来的 WebView 移入 App 弹出面板，不重载页面，保留 cookie，可直接触摸真实网页 |
 | 网站识别到的客户端 | Linux Chrome，或配置指定的 user agent（浏览器身份标识） | Android WebView，或配置指定的 user agent |
 

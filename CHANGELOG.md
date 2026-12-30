@@ -23,8 +23,34 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 - The iPhone app calls HTTP tool servers itself instead of through Python in its Linux system: the first call after an installation takes a moment instead of half a minute, and one that fails says why (no local network access, wrong key, unreachable). The agent names a missing connection as such.
 - The iPhone app calls a tool server without its Linux system when the command is nothing but that call, so connections work even where that system does not start.
 - The iPhone app checks at launch whether its Linux system can start a shell. If not, it lays the system out again, and if that does not help replaces it at the next start; files in `/root` and `/var/minis` stay. Installing is safe against being interrupted or started twice, and a command that cannot start names the reason.
+- The iPhone app works with a server of your own: the server thinks, uses the tools and keeps the chat, the iPhone shows it and takes what you write. Answer, steps, questions, approvals and stop are in the normal chat, which is the same one in the web app. The first start leads straight to the server's address.
+- The server goes on when the iPhone app is closed or the connection drops, however long it takes, and sends a notification when the answer is ready. A message written while the server is out of reach is kept and sent once.
+- Photos and files from the iPhone go along with the message, and what Puck makes comes back into the chat.
+- Puck on the server can ask the iPhone for photos, location, health, HomeKit, calendar, reminders and more, with the permissions given there and without its Linux system. When the app is closed it says so.
+- The relay takes the files of synced chats also with `RECORD_TURNS=0`, which `server/install.sh` sets. Before, every photo and file was refused there.
+- The Goals tab is now *Tasks*, on the web, in the desktop app and on the iPhone: *Now* lists what waits for you, what runs, what is planned and what is done, *Goals* and *Routines* stand beside it. Routines moved here from the profile.
+- Tasks, ideas, routines and files are kept by the server and are the same on every device. An approval stands in the chat and under *Now*; answered on one device, it is gone on the others. The tab's name says how many wait.
+- Ideas are suggestions from the server: *Do it* makes one a task, a routine or a goal, *Not interested* keeps it away for good, also when new ideas are written.
+- The Library has a search, favourites and a way back to the chat a file comes from, on every device. Posts of the Feed can be saved, and it no longer shows technical notices.
+- The browser's profile, with its cookies and sign-ins, is never listed, served, starred or sent to another device; `/api/files` used to give it out to whoever held the access token. The Library shows what was made for you, without attachments, copies from devices and screenshots.
+- Routines have a short name that can be changed on every device; the instruction stays as it is. *Now* leaves out goals that go on without a date and runs that had nothing to say.
+- New ideas leave out what is a goal or a routine already.
+- *Routines* is one list on the web, in the desktop app and on the iPhone: each says when it runs, at a time or when something happens, and all can be edited, run, paused and deleted. The separate triggers and the switch for mail and events are gone; the *Mail and calendar watch* is suggested under *New routine* while there is none. Pausing it keeps its words.
+- Reading web pages no longer asks because private data was read. An address that came from you, a search, a public page or a news tool opens; one the model made up or changed, or that only a mail contains, is passed over with a note to the model, which goes on with other sources. `strict` mode and your own ask rules still ask.
+- On a closed iPhone Duo *Cancel*, *Save* and the other buttons of a form stay where they are. The system let the bar scroll away with the page, so they were gone as soon as somebody wrote in the lower half. The line being written stays above the keyboard, and the read-aloud button stands in the strip at the side instead of on the menus of the page.
+- iPhone Duo: with the phone on its side the message field and *Send* stay above the keyboard, the tabs come back when it is folded or turned while somebody writes, the menu no longer slides over the chat when it is turned, and the question whether a step may run shows its answers without scrolling.
+- iPhone and iPad: with VoiceOver the chat was sometimes silent after the side menu had closed, nothing in it could be found although it was on the screen. It is there again as soon as the menu is gone.
+- iPhone and iPad: a file opened from the Library or the chat has *Done* and *Share* at the top.
+- iPhone and iPad: with VoiceOver each reply that took steps offers *Show steps* among its rotor actions, with their number, also while it is still running. It opens the steps of that reply as a list, one element per step with its name, how it went and how long it took; a double tap opens the details. The step bar above the message field looks as before and is no longer among the stops on the way there. A reply says at its end when a step failed.
+- iPhone and iPad: the step view is translated, and how long a step took is still known after a restart.
+- Midnight blue, lavender and amber are the accent colours, in light and dark.
+- iPhone: the built-in ideas are there in German.
 - VoiceOver no longer calls the Goals tab selected when it is not.
 - Mail with the sign-in codes comes in German and English and carries the name Puck.
+- The web app and the desktop app are in German too, with the same words as on the iPhone: every page, the ideas, the menus, dialogs and start screen of the desktop app, and the names a screen reader says. They follow the browser or the system until a language is chosen in Settings, and mark the page as German, so a screen reader picks the right voice.
+- Dates and numbers in the web app and the desktop app are written the way of the chosen language.
+- The notes about model providers and connectors are in German as well, on every device. The iPhone app says *Gedächtnis* for what Puck remembers; it said *Speicher*.
+- In the web app the switches for the browser, the phone and background work have a name for screen readers, and the line about clips no longer ends in an empty list where no provider of the region makes them.
 
 ### Cloud
 
@@ -33,6 +59,9 @@ All notable changes to nanoMuse. The format follows [Keep a Changelog](https://k
 
 ### Runtime
 
+- Added `public_source` for MCP tools that return only public content ([configuration](docs/configuration.md#mcp-servers)).
+- After private data was read, an address the model made up on an allowed host can no longer be redirected to a host that is not allowed.
+- Mail that came while every mail routine was paused or deleted is no longer worked through when one runs again.
 - The web app loads itself again when it was left open over a server update. Opening a page used to end in *error loading dynamically imported module*, and *Try again* could not help.
 - Added moving in from another assistant (*Memory → Move in from another assistant*): hand over an OpenClaw workspace as a ZIP, a memory export, text files or pasted notes. The model lists facts, interests with their evidence and open matters; you pick what is taken over. Credentials are removed before the model reads anything.
 - Added the connectors catalogue to the server and the web app (*Connections → Connectors*): the 78 services of the apps, with sign-in at the vendor, and services you host yourself: Home Assistant, OpenTodo, Paperless-ngx, Audiobookshelf, Miniflux and Emby. The Docker image now contains Node.js for the open programs some of them need.

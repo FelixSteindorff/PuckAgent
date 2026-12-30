@@ -72,6 +72,16 @@ final class NanoMuseSync: ObservableObject {
         var createdAt: Int
         var deviceName: String
         var attachments: [PendingAttachment]?
+        /// Written by the account's server: the answers of this very chat, so no "From …" on them.
+        var fromServer: Bool?
+    }
+
+    /// An answer the server handed over directly, ready for the chat and the store.
+    struct Answer {
+        let mid: String
+        let text: String
+        let parts: [ContentPart]
+        let cid: String?
     }
 
     private struct Store: Codable {
@@ -235,6 +245,12 @@ final class NanoMuseSync: ObservableObject {
         var path = "/v1/sync/changes?since=\(since)&limit=500&scope=\(sideChats ? "all" : "main")"
         if let tail { path += "&tail=\(tail)" }
         return path
+    }
+
+    /// The chat on this phone that is one of the account's conversations, when it is here and shown.
+    func session(forCid cid: String) -> String? {
+        if !loaded { load() }
+        return store.entries.first { $0.value.cid == cid && shows($0.key) }?.key
     }
 
     /// The cid of a mapped session, for presence; nil for a draft or an unmapped chat.
@@ -407,7 +423,10 @@ final class NanoMuseSync: ObservableObject {
         load()
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.foregrounded() }
+            Task { @MainActor in
+                NanoMuseHub.shared.wake()
+                self?.foregrounded()
+            }
         })
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.backgrounded() }
@@ -456,7 +475,7 @@ final class NanoMuseSync: ObservableObject {
     /// A turn finished in `session` (the real id, or a draft id that is not a session yet).
     func turnFinished(session: String) {
         guard !session.hasPrefix(NanoMuseMainChat.draftPrefix) else { return }
-        if active { workingToSend[session] = false } // C9: "working: false" follows the turn's last push
+        if active, !NanoMuseServerChat.thinks { workingToSend[session] = false } // C9: "working: false" follows the turn's last push
         schedulePush()
         // Texts that arrived while this chat was busy go in once the activity tracker has let go.
         if !store.deferred.isEmpty {
@@ -475,6 +494,55 @@ final class NanoMuseSync: ObservableObject {
         pushDebounce?.cancel()
         pushDebounce = nil
         push()
+    }
+
+    /// The person's line is stored and the account's server works on it: the line goes up for the
+    /// other devices, and the server is the one that says who is at work.
+    func messageWritten(session: String) {
+        guard active, !session.hasPrefix(NanoMuseMainChat.draftPrefix) else { return }
+        pushDebounce?.cancel()
+        pushDebounce = nil
+        push()
+    }
+
+    /// What names this chat on the server: its id in the synced chats, given now when it has none.
+    func conversation(for sessionId: String) async -> (cid: String, kind: String, title: String) {
+        load()
+        let session = await ChatStore.shared.getSession(sessionId)
+        let title = session?.title ?? ""
+        if let entry = store.entries[sessionId] { return (entry.cid, entry.kind, title) }
+        guard let session else { return (sessionId.lowercased(), "side", title) }
+        let entry = ensureEntry(for: session, isMain: sessionId == ownMainSessionId())
+        save()
+        return (entry.cid, entry.kind, title)
+    }
+
+    /// The server's answer with its files fetched and its pictures in place.
+    func prepareAnswer(mid: String, text: String, attachments: [[String: Any]], session: String) async -> Answer {
+        load()
+        let cid = store.entries[session]?.cid
+        let id = mid.isEmpty ? UUID().uuidString.lowercased() : mid
+        let pending = Pending(
+            mid: id, cid: cid ?? "", role: "assistant", text: text, createdAt: Int(Date().timeIntervalSince1970),
+            deviceName: "", attachments: Self.attachments(from: attachments), fromServer: true
+        )
+        let ready = await rendered(pending, for: session)
+        return Answer(mid: id, text: ready.text, parts: ready.parts, cid: cid)
+    }
+
+    /// The answer into the store under the id it has on every device, so the pull that brings
+    /// it again finds it there. False when there was nothing to write or it is there already.
+    func writeAnswer(_ answer: Answer, session: String) async -> Bool {
+        guard !answer.text.isEmpty, await ChatStore.shared.loadSingleMessage(id: answer.mid) == nil else { return false }
+        await ChatStore.shared.appendMessage(RawMessage(
+            id: answer.mid, sessionId: session, role: .assistant, parts: answer.parts, createdAt: Date()
+        ))
+        if let cid = answer.cid, store.entries[session]?.cid == cid {
+            store.entries[session]?.knownMids.insert(answer.mid)
+            store.deferred.removeAll { $0.mid == answer.mid }
+            save()
+        }
+        return true
     }
 
     /// C9: the presence owed after a push that went through — one POST per session, never retried.
@@ -502,6 +570,7 @@ final class NanoMuseSync: ObservableObject {
 
     /// The chat is about to be deleted locally: remember its cid for the tombstone.
     func conversationWillBeDeleted(_ sessionId: String) {
+        NanoMuseServerChat.shared.forget(session: sessionId)
         load()
         guard let entry = store.entries[sessionId] else { return }
         // #1041: never tombstone the shared main chat (or side chats while side-chat sync is off).
@@ -935,7 +1004,8 @@ final class NanoMuseSync: ObservableObject {
             case .text(let s):
                 text += text.isEmpty ? s : "\n" + s
             case .mediaRef(let ref):
-                collectedRefs.append(ref)
+                // The person's files are named in the text; the row's own picture is a copy.
+                if message.role == .assistant { collectedRefs.append(ref) }
             case .toolUse:
                 // An assistant step that calls a tool is not the final answer of the turn.
                 if message.role == .assistant { return nil }
@@ -956,7 +1026,9 @@ final class NanoMuseSync: ObservableObject {
         // hidden by every screen; the other devices store the record as is, so they go before
         // the push (Android's Transcript does the same). A turn that was only a reminder, such
         // as the stop-and-continue nudge, is not a message at all.
-        let trimmed = RawMessage.stripSystemReminders(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        // So do the lists of attached files the phone keeps in the row; the files travel instead.
+        let own = message.role == .user ? NanoMuseUserRow.read(message.parts) : (text: "", paths: [])
+        let trimmed = message.role == .user ? own.text : RawMessage.stripSystemReminders(text).trimmingCharacters(in: .whitespacesAndNewlines)
 
         var seenPaths = Set<String>()
         var mediaSources: [(name: String, mime: String, fileURL: URL)] = []
@@ -977,6 +1049,22 @@ final class NanoMuseSync: ObservableObject {
         }
 
         var attachments: [[String: Any]] = []
+        for path in own.paths {
+            // Exactly the file the server is given with the message, under the same hash.
+            let ready = await Task.detached(priority: .utility) { () -> (NanoMuseUserRow.Payload, String)? in
+                guard let file = try? NanoMuseUserRow.payload(path: path, session: sessionId) else { return nil }
+                return (file, SHA256.hash(data: file.data).map { String(format: "%02x", $0) }.joined())
+            }.value
+            guard generation == epoch else { return nil }
+            guard let (file, sha) = ready else {
+                attachments.append(["name": (path as NSString).lastPathComponent, "mime": Self.inferMime(path)])
+                continue
+            }
+            var a: [String: Any] = ["name": file.name, "mime": file.mime, "size": file.data.count]
+            if uploadMedia, file.data.count <= Self.maxSyncMediaBytes, await Self.onRelay(sha, file, &uploadedShas) { a["sha256"] = sha }
+            guard generation == epoch else { return nil }
+            attachments.append(a)
+        }
         for source in mediaSources {
             var a: [String: Any] = ["name": source.name, "mime": source.mime]
             if let attrs = try? FileManager.default.attributesOfItem(atPath: source.fileURL.path),
@@ -1019,6 +1107,15 @@ final class NanoMuseSync: ObservableObject {
         return record
     }
 
+    private static func onRelay(_ sha: String, _ file: NanoMuseUserRow.Payload, _ uploaded: inout Set<String>) async -> Bool {
+        if uploaded.contains(sha) { return true }
+        if (try? await NanoMuseRelayMedia.hasBlob(sha)) != true {
+            guard (try? await NanoMuseRelayMedia.putBlob(sha, mime: file.mime, data: file.data)) != nil else { return false }
+        }
+        uploaded.insert(sha)
+        return true
+    }
+
     private static let markdownImageRegex = try? NSRegularExpression(pattern: #"!\[([^\]]*)\]\(([^)\s]+)\)"#)
 
     private static func isDeviceLocalImageURL(_ rawURL: String) -> Bool {
@@ -1036,7 +1133,7 @@ final class NanoMuseSync: ObservableObject {
             || (lower.hasPrefix("/") && Self.isSyncableMediaMime(Self.inferMime(lower)))
     }
 
-    private static func resolveLocalMediaURL(_ rawURL: String, sessionId: String) -> URL? {
+    nonisolated static func resolveLocalMediaURL(_ rawURL: String, sessionId: String) -> URL? {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let withoutQuery = trimmed.split(separator: "?", maxSplits: 1).first.map(String.init) ?? trimmed
         let fm = FileManager.default
@@ -1097,7 +1194,7 @@ final class NanoMuseSync: ObservableObject {
         return lower.hasPrefix("image/") || lower.hasPrefix("audio/") || lower.hasPrefix("video/")
     }
 
-    private static func inferMime(_ name: String) -> String {
+    nonisolated static func inferMime(_ name: String) -> String {
         switch (name as NSString).pathExtension.lowercased() {
         case "jpg", "jpeg": return "image/jpeg"
         case "png": return "image/png"
@@ -1108,6 +1205,8 @@ final class NanoMuseSync: ObservableObject {
         case "mp3": return "audio/mpeg"
         case "m4a": return "audio/mp4"
         case "wav": return "audio/wav"
+        case "pdf": return "application/pdf"
+        case "txt", "md", "csv", "log": return "text/plain"
         default: return "application/octet-stream"
         }
     }
@@ -1357,18 +1456,7 @@ final class NanoMuseSync: ObservableObject {
             if presentBySession[sessionId]?.contains(mid) == true { store.entries[sessionId]?.knownMids.insert(mid); continue }
             guard let roleName = record["role"] as? String, MessageRole(rawValue: roleName) != nil else { continue }
             let text = (record["text"] as? String) ?? ""
-            var parsedAttachments: [PendingAttachment] = []
-            if let rawAttachments = record["attachments"] as? [[String: Any]] {
-                for raw in rawAttachments {
-                    let name = (raw["name"] as? String) ?? ""
-                    guard !name.isEmpty else { continue }
-                    let mime = (raw["mime"] as? String) ?? "application/octet-stream"
-                    let size = (raw["size"] as? Int) ?? Int((raw["size"] as? Double) ?? 0)
-                    let rawSha = (raw["sha256"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    let validSha = (rawSha?.count == 64 && rawSha?.allSatisfy { $0.isHexDigit } == true) ? rawSha : nil
-                    parsedAttachments.append(PendingAttachment(name: name, mime: mime, size: size, sha256: validSha))
-                }
-            }
+            let parsedAttachments = Self.attachments(from: record["attachments"] as? [[String: Any]] ?? []) ?? []
             guard !text.isEmpty || !parsedAttachments.isEmpty else { store.entries[sessionId]?.knownMids.insert(mid); continue }
             let created = (record["created_at"] as? Int) ?? Int((record["created_at"] as? Double) ?? Date().timeIntervalSince1970)
             let pending = Pending(
@@ -1378,7 +1466,8 @@ final class NanoMuseSync: ObservableObject {
                 text: text,
                 createdAt: created,
                 deviceName: (record["device_name"] as? String) ?? "",
-                attachments: parsedAttachments.isEmpty ? nil : parsedAttachments
+                attachments: parsedAttachments.isEmpty ? nil : parsedAttachments,
+                fromServer: roleName == "assistant" && NanoMuseServerChat.shared.isServer(record["device"] as? String)
             )
             if await insert(pending, into: sessionId) {
                 if isOwnEcho { store.remoteMids.removeValue(forKey: mid) }
@@ -1391,6 +1480,18 @@ final class NanoMuseSync: ObservableObject {
         return changed
     }
 
+    private static func attachments(from records: [[String: Any]]) -> [PendingAttachment]? {
+        let out = records.compactMap { raw -> PendingAttachment? in
+            guard let name = raw["name"] as? String, !name.isEmpty else { return nil }
+            let mime = (raw["mime"] as? String) ?? "application/octet-stream"
+            let size = (raw["size"] as? Int) ?? Int((raw["size"] as? Double) ?? 0)
+            let sha = (raw["sha256"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let valid = sha?.count == 64 && sha?.allSatisfy(\.isHexDigit) == true
+            return PendingAttachment(name: name, mime: mime, size: size, sha256: valid ? sha : nil)
+        }
+        return out.isEmpty ? nil : out
+    }
+
     /// One pulled text into its chat, by time (C8: a late row goes where it happened, not at the
     /// end). While that chat runs a turn here the store refuses — the row waits in `deferred` and
     /// `turnFinished` / the next pull write it. Returns true when the row is in the database.
@@ -1400,6 +1501,41 @@ final class NanoMuseSync: ObservableObject {
             if !store.deferred.contains(where: { $0.mid == pending.mid }) { store.deferred.append(pending) }
             return false
         }
+        let ready = await rendered(pending, for: sessionId)
+        guard generation == epoch else { return false }
+        guard let data = try? JSONEncoder().encode(ready.parts), let partsJSON = String(data: data, encoding: .utf8) else { return false }
+        let existing = await ChatStore.shared.loadSingleMessage(id: pending.mid)
+        guard generation == epoch, existing == nil || existing?.sessionId == sessionId else { return false }
+        // The wire has whole seconds: an answer given within the second of its question would
+        // otherwise land above it.
+        var written = Date(timeIntervalSince1970: TimeInterval(pending.createdAt))
+        if pending.role == "assistant", let last = await ChatStore.shared.loadMessages(sessionId: sessionId).last(where: { $0.role == .user })?.createdAt,
+           last > written, last.timeIntervalSince(written) < 1 {
+            written = last.addingTimeInterval(0.001)
+        }
+        await ChatStore.shared.mergeRemoteMessage(
+            id: pending.mid, sessionId: sessionId, role: pending.role, partsJson: partsJSON,
+            createdAt: written, tokenUsageJson: nil, sortOrder: 0,
+            reasoningContent: nil, streamInterruptCount: 0
+        )
+        // A local run can start while downloading blobs. The store skips merges during
+        // that run, so confirm the row exists before marking it known and moving on.
+        let row = await ChatStore.shared.loadSingleMessage(id: pending.mid)
+        guard generation == epoch, store.entries[sessionId]?.cid == pending.cid else { return false }
+        guard row?.sessionId == sessionId else {
+            if !store.deferred.contains(where: { $0.mid == pending.mid }) { store.deferred.append(pending) }
+            return false
+        }
+        await ChatStore.shared.nmTouchSession(sessionId)
+        guard generation == epoch else { return false }
+        store.entries[sessionId]?.knownMids.insert(pending.mid)
+        if pending.fromServer != true { store.remoteMids[pending.mid] = pending.deviceName }
+        store.deferred.removeAll { $0.mid == pending.mid }
+        return true
+    }
+
+    /// A pulled text as this phone shows it: its files fetched, pictures in place, documents as links.
+    private func rendered(_ pending: Pending, for sessionId: String) async -> (text: String, parts: [ContentPart]) {
         var finalText = pending.text
         var mediaParts: [ContentPart] = []
         var userFileTags: [String] = []
@@ -1420,7 +1556,6 @@ final class NanoMuseSync: ObservableObject {
                 )
                 saved = (ref, blob.data.count, mime)
             }
-            guard generation == epoch else { return false }
             resolvedAttachments.append((att, saved))
         }
 
@@ -1499,7 +1634,9 @@ final class NanoMuseSync: ObservableObject {
                     let md = "![\(safeAlt)](minis://attachments/\(fileName))"
                     finalText = finalText.isEmpty ? md : finalText + "\n\n" + md
                 } else {
-                    fallbackNames.append(att.name)
+                    let label = att.name.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
+                    let link = "[\(label)](minis://attachments/\(fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileName))"
+                    finalText = finalText.isEmpty ? link : finalText + "\n\n" + link
                 }
             } else {
                 fallbackNames.append(att.name)
@@ -1518,28 +1655,7 @@ final class NanoMuseSync: ObservableObject {
             parts.append(.text(finalText))
         }
         parts.append(contentsOf: mediaParts)
-        guard let data = try? JSONEncoder().encode(parts), let partsJSON = String(data: data, encoding: .utf8) else { return false }
-        let existing = await ChatStore.shared.loadSingleMessage(id: pending.mid)
-        guard generation == epoch, existing == nil || existing?.sessionId == sessionId else { return false }
-        await ChatStore.shared.mergeRemoteMessage(
-            id: pending.mid, sessionId: sessionId, role: pending.role, partsJson: partsJSON,
-            createdAt: Date(timeIntervalSince1970: TimeInterval(pending.createdAt)), tokenUsageJson: nil, sortOrder: 0,
-            reasoningContent: nil, streamInterruptCount: 0
-        )
-        // A local run can start while downloading blobs. The store skips merges during
-        // that run, so confirm the row exists before marking it known and moving on.
-        let written = await ChatStore.shared.loadSingleMessage(id: pending.mid)
-        guard generation == epoch, store.entries[sessionId]?.cid == pending.cid else { return false }
-        guard written?.sessionId == sessionId else {
-            if !store.deferred.contains(where: { $0.mid == pending.mid }) { store.deferred.append(pending) }
-            return false
-        }
-        await ChatStore.shared.nmTouchSession(sessionId)
-        guard generation == epoch else { return false }
-        store.entries[sessionId]?.knownMids.insert(pending.mid)
-        store.remoteMids[pending.mid] = pending.deviceName
-        store.deferred.removeAll { $0.mid == pending.mid }
-        return true
+        return (finalText, parts)
     }
 
     /// The texts that waited for a running chat, tried again. True when any went in.

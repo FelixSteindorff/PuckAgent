@@ -28,7 +28,8 @@ class Triggers(BaseTool):
         "fires you get the mail, event, arrival or request as context and you do that work. "
         "Actions: `create` (kind, text, match, lead_minutes), `list`, `cancel` (trigger_id). "
         "Mail triggers need the email connector, event triggers the calendar connector, device "
-        "triggers this computer being on the hub. Shows in the app under Upcoming."
+        "triggers this computer being on the hub. The app lists them "
+        "with the repeating reminders as routines, under Tasks: call it a routine when you speak of it."
     )
     parameters: dict[str, Any] = {
         "type": "object",
@@ -123,8 +124,8 @@ class Triggers(BaseTool):
                             "neither a mailbox nor a calendar is connected; the user connects "
                             "one under Connections first"
                         )
-                    if any(t.match == (match or "").strip() for t in self.store.active("watch")):
-                        return ToolResult.fail("this is already on; see `list`")
+                    if any(t.match == (match or "").strip() for t in self.store.standing("watch")):
+                        return ToolResult.fail("this is there already, perhaps paused; see `list`")
                 if kind == "device" and not have.get("device", False):
                     return ToolResult.fail(
                         "this computer is not on the hub, so no device can be watched; "
@@ -147,7 +148,7 @@ class Triggers(BaseTool):
                         f"\nWebhook: POST {self.base_url}/api/hooks/{item.id} with any body, "
                         "and the hook's key (as `?key=` or the `X-Hook-Key` header). The key is "
                         "not shown here: the user copies the full address from the app under "
-                        "Upcoming."
+                        "Tasks, Routines."
                     )
                 elif item.kind == "event":
                     out += (
@@ -173,7 +174,7 @@ class Triggers(BaseTool):
                     )
                 return ToolResult(output=out)
             if action == "list":
-                items = self.store.list("active")
+                items = self.store.standing()
                 if not items:
                     return ToolResult(output="No triggers.")
                 return ToolResult(output="\n".join(i.render() for i in items))

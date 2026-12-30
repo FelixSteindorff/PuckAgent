@@ -438,7 +438,7 @@ AI/ML API 的成功响应必须明确表示运行已完成，并包含结果列�
 
 无论直接选择 DuckDuckGo，还是回退到它，查询都只发往 `html.duckduckgo.com`。如果 DuckDuckGo 引擎不可用，搜索就会停止。工具只向支持地区参数的服务传入 `region`（例如 `cn-zh`、`us-en`）。Tavily、Parallel、Keenable 和 WebRouter 不接受地区参数。
 
-哨兵将已配置的搜索服务视为你选定的目的地。如果服务未配置，[污染追踪](sentinel.md#taint-tracking)会按你的允许列表检查回退地址。使用 `web_fetch` 打开搜索结果页面时，哨兵会另行检查。
+哨兵将已配置的搜索服务视为你选定的目的地。如果服务未配置，[污染追踪](sentinel.md#taint-tracking)会按你的允许列表检查回退地址。使用 `web_fetch` 打开搜索结果页面时，哨兵会另行检查；地址与搜索给出的完全一致时直接打开。
 
 ## `[triggers]` {#triggers}
 
@@ -534,10 +534,14 @@ call_timeout_s     = 120          # 一次调用的秒数；超时这次调用�
 # one tool of a server may differ from the server's defaults
 [mcp.servers.tools.list_events]
 risk               = "moderate"
+[mcp.servers.tools.headlines]
+public_source      = true         # only public content: its links may be opened
 [mcp.servers.tools.delete_event]
 risk               = "sensitive"
 reads_private_data = false
 ```
+
+`public_source = true` 表示工具返回的是公开内容，例如新闻、搜索或目录。对话读取私密数据后，可以用 `web_fetch` 直接打开其结果中的地址（见[见过的地址](sentinel.md#seen-addresses)）。只应为仅读取公开内容的工具设置，会保存智能体所给内容的工具不能设置。默认关闭，可对整个服务器或单个工具设置；`reads_private_data` 优先。
 
 不填 `egress` 时，程序根据地址判断是否向外发送数据：`url` 指向其他主机时，每次调用的参数都会发过去，因此算作向该主机外发；如果对话已读取私密数据，污染追踪会要求先审批，除非该主机在 `egress_allowlist` 中。通过 `command` 启动的本地程序或回环地址默认不算外发。你也可以显式设置 `egress` 覆盖判断。审批卡片和审计日志只记录工具名与参数结构，例如字符串长度、列表长度、对象键，不记录参数值。
 

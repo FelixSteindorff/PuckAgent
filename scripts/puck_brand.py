@@ -75,6 +75,7 @@ SKIP = (
     "cloud/tests/test_client.py",
     "cloud/tests/test_github.py",
     # about upstream's own pages and its script for the OpenMinis tree
+    "tests/test_puck_brand.py",
     "tests/test_rebrand.py",
     "tests/test_readme_contributors.py",
 )
@@ -123,7 +124,8 @@ RULES = [
     # "your Muse", "the Mac's Muse": the agent. Meta's product is named with its maker and stays.
     (
         re.compile(
-            r"(?<=[Yy]our )Muse(?!\w)|(?<='s )Muse(?!\w)|(?<=’s )Muse(?!\w)|(?<=\bits )Muse(?!\w)"
+            r"(?<!Meta's )(?<!Meta’s )(?<!Meta and its )"
+            r"(?:(?<=[Yy]our )|(?<='s )|(?<=’s )|(?<=\bits ))Muse(?!\w)"
         ),
         NAME,
     ),

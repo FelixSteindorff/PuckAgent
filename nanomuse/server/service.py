@@ -88,7 +88,9 @@ from nanomuse.server.model_roles import ModelRoles
 from nanomuse.server.outbox import Delivery, DeliveryOutbox
 from nanomuse.server.providers import ChatGPTSignIn, Providers
 from nanomuse.server.push import PushService
+from nanomuse.server.rooms import Rooms
 from nanomuse.server.shared_plan import SharedPlan
+from nanomuse.server.tasks import Tasks
 from nanomuse.server.waiting import waiting_for
 from nanomuse.server.webui import WebUI, current_thread
 from nanomuse.sync import ConversationSync, parse_mention, system_note
@@ -102,8 +104,9 @@ from nanomuse.tools.terminate import NO_SUMMARY
 from nanomuse.tools.trigger_tools import Triggers
 from nanomuse.triggers import MailWatcher, Trigger, matches
 from nanomuse.triggers.mail import MAX_PER_LOOK
+from nanomuse.workspace import is_private, private_dirs, walk
 
-IDEAS_PROMPT = """You are {name}, the user's personal agent. Based on what you know about them, propose {n} concrete, genuinely useful things you could do for them right now. Prefer tasks you can actually complete with your tools (research, comparisons, planning, drafting, tracking, reminders, organising files, advancing their goals).
+IDEAS_PROMPT = """You are {name}, the user's personal agent. Based on what you know about them, propose up to {n} concrete, genuinely useful things you could do for them right now. Fewer good ones are better than {n}: each must fit something you know about them, and none may repeat a goal, a routine or something the user has just had done. A thing you know may be over: do not build on a date that has passed. Prefer tasks you can actually complete with your tools (research, comparisons, planning, drafting, tracking, reminders, organising files, advancing their goals).
 
 What you know:
 {context}
@@ -158,6 +161,7 @@ Write at most {n} posts. Each needs a concrete observation from the supplied con
 
 Answer with a JSON array only, no prose. Each item: {{"title": "<max 10 words>", "body": "<60-160 words of Markdown; short paragraphs or a list; no heading>", "area": "<one of: planning, research, goals, money, health, home, learning, people, files, fun>", "prompt": "<a request the user could send you to follow up, or empty>"}}. Write in the user's language ({language})."""
 
+IDEAS_GAP_HOURS = 20
 FEED_DEFAULT_TIME = "08:00"  # the daily routine, local time (contract C5)
 FEED_MIN_GAP_HOURS = 4  # Minimum gap between routine or legacy batches.
 FEED_RETRY_S = 3600  # after a failed batch (the model down), the next try an hour later
@@ -387,6 +391,9 @@ class Thread:
     worker: asyncio.Task[None] | None = None
     stopping: bool = False
     busy: bool = False
+    # the message or the scheduled run under way, and since when
+    running: Incoming | None = None
+    running_since: str = ""
     # background prompts (goal work, ideas) → the short label shown as the approval purpose
     purposes: dict[str, str] = field(default_factory=dict)
     # a chat addressed to another device of the account: what is typed here runs there
@@ -470,7 +477,10 @@ class MuseService:
             approval_timeout=settings.server.approval_timeout,
             show_thinking=settings.agent.show_thinking,
             workspace=settings.agent.workspace.resolve(),
-            exclude=(settings.data_dir,),
+            exclude=(
+                settings.data_dir,
+                *private_dirs(settings.agent.workspace, settings.data_dir),
+            ),
             unattended=settings.sentinel.mode in UNATTENDED_MODES,
         )
         self.ui._timelines_provider = lambda: [(t.id, t.timeline) for t in self.threads.values()]
@@ -528,6 +538,10 @@ class MuseService:
         # one choice of model for every device: the chat's and the background's
         self.roles = ModelRoles(self)
         self.shared_plan = SharedPlan(self)
+        # what every device shows alike: the tasks, the ideas, the files (docs/web.md)
+        self.tasks = Tasks(self)
+        self.writing_ideas = False
+        self.rooms = Rooms(self)
         #: goal → when a background pass last took it up
         self._goal_passed: dict[str, str] = {}
         self._background_llm: BaseLLM | None = None
@@ -606,6 +620,7 @@ class MuseService:
         self.sync.start()
         self._scheduler = asyncio.create_task(self._goal_scheduler(), name="goal-scheduler")
         self.arrivals.start()
+        self.rooms.start()
         self.starting = ""
         logger.info(
             "MuseService started ({} threads, {:.1f}s)",
@@ -638,6 +653,7 @@ class MuseService:
         elif scheduler is not None:
             scheduler.cancel()
         self._scheduler = None
+        await self.rooms.stop()
         arrivals = self.arrivals.stop()
         if arrivals is not None and not arrivals.done() and arrivals.get_loop() is loop:
             workers.append(arrivals)
@@ -837,7 +853,7 @@ class MuseService:
         else:
             base = state
         lang = lang.strip().lower()
-        lang = "zh" if lang.startswith("zh") else ("en" if lang else "")
+        lang = next((x for x in ("zh", "de") if lang.startswith(x)), "en" if lang else "")
         self.firstrun.save(firstrun.start_conversation(base, MAIN_THREAD, lang))
         self._publish_firstrun()
         if underway:
@@ -1052,9 +1068,11 @@ class MuseService:
         return thread
 
     def ui_language(self) -> str:
-        """``zh`` when the agent is told to answer in Chinese, else ``en`` — the two languages
-        the runtime's own sentences come in."""
+        """``zh`` or ``de`` when the agent is told to answer in Chinese or German, else ``en``:
+        the languages the runtime's own sentences come in. What has no German is in English."""
         language = str(self.settings.agent.language or "").lower()
+        if language.startswith(("deutsch", "de", "german")):
+            return "de"
         return "zh" if language.startswith(("中文", "zh", "chinese", "简体", "繁體")) else "en"
 
     def visible_threads(self) -> list[Thread]:
@@ -1169,6 +1187,7 @@ class MuseService:
         thread = self.threads.pop(thread_id, None)
         if thread is None:
             return False
+        self.hub.chats.dropped(thread_id)
         if thread.worker:
             thread.worker.cancel()
         for p in (thread.timeline.path, thread.agent.session_file):
@@ -1304,6 +1323,7 @@ class MuseService:
         language: str = "",
         via: str = "",
         delivery: str = "",
+        origin: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Queue a message for a thread. Returns the timeline event that was created.
 
@@ -1312,7 +1332,10 @@ class MuseService:
         screens when the client said; the agent answers in it (see MuseAgent.run).
         ``via="cloud"`` is *Use Puck Server this time*: this one turn runs on the
         account's recommended chat model (see :meth:`cloud_once`); the next is back on
-        the configured model. A CloudError when that is not possible."""
+        the configured model. A CloudError when that is not possible.
+        ``origin`` (``mid``, ``via_device``, ``via_device_name``) is a message the person wrote
+        in this chat on another device: that device puts it on the relay, not this one, and
+        the sync may have brought it here before."""
         if self.hub.turns.owns_input(thread_id):
             raise ValueError(
                 "This device conversation has an active remote turn; wait for its reply"
@@ -1378,7 +1401,15 @@ class MuseService:
                     event_data["to_device"] = mention.device_id
                     event_data["to_device_name"] = mention.device_name
                     note = system_note(mention.device_name, mention.device_id)
-            event = self.ui.emit(event_data)
+            known = self.sync.claim(thread, origin["mid"]) if origin else None
+            if origin and known is not None:
+                fields = {k: v for k, v in event_data.items() if k not in ("type", "thread")}
+                self.ui.patch(thread_id, known["id"], **fields, **origin)
+                event = known
+            else:
+                event = self.ui.emit(
+                    {**event_data, **origin, "synced": True} if origin else event_data
+                )
             if note:
                 text = f"[{note}]\n\n{text}" if text else f"[{note}]"
             self.bus.publish({"kind": "thread", "thread": thread.meta()})
@@ -1411,7 +1442,11 @@ class MuseService:
             if label:
                 thread.purposes[text] = label
         run = llm_session.run_of(source)
-        if once is not None:
+        if origin:
+            thread.inbox.put_nowait(
+                Incoming(text, attachments, language, run=run, mid=origin["mid"])
+            )
+        elif once is not None:
             thread.inbox.put_nowait(
                 Incoming(text, attachments, language, once[0], once[1], delivery, run=run)
             )
@@ -1704,6 +1739,7 @@ class MuseService:
                 text = incoming.text
                 self.sync.restore_pending_history(thread)
                 thread.busy = True
+                thread.running, thread.running_since = incoming, now_iso()
                 thread.agent.inbox = thread.inbox
                 if incoming.llm is not None:
                     # *Use nanoMuse Cloud this time*: this turn on the account's model, the
@@ -1736,6 +1772,7 @@ class MuseService:
                         files=incoming.files,
                         language=incoming.language,
                         run=incoming.run,
+                        mid=incoming.mid,
                     )
                     quiet, final = (
                         prompts.split_quiet(final or "") if purpose else (False, final or "")
@@ -1855,12 +1892,14 @@ class MuseService:
                             task.uncancel()
                 finally:
                     self.hub.turns.worker_settled(thread)
+                    self.hub.chats.run_settled(thread)
                     if incoming.delivery:
                         self._release_active_delivery(incoming.delivery)
                     self.ui.end_run(thread.id)
                     thread.agent.inbox = None
                     self._release_llm(thread)
                     thread.busy = False
+                    thread.running, thread.running_since = None, ""
                     self.sync.restore_pending_history(thread)
                     thread.updated_at = now_iso()
                     self.ui.set_status("idle", "", thread.id)
@@ -1956,10 +1995,27 @@ class MuseService:
                 self.ui.patch(thread.id, event["id"], in_feed=False)
         elif purpose and event and event.get("text") and not event.get("quiet"):
             self._push_background(event)
+        if event is not None and not purpose:
+            self._note_made(thread, event)
         # the turn is done: its texts go to the account's other devices in a moment
         self.sync.turn_finished(thread)
         if not purpose:
             self._firstrun_turn_ended(thread.id, final)
+
+    def _note_made(self, thread: Thread, event: dict[str, Any]) -> None:
+        """What the run made (a page, a table, a picture) goes with its answer to the
+        account's other devices; what it only fetched to look at does not."""
+        made = [
+            path
+            for path in self.ui.artifacts(thread.id)
+            if not path.startswith(("attachments/", "from-devices/", "screenshots/"))
+        ]
+        files = []
+        for path in made[-4:]:
+            with contextlib.suppress(ValueError, OSError):
+                files.append(self.attachment(path).model_dump())
+        if files:
+            self.ui.patch(thread.id, event["id"], made=files)
 
     # ------------------------------------------------------------------ approvals
     def decide(
@@ -2157,6 +2213,20 @@ class MuseService:
                 badge=self.pending_count(),
                 kind="question",
             )
+
+    def answer_ready(self, thread: str, text: str, failed: bool = False) -> None:
+        """The answer to a message from a phone that is not looking."""
+        name = self.profile.name
+        self.push.notify(
+            self._push_words(f"{name} could not finish", f"{name} konnte nicht fertig werden")
+            if failed
+            else self._push_words(f"{name} has answered", f"{name} hat geantwortet"),
+            _first_lines(text),
+            tag=f"answer-{thread}",
+            url=self._push_url(thread),
+            badge=self.pending_count(),
+            kind="background",
+        )
 
     def _push_background(self, event: dict[str, Any]) -> None:
         """The last word of a background run (a goal pass, a check-in) worth surfacing."""
@@ -2412,11 +2482,23 @@ class MuseService:
             tool.thread_of = current_thread.get
             tool.on_change = lambda: self.bus.publish({"kind": "reminders"})
 
+    def vouch(self, text: str | None, before: str = "", thread: str = MAIN_THREAD) -> None:
+        """The person wrote these words for a routine or a goal: the addresses in them are
+        theirs, except the ones that stood there ``before``."""
+        if text:
+            self.app.sentinel.vouch(thread or MAIN_THREAD, text, before)
+
     def create_reminder(
-        self, text: str, at: str = "", repeat: str = "", kind: str = "remind", thread: str = ""
+        self,
+        text: str,
+        at: str = "",
+        repeat: str = "",
+        kind: str = "remind",
+        thread: str = "",
+        title: str = "",
     ) -> Reminder:
         item = self.app.reminders.create(
-            text, at=at, repeat=repeat, kind=kind, thread=thread or MAIN_THREAD
+            text, at=at, repeat=repeat, kind=kind, thread=thread or MAIN_THREAD, title=title
         )
         self.bus.publish({"kind": "reminders"})
         return item
@@ -2437,7 +2519,7 @@ class MuseService:
         thread = item.thread if item.thread in self.threads else MAIN_THREAD
         now = datetime.now().astimezone().strftime("%A, %Y-%m-%d %H:%M")
         template = prompts.REMINDER_PROMPT if item.kind == "remind" else prompts.ROUTINE_PROMPT
-        label = ("Reminder: " if item.kind == "remind" else "Routine: ") + _short(item.text)
+        label = ("Reminder: " if item.kind == "remind" else "Routine: ") + item.name
         occurrence = item.next_at
         if item.repeat and not self.app.reminders.is_due(item):
             # by hand and early: a run of its own, so the next one still comes at its time
@@ -2501,6 +2583,7 @@ class MuseService:
         lead_minutes: int = 30,
         thread: str = "",
         language: str = "",
+        title: str = "",
     ) -> Trigger:
         have = self.app.trigger_kinds()
         if not have.get(kind, True):
@@ -2513,15 +2596,21 @@ class MuseService:
                 }.get(kind, "that trigger kind needs a connector")
             )
         if kind == "watch":
-            if any(t.match == match.strip() for t in self.app.triggers.active("watch")):
-                raise ValueError("this is already on")
+            if any(t.match == match.strip() for t in self.app.triggers.standing("watch")):
+                raise ValueError("this routine is there already")
             text = text.strip() or prompts.watch_text(
                 self._reply_language() or language or self.feed_language()
             )
             thread = thread or self._watch_thread()
         item = self.app.triggers.create(
-            kind, text, match=match, lead_minutes=lead_minutes, thread=thread or MAIN_THREAD
+            kind,
+            text,
+            match=match,
+            lead_minutes=lead_minutes,
+            thread=thread or MAIN_THREAD,
+            title=title,
         )
+        self.vouch(text, thread=item.thread)
         self._triggers_changed()
         return item
 
@@ -2538,11 +2627,23 @@ class MuseService:
         return self.create_thread(self._push_words("Mail and calendar", "Mail und Termine")).id
 
     def update_trigger(
-        self, trigger_id: str, text: str | None = None, match: str | None = None
+        self,
+        trigger_id: str,
+        text: str | None = None,
+        match: str | None = None,
+        title: str | None = None,
+        lead_minutes: int | None = None,
+        paused: bool | None = None,
     ) -> Trigger | None:
-        item = self.app.triggers.update(trigger_id, text, match)
+        store = self.app.triggers
+        old = store.get(trigger_id)
+        item = store.update(trigger_id, text, match, title, lead_minutes)
+        if old is not None and item is not None and text:
+            self.vouch(text, old.text, item.thread)
+        if item is not None and paused is not None:
+            item = store.set_paused(trigger_id, paused)
         if item is not None:
-            self.bus.publish({"kind": "triggers"})
+            self._triggers_changed()
         return item
 
     def cancel_trigger(self, trigger_id: str) -> Trigger | None:
@@ -2601,6 +2702,21 @@ class MuseService:
         if delivery is None:
             return None
         return self.app.triggers.get(item.id) or item
+
+    def test_trigger(self, trigger_id: str) -> Trigger:
+        """Run it now with a sample occurrence, to see what it does."""
+        item = self.app.triggers.get(trigger_id)
+        if item is None:
+            raise KeyError("no such trigger")
+        what = {
+            "mail": "A test: you pressed Run now, as if a matching mail had just arrived (none did)",
+            "event": "A test: you pressed Run now, as if a matching event were about to start",
+            "watch": "A test: you pressed Run now, as if mail had arrived or an event had changed (nothing did)",
+            "hook": "A test: you pressed Run now, as if the webhook had been called (empty body)",
+            "device": "A test: you pressed Run now, as if the device had just come online (it did not)",
+        }.get(item.kind, "A test: you pressed Run now")
+        key = f"test:{secrets.token_hex(4)}"
+        return self.fire_trigger(trigger_id, what=what, key=key, title="test run") or item
 
     def device_came_online(self, device: dict[str, Any]) -> list[Trigger]:
         """A device of the account just came online (the hub's ``devices`` frame): every
@@ -2803,7 +2919,7 @@ class MuseService:
         for t in self.app.triggers.list(None):
             d = t.to_dict()
             if t.kind == "hook":
-                d["url"] = self.hook_url(t) if t.status == "active" else ""
+                d["url"] = self.hook_url(t) if t.status != "cancelled" else ""
             items.append(d)
         available = self.app.trigger_kinds()
         mail_error = self.mail_watch_error
@@ -2854,6 +2970,14 @@ class MuseService:
             self._feed_failed_at = time.monotonic()
             logger.info("feed routine: batch not written: {}", exc)
 
+    async def _run_ideas(self) -> None:
+        try:
+            await self.refresh_ideas(keep=True)
+        except Exception as exc:  # noqa: BLE001 - the model may be down; tomorrow is another day
+            logger.info("ideas not written: {}", exc)
+            data = {**self.cached_ideas(), "generated_at": now_iso()}
+            self._ideas_file().write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+
     async def _goal_scheduler(self) -> None:
         self.schedule_next_pass()
         while True:
@@ -2869,6 +2993,8 @@ class MuseService:
                 self._send_chat_followup()
                 self._notify_due_followup()
                 await self._run_feed_routine()
+                if self.ideas_due():
+                    await self._run_ideas()
                 await self.hub.docs.push_plan()
                 due = self.next_goal_pass_at or datetime.now(UTC)
                 remaining = (due - datetime.now(UTC)).total_seconds()
@@ -3180,20 +3306,46 @@ class MuseService:
                 pass
         return {"generated_at": None, "source": "starter", "ideas": STARTER_IDEAS}
 
-    async def refresh_ideas(self, n: int = 5) -> dict[str, Any]:
+    def ideas_due(self) -> bool:
+        """New proposals are written while hardly any are left, once a day at most."""
+        if self.writing_ideas or not self.profile.proactive or self.profile.in_quiet_hours():
+            return False
+        main = self.threads.get(MAIN_THREAD)
+        if not llm_ready(self.settings.llm) or main is None or main.busy:
+            return False
+        if not any(e.get("type") == "user" for e in main.timeline.events):
+            return False  # nothing is known about the person yet
+        data = self.cached_ideas()
+        last = _parse_when(data.get("generated_at"))
+        if last is not None and datetime.now(UTC) - last < timedelta(hours=IDEAS_GAP_HOURS):
+            return False
+        return data.get("source") != "model" or len(self.rooms.fresh(data["ideas"])) < 2
+
+    async def refresh_ideas(self, n: int = 5, keep: bool = False) -> dict[str, Any]:
+        """Write new proposals; ``keep`` leaves the open ones in the list."""
+        self.writing_ideas = True
+        self.bus.publish({"kind": "rooms_changed"})
+        try:
+            return await self._refresh_ideas(n, keep)
+        finally:
+            self.writing_ideas = False
+            self.bus.publish({"kind": "rooms_changed"})
+
+    async def _refresh_ideas(self, n: int, keep: bool) -> dict[str, Any]:
         context_lines: list[str] = []
         if self.app.memory is not None:
             for m in self.app.memory.all(limit=30):
                 context_lines.append(f"- memory ({m.category}): {m.content}")
-        for g in self.app.goals.list("active")[:8]:
+        for g in self.app.goals.list("active")[:30]:
             nxt = g.next_step
             context_lines.append(
                 f"- goal: {g.title} (progress {g.progress}"
                 + (f", due: {g.due}" if g.due else "")
-                + (f", due: {g.due}" if g.due else "")
                 + (f", next: {nxt.title}" if nxt else "")
                 + ")"
             )
+        for r in self.app.reminders.list("active"):
+            context_lines.append(f"- runs already ({r.repeat or 'once'}): {r.name}")
         main = self.threads.get(MAIN_THREAD)
         if main is not None:
             recent = [e for e in main.timeline.events if e.get("type") in ("user", "assistant")][
@@ -3216,9 +3368,16 @@ class MuseService:
             if language in ("", "auto")
             else language,
         )
+        if answered := self.rooms.answered_ideas():
+            prompt += (
+                "\n\nThe user has answered these. Propose none of them again, also not in other "
+                f"words or with a small change:\n{answered}"
+            )
         with llm_session.run("feed"):
             response = await self.background_llm().ask_complete([Message.user(prompt)], tools=None)
-        ideas = _parse_ideas(response.content or "")
+        before = self.cached_ideas()
+        left = before["ideas"] if keep and before.get("source") == "model" else []
+        ideas = self.rooms.fresh([*left, *_parse_ideas(response.content or "")])[:n]
         data = {
             "generated_at": now_iso(),
             "source": "model" if ideas else "starter",
@@ -3810,11 +3969,18 @@ class MuseService:
     def workspace(self) -> Path:
         return self.settings.agent.workspace.resolve()
 
+    def private_dirs(self) -> tuple[Path, ...]:
+        """The browser's sign-ins and this runtime's own data: not a file anybody can have."""
+        return private_dirs(self.workspace(), self.settings.data_dir)
+
     def resolve_workspace_path(self, rel: str) -> Path:
+        """The one way from a path a client, a device or a chat names to a file."""
         ws = self.workspace()
         target = (ws / rel).resolve()
         if target != ws and ws not in target.parents:
             raise PermissionError("path outside the workspace")
+        if is_private(target, self.private_dirs()):
+            raise PermissionError("this folder is not shared")
         return target
 
     def list_files(self, limit: int = 200) -> list[dict[str, Any]]:
@@ -3822,9 +3988,7 @@ class MuseService:
         out: list[dict[str, Any]] = []
         if not ws.exists():
             return out
-        for p in ws.rglob("*"):
-            if not p.is_file() or any(part.startswith(".") for part in p.relative_to(ws).parts):
-                continue
+        for p in walk(ws, self.private_dirs()):
             try:
                 st = p.stat()
             except OSError:
@@ -4495,29 +4659,41 @@ class MuseService:
         }
 
 
+#: words that read as German and nothing else the memories are likely to be in
+_GERMAN = re.compile(r"\b(?:und|ist|der|das|nicht|mit|für|möchte|heißt|wohnt|hat|eine?)\b", re.I)
+
+
 def _tidy_summary(report: TidyReport, language: str = "auto") -> str:
     """The tidy-up as one chat message: what was merged and dropped, and where to undo it.
 
-    Written in 中文 when that is the reply language, or when the language is "auto" and the
-    memories themselves are Chinese; English otherwise (the two languages the app ships in).
+    Written in 中文 or German when that is the reply language, or when the language is "auto"
+    and the memories themselves are; English otherwise.
     """
     n_m, n_d = len(report.merged), len(report.dropped)
     if language in ("", "auto"):
         text = " ".join(m.content for c in report.merged + report.dropped for m in c.before)
         zh = prompts.detect_language(text) == "Chinese"
+        de = not zh and len(_GERMAN.findall(text)) >= 2
     else:
         zh = language.lower().startswith(("中文", "zh", "chinese", "简体", "繁體"))
+        de = language.lower().startswith(("deutsch", "de", "german"))
     if zh:
         parts = ([f"合并了 {n_m} 条"] if n_m else []) + ([f"删除了 {n_d} 条"] if n_d else [])
         head = "我整理了一下记忆，" + "，".join(parts) + "："
         tail = "每一处改动都可以在「记忆 → 最近的改动」里撤销。"
+    elif de:
+        parts = (
+            [f"{n_m} {'Eintrag' if n_m == 1 else 'Einträge'} zusammengeführt"] if n_m else []
+        ) + ([f"{n_d} gelöscht"] if n_d else [])
+        head = "Ich habe mein Gedächtnis aufgeräumt: " + " und ".join(parts) + "."
+        tail = "Jede Änderung lässt sich unter Gedächtnis, Letzte Änderungen, zurücknehmen."
     else:
         parts = ([f"merged {n_m} line{'s' if n_m != 1 else ''}"] if n_m else []) + (
             [f"dropped {n_d}"] if n_d else []
         )
         head = "I tidied your memory: " + " and ".join(parts) + ":"
         tail = "Each change can be undone under Memory → Recent changes."
-    body = "\n".join(f"- {line}" for line in report.lines(zh=zh))
+    body = "\n".join(f"- {line}" for line in report.lines("zh" if zh else "de" if de else "en"))
     return f"{head}\n{body}\n\n{tail}"
 
 

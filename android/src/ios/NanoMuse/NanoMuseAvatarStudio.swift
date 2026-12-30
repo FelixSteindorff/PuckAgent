@@ -468,7 +468,7 @@ struct NanoMuseAvatarStudioView: View {
                     askCost = false
                     studio.draw()
                 }
-                .presentationDetents([.medium])
+                .presentationDetents([.puckHalf])
             }
             .confirmationDialog(AppLocalized("Back to the built-in face"), isPresented: $confirmReset, titleVisibility: .visible) {
                 Button(AppLocalized("Back to the built-in face"), role: .destructive) { studio.reset() }
@@ -644,7 +644,7 @@ struct NanoMuseAvatarStudioView: View {
                                 .font(.footnote.weight(.medium))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
-                                .background(studio.style == style ? NanoMuseTones.action : NanoMuseTones.fill, in: Capsule())
+                                .background(studio.style == style ? NanoMuseTones.button : NanoMuseTones.fill, in: Capsule())
                                 .foregroundStyle(studio.style == style ? Color.white : Color.primary)
                         }
                         .buttonStyle(.plain)
@@ -792,7 +792,7 @@ struct NanoMuseFaceCostSheet: View {
                     .padding(.vertical, 12)
             }
             .buttonStyle(.borderedProminent)
-            .tint(NanoMuseTones.action)
+            .tint(NanoMuseTones.button)
             .disabled(studio.estimating)
             Button(AppLocalized("Not now")) { dismiss() }
                 .frame(maxWidth: .infinity)

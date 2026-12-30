@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { getLocale, useT } from "../i18n";
+import { intlLocale, useT } from "../i18n";
 import type { PublicSourceKind, PublicWatch, PublicWatchView } from "../types";
 import { inputCls, primaryBtn, Toggle } from "./Form";
 
@@ -129,7 +129,7 @@ export function PublicWatchSettings() {
               </p>}
               {scholar && <a className={actionButton} href={`https://scholar.google.com/citations?user=${encodeURIComponent(watch.target)}`} target="_blank" rel="noreferrer">{t("Open Google Scholar profile")}</a>}
               {watch.last_checked && <p className="text-xs text-muted">
-                {t("Last background check: {time}", { time: new Date(watch.last_checked).toLocaleString(getLocale()) })}
+                {t("Last background check: {time}", { time: new Date(watch.last_checked).toLocaleString(intlLocale()) })}
               </p>}
               {watch.unavailable && <p className="text-xs text-muted">{t("This source could not be read at the last check.")}</p>}
               <div className="flex flex-wrap gap-x-4 gap-y-1">

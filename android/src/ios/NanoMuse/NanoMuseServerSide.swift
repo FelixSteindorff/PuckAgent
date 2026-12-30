@@ -56,10 +56,13 @@ final class NanoMuseServerPlan: ObservableObject {
     struct Routine: Decodable, Identifiable, Equatable {
         let id: String
         let text: String
+        /// Its short name; missing from a server up to 1.0.12.
+        var title: String?
         var status: String?
         var `repeat`: String?
         var next_at: String?
 
+        var name: String { (title ?? "").isEmpty ? text : title ?? text }
         var paused: Bool { status == "paused" }
         var nextDate: Date? {
             guard let raw = next_at, !raw.isEmpty else { return nil }
@@ -98,6 +101,11 @@ final class NanoMuseServerPlan: ObservableObject {
         }
     }
 
+    struct Badge: Decodable, Equatable {
+        var stamp: String
+        var waiting: Int?
+    }
+
     struct Plan: Decodable, Equatable {
         var goals: [Goal] = []
         var routines: [Routine] = []
@@ -105,9 +113,22 @@ final class NanoMuseServerPlan: ObservableObject {
         var interests: [Interest]?
         /// The server takes changes from the account's devices: new goals and routines go there.
         var writable: Bool?
+        /// Its other rooms (NanoMuseServerRooms): a stamp that moves when they change, and how much waits for the person.
+        var rooms: Badge?
     }
 
     @Published private(set) var plan = Plan()
+
+    /// Approvals and questions under Tasks.
+    var waiting: Int { plan.rooms?.waiting ?? 0 }
+    var waitingWords: String {
+        waiting == 1 ? AppLocalized("1 waiting for you") : String(format: AppLocalized("%lld waiting for you"), waiting)
+    }
+    /// What the tab says: "Tasks, 2 waiting for you".
+    var tasksLabel: String {
+        waiting == 0 ? AppLocalized("Tasks") : waiting == 1 ? AppLocalized("Tasks, 1 waiting for you")
+            : String(format: AppLocalized("Tasks, %lld waiting for you"), waiting)
+    }
 
     /// The account has an always-on runtime. It writes the Feed, so this phone does not write one on its own.
     var present: Bool { UserDefaults.standard.string(forKey: Self.key) != nil }
@@ -128,6 +149,7 @@ final class NanoMuseServerPlan: ObservableObject {
     func apply(_ text: String) {
         UserDefaults.standard.set(text, forKey: Self.key)
         plan = Self.parse(text)
+        NanoMuseServerRooms.shared.refresh()
         NanoMusePlanHandover.run()
     }
 
@@ -141,6 +163,7 @@ final class NanoMuseServerPlan: ObservableObject {
             let text = String(decoding: data, as: UTF8.self)
             UserDefaults.standard.set(text, forKey: Self.key)
             plan = Self.parse(text)
+            NanoMuseServerRooms.shared.refresh()
         }
         return reply["id"] as? String ?? ""
     }
@@ -148,6 +171,7 @@ final class NanoMuseServerPlan: ObservableObject {
     func forget() {
         UserDefaults.standard.removeObject(forKey: Self.key)
         plan = Plan()
+        NanoMuseServerRooms.shared.forget()
     }
 
     /// For the system prompt: that these exist, and that this phone does not run them.

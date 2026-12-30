@@ -96,6 +96,7 @@ def test_a_routine_is_made_paused_changed_and_ended(world):
     row = ask("routine_change", id=rid, paused=False, text="Mail", repeat="weekly mon 07:30")
     assert row["plan"]["routines"][0] | {"next_at": ""} == {
         "id": rid,
+        "title": "Mail",
         "text": "Mail",
         "kind": "task",
         "status": "active",

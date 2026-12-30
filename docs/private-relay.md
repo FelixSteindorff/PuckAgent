@@ -64,7 +64,7 @@ A relay you run is still a relay. These are the operator's settings, listed in
 
 | Setting | Effect |
 |---|---|
-| `RECORD_TURNS` | `1` enables the full turn record, including images. `0` disables this record. |
+| `RECORD_TURNS` | `1` enables the full turn record, including images. `0` disables this record; the files of synced chats still travel. |
 | `RECORD_KEEP_DAYS` | how long a record lives |
 | `IMPROVE_DEFAULT` | whether new accounts start with "help improve nanoMuse's AI models" on |
 | `MEDIA_MAX_GB` | the ceiling for stored pictures and clips |

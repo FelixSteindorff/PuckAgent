@@ -8,7 +8,11 @@ struct NanoMuseDeviceChatPicker: View {
     var body: some View {
         List {
             Button(action: onLocal) {
-                Label(AppLocalized("This iPhone"), systemImage: "iphone")
+                if NanoMuseServerChat.thinks {
+                    Label(AppLocalized("On all your devices"), systemImage: "bubble.left.and.bubble.right")
+                } else {
+                    Label(AppLocalized("This iPhone"), systemImage: "iphone")
+                }
             }
             let onlineDevices = hub.others.filter(\.online)
             if !onlineDevices.isEmpty {

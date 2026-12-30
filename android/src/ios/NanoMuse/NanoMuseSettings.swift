@@ -284,7 +284,8 @@ struct NanoMuseRoutinesView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            if server.writable {
+            // with the server's rooms its routines are under Tasks, and only there
+            if server.writable, server.plan.rooms == nil {
                 Section { NanoMuseServerPlanSection(onNewRoutine: { editing = NanoMuseRoutine(label: "", prompt: "", hour: 9, minute: 0) }) }
             }
             if scheduler.routines.isEmpty {

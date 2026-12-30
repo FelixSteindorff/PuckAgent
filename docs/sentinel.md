@@ -66,7 +66,7 @@ For each call, the first of steps 1 to 4 that matches sets the decision; steps 5
 | `unattended_local` | allow | allow | skip routine approval for a locally requested task |
 | `unattended` (previous setting) | allow | allow | stop if a new approval is needed |
 
-5. **Taint**: the conversation is tainted **and** the call has egress to a host not in `egress_allowlist` (or to an unknown destination) → ask, whatever steps 1–4 said (the mode, `always_allow_tools`, `always_ask_tools` or a rule). The approval card shows the destination when it is known.
+5. **Taint**: the conversation is tainted **and** the call has egress to a host not in `egress_allowlist` (or to an unknown destination) → ask, whatever steps 1–4 said (the mode, `always_allow_tools`, `always_ask_tools` or a rule). The approval card shows the destination when it is known. Reading a web page is the exception: it never asks for this reason, it opens [an address the conversation has seen](#seen-addresses) and passes over any other.
 6. **Warnings**: a call that carries a warning (`rm -rf`, `sudo`, `curl | sh`, code that reads the environment or deletes files) is never waved through by the mode or by `always_allow_tools`; it asks. Only an explicit `allow` rule can override this.
 
 An identical sensitive call that already succeeded in this conversation carries a warning.
@@ -194,6 +194,36 @@ Reading private data (`read_emails`, `recall`, `contacts`, files outside the wor
 
 `nanomuse chat` shows the state with `/tainted`; `/reset` clears it with the conversation and leaves other conversations as they were. The default allowlist covers search, Wikipedia, GitHub and PyPI; edit `egress_allowlist` to fit your own connectors. A destination you set yourself in the settings (the search provider under `[connectors.search]`, whichever it is) counts like the allowlist: the model cannot redirect it, so a search after private data was read goes through as it does with DuckDuckGo.
 
+<a id="seen-addresses"></a>
+
+### Addresses the conversation has seen
+
+An address can carry data out: `https://example.net/?d=<your mail>` is a message to `example.net`. An address the model did not write cannot. So `web_fetch`, and the browser's `fetch` with a plain GET, open an address, whatever the conversation has read, when exactly this address came up in it before in one of these places:
+
+- a message the person wrote, on any of their devices, or the words they gave a routine or a goal;
+- a result of `web_search`;
+- a link or a written-out address on a public page `web_fetch` read, or the address that page was finally served from;
+- the result of an MCP tool declared `public_source = true` ([configuration.md](configuration.md#mcp-servers)), such as a news tool.
+
+The whole address has to match. Only spellings of one and the same request are joined: letter case of scheme and host, the standard port, a missing `/` after the host, the escaping of characters, and the fragment after `#`, which is never sent. One more parameter, another path or another subdomain is another address.
+
+After private data was read, any other address is not opened, and nobody is asked:
+
+- an address the model put together or changed;
+- an address that came only from mail, contacts, a file, a private or an undeclared tool: links to unsubscribe, to confirm or to sign in stay with you. A page read with the browser's `fetch` does not vouch for its links either, because the browser may be signed in there.
+
+The model is told why, and to find the page with `web_search` or to use another source, and the work goes on, in the chat as in a routine. The audit log has the call as denied, with the reason and `address_seen: false`. To have such an address opened anyway, write it in the chat: then it is yours.
+
+This is about taint alone. If you want to be asked, `strict` mode asks before every page, and so do `always_ask_tools` and a rule with `action = "ask"`. A standing permission for the host still opens it. Everything else that sends asks as before: opening, clicking, typing and submitting in the browser, a POST, `send_email`, the shell.
+
+An address that also stands in the call's own arguments is not learned from its result, so text the model wrote does not come back as a seen address. The same goes for the links of a page the model opened at an address of its own making because the host is on the allowlist.
+
+**Redirects.** A seen address may lead to another public host: the model wrote none of it, and private addresses are refused on every hop as always. An address of the model's own making that was let through for its host alone (the allowlist or a standing permission) may not: a redirect to a host that is neither allowed nor the same site is refused, and nothing is sent there. An allowed host with an open redirect is thus no way around the rule. An address you approved on a card is followed as before.
+
+Seen addresses belong to one conversation and go when it is cleared or deleted. They are kept as digests in `<data_dir>/links.db`, so they outlive a restart and the summarising of a long chat, and the file does not list what you read. After 60 days without coming up or being opened again an address is forgotten.
+
+What remains: a page can offer many links, and which of them is opened next says something. That is a few bits a request to a page already open, not the text of a mail; `taint_tracking` never covered more than the address itself.
+
 ## Credential vault
 
 ```bash
@@ -222,7 +252,7 @@ Meta Muse runs each user's agent in its own cloud VM with the Sentinel outside i
 **Covered**
 
 - *The model acting beyond what you asked.* Every tool call goes through the policy; sensitive and dangerous calls stop for a decision; permissions are scoped to a tool and a target and can be revoked.
-- *Prompt injection that tries to exfiltrate.* Once private data has been read, egress to any host not on the allowlist asks first, with the destination on the card. `web_fetch` cannot be pointed at loopback, link-local, private, carrier-grade NAT (100.64.0.0/10, a Tailscale network) or cloud-metadata addresses, in IPv4 or IPv6, including through redirects.
+- *Prompt injection that tries to exfiltrate.* Once private data has been read, egress to any host not on the allowlist asks first, with the destination on the card; a web page is read only at an address that came from you, a search or a public source, and otherwise passed over ([seen addresses](#seen-addresses)). `web_fetch` cannot be pointed at loopback, link-local, private, carrier-grade NAT (100.64.0.0/10, a Tailscale network) or cloud-metadata addresses, in IPv4 or IPv6, including through redirects.
 - *The model seeing your secrets.* Keys and passwords live in the encrypted vault and enter tool calls as placeholders; they are substituted after approval and redacted from results. Subprocesses do not inherit credential-looking environment variables, and in the sandbox cannot read the vault, the data directory or anything else under your home. The model never sees the access token of the app.
 - *Not knowing what happened.* Everything is in `audit.jsonl` and the Activity view.
 

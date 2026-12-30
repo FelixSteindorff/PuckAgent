@@ -42,8 +42,12 @@ enum NanoMuseFirstRun {
     /// models, sync and the hub. Otherwise it stays only for a brand-new install, no conversation
     /// yet, until *Start* has been tapped, so the hand-off into the first conversation is
     /// deliberate.
-    static func needed(signedIn: Bool, hasProviders: Bool, hasSessions: Bool, done: Bool) -> Bool {
-        (!signedIn && !hasProviders) || (!hasSessions && !done)
+    ///
+    /// With the thinking on the account's server a key of one's own answers nothing here: the
+    /// setup is there until this phone is connected to a server.
+    static func needed(signedIn: Bool, hasProviders: Bool, hasSessions: Bool, done: Bool, server: Bool = NanoMuseServerChat.thinks) -> Bool {
+        if server, !signedIn { return true }
+        return (!signedIn && !hasProviders) || (!hasSessions && !done)
     }
 
     enum Stage: Int { case welcome, password, source, models, notifications, meet }
@@ -52,7 +56,13 @@ enum NanoMuseFirstRun {
     /// has Notifications: routines and goal check-ins need the permission.
     /// Signed out with a provider of one's own (`hasProviders`), the account pages are skipped:
     /// the password is the account's and the source question is answered by the key.
-    static func stage(signedIn: Bool, hasProviders: Bool = false, hasGroups: Bool, sourceChosen: Bool, modelsSkipped: Bool, fresh: Bool, passwordAnswered: Bool, notificationsSeen: Bool = true) -> Stage {
+    static func stage(signedIn: Bool, hasProviders: Bool = false, hasGroups: Bool, sourceChosen: Bool, modelsSkipped: Bool, fresh: Bool, passwordAnswered: Bool, notificationsSeen: Bool = true, server: Bool = NanoMuseServerChat.thinks) -> Stage {
+        if server {
+            // The models are chosen on the server.
+            if !signedIn { return .welcome }
+            if fresh && !passwordAnswered { return .password }
+            return notificationsSeen ? .meet : .notifications
+        }
         if !signedIn && !hasProviders { return .welcome }
         if signedIn && fresh && !passwordAnswered { return .password }
         if signedIn && !sourceChosen { return .source }
@@ -84,6 +94,7 @@ struct NanoMuseFirstRunView: View {
     @State private var notificationsSeen = NanoMuseFirstRun.notificationsSeen
     @State private var passwordAnswered = false
     @State private var showSignIn = false
+    @State private var askedOnce = false
     @State private var showOwnKey = false
     @State private var showGroups = false
     @State private var agentName = SoulStore.cachedMetadata.name
@@ -142,6 +153,12 @@ struct NanoMuseFirstRunView: View {
         }
         .background(NanoMuseTones.surface.ignoresSafeArea())
         .sheet(isPresented: $showSignIn) { NavigationStack { NanoMuseCloudView() } }
+        // Straight to the one thing the app needs. Closed without a server, the page stays.
+        .onAppear {
+            guard NanoMuseServerChat.thinks, !signedIn, !askedOnce else { return }
+            askedOnce = true
+            showSignIn = true
+        }
         // Signed in: the sheet has done its job and goes, so the next page (the password, the
         // source) is in view at once instead of behind the account page.
         .nmOnChange(of: signedIn) { now in
@@ -157,7 +174,28 @@ struct NanoMuseFirstRunView: View {
     // The first page: the app's tile (docs/brand.md: the sign-in page stands for the app, not the
     // agent), one line on what it is, the notice, and the door, the account, with a way past it
     // for a key of one's own.
+    @ViewBuilder
     private var welcomePage: some View {
+        if NanoMuseServerChat.thinks { serverPage } else { accountPage }
+    }
+
+    private var serverPage: some View {
+        NanoMuseSetupPage(
+            hero: { NanoMuseBrandMark(size: 96) },
+            title: AppLocalized("Welcome to Puck"),
+            subtitle: AppLocalized("Puck runs on your own server. This iPhone shows the chat and lends it what only an iPhone has."),
+            primaryLabel: AppLocalized("Connect to your server"),
+            onPrimary: { showSignIn = true },
+            finePrint: AppLocalized("You need the address of your server and your account there."),
+            learnMore: URL(string: "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/ios.md")
+        ) {
+            NanoMuseFeatureRow(symbol: "server.rack", title: AppLocalized("The server does the work"), subtitle: AppLocalized("It thinks, uses its tools and keeps the chat, also while the iPhone is in your pocket."))
+            NanoMuseFeatureRow(symbol: "iphone", title: AppLocalized("The iPhone adds its own data"), subtitle: AppLocalized("Photos, location, health, home and calendar, each only with your permission and while Puck is open."))
+            NanoMuseFeatureRow(symbol: "bubble.left.and.bubble.right", title: AppLocalized("One chat everywhere"), subtitle: AppLocalized("The same conversation is on your computers and in the browser."))
+        }
+    }
+
+    private var accountPage: some View {
         NanoMuseSetupPage(
             hero: { NanoMuseBrandMark(size: 96) },
             title: AppLocalized("Welcome to Puck"),
@@ -381,7 +419,7 @@ struct NanoMuseSetupPage<Hero: View, Content: View>: View {
                     .padding(.vertical, 6)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(NanoMuseTones.action)
+                .tint(NanoMuseTones.button)
                 .controlSize(.large)
                 .disabled(busy)
                 if let secondaryLabel, let onSecondary {
@@ -417,12 +455,14 @@ struct NanoMuseFeatureRow: View {
                 .foregroundStyle(NanoMuseTones.action)
                 .frame(width: 32, height: 32)
                 .background(NanoMuseTones.fill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(subtitle).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -450,6 +490,7 @@ struct NanoMuseHeroGlyph: View {
             .foregroundStyle(NanoMuseTones.action)
             .frame(width: 104, height: 104)
             .background(NanoMuseTones.fill, in: Circle())
+            .accessibilityHidden(true)
     }
 }
 

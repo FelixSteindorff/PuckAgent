@@ -17,15 +17,18 @@ import json
 import sqlite3
 import time
 import uuid
+from collections.abc import Callable
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 from weakref import WeakValueDictionary
 
 from nanomuse.agent.holds import login_handoff
 from nanomuse.config import UNATTENDED_MODES, SentinelSettings
+from nanomuse.links import SeenLinks, canonical, find_links, redirect_allowed
 from nanomuse.logger import logger
 from nanomuse.schema import STEP_KEY, RiskLevel, ToolCall, ToolResult
 from nanomuse.sentinel.audit import AuditLog, channel_of
@@ -36,7 +39,7 @@ from nanomuse.sentinel.grants import (
     normalize_scope,
     wire_grant_target,
 )
-from nanomuse.sentinel.policy import Decision, Policy
+from nanomuse.sentinel.policy import Decision, Policy, host_allowed
 from nanomuse.tools.base import BaseTool, CallAssessment, safe_execute
 from nanomuse.ui import UI, UNATTENDED_APPROVAL, ApprovalDecision, ApprovalRequest
 from nanomuse.vault import PLACEHOLDER_RE, CredentialVault
@@ -45,6 +48,14 @@ if TYPE_CHECKING:
     from nanomuse.llm.base import BaseLLM
     from nanomuse.memory.store import MemoryStore
     from nanomuse.sentinel.review import SentinelReviewer
+
+
+UNKNOWN_PAGE = (
+    "the page was not opened: private data was read earlier in this conversation, and this "
+    "address did not come from a public source. Nobody was asked. Find the page with "
+    "web_search and open the address exactly as given, or use another source. The user can "
+    "have this very address opened by writing it in the chat"
+)
 
 
 def _note(kind: str, data: dict[str, Any]) -> None:
@@ -63,6 +74,13 @@ def _settled_by(verdict: Any) -> str:
     """Who answered an approval: the person, or nobody in time."""
     reason = str(getattr(verdict, "reason", "") or "")
     return "timeout" if reason.startswith("no answer") else "person"
+
+
+def _host(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
 
 
 @dataclass
@@ -99,6 +117,7 @@ class Sentinel:
         vault: CredentialVault | None = None,
         persistent_approvals_file: Path | None = None,
         memory: MemoryStore | None = None,
+        links_file: Path | None = None,
     ):
         self.settings = settings
         self.policy = Policy(settings)
@@ -110,6 +129,8 @@ class Sentinel:
         # loop per thread shares this Sentinel and clearing a side chat must not forget
         # what another conversation read
         self._tainted: set[str] = set()
+        # the public addresses each conversation has seen: reading one of them never asks
+        self.links = SeenLinks(links_file)
         self._sensitive_calls: dict[str, set[str]] = {}
         self._sensitive_unknown_calls: dict[str, set[str]] = {}
         # Identical sensitive calls stay serialized through execution. Other calls
@@ -155,6 +176,18 @@ class Sentinel:
     def untaint(self, conversation: str | None = None) -> None:
         self._tainted.discard(self._taint_key() if conversation is None else conversation)
 
+    def heard(self, text: str) -> None:
+        """What the person wrote in the running conversation: the addresses in it are theirs,
+        so opening one is what they asked for."""
+        self.vouch(self._taint_key(), text)
+
+    def vouch(self, conversation: str, text: str, before: str = "") -> None:
+        """The person wrote ``text`` for ``conversation``, in the chat or as the words of a
+        routine or a goal. What stood in it ``before`` their change may be the model's."""
+        old = {canonical(link) for link in find_links(before, bare=True)}
+        new = [link for link in find_links(text, bare=True) if canonical(link) not in old]
+        self.links.learn(conversation, new)
+
     # ------------------------------------------------------------------ task scope
     def begin_task(
         self,
@@ -164,8 +197,11 @@ class Sentinel:
         *,
         execution_llm: BaseLLM | None = None,
         run: str = "person",
+        request: str = "",
     ) -> Any:
         """Mark the start of an agent run, within ``conversation`` when it has one.
+        ``request`` is the text that started it: the person's own words, or in a background
+        run a standing text the model may have written itself, which vouches for nothing.
         Returns a token for :meth:`end_task`."""
         ctx = TaskContext(
             id=task_id or uuid.uuid4().hex[:10],
@@ -175,7 +211,10 @@ class Sentinel:
             execution_llm=execution_llm,
             run=run,
         )
-        return _current_task.set(ctx)
+        token = _current_task.set(ctx)
+        if run == "person" and request:
+            self.heard(request)
+        return token
 
     def end_task(self, token: Any) -> None:
         """The run is over. Grants for *this conversation* stay while the conversation
@@ -183,14 +222,16 @@ class Sentinel:
         ctx = _current_task.get()
         if ctx is not None and not ctx.conversation:
             self.grants.end_conversation(ctx.id)
+            self.links.forget(ctx.id)
             self._sensitive_calls.pop(ctx.id, None)
             self._sensitive_unknown_calls.pop(ctx.id, None)
         _current_task.reset(token)
 
     def end_conversation(self, conversation_id: str) -> None:
         """A conversation was deleted or cleared: the approvals given for it go with it,
-        and so does the memory that it read private data."""
+        and so does the memory that it read private data and of the addresses it saw."""
         self.grants.end_conversation(conversation_id)
+        self.links.forget(conversation_id or "")
         self._tainted.discard(conversation_id or "")
         self._sensitive_calls.pop(conversation_id or "", None)
         self._sensitive_unknown_calls.pop(conversation_id or "", None)
@@ -428,7 +469,12 @@ class Sentinel:
                     "the same call may already have run in this conversation, "
                     f"its outcome is unknown: {assessment.summary}"
                 )
-            result_policy = self.policy.evaluate(tool.name, args, assessment, tainted=self.tainted)
+            was_tainted = self.settings.taint_tracking and self.tainted
+            address = assessment.reads_address
+            address_seen = bool(address) and self.links.knows(self._taint_key(), address or "")
+            result_policy = self.policy.evaluate(
+                tool.name, args, assessment, tainted=self.tainted, address_seen=address_seen
+            )
             decision, reasons = result_policy.decision, list(result_policy.reasons)
             unattended = self.settings.mode in UNATTENDED_MODES
             local = self.settings.mode == "unattended_local" and task and task.run == "person"
@@ -503,6 +549,11 @@ class Sentinel:
                     decision = Decision.DENY
                     settled_by = "unattended"
                     reasons.append(UNATTENDED_APPROVAL)
+                elif address and result_policy.only_tainted:
+                    # reading one page among many is not worth a question
+                    decision = Decision.DENY
+                    settled_by = "unknown_address"
+                    reasons.append(UNKNOWN_PAGE)
                 else:
                     options = self.grant_options(assessment, target)
                     request = ApprovalRequest(
@@ -603,7 +654,9 @@ class Sentinel:
         if decision == Decision.DENY:
             why = "; ".join(reasons) or "policy"
             result = ToolResult.fail(
-                f"Sentinel blocked '{tool.name}': {why}. Do not retry the same call; "
+                f"{tool.name}: {UNKNOWN_PAGE}."
+                if settled_by == "unknown_address"
+                else f"Sentinel blocked '{tool.name}': {why}. Do not retry the same call; "
                 "explain the situation to the user or choose a different approach."
             )
             result.blocked = True
@@ -619,6 +672,7 @@ class Sentinel:
                 reasons=reasons,
                 tainted=self.tainted,
                 egress_target=assessment.egress_target,
+                address_seen=address_seen if address else None,
                 grant_key=key,
                 purpose=task.purpose if task else "",
                 ok=False,
@@ -666,7 +720,14 @@ class Sentinel:
                 )
                 return result
 
+        # An address the model wrote, let through for its host alone after private data was
+        # read: it may not be a detour (an open redirect) to a host nobody allowed, and what
+        # comes back may be its own words, so no address is learned from it.
+        host_only = was_tainted and not address_seen and approved is None
         started = time.perf_counter()
+        limit = redirect_allowed.set(
+            self._redirects_within(tool.name, conversation) if host_only else None
+        )
         try:
             result = await safe_execute(tool, exec_args)
         except asyncio.CancelledError:
@@ -675,6 +736,8 @@ class Sentinel:
             if call_hash is not None:
                 self._sensitive_unknown_calls.setdefault(conversation_key, set()).add(call_hash)
             raise
+        finally:
+            redirect_allowed.reset(limit)
         duration_ms = int((time.perf_counter() - started) * 1000)
 
         if call_hash is not None and result.ok:
@@ -688,6 +751,13 @@ class Sentinel:
 
         if assessment.reads_private_data and result.ok and self.settings.taint_tracking:
             self.taint()
+        if (
+            result.links
+            and result.ok
+            and not assessment.reads_private_data
+            and not (address and host_only)
+        ):
+            self.links.learn(self._taint_key(), result.links, args)
 
         self.audit.record(
             "tool_call",
@@ -702,6 +772,7 @@ class Sentinel:
             reasons=reasons,
             tainted=self.tainted,
             egress_target=assessment.egress_target,
+            address_seen=address_seen if address else None,
             grant_key=key,
             purpose=task.purpose if task else "",
             ok=result.ok,
@@ -712,6 +783,22 @@ class Sentinel:
         return result
 
     # ------------------------------------------------------------------ helpers
+    def _redirects_within(self, tool: str, conversation: str | None) -> Callable[[str, str], bool]:
+        def allowed(source: str, target: str) -> bool:
+            old, new = _host(source), _host(target)
+            if not new:
+                return False
+            return (
+                new == old
+                or new.endswith(f".{old}")
+                or old.endswith(f".{new}")
+                or host_allowed(new, self.settings.egress_allowlist)
+                or self.grants.match(grant_key(tool, new), conversation) is not None
+                or self.links.knows(conversation or "", target)
+            )
+
+        return allowed
+
     def _redact_obj(self, value: Any) -> Any:
         text = json.dumps(value, ensure_ascii=False, default=str)
         if self.vault is not None:

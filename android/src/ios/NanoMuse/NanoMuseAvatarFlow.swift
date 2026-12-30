@@ -385,7 +385,7 @@ struct NanoMuseAvatarCostCard: View {
             HStack(spacing: 10) {
                 Button(studio.estimate?.affordable == false ? AppLocalized("Try anyway") : AppLocalized("Draw it")) { flow.confirmDraw() }
                     .buttonStyle(.borderedProminent)
-                    .tint(NanoMuseTones.action)
+                    .tint(NanoMuseTones.button)
                     .disabled(studio.estimating)
                 Button(AppLocalized("Not now")) { flow.cancel() }
             }

@@ -22,6 +22,11 @@ static inline BOOL nm_quiet_permissions(void) {
     return [mode isEqualToString:@"unattended"];
 }
 
+// nanoMuse: every command registers through NanoMuseDeviceCommands.m, which keeps its own list (so
+// the app can run one without the Linux system) and hands it on to the kernel as before.
+int nm_offload_add_handler(const char *_Nonnull name, int (*_Nonnull handler)(int, char *_Nullable *_Nonnull, int, int, int)); // nanoMuse:
+#define native_offload_add_handler nm_offload_add_handler // nanoMuse:
+
 // ── Error codes ──
 extern NSString *const NOFF_ERR_AUTHORIZATION_DENIED;
 extern NSString *const NOFF_ERR_AUTHORIZATION_NOT_DETERMINED;

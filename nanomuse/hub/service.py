@@ -29,7 +29,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from nanomuse.cloud import CLOUD_KEY, CloudClient, CloudError, model_url
-from nanomuse.hub import actions
+from nanomuse.hub import actions, chat_turns
 from nanomuse.hub.client import TASK_CALL_TIMEOUT_S, HubClient, HubError, IncomingCall
 from nanomuse.hub.connector_sync import ConnectorSync
 from nanomuse.hub.docs_sync import DocsSync
@@ -79,6 +79,7 @@ class HubService:
         self.account_transition = asyncio.Lock()
         self.account_epoch = 0
         self.turns = TurnEndpoint(self)
+        self.chats = chat_turns.ChatEndpoint(self)
         self.client: HubClient | None = None
         self.cloud = CloudClient(self.settings.cloud.base_url, self._key())
         # the relay's last /v1/me (models with prices, usage)
@@ -159,7 +160,8 @@ class HubService:
     def _extra_actions(self) -> tuple[str, ...]:
         from nanomuse.coding.service import ACTIONS as CODING_ACTIONS
 
-        return ("task", "task.status", "stop", "approve", *CODING_ACTIONS)
+        chats = chat_turns.ACTIONS if self.chats.offered else ()
+        return ("task", "task.status", "stop", "approve", *chats, *CODING_ACTIONS)
 
     # ------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -805,7 +807,9 @@ class HubService:
             approval_id = str(call.args.get("approval_id") or "")
             # a device answers the cards of its own runs here, no others (not the card that
             # asks the person at this computer whether that device may run something)
-            if self._relayed_approvals.get(approval_id) != call.sender_id:
+            if self._relayed_approvals.get(
+                approval_id
+            ) != call.sender_id and not self.chats.may_answer(approval_id, call.sender_id):
                 await call.result({"ok": False})
                 return
             reason = str(call.args.get("reason") or "").strip()[:400]
@@ -813,6 +817,10 @@ class HubService:
                 approval_id, bool(call.args.get("allow")), "once", reason, user_entered=bool(reason)
             )
             await call.result({"ok": ok})
+            return
+        if call.action in chat_turns.ACTIONS:
+            # the account's own chat, as in the web app; not this computer being operated
+            await self.chats.handle(call)
             return
         if not self.settings.hub.remote_control:
             if call.action == "info":

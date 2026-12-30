@@ -3121,6 +3121,24 @@ export default class NanomuseCloud extends Service {
     return await this.relay.changePlan(token, change)
   }
 
+  /** The other rooms of the account's server, or its files. */
+  async serverRooms(what: 'rooms' | 'files' = 'rooms'): Promise<Record<string, unknown>> {
+    const token = await this.token()
+    if (!token) throw new RelayError(401, 'signed_out', 'Sign in first')
+    return await this.relay.serverRooms(token, what)
+  }
+
+  /** The session here that shows one of the account's chats, when it has arrived. */
+  sessionForChat(chat: string): string | undefined {
+    return this.sync?.sessionForChat(chat)
+  }
+
+  async serverFile(path: string, signal?: AbortSignal): Promise<Response> {
+    const token = await this.token()
+    if (!token) throw new RelayError(401, 'signed_out', 'Sign in first')
+    return await this.relay.serverFile(token, path, signal)
+  }
+
   get feedOwner(): string | undefined {
     if (this.changingAccount || this.state.accountTransition) return undefined
     return this.state.account ? 'account:' + this.state.account.id : 'local'

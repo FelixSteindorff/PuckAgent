@@ -252,7 +252,7 @@ final class NanoMuseFeedSync: ObservableObject {
     }
 
     private func publish() {
-        entries = enabled && state.account == who ? state.remote : []
+        entries = enabled && state.account == who ? state.remote.filter { !$0.quiet } : [] // a quiet entry only says that something ran
     }
 
     private func load() {
@@ -289,8 +289,11 @@ struct NanoMuseRemotePostCard: View {
 
     private var liked: Bool { entry.liked == true }
     private var likeLabel: String { liked ? AppLocalized("Unlike") : AppLocalized("Like") }
+    private var saveLabel: String { rooms.saved(title: entry.title, body: entry.text) == nil ? AppLocalized("Save") : AppLocalized("Remove from the saved posts") }
     private var origin: String { String(format: AppLocalized("From %@"), entry.deviceName) }
     private var time: String { entry.createdAt.formatted(date: .omitted, time: .shortened) }
+    @ObservedObject private var rooms = NanoMuseServerRooms.shared
+    private func save() { rooms.toggleSaved(title: entry.title, body: entry.text, area: entry.area, date: entry.createdAt) }
     private func like() { NanoMuseFeedSync.shared.setLiked(entry, !liked) }
     private func remove() { NanoMuseFeedSync.shared.delete(entry) }
 
@@ -312,6 +315,7 @@ struct NanoMuseRemotePostCard: View {
                 .tint(NanoMuseTones.action)
                 Menu {
                     Button(action: onOpen) { Label(AppLocalized("Details"), systemImage: "info.circle") }
+                    if rooms.data != nil { Button(action: save) { Label(saveLabel, systemImage: "bookmark") } }
                     Button(role: .destructive, action: remove) { Label(AppLocalized("Remove this post"), systemImage: "trash") }
                 } label: {
                     Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 24, height: 24).contentShape(Rectangle())
@@ -331,6 +335,7 @@ struct NanoMuseRemotePostCard: View {
         .accessibilityAction { onOpen() }
         .accessibilityAction(named: Text(AppLocalized("Discuss")), onDiscuss)
         .accessibilityAction(named: Text(likeLabel), like)
+        .modifier(NanoMuseSaveAction(label: rooms.data == nil ? nil : saveLabel, save: save))
         .accessibilityAction(named: Text(AppLocalized("Remove this post")), remove)
     }
 }
@@ -356,7 +361,7 @@ struct NanoMuseRemotePostDetail: View {
                         Label(AppLocalized("Discuss"), systemImage: "bubble.left").frame(maxWidth: .infinity).padding(.vertical, 8)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(NanoMuseTones.action)
+                    .tint(NanoMuseTones.button)
                     Button { feed.setLiked(entry, !liked) } label: {
                         Label(liked ? AppLocalized("Unlike") : AppLocalized("Like"), systemImage: liked ? "heart.fill" : "heart")
                     }

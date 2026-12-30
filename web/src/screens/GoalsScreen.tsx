@@ -19,10 +19,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
-import { MuseRoundButton } from "../components/MuseHeader";
 import { Sheet } from "../components/Sheet";
 import { StarNudgeOnce } from "../components/StarNudge";
-import { TabHeader } from "../components/TabHeader";
 import { useT } from "../i18n";
 import { CADENCES, CATEGORIES, WEEKDAYS, categoryOf, describeCadence, dueLabel, joinCadence, ordinal, splitCadence, waitingLabel, weekdayName } from "../goals";
 import { useStore } from "../store";
@@ -45,13 +43,13 @@ const STEP_NEXT: Record<GoalStep["status"], GoalStep["status"]> = {
   skipped: "pending",
 };
 
-export function GoalsScreen() {
+/** The goals, one view of the Tasks tab; `creating` is the header's plus. */
+export function GoalsView({ creating, setCreating }: { creating: boolean; setCreating: (on: boolean) => void }) {
   const { state, refreshGoals, send, openThread, toast } = useStore();
   const [selected, setSelected] = useState<string | null>(state.focusedGoalId);
   useEffect(() => {
     if (state.focusedGoalId) setSelected(state.focusedGoalId);
   }, [state.focusedGoalId]);
-  const [creating, setCreating] = useState(false);
   const [sheetCategory, setSheetCategory] = useState<(typeof CATEGORIES)[number] | null>(null);
   const [allFinished, setAllFinished] = useState(false);
   const createRef = useRef<HTMLDivElement>(null);
@@ -103,20 +101,14 @@ export function GoalsScreen() {
     openThread("main");
   };
 
-  // Muse's Goals page: "Tracking" (goals with a checkbox and a two-line status), then
+  // "Tracking" (goals with a checkbox and a two-line status), then
   // "Create a goal" with its categories.
   return (
-    <div className="flex h-full flex-col">
-      <TabHeader title={t("Goals")}>
-        <MuseRoundButton small onClick={() => setCreating(true)} label={t("New goal")}>
-          <Plus size={22} />
-        </MuseRoundButton>
-      </TabHeader>
-
-      <div className="flex-1 overflow-y-auto pb-6">
+    <>
+      <div className="pb-6">
         {proposals.length > 0 && (
           <section className="px-4 pb-2">
-            <div className="px-1 mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted">{t("{name} suggests", { name })}</div>
+            <h2 className="px-1 mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted">{t("{name} suggests", { name })}</h2>
             <div className="space-y-2.5">
               {proposals.map((g) => (
                 <ProposalCard key={g.id} goal={g} onChanged={refreshGoals} onOpen={() => setSelected(g.id)} />
@@ -149,7 +141,7 @@ export function GoalsScreen() {
         )}
 
         <div ref={createRef} className="mt-2.5 border-t border-border/70 px-5 pt-3.5 pb-1.5">
-          <h3 className="text-[17px] font-semibold">{t("Create a goal")}</h3>
+          <h2 className="text-[17px] font-semibold">{t("Create a goal")}</h2>
           <p className="mt-1 text-[13px] leading-[18px] text-muted">{t("Pick a category and tell me the goal you have in mind. I'll shape a plan with you and keep improving it as you go.")}</p>
         </div>
         {CATEGORIES.map((c) => (
@@ -184,7 +176,7 @@ export function GoalsScreen() {
           </div>
         )}
       </Sheet>
-    </div>
+    </>
   );
 }
 
@@ -194,7 +186,7 @@ function SectionHeader({ label, dot = false, onAdd }: { label: string; dot?: boo
   return (
     <div className="flex items-center pl-5 pr-2 pt-1">
       {dot && <span className="mr-2.5 h-2 w-2 rounded-full bg-emerald-500" />}
-      <span className={cx("flex-1 text-[15px] font-semibold", dot && "text-emerald-600 dark:text-emerald-400")}>{label}</span>
+      <h2 className={cx("flex-1 text-[15px] font-semibold", dot && "text-emerald-600 dark:text-emerald-400")}>{label}</h2>
       {onAdd ? (
         <button type="button" onClick={onAdd} aria-label={t("Create a goal")} className="flex h-10 w-10 items-center justify-center text-muted">
           <Plus size={22} />
@@ -236,7 +228,7 @@ function GoalRow({ goal, onOpen, onToggle }: { goal: Goal; onOpen: () => void; o
             : t("Updated {when}", { when: relativeTime(goal.updated_at) });
   return (
     <div className="flex items-start pl-[18px] pr-1 pt-2 pb-2.5">
-      <button type="button" onClick={onToggle} aria-label={done ? t("Mark as not done") : t("Mark as done")} className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center text-muted">
+      <button type="button" onClick={onToggle} aria-label={t(done ? "Mark as not done: {title}" : "Mark as done: {title}", { title: goal.title })} className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center text-muted">
         {done ? <SquareCheck size={22} /> : <Square size={22} />}
       </button>
       <button type="button" onClick={onOpen} className="ml-2.5 min-w-0 flex-1 pt-[3px] text-left">
@@ -250,7 +242,7 @@ function GoalRow({ goal, onOpen, onToggle }: { goal: Goal; onOpen: () => void; o
           {pct > 0 && !done && <span className="shrink-0 font-medium text-emerald-600 dark:text-emerald-400">{pct}%</span>}
         </span>
       </button>
-      <button type="button" onClick={onOpen} aria-label={t("More")} className="flex h-10 w-10 shrink-0 items-center justify-center text-muted">
+      <button type="button" onClick={onOpen} aria-hidden="true" tabIndex={-1} className="flex h-10 w-10 shrink-0 items-center justify-center text-muted">
         <MoreVertical size={20} />
       </button>
     </div>

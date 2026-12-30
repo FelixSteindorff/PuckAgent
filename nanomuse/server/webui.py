@@ -320,6 +320,10 @@ class WebUI:
                     return None
         return out
 
+    def artifacts(self, thread: str) -> list[str]:
+        """The files the current run made or changed, oldest first."""
+        return list(self._artifacts.get(thread, {}))
+
     def _announce_artifact(self, thread: str, rel: str, action: str) -> None:
         seen = self._artifacts.setdefault(thread, {})
         if rel in seen:

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from nanomuse.cloud import model_url
 from nanomuse.config import CHATGPT_PROVIDER, LLMSettings
@@ -354,6 +354,36 @@ def build_router(roles: ModelRoles) -> APIRouter:
             return _error(400, str(exc))
         await roles.svc.hub.docs.push_plan()
         return answer
+
+    @router.get("/v1/rooms")
+    async def rooms(request: Request) -> Any:
+        """Tasks, ideas, triggers and saved posts, for the account's devices."""
+        return roles.svc.rooms.view() if await guard(request) else _error(404, "off")
+
+    @router.get("/v1/files")
+    async def files(request: Request) -> Any:
+        """The library: every file with what is starred and the chat it comes from."""
+        if not await guard(request):
+            return _error(404, "off")
+        return {"files": roles.svc.rooms.files()}
+
+    @router.get("/v1/files/{path:path}")
+    async def file(path: str, request: Request) -> Any:
+        """One file's bytes. What starts with a dot is not in the library and not here."""
+        if not await guard(request):
+            return _error(404, "off")
+        try:
+            target = roles.svc.resolve_workspace_path(path)
+        except PermissionError:
+            target = None
+        hidden = target is not None and any(
+            part.startswith(".") for part in target.relative_to(roles.svc.workspace()).parts
+        )
+        if target is None or hidden or not target.is_file():
+            return _error(410, "no such file")
+        return FileResponse(
+            target, media_type="application/octet-stream", headers={"Cache-Control": "no-store"}
+        )
 
     @router.post("/v1/chat/completions")
     async def completions(request: Request) -> Any:

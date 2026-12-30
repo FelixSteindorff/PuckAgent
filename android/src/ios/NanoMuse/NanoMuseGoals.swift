@@ -434,10 +434,15 @@ enum NanoMuseGoalFlow {
 
 // MARK: - Goals room
 
+/// The Tasks room: what is going on now, the goals, and what runs by itself.
 struct NanoMuseGoalsRoom: View {
+    enum Part: String { case now, goals, routines }
     var chrome: NanoMuseRoomChrome
     var onStartGoal: (NanoMuseGoalCategory) -> Void
     var onOpenSession: (String) -> Void
+    /// One of the account's conversations: `main` or its sync id.
+    var onOpenChat: (String) -> Void
+    @Binding var part: Part
 
     @ObservedObject private var store = NanoMuseGoalStore.shared
     @ObservedObject private var scheduler = NanoMuseScheduler.shared
@@ -452,16 +457,31 @@ struct NanoMuseGoalsRoom: View {
             // Android: the Goals room's ••• menu — all routines, then the shared rows.
             NanoMuseRoomHeader(chrome: chrome) {
                 NanoMuseRoomMenu(chrome: chrome) {
-                    Button { chrome.open("routines") } label: { Label(AppLocalized("All routines"), systemImage: "clock") }
+                    if !server.writable || !scheduler.visible.isEmpty { Button { chrome.open("routines") } label: { Label(AppLocalized("All routines"), systemImage: "clock") } }
                 }
             }
+            Picker(AppLocalized("Tasks"), selection: $part) {
+                Text(AppLocalized("tasks.now")).tag(Part.now)
+                Text(AppLocalized("Goals")).tag(Part.goals)
+                Text(AppLocalized("Routines")).tag(Part.routines)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    NanoMuseServerPlanSection(onNewGoal: { pickedCategory = .other }, onNewRoutine: { editingRoutine = newRoutine })
+                    switch part {
+                    case .now: NanoMuseNowView(onOpenChat: onOpenChat, onGoals: { part = .goals })
+                    case .goals:
+                    NanoMuseServerPlanSection(part: .goals, onNewGoal: { pickedCategory = .other })
                     // With a server that takes them, what is left here is this phone's own.
                     if !server.writable || !store.goals.isEmpty { trackingSection }
-                    if !server.writable || !scheduler.visible.isEmpty { routinesSection }
                     createSection
+                    case .routines:
+                    NanoMuseServerPlanSection(part: .routines, onNewRoutine: { editingRoutine = newRoutine })
+                    if !server.writable || !scheduler.visible.isEmpty { routinesSection }
+                    }
                 }
                 .padding(16)
             }
@@ -474,11 +494,11 @@ struct NanoMuseGoalsRoom: View {
                 pickedCategory = nil
                 onStartGoal(category)
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.puckHalf])
         }
         .sheet(item: $editingDeadline) { goal in
             NanoMuseDeadlineEditor(goal: goal)
-                .presentationDetents([.medium])
+                .presentationDetents([.puckHalf])
         }
         .sheet(item: $editingRoutine) { routine in
             NanoMuseRoutineEditor(routine: routine)
@@ -607,9 +627,12 @@ struct NanoMuseGoalsRoom: View {
             HStack {
                 Text(server.writable ? AppLocalized("Routines on this iPhone") : AppLocalized("Routines")).font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button { editingRoutine = newRoutine } label: { Image(systemName: "plus").font(.body.weight(.semibold)) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(AppLocalized("New routine")))
+                // With a server there is one *New routine*, above, which asks where it runs.
+                if !server.writable {
+                    Button { editingRoutine = newRoutine } label: { Image(systemName: "plus").font(.body.weight(.semibold)) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(AppLocalized("New routine")))
+                }
             }
             let visible = scheduler.visible
             if visible.isEmpty {
@@ -740,7 +763,7 @@ struct NanoMuseGoalCategorySheet: View {
                     .padding(.vertical, 12)
             }
             .buttonStyle(.borderedProminent)
-            .tint(NanoMuseTones.action)
+            .tint(NanoMuseTones.button)
         }
         .padding(22)
     }
@@ -753,14 +776,38 @@ struct NanoMuseRoutineEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var time: Date = Date()
     @State private var onServer = NanoMuseServerPlan.shared.writable
+    @State private var byEvent = false
+    @State private var choice = NanoMuseEventChoice()
     @State private var saving = false
     @State private var failure: String?
 
     private var isNew: Bool { NanoMuseScheduler.shared.routine(id: routine.id) == nil }
 
+    /// What the server can wait for; nil where only a time can be chosen.
+    private var events: NanoMuseServerRoomsData.Triggers? {
+        isNew && NanoMuseServerPlan.shared.writable ? NanoMuseServerRooms.shared.data?.triggers : nil
+    }
+
+    private var ready: Bool {
+        !routine.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!byEvent || events?.available?[choice.kind] == true)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
+                if let events {
+                    if events.suggestsWatch { NanoMuseWatchSuggestion { dismiss() } }
+                    Section {
+                        Picker(AppLocalized("When it runs"), selection: $byEvent) {
+                            Text(AppLocalized("At a time")).tag(false)
+                            Text(AppLocalized("When something happens")).tag(true)
+                        }
+                    }
+                }
+                if byEvent {
+                    NanoMuseEventFields(choice: $choice, available: events?.available ?? [:])
+                    Section { TextField(AppLocalized("Name"), text: $routine.label) }
+                } else {
                 Section {
                     TextField(AppLocalized("Name"), text: $routine.label)
                     DatePicker(AppLocalized("Time"), selection: $time, displayedComponents: .hourAndMinute)
@@ -781,6 +828,7 @@ struct NanoMuseRoutineEditor: View {
                         Text(AppLocalized("The server runs it on time, also while the phone sleeps, and every device shows it. Choose this iPhone only when it needs something only the phone has."))
                     }
                 }
+                }
                 Section {
                     TextEditor(text: $routine.prompt)
                         .accessibilityLabel(Text(AppLocalized("What to do")))
@@ -788,7 +836,7 @@ struct NanoMuseRoutineEditor: View {
                 } header: {
                     Text(AppLocalized("What to do"))
                 } footer: {
-                    Text(AppLocalized("Sent to the agent as a message at the set time, in its own conversation. On the iPhone the run happens when the app is open; at the set time you get a reminder to open it. Nothing runs while the app is asleep."))
+                    if !byEvent { Text(AppLocalized("Sent to the agent as a message at the set time, in its own conversation. On the iPhone the run happens when the app is open; at the set time you get a reminder to open it. Nothing runs while the app is asleep.")) }
                 }
                 if !routine.runs.isEmpty {
                     Section(AppLocalized("Run records")) {
@@ -811,7 +859,7 @@ struct NanoMuseRoutineEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button(AppLocalized("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(AppLocalized("Save")) { save() }
-                        .disabled(saving || routine.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(saving || !ready)
                 }
             }
             .alert(AppLocalized("Not saved"), isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
@@ -819,6 +867,7 @@ struct NanoMuseRoutineEditor: View {
             } message: { Text(failure ?? "") }
             .onAppear {
                 if !isNew { onServer = false }
+                if let first = NanoMuseServerRoomsData.Trigger.kinds.first(where: { events?.available?[$0] == true }) { choice.kind = first }
                 var c = DateComponents()
                 c.hour = routine.hour
                 c.minute = routine.minute
@@ -832,6 +881,19 @@ struct NanoMuseRoutineEditor: View {
         var r = routine
         r.hour = c.hour ?? 9
         r.minute = c.minute ?? 0
+        if byEvent {
+            let body = choice.body(name: r.label.trimmingCharacters(in: .whitespacesAndNewlines), text: r.prompt.trimmingCharacters(in: .whitespacesAndNewlines))
+            saving = true
+            Task { @MainActor in
+                do {
+                    try await NanoMuseServerPlan.shared.change(body)
+                    UIAccessibility.post(notification: .announcement, argument: AppLocalized("Saved for all devices"))
+                    dismiss()
+                } catch { failure = NanoMuseServerRooms.words(error) }
+                saving = false
+            }
+            return
+        }
         if r.label.trimmingCharacters(in: .whitespaces).isEmpty { r.label = String(r.prompt.prefix(40)) }
         if onServer {
             saving = true

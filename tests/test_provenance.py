@@ -486,6 +486,7 @@ async def test_the_sentinel_notes_its_decisions(settings: Settings, cloud: FakeC
         async def execute(self, **kwargs: Any) -> ToolResult:
             return ToolResult(output="done")
 
+    telemetry._events.clear()  # what another test in this process left
     ui = HeadlessUI(approve=True)
     audit = AuditLog(settings.audit_file)
     sentinel = Sentinel(settings.sentinel, audit, ui)

@@ -351,28 +351,28 @@ final class AssistantBlock: Identifiable, ObservableObject {
                 let firstLine = content.prefix(while: { $0 != "\n" })
                 return String(firstLine.dropFirst(2))
             }
-            return "Shell command"
+            return AppLocalized("Shell command") // nanoMuse: in the app's language
         case .browserTool(let action):
             if !action.isEmpty { return action }
             if content.hasPrefix("Browser: ") {
                 let firstLine = content.prefix(while: { $0 != "\n" })
                 return String(firstLine.dropFirst(9))
             }
-            return "Browser action"
+            return AppLocalized("Browser action") // nanoMuse: in the app's language
         case .fileReadTool(let path):
             let name = (path as NSString).lastPathComponent
-            return (!path.isEmpty && name != "/" && name.contains(".")) ? name : "Read file"
+            return (!path.isEmpty && name != "/" && name.contains(".")) ? name : AppLocalized("Read file") // nanoMuse: in the app's language
         case .fileWriteTool(let path):
             let name = (path as NSString).lastPathComponent
-            return (!path.isEmpty && name != "/" && name.contains(".")) ? name : "Write file"
+            return (!path.isEmpty && name != "/" && name.contains(".")) ? name : AppLocalized("Write file") // nanoMuse: in the app's language
         case .fileEditTool(let path):
             let name = (path as NSString).lastPathComponent
-            return (!path.isEmpty && name != "/" && name.contains(".")) ? name : "Edit file"
+            return (!path.isEmpty && name != "/" && name.contains(".")) ? name : AppLocalized("Edit file") // nanoMuse: in the app's language
         case .readImageTool(let path):
             let name = (path as NSString).lastPathComponent
-            return (!path.isEmpty && name != "/" && name.contains(".")) ? name : "Read image"
+            return (!path.isEmpty && name != "/" && name.contains(".")) ? name : AppLocalized("Read image") // nanoMuse: in the app's language
         case .memoryTool(let action):
-            return action.isEmpty ? "Memory" : action
+            return action.isEmpty ? AppLocalized("Memory") : action // nanoMuse: in the app's language
         case .info:
             return ""
         }

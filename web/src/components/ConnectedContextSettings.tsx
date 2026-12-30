@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { useT } from "../i18n";
+import { intlLocale, useT } from "../i18n";
 import type { ContextResource, ContextWatchSettings } from "../types";
 import { Toggle } from "./Form";
 
@@ -55,7 +55,7 @@ export function ConnectedContextSettings() {
           onChange={on => void save({ resources: on ? [...selected, r.id] : selected.filter(id => id !== r.id) })} />)}
         {(settings.mail || settings.calendar || selected.length > 0) &&
           <p className="text-xs text-muted">{settings.checked_at
-            ? t("Last background check: {time}", {time: new Date(settings.checked_at).toLocaleString()})
+            ? t("Last background check: {time}", {time: new Date(settings.checked_at).toLocaleString(intlLocale())})
             : t("Waiting for the first background check.")} {settings.unavailable && t("Some sources could not be read.")}</p>}
         {(settings.mail || settings.calendar || selected.length > 0 || settings.local_context) &&
           <Toggle label={settings.local_goals ? t("Also consider my recent main chat and active goals") : t("Also consider my recent main chat")} checked={settings.local_context} disabled={busy} onChange={local_context => void save({ local_context })} />}

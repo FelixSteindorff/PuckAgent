@@ -262,7 +262,7 @@ struct NanoMuseHeaderTitle: View {
             }
             .buttonStyle(.plain)
 
-            if !isReadOnly {
+            if !isReadOnly, NanoMuseChatMenuItem.thinking.works {
                 NanoMuseThinkingButton(vm: vm)
             }
         }

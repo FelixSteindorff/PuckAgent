@@ -1,6 +1,12 @@
 New:
-- Puck now calls connected services, such as your mailbox, without its built-in Linux. On some iPhones this used to fail every time.
-- Puck checks its built-in Linux at launch and repairs it by itself. Your files stay.
-- When a command cannot start, Puck names the reason.
+- iPhone Duo: "Cancel" and "Save" stay in sight while it is closed, also when you scroll and with the keyboard open. The line you are writing no longer goes under the keyboard.
+- iPhone Duo: closed, the read-aloud button stands in the strip beside the content and no longer lies on the menus of the lists.
+- iPhone Duo: on its side the message field and Send stay above the keyboard. The tabs are back after folding while you write, and the question whether a step may run shows all its answers.
+- VoiceOver: the chat can always be found again after the side menu has closed. It stayed silent at times.
+- Files from the Library and the chat have "Done" and "Share" at the top.
+- VoiceOver: every reply that took steps has "Show steps" in the rotor, with their number, also while Puck is still working. It opens the steps of that reply as a list, each with its name, how it went and how long it took. A double tap shows the details.
+- VoiceOver: swiping skips the bar with the steps above the message field. It looks as before.
+- A reply says at its end when a step failed.
+- The step view is translated, and how long a step took is still known after a restart.
 
-Please try: ask Puck something that needs a connection, such as about a mail. Then ask Puck to run the command "echo ok", and send us the answer if it does not work.
+Please try: on the closed Duo make a routine, write something longer under "What to do" and save it. Unfold and fold the iPhone while you write; your text stays. Give Puck a task with several steps and open them from the rotor, once while Puck works and once afterwards. Notice in every area whether a button is missing or covered while the phone is closed. From the last build, please go on checking: make, pause and resume routines, let Puck look for news on a topic, and answer an approval on another device.

@@ -456,6 +456,7 @@ struct NanoMuseRemoteApprovalSheet: View {
     let request: NanoMuseRemoteApprovals.Request
     @ObservedObject private var approvals = NanoMuseRemoteApprovals.shared
     @State private var declineReason = ""
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     private var agentName: String { NanoMuseHomeView.currentAgentName() }
 
@@ -524,7 +525,8 @@ struct NanoMuseRemoteApprovalSheet: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
         }
-        .presentationDetents([.medium, .large])
+        // Full height with VoiceOver, so that Deny is on the page without scrolling to it first.
+        .presentationDetents(voiceOver ? [.large] : [.puckHalf, .large])
         .interactiveDismissDisabled()
     }
 

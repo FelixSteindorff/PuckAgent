@@ -585,6 +585,8 @@ struct NanoMuseFeedRoom: View {
     @ObservedObject private var scheduler = NanoMuseScheduler.shared
     @AppStorage(NanoMuseGoalDeadline.preference) private var showDeadlines = true
     @State private var showSettings = false
+    @State private var showSaved = false
+    @ObservedObject private var rooms = NanoMuseServerRooms.shared
     @State private var introShown = !NanoMuseFeedFlow.introAcknowledged
     @State private var detail: NanoMusePost?
     @ObservedObject private var feedSync = NanoMuseFeedSync.shared
@@ -633,7 +635,15 @@ struct NanoMuseFeedRoom: View {
                     if NanoMuseFeedFlow.generating {
                         ProgressView().controlSize(.small)
                     }
-                    NanoMuseRoundButton(symbol: "slider.horizontal.3", label: AppLocalized("Feed settings")) { showSettings = true }
+                    if rooms.data == nil {
+                        NanoMuseRoundButton(symbol: "slider.horizontal.3", label: AppLocalized("Feed settings")) { showSettings = true }
+                    } else {
+                        Menu {
+                            Button { showSaved = true } label: { Label(AppLocalized("Saved posts"), systemImage: "bookmark") }
+                            Button { showSettings = true } label: { Label(AppLocalized("Feed settings"), systemImage: "slider.horizontal.3") }
+                        } label: { NanoMuseRoundDisc(symbol: "ellipsis") }
+                            .accessibilityLabel(Text(AppLocalized("More")))
+                    }
                 }
             }
             ScrollView {
@@ -714,6 +724,7 @@ struct NanoMuseFeedRoom: View {
                 onDiscussRemote(entry)
             })
         }
+        .sheet(isPresented: $showSaved) { NanoMuseSavedPostsSheet() }
         .sheet(isPresented: $showSettings) { NanoMuseFeedSettingsSheet(onOpenSession: onOpenSession) }
         .sheet(item: $detail) { post in
             if let current = visiblePosts.first(where: { $0.id == post.id && $0.createdAt == post.createdAt && $0.preparationKey == post.preparationKey }) {
@@ -764,7 +775,7 @@ struct NanoMuseFeedRoom: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 22).padding(.vertical, 10)
-                        .background(NanoMuseTones.action, in: Capsule())
+                        .background(NanoMuseTones.button, in: Capsule())
                         .buttonStyle(.plain)
                 }
             }
@@ -799,7 +810,7 @@ struct NanoMuseFeedRoom: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 26).padding(.vertical, 11)
-                        .background(NanoMuseTones.action, in: Capsule())
+                        .background(NanoMuseTones.button, in: Capsule())
                         .buttonStyle(.plain)
                 }
             } else {
@@ -839,6 +850,10 @@ struct NanoMusePostCard: View {
     var onDiscuss: () -> Void
     var onOpen: () -> Void
     @ObservedObject private var store = NanoMuseFeedStore.shared
+    @ObservedObject private var rooms = NanoMuseServerRooms.shared
+
+    private var saveLabel: String { rooms.saved(title: post.title, body: post.body) == nil ? AppLocalized("Save") : AppLocalized("Remove from the saved posts") }
+    private func save() { rooms.toggleSaved(title: post.title, body: post.body, area: post.type, date: post.createdAt) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -875,6 +890,7 @@ struct NanoMusePostCard: View {
                 .tint(NanoMuseTones.action)
                 Menu {
                     Button(action: onOpen) { Label(AppLocalized("Details"), systemImage: "info.circle") }
+                    if rooms.data != nil { Button(action: save) { Label(saveLabel, systemImage: "bookmark") } }
                     Button(role: .destructive) { store.delete(post) } label: { Label(AppLocalized("Remove this post"), systemImage: "trash") }
                 } label: {
                     Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 24, height: 24).contentShape(Rectangle())
@@ -893,6 +909,7 @@ struct NanoMusePostCard: View {
         .accessibilityAction { onOpen() }
         .accessibilityAction(named: Text(AppLocalized("Discuss")), onDiscuss)
         .accessibilityAction(named: Text(post.liked ? AppLocalized("Unlike") : AppLocalized("Like"))) { store.setLiked(post, !post.liked) }
+        .modifier(NanoMuseSaveAction(label: rooms.data == nil ? nil : saveLabel, save: save))
         .accessibilityAction(named: Text(AppLocalized("Remove this post"))) { store.delete(post) }
     }
 
@@ -943,7 +960,7 @@ struct NanoMusePostDetail: View {
                         Label(AppLocalized("Discuss"), systemImage: "bubble.left").frame(maxWidth: .infinity).padding(.vertical, 8)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(NanoMuseTones.action)
+                    .tint(NanoMuseTones.button)
                 }
                 .padding(20)
             }

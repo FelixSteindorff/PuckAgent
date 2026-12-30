@@ -4983,7 +4983,7 @@ extension RawMessage {
     /// send/compaction paths for the LLM; the UI surfaces real attachments
     /// via `msg.attachments` parsed from the <user-attached-files> XML, so
     /// these tokens are pure noise to the user.
-    fileprivate static func stripAttachmentMarkers(_ s: String) -> String {
+    static func stripAttachmentMarkers(_ s: String) -> String { // nanoMuse: was fileprivate; NanoMuseUserRow reads a row the same way
         let patterns = [
             #"\[attached [A-Za-z]+:[^\]]*\]"#,
             #"\[image omitted to save context[^\]]*\]"#,

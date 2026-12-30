@@ -44,7 +44,7 @@ class FirstRunState:
     suggestions: list[str] = field(default_factory=list)
     # the name the agent got in the first conversation, when it did
     chosen: str | None = None
-    # the language the opening was shown in ("en" or "zh"): the prompt quotes it back
+    # the language the opening was shown in ("en", "zh" or "de"): the prompt quotes it back
     lang: str = ""
     # seconds since the epoch; 0 until it happened
     started_at: float = 0.0
@@ -98,6 +98,10 @@ def is_zh(lang: str) -> bool:
     return lang.lower().startswith("zh")
 
 
+def is_de(lang: str) -> bool:
+    return lang.lower().startswith("de")
+
+
 def intro_lines(lang: str) -> list[str]:
     """The three opening paragraphs, in the person's language; the phone's words, with the
     computer in the phone's place (the web runs against a runtime on a computer)."""
@@ -111,6 +115,21 @@ def intro_lines(lang: str) -> list[str]:
             "- 对话会发给你使用的模型。开启对话同步后，Puck Server 也会将对话同步到其他设备。"
             "你可以在「数据控制」里关闭同步。",
             "开始之前，我该怎么称呼你？",
+        ]
+    if is_de(lang):
+        return [
+            "Hallo, ich bin Puck, der Assistent, der auf deinem Computer wohnt. "
+            "Lass mich dir ein paar Dinge abnehmen.",
+            "Kurz dazu, wie ich arbeite:\n\n"
+            "- Ich arbeite auf diesem Computer: Ich kann Befehle ausführen, Websites öffnen "
+            "und Formulare ausfüllen.\n"
+            "- Ich kann die Dateien und Ordner lesen und ordnen, die du mir zeigst, und mich um "
+            "Erinnerungen und geplante Aufgaben kümmern.\n"
+            "- Deine Berechtigungen bestimmen, wann ich um Bestätigung bitte.\n"
+            "- Deine Nachrichten gehen an das Modell, das du nutzt. Ist der Abgleich der Chats an, "
+            "gleicht Puck Server sie auch zwischen deinen Geräten ab. Unter „Datenkontrolle“ "
+            "kannst du ihn ausschalten.",
+            "Bevor wir anfangen: Wie soll ich dich nennen?",
         ]
     return [
         "Hi, I'm Puck, the assistant that lives on your computer. "
@@ -426,6 +445,7 @@ __all__ = [
     "dismiss_chooser",
     "hash_code",
     "intro_lines",
+    "is_de",
     "is_zh",
     "pick_name",
     "prompt_addendum",

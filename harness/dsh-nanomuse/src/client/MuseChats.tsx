@@ -24,6 +24,9 @@ import { useLive } from './live.ts'
 import { useRooms } from './rooms.ts'
 import { hasChatDraft } from './new-chat.ts'
 
+/** The sync names an untitled chat in English; that name is a placeholder, not a title someone gave. */
+const shownTitle = (title: string, t: Translate): string => (!title || title === 'New chat' ? t('chBlank') : title)
+
 const MAIN_KEY = 'nanomuse.mainChat'
 
 /**
@@ -354,7 +357,7 @@ export function MuseChats({ t, useSessions, useSessionStatus, useWorkspaces, act
       }
     }
     const removeArchived = (chat: ChatSummary): void => {
-      const label = chat.displayTitle || t('chBlank')
+      const label = shownTitle(chat.displayTitle, t)
       if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
         if (!window.confirm(t('chDeleteConfirm', { title: label }))) return
       }
@@ -372,7 +375,7 @@ export function MuseChats({ t, useSessions, useSessionStatus, useWorkspaces, act
       h('div', { className: 'nm-chats-list' },
         rows.length === 0 ? h('div', { className: 'nm-chats-empty' }, q === '' ? t('chArchivedEmpty') : t('chNoMatch'))
           : rows.map((chat) => h('div', { key: chat.id, className: 'nm-chat-row', 'data-session-id': chat.id },
-            h('span', { className: 'nm-chat-open' }, h('span', { className: 'nm-chat-title' }, chat.displayTitle || t('chBlank'))),
+            h('span', { className: 'nm-chat-open' }, h('span', { className: 'nm-chat-title' }, shownTitle(chat.displayTitle, t))),
             h('button', { type: 'button', className: 'nm-seg-btn', disabled: restoring !== null, onClick: () => { void restore(chat.id) } }, t('chRestore')),
             h('button', { type: 'button', className: 'nm-seg-btn', disabled: restoring !== null, onClick: () => removeArchived(chat) }, t('chDelete'))))))
   }
@@ -401,7 +404,7 @@ export function MuseChats({ t, useSessions, useSessionStatus, useWorkspaces, act
             checkInUnread: checkIns.has(chat.id),
             t,
             chat,
-            label: chat.blank && !sync.sessions.has(chat.id) ? t('chBlank') : chat.displayTitle || t('chBlank'),
+            label: chat.blank && !sync.sessions.has(chat.id) ? t('chBlank') : shownTitle(chat.displayTitle, t),
             main: false,
             pinned: pinnedSet.has(chat.id),
             selected: current === chat.id,

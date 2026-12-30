@@ -447,3 +447,45 @@ async def test_context_observes_new_mail_in_an_initially_empty_inbox(monkeypatch
     assert cursor["uid"] == 18
     watcher.settings.enabled = False
     assert await mail_samples(watcher, cursor) == ([], {})
+
+
+def test_a_paused_trigger_keeps_its_words_and_its_place(tmp_path: Path):
+    store = TriggerStore(tmp_path / "t.db")
+    watch = store.create("watch", "my own words")
+    mail = store.create("mail", "summarise it", title="  Rent  mail ")
+    assert watch.name == "" and mail.name == "Rent mail"
+    paused = store.set_paused(watch.id, True)
+    assert paused is not None and paused.status == "paused" and paused.text == "my own words"
+    assert store.active("watch") == [] and [t.id for t in store.standing()] == [watch.id, mail.id]
+    # changed while it is paused, it stays paused
+    changed = store.update(watch.id, text="other words")
+    assert changed is not None and (changed.status, changed.text) == ("paused", "other words")
+    resumed = store.set_paused(watch.id, False)
+    assert resumed is not None and resumed.status == "active" and resumed.text == "other words"
+    # an empty name goes back to the one the text gives
+    renamed = store.update(mail.id, title="")
+    assert renamed is not None and renamed.name == "summarise it"
+    assert store.cancel(watch.id) and store.set_paused(watch.id, False) is None
+    assert [t.id for t in store.standing()] == [mail.id]
+
+
+def test_a_store_from_before_names_opens_and_keeps_everything(tmp_path: Path):
+    import sqlite3
+
+    path = tmp_path / "t.db"
+    old = sqlite3.connect(path)
+    old.execute(
+        "CREATE TABLE triggers (id TEXT PRIMARY KEY, kind TEXT NOT NULL, match TEXT NOT NULL"
+        " DEFAULT '', text TEXT NOT NULL, thread TEXT NOT NULL DEFAULT 'main', status TEXT NOT NULL"
+        " DEFAULT 'active', lead_minutes INTEGER NOT NULL DEFAULT 30, secret TEXT NOT NULL DEFAULT"
+        " '', created_at TEXT NOT NULL, last_fired_at TEXT NOT NULL DEFAULT '', fired INTEGER NOT"
+        " NULL DEFAULT 0)"
+    )
+    old.execute(
+        "INSERT INTO triggers (id, kind, text, created_at, fired) VALUES"
+        " ('t_1', 'watch', 'mine', '2030-01-01', 4)"
+    )
+    old.commit()
+    old.close()
+    (item,) = TriggerStore(path).standing()
+    assert (item.id, item.text, item.title, item.fired) == ("t_1", "mine", "", 4)

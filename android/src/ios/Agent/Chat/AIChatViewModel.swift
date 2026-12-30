@@ -2215,7 +2215,8 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     /// Credential validity is checked at send time, not here — avoids blocking the
     /// send button due to Keychain/OAuth state that SwiftUI can't observe.
     var isReady: Bool {
-        ProviderConfigStore.shared.instances.contains { $0.isEnabled }
+        if NanoMuseServerChat.thinks { return NanoMuseCloud.isSignedIn } // nanoMuse: the server has the models; the phone needs its account
+        return ProviderConfigStore.shared.instances.contains { $0.isEnabled }
     }
 
     // MARK: - Send Message
@@ -2292,7 +2293,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
         }
 
         // Check if context is near capacity
-        if skipCompactCheck {
+        if skipCompactCheck || NanoMuseServerChat.thinks { // nanoMuse: the server keeps its own context
             skipCompactCheck = false
         } else {
             switch checkContextBeforeSend() {
@@ -2451,8 +2452,10 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
         logger.info("🔄SESSION [vm=\(self.vmInstanceId)] send START session=\(self.sessionId ?? "nil")")
 
         // Ensure kernel is booted before running
-        ensureKernelBooted()
-        beginBackgroundProcessing()
+        if !NanoMuseServerChat.thinks { // nanoMuse: the server works; no Linux and no background run here
+            ensureKernelBooted()
+            beginBackgroundProcessing()
+        }
 
         currentTask = Task { [weak self] in
             guard let self else { return }
@@ -2671,8 +2674,17 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
                     NanoMusePublicWatches.shared.observe(watchTicket, session: sid, id: persistedId, text: text, memory: self.memoryEnabled)
                 }
             }
-            if let sid = self.sessionId { NanoMuseSync.shared.userMessageSent(session: sid) } // nanoMuse: C8 — the person's line goes up now, the reply when the turn ends
+            if let sid = self.sessionId { // nanoMuse: C8 — the person's line goes up now, the reply when the turn ends
+                if NanoMuseServerChat.thinks { NanoMuseSync.shared.messageWritten(session: sid) } else { NanoMuseSync.shared.userMessageSent(session: sid) }
+            }
             if let wake = userMsg.nmRoutine, userIdx < self.agentHistory.count, let mid = self.agentHistory[userIdx].dbMessageId { NanoMuseRoutineWakes.shared.record(mid: mid, label: wake.label, at: wake.at) } // nanoMuse: a routine's row keeps its mark across reloads
+            if NanoMuseServerChat.thinks { // nanoMuse: the account's server answers; what follows is the phone's own agent loop
+                if userIdx < self.agentHistory.count, let row = self.agentHistory[userIdx].dbMessageId {
+                    await NanoMuseServerChat.shared.answer(row: row, in: self)
+                }
+                await self.nmServerTurnEnded()
+                return
+            }
 
             // Wait for kernel to finish booting
             while self.kernelStatus == .booting {
@@ -2790,6 +2802,11 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     func retry() {
         guard !isProcessing else { return }
         guard let lastMsg = messages.last, lastMsg.role == .assistant else { return }
+        if NanoMuseServerChat.thinks { // nanoMuse:
+            turnStartedByRetry = true
+            NanoMuseServerChat.shared.again(self, asked: true)
+            return
+        }
 
         // [T-ios-retry-keyboard] This turn exists because the user re-sent an
         // old failure, so its completion must not be treated as "a reply
@@ -2965,6 +2982,11 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     /// into agentHistory so the model knows to pick up where it left off.
     func resume() {
         guard !isProcessing, canResume else { return }
+        if NanoMuseServerChat.thinks { // nanoMuse: the server may still be at it, or be done; it is asked first
+            turnStartedByRetry = true
+            NanoMuseServerChat.shared.again(self, asked: false)
+            return
+        }
         // [T-ios-orphan-user-tail GH#262/#263] A tail of "user turn with no
         // reply at all" has no assistant row to resume INTO — the reply never
         // reached the store, so loadSession rebuilt the transcript ending on
@@ -3509,6 +3531,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     /// — covered for both cases since `isProcessing = true` is set below and
     /// `messages.last` is the prepared assistant in each case.
     private func launchRerunAgentLoop(label: String, resumeAt: Int? = nil, resumeBlocks: Int? = nil) {
+        if NanoMuseServerChat.thinks { NanoMuseServerChat.shared.again(self, asked: true); return } // nanoMuse:
         AppLogger(category: "RetryDiag").info("[RetryDiag] launchRerunAgentLoop called label=\(label) resumeAt=\(resumeAt.map(String.init) ?? "nil") resumeBlocks=\(resumeBlocks.map(String.init) ?? "nil") messagesCount=\(self.messages.count)")
         errorMessage = nil
         // Clear interrupt badge on the last assistant message if present
@@ -3963,6 +3986,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
         }
         isSuspended = false
         NanoMuseDeviceReply.stop(in: self) // nanoMuse: a task this chat gave another device (@device) ends there too
+        NanoMuseServerChat.shared.stop(in: self) // nanoMuse: and the answer the server is writing
         if isProcessing, let sid = sessionId { NanoMuseFeedback.shared.stopped(session: sid) } // nanoMuse: the record hears the Stop; the chat asks why, once (relay 0.31)
         if let sid = sessionId {
             SessionConcurrencyManager.shared.cancelWait(sessionId: sid)
@@ -4482,7 +4506,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
         }
     }
 
-    private func playCompletionHaptic() {
+    func playCompletionHaptic() { // nanoMuse: was private; NanoMuseChatGlue ends the server's turns
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     }
 

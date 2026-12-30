@@ -117,7 +117,6 @@ struct NanoMuseComposerHost: ViewModifier {
             // VoiceOver: the conversation, then the field under it
             content
                 .modifier(PuckReadingGroup(priority: PuckReading.content))
-            fadeLayer
             lowerLayer
         }
         .modifier(PuckReadingGroup())
@@ -131,6 +130,12 @@ struct NanoMuseComposerHost: ViewModifier {
             }
             .modifier(PuckInFront(name: frontName))
             .modifier(PuckReadingGroup(priority: PuckReading.composer))
+            // A background, so its height does not count: above the keyboard of a phone on its side
+            // it is taller than the room, and pushed the composer under the keys.
+            .background(alignment: .bottom) { fadeLayer }
+            // Too little room above the keyboard (a phone on its side): what does not fit goes under the
+            // header, never the field and its buttons under the keys.
+            .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         )
     }
 
@@ -354,7 +359,7 @@ struct NanoMuseChatHooks: ViewModifier {
             }
             .sheet(isPresented: $showThinking) {
                 NanoMuseThinkingSheet(vm: vm) { showThinking = false }
-                    .presentationDetents([.medium])
+                    .presentationDetents([.puckHalf])
             }
             .onReceive(NanoMuseVoicePrompt.shared.$pending) { _ in
                 // A request for this chat, or for the chat that is open when the Muse shell is

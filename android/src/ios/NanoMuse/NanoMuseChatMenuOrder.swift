@@ -27,6 +27,14 @@ enum NanoMuseChatMenuItem: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// What sets up the phone's own agent loop changes nothing while the account's server answers.
+    var works: Bool {
+        switch self {
+        case .model, .thinking, .compactNow, .autoCompact, .tokenUsage: return !NanoMuseServerChat.thinks
+        default: return true
+        }
+    }
+
     var label: String {
         switch self {
         case .newChat: return AppLocalized("New Chat")

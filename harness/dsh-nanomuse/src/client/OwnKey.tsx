@@ -94,7 +94,7 @@ export function useProviders(t: Translate): { view: ProvidersView | undefined; e
 }
 
 const nameOf = (t: Translate, p: ProviderEntry): string => (t('langTag') === 'zh' ? p.name_zh : p.name)
-const noteOf = (t: Translate, p: ProviderEntry): string => (t('langTag') === 'zh' ? p.note_zh : p.note)
+const noteOf = (t: Translate, p: ProviderEntry): string => (t('langTag') === 'zh' ? p.note_zh : t('langTag') === 'de' ? p.note_de || p.note : p.note)
 
 /** `chat · screen operation · pictures · clips`, the ones a row covers. */
 export function coverage(t: Translate, caps: Capability[]): string {

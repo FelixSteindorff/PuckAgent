@@ -1,6 +1,12 @@
 Neu:
-- Verbundene Dienste, zum Beispiel dein Postfach, fragt Puck jetzt ganz ohne das eingebaute Linux ab. Bisher schlug das auf manchen iPhones jedes Mal fehl.
-- Puck prüft das eingebaute Linux beim Start und repariert es selbst. Deine Dateien bleiben.
-- Wenn ein Befehl nicht starten kann, nennt Puck den Grund.
+- iPhone Duo: „Abbrechen“ und „Sichern“ bleiben zugeklappt immer zu sehen, auch beim Scrollen und mit Tastatur. Die Zeile, die du gerade schreibst, verschwindet nicht mehr hinter der Tastatur.
+- iPhone Duo: Der Knopf „Antworten vorlesen“ steht zugeklappt im Streifen neben dem Inhalt und liegt nicht mehr auf den Menüs der Listen.
+- iPhone Duo: Im Querformat bleiben Nachrichtenfeld und Senden über der Tastatur. Die Tabs sind nach dem Auf- und Zuklappen beim Schreiben wieder da, und die Frage nach einer Freigabe zeigt alle Antworten.
+- VoiceOver: Nach dem Schließen des Seitenmenüs ist der Chat immer wieder zu finden. Bisher blieb er manchmal stumm.
+- Dateien aus Bibliothek und Chat haben oben „Fertig“ und „Teilen“.
+- VoiceOver: Jede Antwort mit Arbeitsschritten hat im Rotor die Aktion „Arbeitsschritte anzeigen“ mit ihrer Anzahl, auch während Puck noch arbeitet. Sie öffnet die Schritte dieser Antwort als Liste, je Schritt mit Name, Stand und Dauer. Ein Doppeltipp zeigt die Einzelheiten.
+- VoiceOver: Die Leiste mit den Schritten über dem Nachrichtenfeld wird beim Wischen übersprungen. Zu sehen ist sie wie bisher.
+- Ist ein Schritt fehlgeschlagen, sagt das die Antwort am Ende.
+- Die Ansicht der Schritte ist übersetzt, und die Dauer bleibt auch nach einem Neustart erhalten.
 
-Bitte ausprobieren: Frag Puck etwas, wofür es eine Verbindung braucht, zum Beispiel nach einer Mail. Bitte Puck danach, den Befehl „echo ok“ auszuführen, und schick uns die Antwort, falls es nicht klappt.
+Bitte ausprobieren: Lege auf dem zugeklappten Duo eine Routine an, schreib etwas Längeres unter „Was zu tun ist“ und sichere sie. Klapp das iPhone währenddessen auf und wieder zu, dein Text bleibt stehen. Gib Puck eine Aufgabe mit mehreren Schritten, und öffne die Arbeitsschritte über den Rotor, einmal während Puck arbeitet und einmal danach. Achte in allen Bereichen darauf, ob zugeklappt ein Knopf fehlt oder verdeckt ist. Aus dem letzten Build bitte weiter prüfen: Routinen anlegen, pausieren und fortsetzen, Nachrichten zu einem Thema suchen lassen, und eine Freigabe auf einem anderen Gerät beantworten.

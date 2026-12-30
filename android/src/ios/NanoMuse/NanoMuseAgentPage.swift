@@ -697,11 +697,11 @@ struct NanoMuseAvatarShareSheet: View {
                     .padding(.vertical, 10)
             }
             .buttonStyle(.borderedProminent)
-            .tint(NanoMuseTones.action)
+            .tint(NanoMuseTones.button)
             .disabled(previews == nil)
         }
         .padding(20)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.puckHalf, .large])
         .task {
             previews = NanoMuseSharePalette.all.compactMap { NanoMuseShareCard.render($0, agentName: agentName, scale: 0.3) }
         }

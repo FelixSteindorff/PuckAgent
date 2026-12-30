@@ -71,6 +71,7 @@ class SharedPlan:
             "routines": [
                 {
                     "id": r.id,
+                    "title": r.name,
                     "text": r.text[:2000],
                     "kind": r.kind,
                     "status": r.status,
@@ -90,6 +91,8 @@ class SharedPlan:
                 }
                 for i in self.svc.interests_view()[:60]
             ],
+            # what waits for the person, and a stamp that moves when a room does (rooms.py)
+            "rooms": self.svc.rooms.badge(),
         }
 
     # ------------------------------------------------------------------ change
@@ -108,12 +111,14 @@ class SharedPlan:
             "interest_new": self._interest_new,
             "interest_level": self._interest_level,
             "interest_delete": self._interest_delete,
+            **self.svc.rooms.ops(),
         }
         if op not in actions:
             raise ValueError(f"op must be one of {', '.join(actions)}")
         changed = actions[op](body)
         kinds = {"goal": "goals", "routine": "reminders", "interest": "memory"}
-        self.svc.bus.publish({"kind": kinds[op.split("_")[0]]})
+        if kind := kinds.get(op.split("_")[0]):
+            self.svc.bus.publish({"kind": kind})
         return {"id": changed, "plan": self.view()}
 
     def _goal(self, body: dict[str, Any]) -> Goal:
@@ -123,6 +128,17 @@ class SharedPlan:
         return goal
 
     def _goal_new(self, body: dict[str, Any]) -> str:
+        known = {goal.id for goal in self.svc.app.goals.list()}
+        goal_id = self.new_goal(body)
+        if goal_id not in known:
+            self.svc.vouch(self._goal_words(goal_id))
+        return goal_id
+
+    def _goal_words(self, goal_id: str) -> str:
+        goal = self.svc.app.goals.get(goal_id)
+        return goal.render() if goal is not None else ""
+
+    def new_goal(self, body: dict[str, Any]) -> str:
         store = self.svc.app.goals
         fields = {k: _text(body, k, n) or "" for k, n in GOAL_FIELDS.items()}
         for goal in store.list():
@@ -154,6 +170,7 @@ class SharedPlan:
     def _goal_change(self, body: dict[str, Any]) -> str:
         store = self.svc.app.goals
         goal = self._goal(body)
+        before = goal.render()
         status = _text(body, "status", 20)
         if status and status not in ("active", "paused", "done"):
             raise ValueError("status must be active, paused or done")
@@ -172,6 +189,7 @@ class SharedPlan:
             store.append_note(goal.id, note)
         if status:
             store.set_status(goal.id, status)
+        self.svc.vouch(self._goal_words(goal.id), before)
         return goal.id
 
     def _goal_delete(self, body: dict[str, Any]) -> str:
@@ -217,8 +235,13 @@ class SharedPlan:
             if repeat and (item.text, item.repeat, item.kind) == (text, repeat, kind):
                 return item.id
         item = self.svc.create_reminder(
-            text, at=_text(body, "at", 40) or "", repeat=repeat, kind=kind
+            text,
+            at=_text(body, "at", 40) or "",
+            repeat=repeat,
+            kind=kind,
+            title=_text(body, "title", 80) or "",
         )
+        self.svc.vouch(text, thread=item.thread)
         if body.get("paused") is True:
             store.set_paused(item.id, True)
         return item.id
@@ -231,8 +254,10 @@ class SharedPlan:
             _text(body, "at", 40),
             _text(body, "repeat", 40),
         )
-        if any(v is not None for v in (text, at, repeat)):
-            store.update(item.id, text=text, at=at, repeat=repeat)
+        title = _text(body, "title", 80)
+        if any(v is not None for v in (text, at, repeat, title)):
+            store.update(item.id, text=text, at=at, repeat=repeat, title=title)
+            self.svc.vouch(text, item.text, item.thread)
         if isinstance(body.get("paused"), bool):
             store.set_paused(item.id, body["paused"])
         return item.id

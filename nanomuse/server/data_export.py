@@ -42,6 +42,7 @@ MAX_FILE_BYTES = 64 * 1024 * 1024
 FILES = (
     "profile.json",
     "feed_posts.json",
+    "rooms.json",
     "ideas.json",
     "memory.db",
     "goals.db",
@@ -71,6 +72,7 @@ README = """Your Puck data, exported {when}
 
 profile.json              the agent's name and look
 feed_posts.json           the Feed as it was written
+rooms.json                ideas you answered, favourite files and saved posts
 ideas.json                the ideas kept for a new chat
 memory.db                 what the agent remembers
 goals.db                  goals and their steps

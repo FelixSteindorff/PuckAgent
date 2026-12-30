@@ -3,7 +3,8 @@
 // web console) reach it from any network, and it can ask them for things.
 //
 // The protocol is docs/hub.md. What this phone does for others is decided here: `info`, `open`,
-// `notify`, `task` and `stop` work (the task runs on this phone's Muse, NanoMuseHubTasks);
+// `notify` and `phone.tool` work (one of the phone's own commands, NanoMuseDeviceTools). A `task`
+// is refused: the thinking is the server's (NanoMuseServerChat), which can be asked directly;
 // `screen` is refused with `no_screen`, and `shell`, `files` and `approve` are not offered on
 // iOS (the sandbox has no entry point for other devices), so a caller asking for them gets a
 // clear `not_supported` rather than a hang. A computer's own approval card, pushed as an `event`
@@ -116,7 +117,7 @@ struct NanoMusePullQueue {
 final class NanoMuseHub: ObservableObject {
     static let shared = NanoMuseHub()
 
-    static let actions = ["info", "open", "notify", "task", "stop", "approve.any"]
+    static let actions = ["info", "open", "notify", NanoMuseDeviceTools.action, "approve.any"]
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
 
     /// Where the connection stands, for the Devices page; `connected` is the short form.
@@ -252,6 +253,30 @@ final class NanoMuseHub: ObservableObject {
         devices = []
         state = .idle
         failAll(HubError(code: "disconnected", message: "left the hub"))
+    }
+
+    /// The app is in front again. A connection that slept with it may be dead without knowing:
+    /// it is asked, and replaced at once when it stays silent; a pending retry does not wait out its delay.
+    func wake() {
+        guard enabled, NanoMuseCloud.isSignedIn else { return }
+        guard let task else {
+            backoff = 1
+            autoStart()
+            return
+        }
+        let gen = generation
+        var answered = false
+        task.sendPing { error in
+            let alive = error == nil
+            Task { @MainActor in if alive { answered = true } }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard let self, self.generation == gen, !answered else { return }
+            self.backoff = 1
+            task.cancel(with: .goingAway, reason: nil)
+            self.dropped("no answer after the app came back")
+        }
     }
 
     /// Sign-in or a key change: leave, then join again if it still makes sense.
@@ -402,9 +427,11 @@ final class NanoMuseHub: ObservableObject {
             NanoMuseDocsSync.shared.pull()
             NanoMuseProviderSync.shared.pull()
             NanoMuseFeedSync.shared.reconnected()
+            NanoMuseServerChat.shared.connectionChanged()
         case "devices":
             guard connected else { return }
             devices = (frame["devices"] as? [[String: Any]] ?? []).compactMap(HubDevice.init)
+            NanoMuseServerChat.shared.connectionChanged()
         case "ping":
             send(["type": "pong"])
         case "call":
@@ -558,6 +585,18 @@ final class NanoMuseHub: ObservableObject {
             }
         case "screen":
             refuse(id, "no_screen", "this iPhone cannot be screenshotted from another device")
+        case NanoMuseDeviceTools.action:
+            Task { @MainActor in
+                do {
+                    let body = try await NanoMuseDeviceTools.run(args)
+                    connection()?.reply(id, body: body)
+                } catch {
+                    let hub = error as? HubError
+                    connection()?.refuse(id, hub?.code ?? "failed", hub?.message ?? error.localizedDescription)
+                }
+            }
+        case "task" where NanoMuseServerChat.thinks:
+            refuse(id, "not_supported", "the Puck on this iPhone does not work on its own; ask the account's server, which can use this iPhone's data with phone.tool")
         case "task":
             // "@iPhone …" from another device: this phone's Muse does it (NanoMuseHubTasks).
             let sender = frame["from"] as? [String: Any] ?? [:]
@@ -602,7 +641,7 @@ final class NanoMuseHub: ObservableObject {
             "model": UIDevice.current.model,
             "app": "Puck \(Self.version)",
             "actions": Self.actions,
-            "note": "iOS answers info, open, notify and task (its Puck runs the task while Puck is open); no shell, files or screen",
+            "note": "iOS answers info, open, notify and phone.tool (its photos, location, health and so on, while Puck is open); no tasks, shell, files or screen",
         ]
     }
 

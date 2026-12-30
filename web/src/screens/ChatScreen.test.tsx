@@ -25,7 +25,7 @@ const store = vi.hoisted(() => ({
   draftFiles: () => undefined,
   toast: () => undefined,
 }));
-vi.mock("../store", () => ({ useStore: () => store }));
+vi.mock("../store", () => ({ useStore: () => store, waitingCount: () => 0 }));
 
 function discs(r: ReactTestRenderer) {
   return {

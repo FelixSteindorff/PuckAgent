@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import catalogue from "../../nanomuse/llm/providers.json";
 import { api } from "./api";
+import { getLocale } from "./i18n";
 import { isMainland } from "./region";
 import type { Capability, CatalogueProvider, CloudAccount, ProvidersView } from "./types";
 
@@ -48,6 +49,11 @@ export function regionOf(account?: Pick<CloudAccount, "channel" | "region" | "si
 /** The provider's name in the UI language. */
 export function providerName(p: Pick<CatalogueProvider, "name" | "name_zh">, locale: string): string {
   return locale === "zh-CN" ? p.name_zh || p.name : p.name;
+}
+
+/** What a provider can do, in the app's language; English where the catalogue has no other. */
+export function providerNote(p: Pick<CatalogueProvider, "note" | "note_zh" | "note_de">, locale: string): string {
+  return (locale === "zh-CN" ? p.note_zh : locale === "de" ? p.note_de : "") || p.note;
 }
 
 /** The base URL and key page for the region (Kimi and MiniMax have two editions). */
@@ -117,9 +123,12 @@ export function capabilityNoun(t: (s: string) => string, cap: Capability): strin
   }
 }
 
+/** A noun inside a sentence: lower case, except in German, which keeps its capital. */
+const inList = (noun: string): string => (getLocale() === "de" ? noun : noun.toLowerCase());
+
 /** A short "covers chat, hands, pictures" for a provider row. */
 export function coversLine(t: (s: string, v?: Record<string, string | number>) => string, caps: Capability[]): string {
-  const names = CAPABILITIES.filter((c) => caps.includes(c)).map((c) => capabilityNoun(t, c).toLowerCase());
+  const names = CAPABILITIES.filter((c) => caps.includes(c)).map((c) => inList(capabilityNoun(t, c)));
   return t("covers {list}", { list: names.join(t(", ")) });
 }
 
@@ -129,7 +138,9 @@ export function coversLine(t: (s: string, v?: Record<string, string | number>) =
  * The names are the region's providers with the capability, four at most.
  */
 export function unavailableLine(t: (s: string, v?: Record<string, string | number>) => string, cap: Capability, region: Region, locale: string, list: CatalogueProvider[] = CATALOGUE): string {
-  const names = providersFor(region, cap, list)
+  const near = providersFor(region, cap, list);
+  // nobody in the region offers it (clips outside China): name who does anywhere
+  const names = (near.length ? near : list.filter((p) => p.capabilities.includes(cap)))
     .slice(0, 4)
     .map((p) => providerName(p, locale));
   const last = names.pop() ?? "";

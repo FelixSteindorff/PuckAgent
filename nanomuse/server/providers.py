@@ -185,6 +185,7 @@ class Providers:
             },
             "note": "Your account's model, with a free allowance.",
             "note_zh": "你账号里的模型，自带一份免费额度。",
+            "note_de": "Das Modell deines Kontos, mit einem kostenlosen Guthaben.",
             "verified": "",
             "user_capabilities": False,
             "configured": configured,

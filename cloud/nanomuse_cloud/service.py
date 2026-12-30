@@ -2899,8 +2899,9 @@ class Cloud:
     RECORD_SOURCES = ("cloud", "own")
     #: an uploaded turn's `messages` and `response` together, as JSON characters
     TURN_MAX_CHARS = 2_000_000
-    #: what a device may hand the relay as a file: pictures, audio and the avatar's clips
-    BLOB_MIMES = ("image/", "audio/", "video/")
+    #: what the relay shows as it is; every other file (a document sent with a message) is
+    #: handed out as a download, so an uploaded page never runs under the relay's address
+    MEDIA_MIMES = ("image/", "audio/", "video/")
 
     def record_turn(
         self,
@@ -3233,16 +3234,17 @@ class Cloud:
     def deletions_since(self, since: int = 0) -> list[dict]:
         return [{"subject": r["subject"], "ts": int(r["ts"]), "scope": r["scope"]} for r in self.db.deletions(since)]
 
+    LOOSE_UPLOAD_DAYS = 7  # how long a relay without a record keeps a file nothing names
+
     def put_blob(self, caller: Caller, data: bytes, mime: str) -> dict:
-        """A file a device puts up for a turn or the avatar's clips: stored once by its
+        """A file a device puts up for a turn, a message or the avatar's clips: stored once by its
         hash, readable by this account from now on. Answers the hash, the size and whether
-        the file was already here (a device need not send what another one did)."""
-        if not self.s.record_turns:
-            raise CloudError(404, "not_found", "This relay keeps no files (RECORD_TURNS=0)")
+        the file was already here (a device need not send what another one did). It does not
+        ask for the record: a chat's own files travel between the devices either way."""
         self._upload_allowed(caller)
         mime = (mime or "").split(";")[0].strip().lower()[:80]
-        if not any(mime.startswith(p) for p in self.BLOB_MIMES):
-            raise CloudError(400, "bad_request", "a file is a picture, an audio clip or a video (Content-Type image/*, audio/*, video/*)")
+        if not re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", mime):
+            mime = "application/octet-stream"
         if not data:
             raise CloudError(400, "bad_request", "an empty file")
         if len(data) > self.s.blob_max_bytes:
@@ -3280,6 +3282,14 @@ class Cloud:
                 "quota_exceeded",
                 f"This account's files would pass {self.s.media_account_max_mb} MB on the relay; delete the record or send fewer pictures",
             )
+
+    @classmethod
+    def blob_headers(cls, mime: str) -> dict[str, str]:
+        """How a file of the account's is served: cached for good, its type never guessed."""
+        headers = {"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"}
+        if not mime.startswith(cls.MEDIA_MIMES) or mime == "image/svg+xml":
+            headers["Content-Disposition"] = "attachment"
+        return headers
 
     def blob_for(self, sha: str, caller: Caller | None = None) -> tuple[Path, str] | None:
         """The file's path and type — for the account that holds a reference to it, or for
@@ -3762,12 +3772,14 @@ class Cloud:
 
     def sweep_record(self) -> dict[str, int]:
         """Once an hour from the analytics loop: turns past RECORD_KEEP_DAYS (when set), then
-        files past MEDIA_MAX_GB, least recently used first. Answers what went."""
+        files past MEDIA_MAX_GB, least recently used first. A relay without a record drops
+        the uploads no chat, profile or turn names any more. Answers what went."""
         out = {"turns": 0, "files": 0, "trimmed": 0}
-        if not self.s.record_turns:
-            return out
         out["files"] += self.media.retry_deletes(still_referenced=self.db.blob_exists)  # what an earlier delete could not remove
-        if self.s.record_keep_days > 0:
+        if not self.s.record_turns:
+            loose = self.db.sweep_uploads(now() - self.LOOSE_UPLOAD_DAYS * 86400)
+            out["files"] += sum(1 for sha in loose if self.media.delete(sha))
+        elif self.s.record_keep_days > 0:
             before = now() - self.s.record_keep_days * 86400
             for _ in range(20):
                 n, orphans = self.db.sweep_turns(before)

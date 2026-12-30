@@ -26,6 +26,7 @@ import type {
   HoldEvent,
   HubView,
   Profile,
+  RoomsData,
   SettingsView,
   StateSnapshot,
   StudioSession,
@@ -36,8 +37,10 @@ import type {
   WsMessage,
 } from "./types";
 
-/** Tab bar: chat · feed · ideas · goals · library. Memory, devices, connections and settings live behind the avatar. */
-export type Tab = "chat" | "feed" | "ideas" | "goals" | "library" | "memory" | "devices" | "connections" | "channels" | "skills" | "you" | "account" | "coding" | "avatar";
+/** Tab bar: chat · feed · ideas · tasks · library. Memory, devices, connections and settings live behind the avatar. */
+export type Tab = "chat" | "feed" | "ideas" | "tasks" | "library" | "memory" | "devices" | "connections" | "channels" | "skills" | "you" | "account" | "coding" | "avatar";
+/** The three views of the Tasks tab. */
+export type TasksView = "now" | "goals" | "routines";
 /**
  * The page this app is framed in (the showcase's simulated phone), when it can be named: the
  * ancestor's origin where the browser exposes it, else the referrer's. A message to the parent
@@ -62,7 +65,13 @@ function tellParent(message: { type: string; [k: string]: unknown }): void {
   if (origin) window.parent.postMessage(message, origin);
 }
 
-const TAB_NAMES: Tab[] = ["chat", "feed", "ideas", "goals", "library", "memory", "devices", "connections", "channels", "skills", "you", "account", "coding", "avatar"];
+const TAB_NAMES: Tab[] = ["chat", "feed", "ideas", "tasks", "library", "memory", "devices", "connections", "channels", "skills", "you", "account", "coding", "avatar"];
+
+/** A tab by the name in a link; `goals`, what the Tasks tab was called, still opens the goals. */
+export function namedTab(name: string): { tab: Tab; view?: TasksView } | null {
+  if (name === "goals" || name === "routines") return { tab: "tasks", view: name };
+  return TAB_NAMES.includes(name as Tab) ? { tab: name as Tab } : null;
+}
 
 /** A coding run being followed live: the run itself and the steps that arrived so far. */
 export interface CodingLive {
@@ -101,6 +110,10 @@ export interface AppState {
   hasMore: Record<string, boolean>;
   streams: Record<string, Stream | undefined>;
   goals: Goal[];
+  /** Tasks, ideas and saved posts, as every device shows them (null until read, or on an older runtime). */
+  rooms: RoomsData | null;
+  roomsVersion: number;
+  tasksView: TasksView;
   settings: SettingsView | null;
   goalsVersion: number;
   memoryVersion: number;
@@ -181,7 +194,9 @@ type Action =
   | { type: "activeThread"; thread: string }
   | { type: "goals"; goals: Goal[] }
   | { type: "settings"; settings: SettingsView }
-  | { type: "tab"; tab: Tab }
+  | { type: "tab"; tab: Tab; view?: TasksView }
+  | { type: "rooms"; rooms: RoomsData }
+  | { type: "tasksView"; view: TasksView }
   | { type: "openGoal"; id: string }
   | { type: "drawer"; open: boolean }
   | { type: "feedSeen"; at: string }
@@ -228,6 +243,9 @@ const initial: AppState = {
   hasMore: {},
   streams: {},
   goals: [],
+  rooms: null,
+  roomsVersion: 0,
+  tasksView: "now",
   settings: null,
   goalsVersion: 0,
   memoryVersion: 0,
@@ -340,6 +358,7 @@ function reducer(state: AppState, action: Action): AppState {
         settings: s.settings,
         pendingApprovals: s.pending_approvals,
         feedVersion: state.feedVersion + 1,
+        roomsVersion: state.roomsVersion + 1,
         activeThread: s.threads.some((t) => t.id === state.activeThread) ? state.activeThread : "main",
         hub: s.hub ?? state.hub,
         hands: s.hands ?? state.hands,
@@ -380,9 +399,13 @@ function reducer(state: AppState, action: Action): AppState {
     case "settings":
       return { ...state, settings: action.settings, profile: action.settings.profile };
     case "tab":
-      return { ...state, tab: action.tab, focusedGoalId: null };
+      return { ...state, tab: action.tab, tasksView: action.view ?? "now", focusedGoalId: null };
+    case "tasksView":
+      return { ...state, tasksView: action.view, focusedGoalId: null };
+    case "rooms":
+      return { ...state, rooms: action.rooms };
     case "openGoal":
-      return { ...state, tab: "goals", focusedGoalId: action.id };
+      return { ...state, tab: "tasks", tasksView: "goals", focusedGoalId: action.id };
     case "drawer":
       return { ...state, drawer: action.open };
     case "feedSeen":
@@ -528,6 +551,8 @@ function applyWs(state: AppState, msg: WsMessage): AppState {
       if (!current || current.device !== who.device) return state;
       return { ...state, working: { ...state.working, [who.thread]: undefined } };
     }
+    case "rooms":
+      return { ...state, roomsVersion: state.roomsVersion + 1 };
     case "goals":
       return { ...state, goalsVersion: state.goalsVersion + 1 };
     case "memory":
@@ -596,6 +621,11 @@ function pickOverall(threadStatuses: Record<string, Status>, fallback: Status): 
   return working[0] ?? fallback;
 }
 
+/** How many things wait for the person: approvals, questions, a changed plan. */
+export function waitingCount(state: Pick<AppState, "rooms" | "pendingApprovals">): number {
+  return state.rooms ? state.rooms.tasks.waiting.length : state.pendingApprovals.length;
+}
+
 interface StoreValue {
   state: AppState;
   dispatch: (a: Action) => void;
@@ -605,9 +635,12 @@ interface StoreValue {
   decide: (id: string, approved: boolean, scope?: string, reason?: string) => Promise<void>;
   loadEvents: (thread: string, before?: string) => Promise<void>;
   refreshGoals: () => Promise<void>;
+  /** One change to a room; answers what it became. Rejects with a sentence, the rooms are read again then. */
+  changeRooms: (body: { op: string; [key: string]: unknown }) => Promise<string>;
   refreshSettings: () => Promise<void>;
   refreshHub: () => Promise<void>;
-  setTab: (tab: Tab) => void;
+  setTab: (tab: Tab, view?: TasksView) => void;
+  setTasksView: (view: TasksView) => void;
   openGoal: (id: string) => void;
   /** Open or close the chats drawer (the phone's hamburger). */
   setDrawer: (open: boolean) => void;
@@ -713,6 +746,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (state.loaded) void refreshGoals();
   }, [state.goalsVersion, state.loaded, refreshGoals]);
 
+  // a slower earlier answer must not land over a newer one
+  const roomsGeneration = useRef(0);
+  const refreshRooms = useCallback(async () => {
+    const mine = ++roomsGeneration.current;
+    try {
+      const rooms = await api.rooms();
+      if (roomsGeneration.current === mine) dispatch({ type: "rooms", rooms });
+    } catch {
+      /* offline, or a runtime from before the rooms */
+    }
+  }, []);
+  useEffect(() => {
+    if (state.loaded) void refreshRooms();
+  }, [state.roomsVersion, state.loaded, refreshRooms]);
+  const changeRooms = useCallback(async (body: { op: string; [key: string]: unknown }) => {
+    try {
+      const { id, rooms } = await api.changeRooms(body);
+      roomsGeneration.current += 1;
+      dispatch({ type: "rooms", rooms });
+      return id;
+    } catch (e) {
+      if (e instanceof AuthError) dispatch({ type: "authError" });
+      else void refreshRooms();
+      throw e;
+    }
+  }, [refreshRooms]);
+
   const refreshSettings = useCallback(async () => {
     try {
       dispatch({ type: "settings", settings: await api.settings() });
@@ -730,7 +790,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // The service worker (push + app badge) and where a notification tap should land.
   useEffect(() => {
     void registerWorker();
-    // `?thread=<id>` opens a chat, `?tab=goals` (feed, ideas, library, connections) a tab —
+    // `?thread=<id>` opens a chat, `?tab=tasks` (feed, ideas, library, connections) a tab —
     // used by notification taps and by links into the app.
     // `?draft=<text>&attach=<json>` puts text and already-uploaded files into the composer
     // without sending — how "Share to nanoMuse" from another app on the phone arrives.
@@ -739,7 +799,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const thread = url.searchParams.get("thread");
       const tab = url.searchParams.get("tab");
       if (thread) dispatch({ type: "activeThread", thread });
-      if (tab && TAB_NAMES.includes(tab as Tab) && !thread) dispatch({ type: "tab", tab: tab as Tab });
+      const named = tab && !thread ? namedTab(tab) : null;
+      if (named) dispatch({ type: "tab", ...named });
       else dispatch({ type: "tab", tab: "chat" });
       const text = url.searchParams.get("draft");
       if (text) dispatch({ type: "draft", text });
@@ -794,12 +855,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     tellParent({ type: "nanomuse:theme", theme });
   }, [state.loaded, theme]);
 
-  // The number on the app icon: cards waiting for you.
+  // The number on the app icon: what waits for you, as the Tasks tab counts it.
+  const waiting = waitingCount(state);
   useEffect(() => {
-    if (state.loaded) setAppBadge(state.pendingApprovals.length);
-  }, [state.loaded, state.pendingApprovals.length]);
+    if (state.loaded) setAppBadge(waiting);
+  }, [state.loaded, waiting]);
 
-  const setTab = useCallback((tab: Tab) => dispatch({ type: "tab", tab }), []);
+  const setTab = useCallback((tab: Tab, view?: TasksView) => dispatch({ type: "tab", tab, view }), []);
+  const setTasksView = useCallback((view: TasksView) => dispatch({ type: "tasksView", view }), []);
   const send = useCallback(async (thread: string, text: string, files: string[] = []) => {
     if (!text.trim() && files.length === 0) return;
     // the locale of these screens rides along: the agent answers in it rather than
@@ -860,10 +923,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       decide,
       loadEvents,
       refreshGoals,
+      changeRooms,
       refreshSettings,
       refreshHub,
       openGoal,
       setTab,
+      setTasksView,
       setDrawer,
       openThread,
       markFeedSeen,
@@ -881,10 +946,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       decide,
       loadEvents,
       refreshGoals,
+      changeRooms,
       refreshSettings,
       refreshHub,
       openGoal,
       setTab,
+      setTasksView,
       setDrawer,
       openThread,
       markFeedSeen,

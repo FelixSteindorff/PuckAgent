@@ -43,7 +43,7 @@ enum NanoMuseTab: String, CaseIterable, Identifiable {
         case .chat: return AppLocalized("tab.chat") // its own key: 聊天 as on Android, not upstream's 闲聊
         case .feed: return AppLocalized("Feed")
         case .ideas: return AppLocalized("Ideas")
-        case .goals: return AppLocalized("Goals")
+        case .goals: return AppLocalized("Tasks")
         case .library: return AppLocalized("Library")
         }
     }
@@ -344,15 +344,27 @@ final class NanoMuseKeyboardWatcher: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
 
     init() {
-        NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.visible = true }
-            .store(in: &cancellables)
-        NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.visible = false }
-            .store(in: &cancellables)
+        let center = NotificationCenter.default
+        // The end frame has the last word: opening, closing or turning an iPhone Duo, the system says
+        // "will show" for a keyboard of no height that nothing hides afterwards.
+        for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification] {
+            center.publisher(for: name)
+                .map { Self.stands(($0.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .null) }
+                .receive(on: RunLoop.main)
+                .sink { [weak self] in self?.set($0) }
+                .store(in: &cancellables)
+        }
+        for name in [UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification] {
+            center.publisher(for: name)
+                .receive(on: RunLoop.main)
+                .sink { [weak self] _ in self?.set(false) }
+                .store(in: &cancellables)
+        }
     }
+
+    private func set(_ now: Bool) { if visible != now { visible = now } }
+
+    nonisolated static func stands(_ frame: CGRect) -> Bool { !frame.isNull && frame.height > 1 && frame.width > 1 }
 }
 
 // MARK: - Home
@@ -383,6 +395,10 @@ struct NanoMuseHomeView: View {
 
     @State private var tab: NanoMuseTab = .chat
     @State private var libraryGeneration = 0
+    @ObservedObject private var server = NanoMuseServerPlan.shared
+    /// The view of the Tasks room; it opens on what is going on now.
+    @State private var tasksPart = NanoMuseGoalsRoom.Part.now
+    @State private var chatMissing = false
     @State private var drawerOpen = false
     /// Beside the content the menu stays as the person left it, also over a fold and a restart.
     @AppStorage("puck.menu.beside") private var menuBeside = false
@@ -442,6 +458,13 @@ struct NanoMuseHomeView: View {
             return PuckStrip(edge: edge, width: stripWidth, top: top, bottom: bottom, length: stripHeight - top - bottom,
                               wide: menuDocked)
         }
+    }
+
+    /// The gap between the header's buttons and the tabs, in the window.
+    private var stripRoom: CGRect? {
+        guard let strip, let gap = strip.gap(tabs: NanoMuseTab.allCases.count) else { return nil }
+        let x = strip.edge == .trailing ? windowWidth - strip.width : 0
+        return CGRect(x: x, y: stripSafe.top + gap.lowerBound, width: strip.width, height: gap.upperBound - gap.lowerBound)
     }
 
     /// What the pill takes from the bottom of the rooms and the chat: nothing at the side.
@@ -509,6 +532,7 @@ struct NanoMuseHomeView: View {
                                 .frame(height: bottomBarHeight)
                                 .allowsHitTesting(false)
                         }
+                        .accessibilityHidden(menuCovers)
                         .transition(.opacity)
                 }
             }
@@ -533,7 +557,7 @@ struct NanoMuseHomeView: View {
     }
 
     private func measuredTabs(vertical: Bool) -> some View {
-        bottomBar(vertical: vertical).modifier(PuckInFront(name: "tabs"))
+        bottomBar(vertical: vertical).modifier(PuckInFront(name: "tabs")).accessibilityHidden(menuCovers)
     }
 
     private func menu(docked: Bool) -> some View {
@@ -586,9 +610,14 @@ struct NanoMuseHomeView: View {
             roomsAndDrawer
                 .accessibilityElement(children: .contain)
                 .accessibilitySortPriority(PuckReading.content)
-                .accessibilityHidden(menuCovers)
         }
         .environment(\.puckStrip, strip)
+        .nmOnChange(of: menuCovers || tab != .chat) { PuckHiddenChat.settle(hidden: $0) }
+        .onAppear { PuckStripRoom.shared.set(stripRoom) }
+        .nmOnChange(of: stripRoom) { PuckStripRoom.shared.set($0) }
+        // Turned on its side the strip can change sides after the width did: a menu that was opened to
+        // stand beside the content does not stay lying over it.
+        .nmOnChange(of: menuDocked) { if !$0 { drawerOpen = false } }
         .environment(\.puckMenuBeside, drawerOpen && menuDocked)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: drawerOpen)
         .overlay {
@@ -603,12 +632,13 @@ struct NanoMuseHomeView: View {
                     // Turned from one side to the other the size stays and only the insets change.
                     .nmOnChange(of: geo.safeAreaInsets) { measure(geo.size, $0) }
             }
+            // The strip keeps its length while someone types, and gets the right one when the phone is
+            // turned or opened meanwhile.
+            .ignoresSafeArea(.keyboard)
         }
     }
 
     private func measure(_ size: CGSize, _ safe: EdgeInsets) {
-        // The keyboard takes from the safe area too; the strip keeps its length then.
-        guard !keyboard.visible else { return }
         let window = size.width + safe.leading + safe.trailing
         // Only the strip's side has an inset. Which one is not asked of `barEdge`: turned over, the
         // insets can come before it.
@@ -705,6 +735,7 @@ struct NanoMuseHomeView: View {
             consumeShareIntoChatIfNeeded()
         }
         .onAppear { outreach.showingMain(visibleMainChat) }
+        .alert(AppLocalized("This chat is not on this iPhone yet."), isPresented: $chatMissing) { Button(AppLocalized("OK"), role: .cancel) {} }
         .onDisappear { outreach.showingMain(nil) }
         .nmOnChange(of: visibleMainChat) { outreach.showingMain($0) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
@@ -766,7 +797,9 @@ struct NanoMuseHomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: .nanoMuseOpenRoom)) { note in
             // A fence card's "See in Goals" / "Open the feed".
             switch note.object as? String {
-            case "goals": tab = .goals
+            case "goals":
+                tasksPart = .goals
+                tab = .goals
             case "feed": tab = .feed
             case "ideas": tab = .ideas
             case "library": tab = .library
@@ -774,6 +807,7 @@ struct NanoMuseHomeView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .nanoMuseOpenRoutines)) { _ in
+            tasksPart = .routines
             tab = .goals
         }
         .onReceive(NotificationCenter.default.publisher(for: .openSessionFromIntent)) { note in
@@ -921,6 +955,17 @@ struct NanoMuseHomeView: View {
         }
     }
 
+    /// One of the account's conversations, as the server names it: `main` or its sync id.
+    private func openServerChat(_ chat: String) {
+        if chat == "main" {
+            closeMenu()
+            tab = .chat
+            chatPath.removeAll()
+        } else if let id = NanoMuseSync.shared.session(forCid: chat) {
+            openSideChat(id)
+        } else { chatMissing = true }
+    }
+
     // MARK: Chat layer
 
     private var chatLayer: some View {
@@ -1030,7 +1075,7 @@ struct NanoMuseHomeView: View {
     /// Android: the Chat room's ••• menu — user-reorderable entries plus a customize action.
     private var chatMenu: some View {
         Menu {
-            ForEach(menuOrderStore.items) { item in
+            ForEach(menuOrderStore.items.filter(\.works)) { item in
                 chatMenuItemView(item)
             }
             Divider()
@@ -1139,20 +1184,24 @@ struct NanoMuseHomeView: View {
                 onOpenSession: { id in openSideChat(id) }
             )
         case .ideas:
+            if server.plan.rooms != nil { NanoMuseServerIdeasRoom(chrome: chrome, onOpenChat: { openServerChat($0) }) } else {
             NanoMuseIdeasRoom(
                 chrome: chrome,
                 onSend: { prompt in startChat(with: prompt) },
                 onCreateRoutine: { idea in createRoutine(from: idea) },
                 onStartGoal: { category, seed in startGoal(category, seed: seed) }
             )
+            }
         case .goals:
             NanoMuseGoalsRoom(
                 chrome: chrome,
                 onStartGoal: { category in startGoal(category) },
-                onOpenSession: { id in openSideChat(id) }
+                onOpenSession: { id in openSideChat(id) },
+                onOpenChat: { openServerChat($0) },
+                part: $tasksPart
             )
         case .library:
-            NanoMuseLibraryRoom(chrome: chrome, sessionId: main.isDraft ? nil : main.chatId)
+            NanoMuseLibraryTab(chrome: chrome, sessionId: main.isDraft ? nil : main.chatId, onOpenChat: { openServerChat($0) })
                 .id(libraryGeneration)
         }
     }
@@ -1282,6 +1331,7 @@ struct NanoMuseBottomBar: View {
     var vertical = false
     @Namespace private var indicator
     @Environment(\.puckStrip) private var strip
+    @ObservedObject private var server = NanoMuseServerPlan.shared
     /// Reduce Motion on: the indicator moves to the tapped tab without the spring.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Regular on an iPad: the pill takes the column's width, the composer's.
@@ -1334,6 +1384,9 @@ struct NanoMuseBottomBar: View {
         .padding(.bottom, Self.bottomGap)
     }
 
+    /// Something waits for an answer: a dot, and the number in the label.
+    private func waiting(_ tab: NanoMuseTab) -> Bool { tab == .goals && server.waiting > 0 }
+
     private var slots: some View {
             ForEach(NanoMuseTab.allCases) { tab in
                 let isSelected = selected == tab
@@ -1354,6 +1407,9 @@ struct NanoMuseBottomBar: View {
                                 .matchedGeometryEffect(id: "indicator", in: indicator)
                         }
                     }
+                    .overlay(alignment: .topTrailing) {
+                        if waiting(tab) { Circle().fill(NanoMuseTones.waiting).frame(width: 9, height: 9).padding(vertical ? 4 : 8) }
+                    }
                     // Held down with a large text size, the bar names the tab in the middle of the screen.
                     .accessibilityShowsLargeContentViewer { Text(tab.title) }
                     // The slot: an equal share of the pill, all of it tappable.
@@ -1361,7 +1417,7 @@ struct NanoMuseBottomBar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(tab.title))
+                .accessibilityLabel(Text(tab == .goals ? server.tasksLabel : tab.title))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 // SwiftUI reads the goals' checkmark glyph as "selected".
                 .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
@@ -1598,6 +1654,7 @@ struct NanoMuseDrawer: View {
 
     @ObservedObject private var hub = NanoMuseHub.shared
     @ObservedObject private var sync = NanoMuseSync.shared
+    @ObservedObject private var server = NanoMuseServerPlan.shared
     @StateObject private var rename = NanoMuseRenamePrompt()
     @State private var sessions: [ChatSession] = []
     @State private var query = ""
@@ -1713,6 +1770,7 @@ struct NanoMuseDrawer: View {
 
     private func tabRow(_ item: NanoMuseTab) -> some View {
         PuckMenuRow(title: item == .chat ? AppLocalized("Main chat") : item.title,
+                    value: item == .goals && server.waiting > 0 ? server.waitingWords : nil,
                     selected: item == tab && (item != .chat || mainSelected)) {
             NanoMuseTabGlyph(tab: item)
         } action: {

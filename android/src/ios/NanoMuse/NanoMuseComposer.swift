@@ -144,7 +144,10 @@ struct NanoMuseComposerPill<Field: View>: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.return, modifiers: .command)
-            .accessibilityLabel(Text("Add to queue", comment: "VoiceOver label for the send button while a reply is generating"))
+            // With the server at work the words go to it right away, as an addition or as the answer to its question.
+            .accessibilityLabel(NanoMuseServerChat.thinks
+                ? Text("Send", comment: "VoiceOver label for the send button")
+                : Text("Add to queue", comment: "VoiceOver label for the send button while a reply is generating"))
         } else if isProcessing {
             Button(action: onStop) {
                 inkDisc("stop.fill", enabled: true)

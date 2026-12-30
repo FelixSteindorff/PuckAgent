@@ -1155,14 +1155,15 @@ import QuickLook
 struct MinisDocumentPreviewView: UIViewControllerRepresentable {
     let fileURL: URL
 
-    func makeUIViewController(context: Context) -> UINavigationController {
+    // nanoMuse: without a navigation stack of its own, whose bar had no way out; NanoMuseFilePreview has one
+    func makeUIViewController(context: Context) -> QLPreviewController {
         let controller = QLPreviewController()
         controller.dataSource = context.coordinator
         context.coordinator.controller = controller
-        return UINavigationController(rootViewController: controller)
+        return controller
     }
 
-    func updateUIViewController(_ uiViewController: UINavigationController, context: Context) {
+    func updateUIViewController(_ uiViewController: QLPreviewController, context: Context) {
         // [T-ios-file-preview-stale-cache] QLPreviewController caches a
         // rendered representation keyed by URL. When the agent rewrites the
         // file in place (same path, new bytes) the controller can keep showing

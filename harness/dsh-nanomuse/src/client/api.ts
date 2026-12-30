@@ -80,6 +80,9 @@ export function failureText(t: Translate, err: unknown): string {
   const status = Number(/^(?:http_)?(\d{3})$/.exec(code)?.[1] ?? 0)
   // `fetch` itself failed: the host on loopback is gone (no status, no code)
   if (!code && err instanceof TypeError && /fetch/i.test(text)) return t('errHostDown')
+  // another device was quicker
+  if (code === 'gone') return t('srAnswered')
+  if (code === 'no_chat') return t('srNoChat')
   if (code === 'unreachable') return t('errUnreachable')
   if (code === 'timeout' || code === 'http_504' || status === 504) return t('errTimeout')
   // a body past the route's byte cap, refused before anything looked at it (an oversized

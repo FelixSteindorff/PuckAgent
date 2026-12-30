@@ -1,6 +1,6 @@
 import {
   ArrowRight,
-  Bell,
+  Bookmark,
   CalendarClock,
   CalendarDays,
   FileText,
@@ -9,9 +9,7 @@ import {
   Mail,
   MapPin,
   MessageCircle,
-  MessageCircleQuestion,
   Moon,
-  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Webhook,
@@ -27,11 +25,15 @@ import { Sheet } from "../components/Sheet";
 import { TabHeader } from "../components/TabHeader";
 import { intlLocale, localLabel, t, useLocale, useT } from "../i18n";
 import { useStore } from "../store";
-import type { CalendarData, CalendarEvent, FeedFollowup, WaitingFollowup, FeedItem, FeedPost, FeedPostsData, UpcomingData } from "../types";
+import type { CalendarData, CalendarEvent, FeedFollowup, WaitingFollowup, FeedItem, FeedPost, FeedPostsData } from "../types";
 import { Toggle } from "../components/Form";
 import { cx, readStorage, relativeTime, timeShort, writeStorage } from "../util";
 
-const readActivity = () => api.feed(80);
+/** What is news: a result or a file. What waits, runs or found nothing is under Tasks, or nowhere. */
+export function isNews(item: FeedItem): boolean {
+  return (item.kind === "background" || item.kind === "artifact") && !item.quiet && !item.running && item.title !== "Tidied memory";
+}
+const readActivity = () => api.feed(200).then((items) => items.filter(isNews).slice(0, 40));
 
 /** A failed section keeps its last data and retries without refetching its neighbours. */
 function useFeedRequest<T>(request: () => Promise<T>, version: string) {
@@ -58,8 +60,8 @@ function FeedRequestError({ label, request }: { label: string; request: { error:
 
 /**
  * The Feed, the way Muse does it: posts written for you from what it knows, steered by
- * your "feed instructions" — and, below them, what happened while you were away: replies
- * from background passes, files it made, cards still waiting for you.
+ * your "feed instructions"; below them the results and files that came while you were away.
+ * What waits for you and what runs is under Tasks.
  */
 export function FeedScreen() {
   const { state } = useStore();
@@ -68,7 +70,7 @@ export function FeedScreen() {
 }
 
 function AccountFeed() {
-  const { state, send, draft, openGoal, openThread, openFile, markFeedSeen, setTab, toast } = useStore();
+  const { state, send, draft, openGoal, openThread, openFile, markFeedSeen, setTab, changeRooms, toast } = useStore();
   const feedVersion = `${state.feedVersion}:${state.remindersVersion}`;
   const mainMessages = state.events?.main;
   const mainUserId = useMemo(() => mainMessages?.slice().reverse().find((e) => e.type === "user")?.id ?? "", [mainMessages]);
@@ -112,6 +114,7 @@ function AccountFeed() {
   const groups = useMemo(() => groupByDay(items ?? []), [items, locale]);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [savedOpen, setSavedOpen] = useState(false);
   const [infoPost, setInfoPost] = useState<FeedPost | null>(null);
   const [readItem, setReadItem] = useState<FeedItem | null>(null);
   const [introAck, setIntroAck] = useState(() => readStorage(INTRO_ACK_KEY) === "1");
@@ -160,7 +163,9 @@ function AccountFeed() {
     openThread("main");
   };
   const postDays = useMemo(() => groupPostsByDay(posts?.posts ?? []), [posts]);
-  const followups = state.profile?.proactive === false || posts?.followups_enabled === false ? [] : upcoming?.followups ?? [];
+  const followups = state.profile?.proactive === false || posts?.followups_enabled === false ? [] : (upcoming?.followups ?? [])
+    // a changed plan waits under Tasks
+    .filter((f) => !(f.kind === "review" && f.reason === "proposal"));
   const waiting = state.profile?.proactive === false || posts?.followups_enabled === false ? null : upcoming?.waiting_followup;
   const review = async (item: FeedFollowup | WaitingFollowup) => {
     if (item.kind === "waiting") {
@@ -187,16 +192,34 @@ function AccountFeed() {
       upcomingRequest.retry();
     } catch (e) { toast((e as Error).message); }
   };
+  // known by its words: the id of a post differs between the devices
+  const savedAs = (post: Pick<FeedPost, "title" | "body">) =>
+    state.rooms?.posts.find((p) => p.title === post.title.trim().slice(0, 200) && p.body === post.body.trim().slice(0, 8000))?.id;
+  const save = async (post: Pick<FeedPost, "title" | "body" | "area" | "ts">) => {
+    const id = savedAs(post);
+    const on = id === undefined;
+    try {
+      await changeRooms(on ? { op: "post_save", title: post.title, body: post.body, area: post.area, ts: post.ts, on } : { op: "post_save", id, on });
+      toast(on ? "Saved" : "Removed from the saved posts");
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
   const noPosts = posts !== null && posts.posts.length === 0;
 
   return (
     <div className="flex h-full flex-col">
       <TabHeader
-        title=""
+        title={t("Feed")}
         trailing={
-          <MuseRoundButton onClick={() => setSettingsOpen(true)} label={t("Feed settings")}>
-            <SlidersHorizontal size={22} />
-          </MuseRoundButton>
+          <>
+            <MuseRoundButton onClick={() => setSavedOpen(true)} label={t("Saved posts")}>
+              <Bookmark size={21} />
+            </MuseRoundButton>
+            <MuseRoundButton onClick={() => setSettingsOpen(true)} label={t("Feed settings")}>
+              <SlidersHorizontal size={22} />
+            </MuseRoundButton>
+          </>
         }
       />
 
@@ -253,14 +276,14 @@ function AccountFeed() {
               </FeedCard>
             )}
             {list.map((p) => (
-              <PostCard key={p.id} post={p} onDiscuss={() => discuss(p)} onInfo={() => setInfoPost(p)} onHandled={() => void handlePreparation(p)} />
+              <PostCard key={p.id} post={p} onDiscuss={() => discuss(p)} onInfo={() => setInfoPost(p)} onHandled={() => void handlePreparation(p)}
+                saved={savedAs(p) !== undefined} onSave={() => void save(p)} />
             ))}
           </section>
         ))}
 
         <div className="space-y-4 px-0.5 pt-3">
-        <FeedRequestError label={t("Next up")} request={upcomingRequest} />
-        {upcoming && <NextUp data={upcoming} name={name} onSettings={() => setTab("you")} onGoals={() => setTab("goals")} />}
+        <FeedRequestError label={t("Follow-ups")} request={upcomingRequest} />
         <FeedRequestError label={t("Calendar")} request={calendarRequest} />
         {calendar?.configured && <TodayBlock data={calendar} onAsk={() => openThread("main")} />}
         <FeedRequestError label={t("While you were away")} request={activityRequest} />
@@ -268,16 +291,16 @@ function AccountFeed() {
         {items && items.length === 0 && followups.length === 0 && posts !== null && posts.posts.length === 0 && (
           <div className="py-10 text-center text-muted text-[14px] px-6">
             <Moon size={28} className="mx-auto mb-2 opacity-60" />
-            {t("Nothing yet. Once {name} works on a goal in the background or needs your approval, it shows up here.", { name })}
+            {t("Nothing new yet. What {name} finds out or finishes by itself shows up here.", { name })}
           </div>
         )}
 
         {items && items.length > 0 && (
-          <div className="px-1 pt-1 text-[12px] font-semibold uppercase tracking-wide text-muted">{t("While you were away")}</div>
+          <h2 className="px-1 pt-1 text-[17px] font-semibold">{t("While you were away")}</h2>
         )}
         {groups.map(([day, list]) => (
           <section key={day}>
-            <div className="px-1 mb-1.5 text-[12px] uppercase tracking-wide text-muted font-semibold">{day}</div>
+            <h3 className="px-1 mb-1.5 text-[12px] uppercase tracking-wide text-muted font-semibold">{day}</h3>
             <ul className="space-y-2">
               {list.map((it) => (
                 <li key={it.id}>
@@ -306,6 +329,21 @@ function AccountFeed() {
         onChange={setPosts}
         onWriteNow={(saved) => void writeNow(saved)}
       />
+      <Sheet open={savedOpen} onClose={() => setSavedOpen(false)} title={t("Saved posts")}>
+        <div className="space-y-3 px-1 pb-2">
+          {!state.rooms?.posts.length && <p className="text-[14px] text-muted">{t("Save a post and it stays here, on every device.")}</p>}
+          {(state.rooms?.posts ?? []).map((p) => (
+            <article key={p.id} aria-label={p.title} className="rounded-[18px] bg-surface-2/60 px-3.5 py-3">
+              <h3 className="text-[16px] font-semibold leading-[22px]">{p.title}</h3>
+              <div className="md mt-1 text-[15px] leading-[22px]"><Markdown text={p.body} /></div>
+              <div className="mt-2 flex flex-wrap gap-2 text-[13.5px] font-medium">
+                <button type="button" onClick={() => { setSavedOpen(false); discuss({ ...p, prompt: "" }); }} className="rounded-full bg-surface px-3.5 py-1.5">{t("Discuss")}</button>
+                <button type="button" onClick={() => void save(p)} className="rounded-full px-3.5 py-1.5 text-muted">{t("Remove")}</button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </Sheet>
       {/* a result from another device whose chat is not here: the text itself */}
       <Sheet open={readItem !== null} onClose={() => setReadItem(null)} title={readItem ? localLabel(readItem.title) : undefined}>
         {readItem && (
@@ -429,13 +467,13 @@ function areaLabel(area: string): string {
 }
 
 /** Muse's post: an emoji tile, the title, the body, a footer of discuss · info. */
-function PostCard({ post, onDiscuss, onInfo, onHandled }: {
-  post: FeedPost; onDiscuss: () => void; onInfo: () => void; onHandled: () => void;
+function PostCard({ post, saved, onSave, onDiscuss, onInfo, onHandled }: {
+  post: FeedPost; saved: boolean; onSave: () => void; onDiscuss: () => void; onInfo: () => void; onHandled: () => void;
 }) {
   const t = useT();
   return (
     <FeedCard>
-      <article className="pl-3.5 pr-2.5 pt-3.5 pb-1.5">
+      <article aria-label={post.title} className="pl-3.5 pr-2.5 pt-3.5 pb-1.5">
         <div className="flex items-start gap-3">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-[22px] leading-none">{AREA_EMOJI[post.area] ?? "📝"}</div>
           <div className="min-w-0 flex-1">
@@ -463,7 +501,10 @@ function PostCard({ post, onDiscuss, onInfo, onHandled }: {
             <MessageCircle size={22} strokeWidth={1.8} /> {post.form === "draft" ? t("Edit draft") : post.form ? t("Prepare a follow-up") : t("Discuss")}
           </button>
           {post.form && <button type="button" onClick={onHandled} className="rounded-full px-2 py-2 text-sm text-muted hover:bg-surface-2">{t("Already handled")}</button>}
-          <button type="button" onClick={onInfo} aria-label={t("About this post")} className="ml-auto rounded-full p-2 hover:bg-surface-2">
+          <button type="button" onClick={onSave} aria-pressed={saved} aria-label={t("Save: {title}", { title: post.title })} className={cx("ml-auto rounded-full p-2 hover:bg-surface-2", saved && "text-waiting-ink")}>
+            <Bookmark size={22} strokeWidth={1.8} fill={saved ? "currentColor" : "none"} />
+          </button>
+          <button type="button" onClick={onInfo} aria-label={t("About this post")} className="rounded-full p-2 hover:bg-surface-2">
             <Info size={22} strokeWidth={1.8} />
           </button>
         </div>
@@ -699,73 +740,6 @@ function FollowupCard({ item, onReview, onHide }: {
   );
 }
 
-function NextUp({
-  data,
-  name,
-  onSettings,
-  onGoals,
-}: {
-  data: UpcomingData;
-  name: string;
-  onSettings: () => void;
-  onGoals: () => void;
-}) {
-  const t = useT();
-  const next = data.queue[0];
-  const active = data.reminders.filter((r): r is typeof r & { next_at: string } => r.status === "active" && !!r.next_at);
-  const nextReminder = active[0];
-  const activeReminders = active.length;
-  return (
-    <div className="rounded-3xl border border-border/70 bg-surface shadow-sm px-4 py-3.5">
-      <div className="flex items-center gap-2 text-[12px] uppercase tracking-wide text-muted font-semibold">
-        <Bell size={13} /> {t("Next up")}
-      </div>
-      {!data.proactive ? (
-        <div className="mt-1.5 text-[14px] leading-snug">
-          {t("Background work is off. {name} only acts when you ask.", { name })}{" "}
-          <button type="button" onClick={onSettings} className="text-accent font-medium">
-            {t("Turn it on")}
-          </button>
-        </div>
-      ) : !next ? (
-        <div className="mt-1.5 text-[14px] leading-snug">
-          {t("No goal has a next step to work on.")}{" "}
-          <button type="button" onClick={onGoals} className="text-accent font-medium">
-            {t("Add one")}
-          </button>
-        </div>
-      ) : (
-        <div className="mt-1.5 text-[14px] leading-snug">
-          {data.busy
-            ? t("Working now")
-            : data.quiet_until
-              ? t("Quiet hours after {time}", { time: timeShort(data.quiet_until) })
-              : data.next_pass_at
-                ? t("Around {time}", { time: timeShort(data.next_pass_at) })
-                : t("Soon")}
-          : <span className="font-medium">{next.title}</span>
-          {next.next_step && <span className="text-muted"> · {next.next_step}</span>}
-          {next.overdue && <span className="text-rose-600 dark:text-rose-300 font-medium"> · {t("overdue")}</span>}
-          {data.queue.length > 1 && <span className="text-muted"> · {t("{n} more in line", { n: data.queue.length - 1 })}</span>}
-        </div>
-      )}
-      {data.check_ins[0] && (
-        <div className="mt-1.5 text-[12.5px] text-muted">
-          {t("Check-in on")} <span className="font-medium text-fg">{data.check_ins[0].title}</span> {relativeTime(data.check_ins[0].at)}
-          {data.check_ins.length > 1 && ` · ${t("{n} more", { n: data.check_ins.length - 1 })}`}
-        </div>
-      )}
-      {nextReminder && (
-        <div className="mt-1.5 text-[12.5px] text-muted">
-          {nextReminder.kind === "task" ? t("Routine") : t("Reminder")} <span className="font-medium text-fg">{nextReminder.text}</span>{" "}
-          {relativeTime(nextReminder.next_at)}
-          {activeReminders > 1 && ` · ${t("{n} more", { n: activeReminders - 1 })}`}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** Today's events (and tomorrow's, when today is done) from the connected calendars. */
 function TodayBlock({ data, onAsk }: { data: CalendarData; onAsk: () => void }) {
   const t = useT();
@@ -828,14 +802,8 @@ function plain(md: string): string {
 function FeedRow({ item, unseen, onOpen }: { item: FeedItem; unseen: boolean; onOpen: () => void }) {
   const t = useT();
   const icon =
-    item.kind === "approval" ? (
-      <ShieldAlert size={18} />
-    ) : item.kind === "question" ? (
-      <MessageCircleQuestion size={18} />
-    ) : item.kind === "artifact" ? (
+    item.kind === "artifact" ? (
       <FileText size={18} />
-    ) : item.quiet ? (
-      <Moon size={18} />
     ) : item.title.startsWith("New mail: ") ? (
       <Mail size={18} />
     ) : item.title.startsWith("Coming up: ") ? (
@@ -845,25 +813,6 @@ function FeedRow({ item, unseen, onOpen }: { item: FeedItem; unseen: boolean; on
     ) : (
       <Sparkles size={18} />
     );
-  const tone =
-    item.kind === "approval"
-      ? "bg-amber-500/12 text-amber-600 dark:text-amber-300"
-      : item.kind === "question"
-        ? "bg-accent/12 text-accent"
-        : "bg-surface-2 text-muted";
-  if (item.quiet) {
-    // a pass that found nothing worth interrupting you for: one line, no card
-    return (
-      <button type="button" onClick={onOpen} className="w-full text-left px-2 py-1.5 flex items-center gap-2 text-[12.5px] text-muted">
-        <Moon size={13} className="shrink-0" />
-        <span className="truncate">
-          {t("{label}: nothing new", { label: localLabel(item.title.replace(/^Working on your goal: /, "")) })}{item.text ? `: ${item.text}` : ""}
-          {item.device_name ? ` · ${t("From {device}", { device: item.device_name })}` : ""}
-        </span>
-        <span className="ml-auto shrink-0">{relativeTime(item.ts)}</span>
-      </button>
-    );
-  }
   return (
     <button
       type="button"
@@ -874,7 +823,7 @@ function FeedRow({ item, unseen, onOpen }: { item: FeedItem; unseen: boolean; on
       )}
     >
       <div className="flex items-start gap-3">
-        <div className={cx("rounded-2xl p-2 mt-0.5", tone)}>{icon}</div>
+        <div aria-hidden="true" className="mt-0.5 rounded-2xl bg-surface-2 p-2 text-muted">{icon}</div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <div className="font-semibold text-[14.5px] leading-snug truncate">{localLabel(item.title)}</div>
@@ -886,7 +835,7 @@ function FeedRow({ item, unseen, onOpen }: { item: FeedItem; unseen: boolean; on
             <span>·</span>
             <span className="truncate">{item.device_name ? t("From {device}", { device: item.device_name }) : item.thread === "main" ? t(item.thread_title) : item.thread_title}</span>
             <span className="ml-auto flex items-center gap-1 text-accent font-medium">
-              {item.kind === "artifact" ? t("Open") : item.kind === "approval" || item.kind === "question" ? t("Answer") : item.thread ? t("Open chat") : t("Read")}
+              {item.kind === "artifact" ? t("Open") : item.thread ? t("Open chat") : t("Read")}
               <ArrowRight size={13} />
             </span>
           </div>

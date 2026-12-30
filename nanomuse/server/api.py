@@ -12,6 +12,9 @@
     GET  /api/memory  POST /api/memory  DELETE /api/memory/{id}
     POST /api/memory/tidy (?dry_run=1)   GET /api/memory/changes   POST /api/memory/changes/{id}/restore
     GET  /api/ideas (?refresh=1)
+    GET  /api/rooms                      tasks, ideas, triggers and saved posts, the same on every device
+    POST /api/rooms {op, ...}            one change to them (docs/cloud.md)
+    GET  /api/library (?limit)           the files with their favourites and the chat they come from
     GET  /api/activity                   audit tail + approvals granted
     GET  /api/feed                        what happened without you asking
     GET  /api/feed/posts                  posts written for you, and your feed instructions
@@ -42,7 +45,7 @@
     POST /api/connections/mcp  DELETE /api/connections/mcp/{name}  PUT /api/connections/mcp/{name}/share {on}
     GET  /api/vault  PUT|DELETE /api/vault/{name}   (names only ever come back)
     POST /api/onboarded
-    GET  /api/firstrun (?lang=en|zh)      the first conversation: phase, chips, the three opening lines
+    GET  /api/firstrun (?lang=en|zh|de)      the first conversation: phase, chips, the three opening lines
     POST /api/firstrun/start {lang}  POST /api/firstrun/pick {name}  POST /api/firstrun/dismiss
     GET  /api/nudges (?refresh=1)         when the app may ask for a star: the relay's policy, read once a day
     GET|PUT /api/sync/state {enabled}     conversations synced between the account's devices: the switch, the cursor, the relay's counts
@@ -266,6 +269,7 @@ class StepBody(BaseModel):
 
 class ReminderBody(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+    title: str = Field(default="", max_length=80)
     kind: str = "remind"
     at: str = ""
     repeat: str = ""
@@ -274,6 +278,7 @@ class ReminderBody(BaseModel):
 
 class ReminderPatch(BaseModel):
     text: str | None = Field(default=None, max_length=2000)
+    title: str | None = Field(default=None, max_length=80)  # "" goes back to one from the text
     at: str | None = None
     repeat: str | None = None
     paused: bool | None = None
@@ -286,11 +291,15 @@ class TriggerBody(BaseModel):
     match: str = Field(default="", max_length=200)
     lead_minutes: int = Field(default=30, ge=0, le=1440)
     thread: str = ""
+    title: str = Field(default="", max_length=80)
 
 
 class TriggerPatch(BaseModel):
     text: str | None = Field(default=None, min_length=1, max_length=4000)
     match: str | None = Field(default=None, max_length=200)
+    title: str | None = Field(default=None, max_length=80)  # "" goes back to one from the text
+    lead_minutes: int | None = Field(default=None, ge=0, le=1440)
+    paused: bool | None = None
 
 
 class MemoryBody(BaseModel):
@@ -522,7 +531,7 @@ class OnboardedBody(BaseModel):
 
 
 class FirstRunStartBody(BaseModel):
-    # the language the opening is shown in ("en" or "zh"); the agent's reply language when empty
+    # the language the opening is shown in ("en", "zh" or "de"); the agent's reply language when empty
     lang: str = Field("", max_length=10)
 
 
@@ -873,6 +882,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        svc.vouch(goal.render())
         svc.bus.publish({"kind": "goals"})
         return goal_to_dict(goal)
 
@@ -882,7 +892,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.patch("/api/goals/{goal_id}", dependencies=dep)
     async def patch_goal(goal_id: str, body: GoalPatch) -> dict[str, Any]:
-        _goal_or_404(goal_id)
+        before = _goal_or_404(goal_id).render()
         store = svc.app.goals
         try:
             if body.status:
@@ -904,6 +914,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        svc.vouch(_goal_or_404(goal_id).render(), before)
         svc.bus.publish({"kind": "goals"})
         return goal_to_dict(_goal_or_404(goal_id))
 
@@ -940,6 +951,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     async def add_step(goal_id: str, body: StepBody) -> dict[str, Any]:
         _goal_or_404(goal_id)
         svc.app.goals.add_step(goal_id, body.title)
+        svc.vouch(body.title)
         svc.bus.publish({"kind": "goals"})
         return goal_to_dict(_goal_or_404(goal_id))
 
@@ -972,10 +984,16 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     async def create_reminder(body: ReminderBody) -> dict[str, Any]:
         try:
             item = svc.create_reminder(
-                body.text, at=body.at, repeat=body.repeat, kind=body.kind, thread=body.thread
+                body.text,
+                at=body.at,
+                repeat=body.repeat,
+                kind=body.kind,
+                thread=body.thread,
+                title=body.title,
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        svc.vouch(body.text, thread=item.thread)
         return item.to_dict()
 
     @app.post("/api/reminders/{reminder_id}/fire", dependencies=dep)
@@ -1027,6 +1045,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
                 lead_minutes=body.lead_minutes,
                 thread=body.thread,
                 language=body.language,
+                title=body.title,
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1038,35 +1057,22 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     @app.post("/api/triggers/{trigger_id}/fire", dependencies=dep)
     async def fire_trigger(trigger_id: str) -> dict[str, Any]:
         """Run it now with a sample occurrence, to see what it does."""
-        item = svc.app.triggers.get(trigger_id)
-        if item is None:
-            raise HTTPException(404, "no such trigger")
-        what = {
-            "mail": "A test: you pressed Run now, as if a matching mail had just arrived (none did)",
-            "event": "A test: you pressed Run now, as if a matching event were about to start",
-            "watch": "A test: you pressed Run now, as if mail had arrived or an event had changed (nothing did)",
-            "hook": "A test: you pressed Run now, as if the webhook had been called (empty body)",
-            "device": "A test: you pressed Run now, as if the device had just come online (it did not)",
-        }.get(item.kind, "A test: you pressed Run now")
         try:
-            fired = svc.fire_trigger(
-                trigger_id, what=what, key=f"test:{secrets.token_hex(4)}", title="test run"
-            )
+            return svc.test_trigger(trigger_id).to_dict()
         except KeyError as exc:
             raise HTTPException(404, "no such trigger") from exc
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
-        return (fired or item).to_dict()
 
     @app.patch("/api/triggers/{trigger_id}", dependencies=dep)
     async def change_trigger(trigger_id: str, body: TriggerPatch) -> dict[str, Any]:
-        """Another instruction, or other words to look for."""
+        """Change its words, its name or its lead time, pause it or let it run again."""
         try:
-            item = svc.update_trigger(trigger_id, body.text, body.match)
+            item = svc.update_trigger(trigger_id, **body.model_dump())
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if item is None:
-            raise HTTPException(404, "no such active trigger")
+            raise HTTPException(404, "no such trigger")
         return item.to_dict()
 
     @app.delete("/api/triggers/{trigger_id}", dependencies=dep)
@@ -1211,18 +1217,40 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
         svc.bus.publish({"kind": "memory"})
         return change.to_dict()
 
-    # ------------------------------------------------------------------ ideas
+    # ------------------------------------------------------------------ rooms
+    @app.get("/api/rooms", dependencies=dep)
+    async def rooms() -> dict[str, Any]:
+        """Tasks, ideas, triggers and saved posts as every device shows them."""
+        return svc.rooms.view()
+
+    @app.post("/api/rooms", dependencies=dep)
+    async def change_rooms(body: dict[str, Any]) -> dict[str, Any]:
+        """One change, the same ``op`` the other devices send (docs/cloud.md)."""
+        try:
+            changed = svc.shared_plan.apply(body)["id"]
+        except KeyError as exc:
+            raise HTTPException(410, str(exc.args[0])) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"id": changed, "rooms": svc.rooms.view()}
+
+    @app.get("/api/library", dependencies=dep)
+    async def library(limit: int = Query(1000, ge=1, le=2000)) -> list[dict[str, Any]]:
+        """The files with what is starred and the chat each one comes from."""
+        return svc.rooms.files(limit)
+
     @app.get("/api/ideas", dependencies=dep)
     async def ideas(refresh: bool = False) -> dict[str, Any]:
+        """The proposals the person has not answered (see also ``/api/rooms``)."""
+        error = {}
         if refresh:
             try:
-                return await svc.refresh_ideas()
+                await svc.refresh_ideas()
             except Exception as exc:  # noqa: BLE001
                 logger.warning("ideas refresh failed: {}", exc)
-                data = svc.cached_ideas()
-                data["error"] = f"{type(exc).__name__}: {exc}"
-                return data
-        return svc.cached_ideas()
+                error = {"error": f"{type(exc).__name__}: {exc}"}
+        data = svc.cached_ideas()
+        return {**data, "ideas": svc.rooms.fresh(data["ideas"]), **error}
 
     # ------------------------------------------------------------------ activity / settings
     @app.get("/api/activity", dependencies=dep)
