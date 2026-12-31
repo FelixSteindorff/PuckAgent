@@ -26,7 +26,7 @@ In der Web-App unter Einstellungen, Verbindungen. Mail und Kalender brauchen Adr
 
 ## Apps
 
-- Linux: `release/linux-app.sh` baut die App und richtet sie für dich ein.
+- Linux: ein Fenster für die Web-App. Ab 1.1.0 liegt es auf der [Seite der Veröffentlichung](https://github.com/FelixSteindorff/PuckAgent/releases/latest) als `.deb`, `.rpm` und Archiv für x64 ([Installation](../desktop-thin.md#packages)). `release/linux-preview.sh` baut die App aus diesem Projekt und richtet sie für dich ein.
 - iPhone: selbst bauen mit Xcode und eigenem Apple-Entwicklerkonto, siehe [release/README.md](../../release/README.md).
 
 In jeder App zuerst die Serveradresse eintragen, dann mit E-Mail-Adresse und Code anmelden.

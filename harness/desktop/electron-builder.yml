@@ -24,6 +24,7 @@ files:
   # the thin app is a program of its own (electron-builder.thin.yml)
   - "!out/thin/**"
   - "!resources/thin/**"
+  - "!resources/archive/**"
 extraResources:
   # the harness and the bundle, real files (the Loader reads them, native addons included).
   # electron-builder drops a node_modules folder at the root of what it copies, so the

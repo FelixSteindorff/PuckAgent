@@ -26,7 +26,7 @@ Puck 桌面版将智能体放进一个独立窗口，基于 [DeepSeek Harness](h
 | macOS | `Puck-Desktop-<version>-mac-arm64.dmg` / `-mac-x64.dmg`，另有 `.zip`。未经正式签名和公证的版本使用 ad-hoc 临时签名，需要在系统设置 → 隐私与安全性中选择一次「仍要打开」 |
 | Linux | 优先使用 `Puck-Desktop-<version>-linux-x64.deb` 或 `-linux-arm64.deb`，x64 另有 `.AppImage` / `.tar.gz`，见 [Linux 注意事项](#linux-notes) |
 
-Puck 目前还没有现成的安装包；在 Linux 上可用 `release/linux-app.sh` 构建并安装，见 [release/README.md](../../release/README.md)。正式发布时会提供这些安装包，由 `.github/workflows/desktop-app.yml` 构建，并附带 `SHA256SUMS-desktop.txt` 校验清单。Windows 还提供 electron-updater 读取的更新信息：`latest.yml` 记录安装包名称和 SHA-512 校验值，另有安装包的 `.exe.blockmap`。CI（自动构建和检查流程）会在发布前直接用 electron-updater 检查：必须在 `latest.yml` 中找到候选版本，能从测试更新源下载并验证安装包，文件内容与校验值不符时必须拒绝，检查代码为 `harness/desktop/scripts/update-feed-check.mjs`。
+Puck 不发布这个 App。正式版本为 Linux 提供的是[精简版](../desktop-thin.md#packages)（英文页面），也就是显示你自己服务器网页版的窗口。在 Linux 上可用 `release/linux-app.sh` 构建并安装本页的 App，见 [release/README.md](../../release/README.md)。上表中的文件由手动启动的 `.github/workflows/desktop-app.yml` 构建，只保存在那次运行中。Windows 还会生成 electron-updater 读取的更新信息：`latest.yml` 记录安装包名称和 SHA-512 校验值，另有安装包的 `.exe.blockmap`。CI（自动构建和检查流程）每次运行时都会直接用 electron-updater 检查：必须在 `latest.yml` 中找到候选版本，能从测试更新源下载并验证安装包，文件内容与校验值不符时必须拒绝，检查代码为 `harness/desktop/scripts/update-feed-check.mjs`。
 
 更新源是[最新发布](https://github.com/FelixSteindorff/PuckAgent/releases/latest)中的文件。源码位于 [`harness/`](../../harness/)，其中 `harness/dsh-nanomuse` 是插件包，`harness/desktop` 是 Electron 外壳。自行构建见 [harness/README.md](../../harness/README.md)。
 

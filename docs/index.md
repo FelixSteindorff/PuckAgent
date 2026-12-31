@@ -22,11 +22,11 @@ hero:
 |---|---|
 | **Server** | `sudo bash server/install.sh` on Debian 13 or a recent Ubuntu: the agent, its web app and the relay the devices sign in to · [the guide](../server/README.md) |
 | **Web** | the link the installer shows |
-| **Linux** | `release/linux-app.sh` builds the app and installs it for your user · [the desktop app](desktop.md) |
+| **Linux** | from 1.1.0 on `.deb`, `.rpm` and archive for x64 on the [release page](https://github.com/FelixSteindorff/PuckAgent/releases/latest) · [the app](desktop-thin.md#packages) |
 | **iPhone** | built with Xcode and your own Apple developer account · [how](../release/README.md) · [the iPhone app](ios.md) |
 | **Windows, macOS, Android** | the code is here, but it is only built automatically so far, not tried on real devices |
 
-There are no ready-made downloads yet.
+Ready-made downloads exist for Linux only.
 
 [What leaves a device](privacy.md) · [Bring your own model key](own-key.md) · [One Puck on every device](every-device.md) · [All settings](configuration.md)
 

@@ -24,11 +24,11 @@ hero:
 |---|---|
 | **服务器** | 在 Debian 13 或较新的 Ubuntu 上运行 `sudo bash server/install.sh`，会装好智能体、网页版和供设备登录的中继 · [说明](../../server/README.md) |
 | **网页版** | 打开安装程序显示的链接 |
-| **Linux** | `release/linux-app.sh` 会构建 App 并为当前用户安装 · [桌面版](desktop.md) |
+| **Linux** | 从 1.1.0 起，[发布页](https://github.com/FelixSteindorff/PuckAgent/releases/latest)提供适用于 x64 的 `.deb`、`.rpm` 和压缩包 · [安装说明（英文）](../desktop-thin.md#packages) |
 | **iPhone** | 用 Xcode 和你自己的 Apple 开发者账号构建 · [方法](../../release/README.md) · [iPhone 版](ios.md) |
 | **Windows、macOS、Android** | 代码在仓库中，目前只自动构建，还没有在真实设备上试用 |
 
-目前还没有现成的安装包。
+目前只有 Linux 提供现成的安装包。
 
 [哪些数据会离开设备](privacy.md) · [使用自己的模型 key](own-key.md) · [各台设备上的同一个 Puck](every-device.md) · [全部设置](configuration.md)
 

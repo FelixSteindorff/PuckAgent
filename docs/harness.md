@@ -364,13 +364,14 @@ a community project with no affiliation) apply unchanged.
    links it from the copy inside the app. The runtime for the hands rides along as a
    PyInstaller build, and `NANOMUSE_PY` points the preset at it. `desktop-app.yml` builds
    the Windows installer, the macOS dmg/zip for both architectures and the Linux
-   AppImage/deb on every release tag, boots each packaged harness once in Node mode as a
+   AppImage/deb when it is started by hand, boots each packaged harness once in Node mode as a
    check, lists the Windows installer's archive to see that the face's four clips are in
    it (electron-builder's NSIS target keeps video files out of that archive by default and
    adds them back one by one, skipping every `node_modules`, where the plugin's clips
    live; `nsis.preCompressedFileExtensions: []` in `electron-builder.yml` turns that off,
-   and `tests/installer.test.mjs` keeps it so), and attaches them to the release (the
-   same Apple secrets sign and notarize the macOS build when they are set). It shipped as
+   and `tests/installer.test.mjs` keeps it so). The
+   files stay with that run; the same Apple secrets sign and notarize the macOS build when
+   they are set. It shipped as
    *Puck Harness* beside the older
    desktop app in 0.1.28 and 0.1.29; **from 0.1.30 it is Puck Desktop**, the one
    desktop app (`Puck-Desktop-<v>-…`, the application id of the retired

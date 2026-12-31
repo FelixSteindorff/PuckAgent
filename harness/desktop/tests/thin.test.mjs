@@ -1,7 +1,8 @@
 // The thin app without a window: addresses, the navigation guard, settings, titles, words and what
 // the package carries. The window itself: tests/thin/window.mjs (needs a display).
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "node:test";
@@ -11,6 +12,7 @@ import { lastingPath, readAutostart, writeAutostart } from "../out/autostart.js"
 import { checkServer, firstUrl, isPrivateHost, parseAddress, plainHome, problemOf, retryDelay, storedOrigin } from "../out/thin/address.js";
 import { DownloadList, freePath, fromServer, opens, safeName } from "../out/thin/downloads.js";
 import { documentBlocked, forLog, frameAllowed, guardWindow } from "../out/thin/guard.js";
+import { envName, readAppId } from "../out/thin/identity.js";
 import { acceptNotice, NoticeBoard, placeOf } from "../out/thin/notices.js";
 import { oldAppRuns } from "../out/thin/old-app.js";
 import { acceptSettings, SettingsFile, SHORTCUTS, SWITCHES } from "../out/thin/settings.js";
@@ -359,4 +361,51 @@ test("the package carries every file the thin app loads, and nothing of the othe
   assert.match(config, /^appId: io\.github\.felixsteindorff\.puck\.preview$/m);
   assert.doesNotMatch(other, /puck\.preview/);
   assert.match(other, /"!out\/thin\/\*\*"/);
+});
+
+test("the packages of a release and the preview share no name on the disk", () => {
+  const read = (file) => readFileSync(join(root, file), "utf8");
+  const release = read("electron-builder.release.yml");
+  assert.match(release, /^extends: \.\/electron-builder\.thin\.yml$/m);
+  assert.match(release, /^appId: io\.github\.felixsteindorff\.puck\.app$/m);
+  assert.match(release, /^ {2}name: puck-app$/m);
+  assert.match(release, /^ {2}desktopName: puck-app\.desktop$/m);
+  assert.match(release, /^ {2}executableName: puck-app$/m);
+  assert.equal(release.match(/^ {2}packageName: puck-app$/gm)?.length, 2);
+  assert.match(release, /^ {2}output: dist\/release$/m);
+  assert.doesNotMatch(release.replace(/^#.*$/gm, ""), /puck-preview|puck\.preview/i);
+  const folder = mkdtempSync(join(tmpdir(), "puck-id-"));
+  try {
+    const named = (text) => (writeFileSync(join(folder, "package.json"), text), readAppId(folder));
+    assert.equal(named('{"name":"puck-app"}'), "puck-app");
+    assert.equal(named('{"name":"puck-preview"}'), "puck-preview");
+    // never a folder name from outside
+    assert.equal(named('{"name":"../puck"}'), "puck-preview");
+    assert.equal(named("{"), "puck-preview");
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+  assert.equal(readAppId(root), "puck-preview");
+  assert.equal(envName("puck-app", "HOME"), "PUCK_APP_HOME");
+  assert.equal(envName("puck-preview", "TOKEN"), "PUCK_PREVIEW_TOKEN");
+});
+
+test("the archive's menu entry starts its own folder and goes away again", { skip: process.platform !== "linux" }, () => {
+  const work = mkdtempSync(join(tmpdir(), "puck-entry-"));
+  try {
+    const folder = join(work, "Puck 1.1.0");
+    mkdirSync(folder);
+    copyFileSync(join(root, "resources/archive/menu-entry.sh"), join(folder, "menu-entry.sh"));
+    copyFileSync(join(root, "resources/icons/512x512.png"), join(folder, "app-icon.png"));
+    const run = (...args) => execFileSync("bash", [join(folder, "menu-entry.sh"), ...args], { env: { PATH: process.env.PATH, HOME: work }, encoding: "utf8" });
+    run();
+    const share = join(work, ".local/share");
+    assert.deepEqual(readdirSync(join(share, "applications")), ["puck-app.desktop"]);
+    assert.ok(readFileSync(join(share, "applications/puck-app.desktop"), "utf8").includes(`Exec="${realpathSync(folder)}/puck-app"\n`));
+    assert.deepEqual(readdirSync(join(share, "icons/hicolor/512x512/apps")), ["puck-app.png"]);
+    run("--remove");
+    assert.deepEqual(readdirSync(join(share, "applications")), []);
+  } finally {
+    rmSync(work, { recursive: true });
+  }
 });

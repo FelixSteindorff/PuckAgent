@@ -12,7 +12,7 @@ if [ -z "${PUCK_ORCA_INNER:-}" ]; then
   # a screen number of its own: two runs of `xvfb-run -a` at once can end up on the same screen
   env -u AT_SPI_BUS_ADDRESS -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u NO_AT_BRIDGE \
     PUCK_ORCA_INNER=1 BIN="$BIN" WORK="$WORK" HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/run" XDG_CONFIG_HOME="$WORK/home/.config" \
-    NANOMUSE_DATA_DIR="$WORK/data" NANOMUSE_WORKSPACE="$WORK/ws" PUCK_PREVIEW_HOME="$WORK/app" ATSPI_DBUS_IMPLEMENTATION=dbus-daemon \
+    NANOMUSE_DATA_DIR="$WORK/data" NANOMUSE_WORKSPACE="$WORK/ws" PUCK_PREVIEW_HOME="$WORK/app" PUCK_APP_HOME="$WORK/app" ATSPI_DBUS_IMPLEMENTATION=dbus-daemon \
     LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 LANGUAGE=de \
     xvfb-run -a -n "$((200 + $$ % 700))" dbus-run-session -- bash tests/thin/orca.sh "$@" 2>&1 | { grep --line-buffered -v "dbus-daemon\|xdg-desktop-portal\|control socket\|^$" || true; }
   exit

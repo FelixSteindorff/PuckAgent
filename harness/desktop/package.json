@@ -26,6 +26,7 @@
     "dist:linux-arm64": "tsc -p tsconfig.json && node scripts/dist-linux-arm64.mjs",
     "dist:dir": "tsc -p tsconfig.json && electron-builder --config electron-builder.yml --dir",
     "dist:thin": "tsc -p tsconfig.json && electron-builder --config electron-builder.thin.yml --publish never",
+    "dist:release": "tsc -p tsconfig.json && electron-builder --config electron-builder.release.yml --publish never",
     "check:update-feed": "node scripts/update-feed-check.mjs"
   },
   "devDependencies": {

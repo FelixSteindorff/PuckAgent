@@ -151,7 +151,7 @@ npm start                                                        # or: npm run d
 node scripts/smoke.mjs                                           # boots the staged harness once in Node mode
 ```
 
-`.github/workflows/desktop-app.yml` does the same per platform on every release tag
+`.github/workflows/desktop-app.yml` does the same per platform when it is started by hand
 and attaches the installers to the release (`SHA256SUMS-desktop.txt` beside them); a
 push that touches `harness/` builds Linux and boots the packaged harness once.
 `NANOMUSE_DESKTOP_HOME` moves the home, `NANOMUSE_CLOUD_URL` points the account at

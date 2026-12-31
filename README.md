@@ -46,7 +46,7 @@ Notifications reach a browser when the web app runs over HTTPS, and the iPhone a
 ## Apps
 
 - **Web:** the link the installer shows.
-- **Linux:** `release/linux-app.sh` builds the app and installs it for your user.
+- **Linux:** a window for the web app. From 1.1.0 on, the [release page](https://github.com/FelixSteindorff/PuckAgent/releases/latest) has it as `.deb`, `.rpm` and archive for x64 ([how to install it](docs/desktop-thin.md#packages)). `release/linux-preview.sh` builds it from this repository and installs it for your user.
 - **iPhone:** built with Xcode and your own Apple developer account, see [release/README.md](release/README.md).
 - **Windows, macOS, Android:** the code is here and carries the Puck name, but is only built automatically so far, not tried on real devices.
 
@@ -57,7 +57,7 @@ Every app shows the same line, “Puck 1.1.0, build 18” for example, and *Sett
 ## Not there yet
 
 - A public test version of the iPhone app. For now you build it yourself.
-- Ready-made downloads. For now you build the apps yourself.
+- Ready-made downloads for anything but Linux on x64.
 
 ## Take part
 

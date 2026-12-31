@@ -50,14 +50,16 @@ choice of Unattended acts as Balanced.
 | macOS | `Puck-Desktop-<version>-mac-arm64.dmg` / `-mac-x64.dmg` (and `.zip`); ad-hoc signed unless a release was signed and notarized, then *Open Anyway* once in System Settings → Privacy & Security |
 | Linux | `Puck-Desktop-<version>-linux-x64.deb` / `-linux-arm64.deb` (preferred), plus x64 `.AppImage` / `.tar.gz`; see [Linux notes](#linux-notes) |
 
-Puck has no ready-made downloads yet; on Linux `release/linux-app.sh` builds and installs the app
-([release/README.md](../release/README.md)). A release carries the files above (`.github/workflows/desktop-app.yml`; `SHA256SUMS-desktop.txt`
-beside them). Windows releases also carry the update metadata electron-updater reads: `latest.yml`,
-which names the installer and its SHA-512, and the installer's `.exe.blockmap`. CI checks the set with electron-updater itself before
-anything is attached: it must find the candidate version in `latest.yml`, download the
+Puck does not publish this app: what a release has for Linux is the
+[thin app](desktop-thin.md#packages), a window for the web app of your own server. On Linux
+`release/linux-app.sh` builds this one and installs it for your user
+([release/README.md](../release/README.md)). The files above come from
+`.github/workflows/desktop-app.yml`, started by hand, and stay with that run. On Windows it also makes the update metadata electron-updater reads: `latest.yml`,
+which names the installer and its SHA-512, and the installer's `.exe.blockmap`. CI checks the set with electron-updater itself in every such
+run: it must find the candidate version in `latest.yml`, download the
 installer from a test feed and verify it, and refuse one whose bytes do not match
-(`harness/desktop/scripts/update-feed-check.mjs`). The feed the metadata is built for is
-the files of the [latest release](https://github.com/FelixSteindorff/PuckAgent/releases/latest). The code is under
+(`harness/desktop/scripts/update-feed-check.mjs`). The metadata is built for the files of the
+[latest release](https://github.com/FelixSteindorff/PuckAgent/releases/latest), which carries none of them so far. The code is under
 [`harness/`](../harness/): the bundle of plugins in
 `harness/dsh-nanomuse`, the Electron shell in `harness/desktop`; how to build it yourself is
 in [harness/README.md](../harness/README.md). Up to 0.1.29 the same installers wrapped the

@@ -297,9 +297,35 @@ Taken by the owner on 2026-12-30.
 
 ## The thin app for Linux {#puck-preview}
 
-A window for the web app of your own server, for Linux. It thinks nothing, and it does nothing on the computer unless you switch the [helper](#the-helper-steps-on-this-computer) on. It is called Puck like the full app and can run beside it: own id (`io.github.felixsteindorff.puck.preview`), own command and files called `puck-preview`, own settings in `~/.config/puck-preview` (`PUCK_PREVIEW_HOME` moves them). It never touches `~/.nanomuse`.
+A window for the web app of your own server, for Linux. It thinks nothing, and it does nothing on the computer unless you switch the [helper](#the-helper-steps-on-this-computer) on. It is called Puck like the full app and can run beside it. There are two forms of it with names of their own on the disk: the [packages of a release](#packages), called `puck-app`, and the preview you build yourself, called `puck-preview`. Neither touches `~/.nanomuse`. Where this page says `puck-preview`, the packages have `puck-app`.
+
+### Packages of a release {#packages}
+
+From 1.1.0 on, the [release page](https://github.com/FelixSteindorff/PuckAgent/releases/latest) has the app for x64. `<version>` stands for the number, `1.1.0` for example.
+
+- **Debian, Ubuntu:** `sudo apt install ./Puck-<version>-linux-x64.deb`
+- **Fedora:** `sudo dnf install ./Puck-<version>-linux-x64.rpm`.
+- **Other systems:** unpack `Puck-<version>-linux-x64.tar.gz` to a place where it can stay. In the folder `./puck-app` starts it and `./menu-entry.sh` adds an entry to your menu; `./menu-entry.sh --remove` takes it away. `README.txt` in the archive says the same, in English and German. Ubuntu 24.04 and newer do not let a program from an archive set up its own protection, so take the `.deb` there.
+
+A package installs to `/opt/Puck`, with a menu entry called Puck and the command `puck-app`. The packages are not signed; `SHA256SUMS.txt` beside them has their checksums. *About* in the web app says when there is a newer release. Nothing is updated by itself: install the newer package over the old one, and an app that is still open offers to restart into it. `sudo apt remove puck-app` or `sudo dnf remove puck-app` takes it away and leaves the settings in `~/.config/puck-app`.
+
+**Together with the preview.** A package changes nothing of an installed preview, and the preview nothing of the package. Both can be installed and open at once. Then:
+
+- The menu has two entries called Puck. In a terminal `puck-app` starts the package and `puck-preview` the preview. `puck` stays what it was: the packages do not take that name.
+- Each has settings of its own, `~/.config/puck-app` and `~/.config/puck-preview` (`PUCK_APP_HOME` and `PUCK_PREVIEW_HOME` move them). So the package asks for the address and the sign-in once more. It takes nothing over from the preview.
+- Each has its own switch *Start with the computer* and its own *Puck may use this computer*. With both on, the computer stands under *Devices* twice.
+- With both open, a notification can come twice, and the key that opens Puck works in the one that took it first. The other says that the key is taken.
+- To go over to the package, connect it, then `release/linux-preview.sh --remove`. The settings of the preview stay until you delete `~/.config/puck-preview`.
+
+The full app of [desktop.md](desktop.md) installed as a package lies in `/opt/Puck` as well, so apt or dnf refuses the second of the two. Installed with `release/linux-app.sh` it lies in your home folder and is not affected.
+
+### The preview
+
+Own id (`io.github.felixsteindorff.puck.preview`), own command and files called `puck-preview`.
 
 **Install:** `release/linux-preview.sh` builds it and installs it for your user. `--build` only builds, `--install` installs what was built, `--remove` takes it away. It starts with `puck-preview`, and with `puck` where nothing else has that name. The commit is part of the version (`1.1.0+23.4276f7975`), so two states with the same build number can be installed next to each other; `--use <name>` changes between them.
+
+### What the window does
 
 **Connect.** The first page asks for the sign-in link or the address of the server.
 
@@ -349,7 +375,7 @@ A window for the web app of your own server, for Linux. It thinks nothing, and i
 
 **Not taken over from the full app yet:** its extra settings for very old Linux systems without a working graphics driver.
 
-**Checks:** `npm test` (addresses, guard, settings, package contents), `npm run check:thin` (the real window against throwaway servers), `npm run check:thin:background` (window open, hidden and closed, with a stand-in for the desktop's notifications), `npm run check:thin:helper` (the helper with a throwaway relay and server, questions by keyboard and in the accessibility tree) and `NANOMUSE_BIN=… npm run check:thin:orca` (the accessibility tree, by keyboard), all in `harness/desktop`. The last four need Xvfb; `-- --app <program>` or, for the last one, `-- <program>` tries a built app.
+**Checks:** `npm run dist:release` makes the packages (the `.rpm` needs `rpmbuild`), `npm test` (addresses, guard, settings, package contents), `npm run check:thin` (the real window against throwaway servers), `npm run check:thin:background` (window open, hidden and closed, with a stand-in for the desktop's notifications), `npm run check:thin:helper` (the helper with a throwaway relay and server, questions by keyboard and in the accessibility tree) and `NANOMUSE_BIN=… npm run check:thin:orca` (the accessibility tree, by keyboard), all in `harness/desktop`. The last four need Xvfb; `-- --app <program>` or, for the last one, `-- <program>` tries a built app.
 
 **Measured** on Linux x64: 275 MB on disk, 112 MB packed (`tar.gz`, before the comforts of D2); 309 MB of memory with the server's first page open, as the sum of `Pss` in Xvfb without a graphics card. Not measured: a long chat, and a real screen. The helper adds 47 MB on disk. Everything ran under X11; Wayland was not tried.
 
@@ -383,7 +409,7 @@ Where a [confirmation](sentinel.md#by-hand) is set up, a yes to a purchase or a 
 
 **Commands** run in a box on Linux (bubblewrap) in which the closed places do not exist and the places that run by themselves cannot be written. When a command is over, the computer looks at what it left: a new file that runs by itself or covers a program goes to the copies, a replaced program or menu entry comes back, and Puck is told. An editable install (`pip install -e`) can lose its `.pth` file this way. Whatever a command left running in the background ends with it, before that look, also at the time limit. If the app ended in between, the look is made up for at the next start. Commands cannot reach the windows of the screen either. Where such a box is not possible, every command is asked about, at every level. A command that deletes or changes files makes no copy of them.
 
-**Copies.** Before a file is replaced, the old one is put into `~/.config/puck-preview/helper/copies`, below a folder with the date, under the path it had. It stays for 30 days. *Show copies of replaced files* in the settings opens the place. `journal.jsonl` beside it lists what was done and refused, without the contents of files.
+**Copies.** Before a file is replaced, the old one is put into `helper/copies` in the settings folder of the app, below a folder with the date, under the path it had. It stays for 30 days. *Show copies of replaced files* in the settings opens the place. `journal.jsonl` beside it lists what was done and refused, without the contents of files.
 
 **A question** opens a small window that does not take the focus, and a notification names no content. *Answer Puck's question…* in the menu *Puck* (Ctrl+Shift+A) leads to it. The window shows the whole command or path, *Do not allow* has the focus, Escape and closing mean no. Nobody there for three minutes means no as well. The question also goes to the iPhone and the Android app ([hub.md](hub.md#a-computer-s-own-cards-on-the-phone)), and the first answer counts.
 

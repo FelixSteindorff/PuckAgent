@@ -27,6 +27,7 @@ import { DownloadList, freePath, fromServer, opens, safeName } from "./downloads
 import { forLog, guardRequests, guardWindow } from "./guard";
 import { HelperHost, type Child, type Fetched, type Question } from "./helper";
 import { acceptIssued, KeyFile } from "./helper-key";
+import { APP_IDS, envName, readAppId } from "./identity";
 import { acceptNotice, NoticeBoard, placeOf, type Notice } from "./notices";
 import { oldAppRuns } from "./old-app";
 import { SettingsFile, SHORTCUTS, SWITCHES, type Bounds, type Switches } from "./settings";
@@ -49,11 +50,12 @@ const INSTALLED_CHECK_MS = 60_000;
 
 readableWindow(app.commandLine);
 app.setName(APP_NAME);
-const APP_ID = "puck-preview";
-const TOKEN_ENV = "PUCK_PREVIEW_TOKEN";
+const APP_ID = readAppId(join(__dirname, "..", ".."));
+const givenHome = process.env[envName(APP_ID, "HOME")];
+const TOKEN_ENV = envName(APP_ID, "TOKEN");
 app.setDesktopName(`${APP_ID}.desktop`);
 // its own folder, set before the lock below: the lock lives in it, so both apps can run side by side
-const home = process.env.PUCK_PREVIEW_HOME ? resolve(process.env.PUCK_PREVIEW_HOME) : join(app.getPath("appData"), APP_ID);
+const home = givenHome ? resolve(givenHome) : join(app.getPath("appData"), APP_ID);
 mkdirSync(home, { recursive: true, mode: 0o700 });
 app.setPath("userData", home);
 // a switch of Chromium, so an address typed just now needs a new start (`startAgain`)
@@ -521,8 +523,10 @@ function spawnHelper(line: (text: string) => void, gone: (why: string) => void):
 function ownPlaces(): string[] {
   const local = join(homedir(), ".local");
   const places = [home, process.resourcesPath];
-  // what starts this app and the full one (release/linux-preview.sh, release/linux-app.sh)
-  for (const id of [APP_ID, "puck"]) places.push(autostartFile(id), join(local, "bin", id), join(local, "share", "applications", `${id}.desktop`), join(local, "opt", id));
+  // the settings of the other form of this app: the key of its helper lies there
+  for (const id of APP_IDS) places.push(join(app.getPath("appData"), id));
+  // what starts them and the full app (release/linux-preview.sh, release/linux-app.sh)
+  for (const id of [...APP_IDS, "puck"]) places.push(autostartFile(id), join(local, "bin", id), join(local, "share", "applications", `${id}.desktop`), join(local, "opt", id));
   if (app.isPackaged) {
     const folder = dirname(process.execPath);
     places.push(folder);

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { kit, program, root, sleep } from "./app.mjs";
 
 if (!process.env.DBUS_SESSION_BUS_ADDRESS || !process.env.DISPLAY) throw new Error("run tests/thin/background.sh");
@@ -302,14 +302,15 @@ try {
       mkdirSync(opt);
       place("one", "aaa");
       use("one");
-      program[0] = join(opt, "current/puck-preview");
+      const id = basename(program[0]);
+      program[0] = join(opt, "current", id);
       const installed = new App("installed", { origin: home });
       apps.push(installed);
       await installed.open("--hidden");
       await wait("the line, without a window", () => lines.size === 1);
       await sleep(2_000);
       assert.ok(!main());
-      const entry = join(work, "config/autostart/puck-preview.desktop");
+      const entry = join(work, `config/autostart/${id}.desktop`);
       assert.ok(!existsSync(entry));
       notes = [];
       say(notice("e", "While hidden", "/?tab=feed"));
@@ -319,7 +320,7 @@ try {
       await installed.until("document.getElementById('shortcutKey')?.options.length > 0", "the settings", 8_000, "settings.html");
       await installed.run("document.getElementById('autostart').click()", "settings.html");
       await wait("the entry", () => existsSync(entry));
-      assert.match(readFileSync(entry, "utf8"), new RegExp(`^Exec="${join(opt, "current/puck-preview")}" --hidden$`, "m"));
+      assert.match(readFileSync(entry, "utf8"), new RegExp(`^Exec="${join(opt, "current", id)}" --hidden$`, "m"));
       await installed.run("document.getElementById('autostart').click()", "settings.html");
       await wait("the entry gone", () => !existsSync(entry));
       await installed.run("puckWindow.close()", "settings.html").catch(() => undefined);

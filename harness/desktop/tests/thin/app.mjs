@@ -32,7 +32,7 @@ export function kit(work, program, privateBus = false) {
     }
 
     env() {
-      const env = { ...process.env, HOME: work, XDG_CONFIG_HOME: join(work, "config"), PUCK_PREVIEW_HOME: this.home, PATH: `${bin}:${process.env.PATH}`, LANGUAGE: "en", LC_ALL: "C.UTF-8" };
+      const env = { ...process.env, HOME: work, XDG_CONFIG_HOME: join(work, "config"), PUCK_PREVIEW_HOME: this.home, PUCK_APP_HOME: this.home, PATH: `${bin}:${process.env.PATH}`, LANGUAGE: "en", LC_ALL: "C.UTF-8" };
       // neither the person's desktop nor their session bus
       for (const name of ["WAYLAND_DISPLAY", ...(privateBus ? [] : ["DBUS_SESSION_BUS_ADDRESS"]), "AT_SPI_BUS_ADDRESS", "ELECTRON_RUN_AS_NODE"]) delete env[name];
       return env;

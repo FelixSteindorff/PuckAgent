@@ -1,4 +1,4 @@
-/** What the app is called wherever a person reads it. Its files, folders and ids say `puck-preview`. */
+/** What the app is called wherever a person reads it. Its files, folders and ids say `puck-app` or `puck-preview` (identity.ts). */
 export const APP_NAME = "Puck";
 
 /** Every window says whose it is, once: a title that names Puck already stays as it is. */

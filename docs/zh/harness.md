@@ -118,9 +118,9 @@ DeepSeek Harness 使用 MIT 许可证。项目将它作为依赖引入，没有�
 
    **从 0.1.28 起也提供独立外壳**，源码位于 [`harness/desktop/`](../../harness/desktop/)。项目没有重建 dsh 的 `apps/desktop`，因为其流水线还包含私有 Host、主运行时和硬件令牌签名。Puck 使用一个较小的 Electron 应用完成相同的核心任务：利用自己的二进制，以 Node 模式将 harness Host 作为子进程启动，使用 `ELECTRON_RUN_AS_NODE` 和 `--expose-internals`。harness 的 `require-builtin` 原生扩展记录了构建时所用 Electron 的指纹，因此外壳固定使用准确的 Electron 版本。
 
-   构建时，npm 会将 dsh 和插件包安装到 `resources/dsh`。应用使用 `~/.nanomuse/desktop` 下独立的 profile，声明插件包并链接应用内的副本。手的运行时以 PyInstaller 打包，预设通过 `NANOMUSE_PY` 找到它。每个发布标签都会触发 `desktop-app.yml`，构建 Windows 安装程序、两种架构的 macOS dmg/zip，以及 Linux AppImage/deb。流水线会以 Node 模式启动一次各平台打包后的 harness，并检查 Windows 安装程序压缩包中是否包含形象的四段视频。electron-builder 的 NSIS 目标默认将视频从压缩包中排除，再逐个添加回来，但会跳过 `node_modules`，而插件视频恰好放在该目录。因此，`electron-builder.yml` 设置 `nsis.preCompressedFileExtensions: []` 关闭这一行为，并由 `tests/installer.test.mjs` 检查。
+   构建时，npm 会将 dsh 和插件包安装到 `resources/dsh`。应用使用 `~/.nanomuse/desktop` 下独立的 profile，声明插件包并链接应用内的副本。手的运行时以 PyInstaller 打包，预设通过 `NANOMUSE_PY` 找到它。手动启动 `desktop-app.yml` 会构建 Windows 安装程序、两种架构的 macOS dmg/zip，以及 Linux AppImage/deb。流水线会以 Node 模式启动一次各平台打包后的 harness，并检查 Windows 安装程序压缩包中是否包含形象的四段视频。electron-builder 的 NSIS 目标默认将视频从压缩包中排除，再逐个添加回来，但会跳过 `node_modules`，而插件视频恰好放在该目录。因此，`electron-builder.yml` 设置 `nsis.preCompressedFileExtensions: []` 关闭这一行为，并由 `tests/installer.test.mjs` 检查。
 
-   构建产物会附到发布中，配置了相应 Apple 密钥时，macOS 产物还会签名并公证。0.1.28 和 0.1.29 期间，新外壳以 *Puck Harness* 名称与旧桌面版同时发布。**从 0.1.30 起，它成为 Puck 桌面版**，安装包名为 `Puck-Desktop-<v>-…`。它沿用已停用的 `desktop/app` 的应用 id，因此能覆盖安装旧版，网站下载也指向这一版。
+   构建产物保存在那次运行中。配置了相应 Apple 密钥时，macOS 产物还会签名并公证。0.1.28 和 0.1.29 期间，新外壳以 *Puck Harness* 名称与旧桌面版同时发布。**从 0.1.30 起，它成为 Puck 桌面版**，安装包名为 `Puck-Desktop-<v>-…`。它沿用已停用的 `desktop/app` 的应用 id，因此能覆盖安装旧版，网站下载也指向这一版。
 7. **完善新外壳的日常体验**。补齐聊天之外的动态、点子、目标、资源库页面，手操作本机屏幕时显示的实时舞台、两个平台的签名、自有更新源、与 harness 桌面版相同的 macOS 关闭到 Dock 和 Windows 托盘行为，并为其他设备发来的任务选择工作区。
 
 围绕 Python 运行时的旧 Electron 外壳 `desktop/app`（0.1.19 至 0.1.29）已移除。它曾有、而 harness 缺少的舞台、托盘和快速唤起功能，会在阶段 7 中通过 dsh 的扩展接口逐步实现。之后提供的终端版（0.1.30 至 0.1.38）已在 0.1.39 移除。桌面应用是唯一的桌面形态，Python 运行时继续用于自己部署和网页控制台。
