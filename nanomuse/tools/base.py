@@ -18,18 +18,28 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from nanomuse.logger import logger
-from nanomuse.schema import STEP_KEY, RiskLevel, ToolResult
+from nanomuse.permissions import EACH_TIME, Kind
+from nanomuse.plain_step import Service
+from nanomuse.schema import STEP_KEY, RiskLevel, ToolResult, Whole
 
 
 class CallAssessment(BaseModel):
     """Per-call risk assessment handed to the Sentinel."""
 
     risk: RiskLevel = RiskLevel.SAFE
+    # What kind of step this is, which is what the levels go by (nanomuse/permissions.py);
+    # unset, it follows from the risk (:meth:`step`).
+    kind: Kind | None = None
+    # Known to delete for good something in an account or on a device of the person's, by what
+    # the page, the screen, the service or the command says, not by what the model says.
+    loses: bool = False
+    # For a purchase: the sum the page or the screen names, "" when it names none.
+    amount: str = ""
     reads_private_data: bool = False
     egress: bool = False
     # Network destination (hostname) if known, e.g. "example.com". ``None`` with
@@ -41,11 +51,21 @@ class CallAssessment(BaseModel):
     # The full address, when the call only reads it (a plain GET): one this conversation has
     # already seen in a public place is opened without a question (nanomuse/links.py).
     reads_address: str | None = None
+    # Opens that address for the person to see (a browser, a device), rather than to read one
+    # source among many: worth a question where a page to read is passed over.
+    opens_for_person: bool = False
+    # Writes an instruction later runs go by (a skill): free only while the person started the
+    # run and nothing from outside was read in the conversation.
+    standing: bool = False
     # What a standing approval for this call should be bound to: a host, a recipient, a
     # program name. Defaults to ``egress_target``; ``None`` means "the whole tool".
     target: str | None = None
     # One-line, human-readable description shown in approval prompts / audit log.
     summary: str = ""
+    # All of it, not cut and nothing left out; None when the tool cannot say that.
+    whole: Whole | None = None
+    # The connected service whose tool it is, for a sentence about it (nanomuse/plain_step.py).
+    service: Service | None = None
     # True only for idempotent writes inside the workspace/sandbox that may be
     # retried up to a small bound on transient execution failure.
     idempotent_sandbox_write: bool = False
@@ -54,8 +74,26 @@ class CallAssessment(BaseModel):
     retry_identity: str | None = None
     # Extra warnings ("command contains rm -rf", ...).
     warnings: list[str] = Field(default_factory=list)
-    # This call changes a permission boundary or a standing instruction.
-    requires_explicit_approval: bool = False
+    # Runs only in answer to a person's own message, in no routine, goal, trigger or task from
+    # another device, whatever the rules, grants and modes say.
+    person_only: bool = False
+    # What it returns stays in the conversation (`only_when_asked`): from here on nothing of
+    # that conversation is learned, posted or handed on unless the person says so.
+    stays_here: bool = False
+    # The website it is for: after private data was read (a mail, a file), the person has to have
+    # named it themselves.
+    named_site: str | None = None
+
+    def step(self) -> Kind:
+        """The kind, also for a tool that names none: what it warns about or calls sensitive
+        may be one of the steps that are always asked about."""
+        if self.kind is not None:
+            return self.kind
+        if self.warnings:
+            return Kind.DESTROY
+        if self.risk == RiskLevel.SENSITIVE:
+            return Kind.SEND
+        return Kind.READ if self.risk == RiskLevel.SAFE else Kind.CHANGE
 
     def permits_retry(self, identity: str | None) -> bool:
         return bool(
@@ -63,6 +101,7 @@ class CallAssessment(BaseModel):
             and self.idempotent_sandbox_write
             and self.retry_identity == identity
             and self.risk != RiskLevel.SENSITIVE
+            and self.step() not in EACH_TIME
             and not self.egress
             and not self.warnings
         )
@@ -124,8 +163,16 @@ class BaseTool(ABC, BaseModel):
 
     risk: RiskLevel = RiskLevel.SAFE
     reads_private_data: bool = False
+    # exists only in a run a person started in the chat (an MCP server's `only_when_asked`)
+    only_when_asked: bool = False
     egress: bool = False
     accepts_secrets: bool = False
+    # Acts on what is on a screen at this moment: a question about it is waited for, since the
+    # step would mean something else later.
+    live: bool = False
+    # Whether it is there on a call: as everywhere, nowhere else, or not, because it stops the
+    # talk or its questions cannot wait (nanomuse/server/calls.py).
+    on_call: Literal["too", "only", "never"] = "too"
 
     async def __call__(self, **kwargs: Any) -> ToolResult:
         return await self.execute(**kwargs)
@@ -151,6 +198,11 @@ class BaseTool(ABC, BaseModel):
             egress=self.egress,
             summary=f"{self.name}({short_json(args)})",
         )
+
+    async def look(self, args: dict[str, Any]) -> None:
+        """Look at what the call would act on, before :meth:`assess` judges it: what the button
+        says, for one. Changes nothing; most calls say it all themselves."""
+        return None
 
     async def cleanup(self) -> None:  # pragma: no cover - default no-op
         return None
@@ -215,8 +267,17 @@ class ToolCollection:
     def get(self, name: str) -> BaseTool | None:
         return self.tool_map.get(name)
 
-    def to_params(self) -> list[dict[str, Any]]:
-        return [t.to_param() for t in self.tools]
+    def offered(self, run: str = "person", call: bool = False) -> list[BaseTool]:
+        """The tools that exist in a run of this kind. ``call``: in one on a call."""
+        absent = "never" if call else "only"
+        return [
+            t
+            for t in self.tools
+            if (run == "person" or not t.only_when_asked) and t.on_call != absent
+        ]
+
+    def to_params(self, run: str = "person", call: bool = False) -> list[dict[str, Any]]:
+        return [t.to_param() for t in self.offered(run, call)]
 
     async def execute(self, name: str, args: dict[str, Any] | None = None) -> ToolResult:
         tool = self.get(name)

@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from nanomuse import unseen
+
 
 def _truncate(value: Any, limit: int = 500) -> Any:
     if isinstance(value, str):
@@ -33,7 +35,7 @@ def channel_of(tool: str) -> str:
         return "gui"
     if tool.startswith("browser"):
         return "browser"
-    if tool in ("web_fetch", "web_search"):
+    if tool in ("web_fetch", "web_search", "weather"):
         return "web"
     if tool in ("shell", "python_execute"):
         return "cli"
@@ -57,7 +59,7 @@ class AuditLog:
         }
         if self.session_id:
             entry["session"] = self.session_id
-        entry.update(_truncate(fields))
+        entry.update(_truncate(unseen.clean_all(fields)))
         line = json.dumps(entry, ensure_ascii=False, default=str)
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)

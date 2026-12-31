@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { useEscape } from "./useLayer";
 
 const ITEMS = '[role="menuitem"]:not([disabled])';
 
@@ -11,6 +12,7 @@ const ITEMS = '[role="menuitem"]:not([disabled])';
  * element that holds both the button and the menu.
  */
 export function useMenuKeys(ref: RefObject<HTMLElement | null>, open: boolean, close: () => void): void {
+  useEscape(open, close);
   // the latest close without re-running the main effect (and re-focusing) on every render
   const closeRef = useRef(close);
   useEffect(() => {
@@ -28,11 +30,6 @@ export function useMenuKeys(ref: RefObject<HTMLElement | null>, open: boolean, c
       if (!root.contains(e.target as Node)) closeRef.current();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeRef.current();
-        return;
-      }
       if (e.key === "Tab") {
         returnFocus = false;
         closeRef.current();

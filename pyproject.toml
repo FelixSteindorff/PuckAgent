@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nanomuse"
-version = "1.0.12"
-description = "nanoMuse: an open-source personal agent for every device you own. This is its runtime: the agent, the Sentinel that decides what may run, the hands that work a phone or a computer, and the web app. Bring your own model."
+version = "1.1.0"
+description = "Puck: an open-source personal agent for every device you own. This is its runtime: the agent, the Sentinel that decides what may run, the hands that work a phone or a computer, and the web app. Bring your own model."
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }
 requires-python = ">=3.11"
@@ -60,7 +60,9 @@ hands = [
     "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
     "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
 ]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5", "mypy>=1.10", "httpx>=0.27", "types-python-dateutil"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5", "mypy>=1.10", "httpx>=0.27", "types-python-dateutil",
+    # for the tests that run the guard of the password vault (tresor/) beside this
+    "publicsuffixlist>=1.0"]
 # chat apps (docs/channels.md); Telegram needs nothing beyond httpx
 feishu = ["lark-oapi>=1.5,<2"]
 dingtalk = ["dingtalk-stream>=0.24,<1"]
@@ -78,20 +80,20 @@ nanomuse-browser = "nanomuse.bridge.cli:browser_main"
 nanomuse-open = "nanomuse.bridge.cli:open_main"
 
 [project.urls]
-Homepage = "https://nanomuse.cn"
-Documentation = "https://nanomuse.cn/docs/"
-Repository = "https://github.com/nano-muse/nanoMuse"
-Issues = "https://github.com/nano-muse/nanoMuse/issues"
-Changelog = "https://github.com/nano-muse/nanoMuse/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/FelixSteindorff/PuckAgent"
+Documentation = "https://github.com/FelixSteindorff/PuckAgent/tree/main/docs"
+Repository = "https://github.com/FelixSteindorff/PuckAgent"
+Issues = "https://github.com/FelixSteindorff/PuckAgent/issues"
+Changelog = "https://github.com/FelixSteindorff/PuckAgent/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
-packages = ["nanomuse"]
+packages = ["nanomuse", "tresor/puck_proof"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "config/config.example.toml" = "nanomuse/config.example.toml"
 
 [tool.hatch.build.targets.sdist]
-include = ["nanomuse", "config/config.example.toml", "README.md", "docs/readme", "LICENSE"]
+include = ["nanomuse", "tresor/puck_proof", "config/config.example.toml", "README.md", "docs/readme", "LICENSE"]
 
 [tool.ruff]
 line-length = 100

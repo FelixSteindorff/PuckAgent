@@ -1,18 +1,15 @@
 /** The model endpoint right now: the gate, the requests under way, the last hour minute by
- *  minute, latency percentiles, and the calls that just ended. Click any running or recent row
- *  to inspect the user's question, live streaming output, and full Turn details immediately. */
+ *  minute, latency percentiles, and the calls that just ended. Never a word of a request. */
 
-import { useEffect, useMemo, useState } from "react";
-import { clock, compact, fmt, ms, pct, when } from "../lib/format";
+import { useMemo, useState } from "react";
+import { clock, compact, fmt, ms, pct } from "../lib/format";
 import { useData, useNow } from "../lib/hooks";
 import { nameOf, useT } from "../lib/i18n";
-import { hashOf } from "../lib/router";
-import type { Live, LiveCallResponse, LiveSummary, UpstreamGate } from "../lib/types";
+import type { Live, LiveSummary, UpstreamGate } from "../lib/types";
 import { Bars, Legend, Lines, statusColor } from "../ui/charts";
-import { Btn, Drawer, Failed, Grid, Kpi, Loading, Note, Panel, Pill, Search, cx } from "../ui/primitives";
+import { Btn, Grid, Kpi, Note, Panel, Pill, Search, cx } from "../ui/primitives";
 import { Flags, PlatformPill, StatusPill, Who } from "../ui/who";
 import { GatePanel } from "./GatePanel";
-import { CallDrawer, TurnCard } from "./Turns";
 import { Loaded, Updated } from "./common";
 
 type Verdict = "smooth" | "busy" | "saturated";
@@ -54,149 +51,11 @@ function Summary({ s, title }: { s: LiveSummary; title: string }) {
   );
 }
 
-/** Slide-over drawer for inspecting any live (in-flight) or recently finished request:
- *  immediately shows what question the user asked, live streaming reply, tools called,
- *  and once recorded, embeds the full Turn view. */
-function LiveCallDrawer({ requestId, onClose, onWhole }: { requestId: string; onClose: () => void; onWhole: (id: string) => void }) {
-  const T = useT();
-  const [settled, setSettled] = useState(false);
-  useEffect(() => {
-    setSettled(false);
-  }, [requestId]);
-  const q = useData<LiveCallResponse>(`/v1/admin/live/call/${encodeURIComponent(requestId)}`, { poll: settled ? 0 : 1500, maxAge: 500 });
-  const live = q.data?.live ?? null;
-  const turn = q.data?.turn ?? null;
-  const inFlight = Boolean(live?.in_flight);
-  useEffect(() => {
-    if (q.data && !q.data.live?.in_flight && (q.data.recorded || q.data.live?.content_hidden)) {
-      setSettled(true);
-    }
-  }, [q.data]);
-  const accountId = live?.account_id || turn?.account_id || "";
-  const hint = live?.hint || turn?.hint || "";
-  const conv = live?.conversation || turn?.conversation || "";
-  const model = live?.model || turn?.models?.[0] || "";
-  const platform = live?.platform || turn?.platform || "";
-
-  return (
-    <Drawer
-      title={
-        <span className="inline-flex items-center gap-2">
-          <span>{T.lv.liveDetail}</span>
-          {inFlight ? (
-            <Pill tone={live?.phase === "waiting" ? "bad" : live?.phase === "streaming" ? "ok" : "accent"} className={live?.phase === "waiting" ? "pulse" : ""}>
-              {live?.phase ? T.phases[live.phase] : T.lv.liveRunning}
-            </Pill>
-          ) : live?.status ? (
-            <StatusPill status={live.status} detail={live.detail} />
-          ) : null}
-        </span>
-      }
-      sub={
-        <span className="inline-flex flex-wrap items-center gap-2">
-          <code>{requestId}</code>
-          <span>· {inFlight ? T.lv.liveRunning : T.lv.liveDone}</span>
-        </span>
-      }
-      onClose={onClose}
-      width={860}
-    >
-      {q.error && !q.data ? (
-        <Failed error={q.error.status === 403 ? T.lv.noDataPerm : q.error.message} onRetry={() => void q.reload()} />
-      ) : !q.data ? (
-        <Loading />
-      ) : (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-panel-2 px-3 py-2 text-[12px] text-ink-3">
-            {live?.ts ? <span>{when(live.ts)}</span> : turn?.ts0 ? <span>{when(turn.ts0)}</span> : null}
-            {accountId && <Who id={accountId} hint={hint} />}
-            {platform && <PlatformPill platform={platform} />}
-            {model && <code>{model}</code>}
-            {live && (
-              <>
-                <span>{T.g.wait} {ms(live.wait_ms)}</span>
-                <span>{T.g.ttft} {live.ttft_ms === null ? "·" : ms(live.ttft_ms)}</span>
-                {live.in_flight && live.age_ms !== undefined && <span>{T.g.age} {ms(live.age_ms)}</span>}
-                {!live.in_flight && live.total_ms !== undefined && <span>{T.g.totalTime} {ms(live.total_ms)}</span>}
-                {live.in_flight && <span>{fmt(live.tokens_out ?? 0)} {T.lv.tokens}</span>}
-                {!live.in_flight && (
-                  <span>{T.tu.tokens(compact(live.prompt_tokens ?? 0), compact(live.completion_tokens ?? 0))}</span>
-                )}
-              </>
-            )}
-            <div className="ml-auto flex flex-wrap gap-2">
-              {accountId && (
-                <a className="text-accent text-[12px]" href={hashOf("turns", { account: accountId, conversation: conv || undefined })} onClick={onClose}>
-                  {conv ? T.lv.viewConversation : T.lv.viewFullTurn} →
-                </a>
-              )}
-              {q.data.recorded && (
-                <button type="button" className="text-accent text-[12px]" onClick={() => onWhole(requestId)}>
-                  {T.tu.whole}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {live && (
-            <>
-              <div className="rounded-lg border border-accent/30 bg-accent-soft/40 px-3 py-2.5">
-                <div className="mb-1 flex items-center gap-2 text-[11.5px] font-medium text-accent">
-                  <span>{T.lv.question}</span>
-                  {live.images > 0 && <Pill tone="accent">{T.g.images} {live.images}</Pill>}
-                  {live.hands && <Pill tone="violet">{T.g.hands}</Pill>}
-                  {live.messages ? <span className="hint font-normal">· {T.tu.saw(live.messages)}</span> : null}
-                </div>
-                {live.question ? (
-                  <pre className="font-sans text-[13px] leading-relaxed whitespace-pre-wrap break-words">{live.question}</pre>
-                ) : (
-                  <div className="hint text-[12.5px]">{T.lv.noQuestion}</div>
-                )}
-              </div>
-
-              {live.tools_called && live.tools_called.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-                  <span className="hint">{T.lv.toolsCalled}:</span>
-                  {live.tools_called.map((name, i) => (
-                    <code key={`${name}-${i}`} className="rounded border border-violet/30 bg-violet-soft/40 px-1.5 py-0.5 text-violet">
-                      {name}
-                    </code>
-                  ))}
-                </div>
-              )}
-
-              {(live.reply || live.in_flight) && (
-                <div className="rounded-lg border border-ok/30 bg-ok-soft/30 px-3 py-2.5">
-                  <div className="mb-1 text-[11.5px] font-medium text-ok">{T.lv.streamingReply}</div>
-                  {live.reply ? (
-                    <pre className="font-sans text-[13px] leading-relaxed whitespace-pre-wrap break-words">{live.reply}</pre>
-                  ) : (
-                    <div className="hint text-[12.5px]">{live.phase ? T.phases[live.phase] : "…"}</div>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-
-          {turn && (
-            <div className="mt-1 flex flex-col gap-2">
-              <div className="text-[12px] font-medium text-ink-2">{T.lv.fullTurnSection}</div>
-              <TurnCard t={turn} onWhole={onWhole} defaultOpen />
-            </div>
-          )}
-        </div>
-      )}
-    </Drawer>
-  );
-}
-
 export function LivePage() {
   const T = useT();
   const [paused, setPaused] = useState(false);
   const [filter, setFilter] = useState("");
   const [onlyIssues, setOnlyIssues] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [wholeId, setWholeId] = useState<string | null>(null);
   const q = useData<Live>("/v1/admin/live", { poll: paused ? 0 : 3000, maxAge: 1000 });
   const nowS = useNow(1000);
   const view = useMemo(() => q.data, [q.data]);
@@ -211,11 +70,10 @@ export function LivePage() {
         const labels = d.minutes.map((m) => clock(m.t));
         const now = nowS * 1000;
         const drift = Math.max(0, Math.round((now - q.at) / 1000));
-        const showQ = Boolean(d.can_read_data);
 
-        const matchRow = (r: { account?: string; account_id?: string; hint?: string; model?: string; platform?: string; question_preview?: string }) => {
+        const matchRow = (r: { account?: string; account_id?: string; hint?: string; model?: string; platform?: string }) => {
           if (!needle) return true;
-          return [r.account, r.account_id, r.hint, r.model, r.platform, r.question_preview].some((v) => String(v || "").toLowerCase().includes(needle));
+          return [r.account, r.account_id, r.hint, r.model, r.platform].some((v) => String(v || "").toLowerCase().includes(needle));
         };
 
         const runningRows = d.running.filter((r) => {
@@ -229,11 +87,6 @@ export function LivePage() {
           if (onlyIssues) return r.status !== "ok" || r.wait_ms > 500 || r.retries > 0 || r.total_ms > 20_000;
           return true;
         });
-
-        const openRow = (reqId?: string) => {
-          if (!reqId) return;
-          setSelectedId(reqId);
-        };
 
         return (
           <>
@@ -290,7 +143,6 @@ export function LivePage() {
             </Grid>
             <Panel
               title={T.lv.running(runningRows.length)}
-              sub={showQ ? T.lv.clickRowHint : T.lv.noDataPerm}
               right={
                 <div className="flex flex-wrap items-center gap-2">
                   <Search value={filter} onChange={setFilter} placeholder={T.lv.searchHint} className="w-52" />
@@ -308,8 +160,7 @@ export function LivePage() {
                       <tr>
                         <th>{T.g.time}</th>
                         <th>{T.lv.account}</th>
-                        {showQ && <th>{T.lv.question}</th>}
-                        <th>{T.g.platform}</th>
+                                                <th>{T.g.platform}</th>
                         <th>{T.g.model}</th>
                         <th>{T.g.phase}</th>
                         <th className="num">{T.g.age}</th>
@@ -321,24 +172,14 @@ export function LivePage() {
                     </thead>
                     <tbody>
                       {runningRows.map((r) => {
-                        const clickable = showQ && Boolean(r.request_id || r.id);
                         return (
                           <tr
                             key={r.request_id || r.id}
-                            className={cx(clickable && "cursor-pointer hover:bg-accent-soft/20")}
-                            onClick={() => clickable && openRow(r.request_id || String(r.id))}
                           >
                             <td>{clock(r.ts, true)}</td>
-                            <td onClick={(e) => e.stopPropagation()}>
+                            <td>
                               {r.account_id ? <Who id={r.account_id} hint={r.hint} /> : <code>{r.account}</code>}
                             </td>
-                            {showQ && (
-                              <td className="max-w-[320px]">
-                                <div className="truncate text-[12.5px] text-ink" title={r.question_preview || ""}>
-                                  {r.question_preview || <span className="hint">·</span>}
-                                </div>
-                              </td>
-                            )}
                             <td>
                               <PlatformPill platform={r.platform} />
                             </td>
@@ -370,7 +211,6 @@ export function LivePage() {
             <Panel
               title={T.lv.recent}
               sub={
-                (showQ ? T.lv.clickRowHint + " · " : "") +
                 T.lv.sinceStart(clock(d.since_start.started_at)) +
                 " · " +
                 Object.entries(d.since_start.counts)
@@ -386,8 +226,7 @@ export function LivePage() {
                     <tr>
                       <th>{T.g.time}</th>
                       <th>{T.lv.account}</th>
-                      {showQ && <th>{T.lv.question}</th>}
-                      <th>{T.g.platform}</th>
+                                            <th>{T.g.platform}</th>
                       <th className="hide-sm">{T.g.model}</th>
                       <th>{T.g.status}</th>
                       <th className="num">{T.g.wait}</th>
@@ -399,24 +238,14 @@ export function LivePage() {
                   </thead>
                   <tbody>
                     {recentRows.map((r, i) => {
-                      const clickable = showQ && Boolean(r.request_id);
                       return (
                         <tr
                           key={`${r.request_id || r.ts}-${i}`}
-                          className={cx(clickable && "cursor-pointer hover:bg-accent-soft/20")}
-                          onClick={() => clickable && openRow(r.request_id)}
                         >
                           <td>{clock(r.ts, true)}</td>
-                          <td onClick={(e) => e.stopPropagation()}>
+                          <td>
                             {r.account_id ? <Who id={r.account_id} hint={r.hint} /> : <code>{r.account}</code>}
                           </td>
-                          {showQ && (
-                            <td className="max-w-[320px]">
-                              <div className="truncate text-[12.5px] text-ink" title={r.question_preview || ""}>
-                                {r.question_preview || <span className="hint">{r.request_id ? T.tu.expand : "·"}</span>}
-                              </div>
-                            </td>
-                          )}
                           <td>
                             <PlatformPill platform={r.platform} />
                           </td>
@@ -441,7 +270,7 @@ export function LivePage() {
                     })}
                     {!recentRows.length && (
                       <tr>
-                        <td colSpan={showQ ? 11 : 10} className="hint py-6 text-center">
+                        <td colSpan={10} className="hint py-6 text-center">
                           {T.g.none}
                         </td>
                       </tr>
@@ -502,16 +331,6 @@ export function LivePage() {
                 <Bars series={[{ name: T.g.tokensOut, values: d.minutes.map((m) => m.tokens_out), color: "var(--c5)" }]} labels={labels} format={compact} height={150} />
               </Panel>
             </Grid>
-            {selectedId && (
-              <LiveCallDrawer
-                requestId={selectedId}
-                onClose={() => setSelectedId(null)}
-                onWhole={(id) => {
-                  setWholeId(id);
-                }}
-              />
-            )}
-            {wholeId && <CallDrawer id={wholeId} onClose={() => setWholeId(null)} />}
           </>
         );
       }}

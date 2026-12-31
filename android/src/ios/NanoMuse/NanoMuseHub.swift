@@ -138,12 +138,11 @@ final class NanoMuseHub: ObservableObject {
     }
 
     @Published private(set) var connected = false
-    @Published private(set) var devices: [HubDevice] = []
+    @Published var devices: [HubDevice] = [] // set here, and by tests
     @Published private(set) var state: State = .idle
 
     private enum Keys {
         static let enabled = "nanomuse.hub.enabled"
-        static let deviceId = "nanomuse.hub.device_id"
         static let name = "nanomuse.hub.name"
         static let remoteControl = "nanomuse.hub.remote_control"
     }
@@ -163,12 +162,7 @@ final class NanoMuseHub: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: Keys.remoteControl) }
     }
 
-    var deviceId: String {
-        if let id = UserDefaults.standard.string(forKey: Keys.deviceId), !id.isEmpty { return id }
-        let id = "phone-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(12)
-        UserDefaults.standard.set(String(id), forKey: Keys.deviceId)
-        return String(id)
-    }
+    var deviceId: String { NanoMuseInstallation.deviceId }
 
     var name: String {
         get {
@@ -286,40 +280,15 @@ final class NanoMuseHub: ObservableObject {
     }
 
     private func hello() -> [String: Any] {
-        var device: [String: Any] = [
+        let device: [String: Any] = [
             "id": deviceId,
             "name": name,
             "kind": "phone",
             "os": "iOS \(UIDevice.current.systemVersion)",
-            "version": Self.version,
+            "version": NanoMuseVersions.id,
             "actions": Self.actions,
         ]
-        if let llm = Self.helloLlm() { device["llm"] = llm }
         return ["type": "hello", "device": device]
-    }
-
-    /// What answers new chats on this phone, for the devices list and the operator's page
-    /// (docs/hub.md `device.llm`, 1.0.7): `cloud` for the account's models, else the catalogue's
-    /// vendor id; never a key, a base URL or a provider the catalogue does not know.
-    static func helloLlm() -> [String: String]? {
-        guard let entry = NanoMuseModelSlots.chatEntry(),
-              let inst = ProviderConfigStore.shared.instance(for: entry.providerInstanceId) else { return nil }
-        let provider: String
-        if inst.id == NanoMuseCloud.instance?.id {
-            provider = "cloud"
-        } else if let vendor = NanoMuseCatalogue.vendor(for: inst) {
-            provider = vendor.id
-        } else {
-            return nil
-        }
-        let model = entry.model.id
-        guard Self.llmId(provider), Self.llmId(model) else { return nil }
-        return ["provider": provider, "model": model]
-    }
-
-    private static func llmId(_ s: String) -> Bool {
-        !s.isEmpty && s.count <= 80 && !s.contains("://")
-            && s.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "._:/-".unicodeScalars.contains($0) }
     }
 
     private func receive(_ gen: Int) {
@@ -639,7 +608,7 @@ final class NanoMuseHub: ObservableObject {
             "name": name,
             "os": "iOS \(UIDevice.current.systemVersion)",
             "model": UIDevice.current.model,
-            "app": "Puck \(Self.version)",
+            "app": "Puck \(NanoMuseVersions.id)",
             "actions": Self.actions,
             "note": "iOS answers info, open, notify and phone.tool (its photos, location, health and so on, while Puck is open); no tasks, shell, files or screen",
         ]
@@ -647,13 +616,12 @@ final class NanoMuseHub: ObservableObject {
 
     /// An event with no call behind it (relay 0.31): a computer's own approval card for any device of
     /// the account, or the word that it was answered. Nothing runs here, so the remote-control switch
-    /// does not apply; the grant, if any, is kept on the computer.
+    /// does not apply.
     private func onPush(from sender: [String: Any], body: [String: Any]) {
         guard let deviceId = sender["id"] as? String, !deviceId.isEmpty, let approvalId = body["approval_id"] as? String, !approvalId.isEmpty else { return }
         let deviceName = (sender["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? deviceId
         switch body["stage"] as? String {
         case "approval":
-            guard NanoMuseSafetyLevel.current != .unattended else { return }
             guard (body["any_device"] as? Bool) == true, let question = NanoMuseScheduledQuestion(args: body) else { return }
             if UIApplication.shared.applicationState != .active {
                 let title = String(format: AppLocalized("Allow %@ to take this step on %@?"), NanoMuseHomeView.currentAgentName(), deviceName)

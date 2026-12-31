@@ -26,7 +26,7 @@ async def test_provider_sync_encrypts_at_rest_round_trips_and_tombstones():
 
     r = await client.get("/v1/me/providers", headers=auth(key))
     assert r.status_code == 200
-    assert r.json() == {"enabled": True, "rev": 0, "count": 0, "providers": []}
+    assert r.json() == {"enabled": True, "rev": 0, "count": 0, "providers": [], "keeps_keys": True}
 
     secret = "sk-my-very-secret-key-987654321"
     payload = {
@@ -207,3 +207,49 @@ def test_provider_sync_hub_broadcasts_updates():
             assert off.status_code == 200
             frame2 = desk.receive_json()
             assert frame2["type"] == "providers" and frame2["enabled"] is False and frame2["device"] == "phone-1"
+
+
+IPHONE = {"User-Agent": "nanoMuse-iOS/1.1.0"}
+OWN = {"label": "Own", "protocol": "openai", "base_url": "https://models.example.com/v1", "models": ["m"]}
+
+
+async def _key_kept(client, key: str, change: dict, headers: dict) -> str:
+    """Stores OWN with a key, sends it again without one and with `change`; the key afterwards."""
+    await client.put("/v1/me/providers/custom-own", json={**OWN, "api_key": "sk-kept"}, headers=auth(key))
+    r = await client.put("/v1/me/providers/custom-own", json={**OWN, "api_key": "", **change}, headers={**auth(key), **headers})
+    assert r.status_code == 200, r.text
+    items = (await client.get("/v1/me/providers", headers=auth(key))).json()["providers"]
+    return next(i["api_key"] for i in items if i["id"] == "custom-own")
+
+
+async def test_an_iphone_without_the_key_does_not_take_it_away():
+    app, client, sender, up, cloud, settings = make()
+    key = await _signed_in(client, sender)
+    assert await _key_kept(client, key, {}, IPHONE) == "sk-kept"
+    assert await _key_kept(client, key, {"label": "Renamed"}, IPHONE) == "sk-kept"
+    assert await _key_kept(client, key, {"base_url": "https://Models.example.com:443/v1/"}, IPHONE) == "sk-kept"
+    # the server itself takes a key away by sending none
+    assert await _key_kept(client, key, {}, {}) == ""
+
+
+async def test_the_kept_key_never_goes_to_another_address():
+    app, client, sender, up, cloud, settings = make()
+    key = await _signed_in(client, sender)
+    for change in (
+        {"base_url": "https://elsewhere.example.net/v1"},
+        {"base_url": "http://models.example.com/v1"},
+        {"base_url": "https://models.example.com:8443/v1"},
+        {"base_url": "https://models.example.com/other/v1"},
+        {"protocol": "anthropic"},
+    ):
+        assert await _key_kept(client, key, change, IPHONE) == "", change
+
+
+async def test_a_removed_provider_keeps_no_key_for_an_iphone():
+    app, client, sender, up, cloud, settings = make()
+    key = await _signed_in(client, sender)
+    await client.put("/v1/me/providers/custom-own", json={**OWN, "api_key": "sk-kept"}, headers=auth(key))
+    await client.delete("/v1/me/providers/custom-own", headers=auth(key))
+    await client.put("/v1/me/providers/custom-own", json={**OWN, "api_key": ""}, headers={**auth(key), **IPHONE})
+    items = (await client.get("/v1/me/providers", headers=auth(key))).json()["providers"]
+    assert items[0]["api_key"] == ""

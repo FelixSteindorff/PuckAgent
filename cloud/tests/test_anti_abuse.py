@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import httpx
 import pytest
+from old_invites import code_for, link
 from test_cloud import APP_UA, sign_up
 
 from nanomuse_cloud.anti_abuse import (
@@ -68,7 +69,7 @@ def make_stack(**overrides):
     return app, client, sender, cloud, s
 
 
-async def _register(client: httpx.AsyncClient, sender: LogSender, ident: str, *, ip: str = "", ua: str = "", invite: str = ""):
+async def _register(client: httpx.AsyncClient, sender: LogSender, ident: str, *, ip: str = "", ua: str = ""):
     headers: dict[str, str] = {}
     if ip:
         headers["X-Forwarded-For"] = ip
@@ -79,8 +80,6 @@ async def _register(client: httpx.AsyncClient, sender: LogSender, ident: str, *,
         return r1, None
     code = sender.sent[-1][1]
     body = {"identifier": ident, "code": code, "device": "dev"}
-    if invite:
-        body["invite"] = invite
     r2 = await client.post("/v1/auth/verify", json=body, headers=headers)
     return r2, (r2.json() if r2.status_code == 200 else None)
 
@@ -302,19 +301,20 @@ async def test_detector_auto_disables_invite_farm_and_ip_farm_but_spares_legit_k
         # 1. Legit KOL: 10 invitees from 10 distinct public IPs, major mail, all with Hub devices
         kol = await sign_up(client, sender, "kol@gmail.com", "iphone")
         kol_id = kol["account"]["id"]
-        kol_code = kol["invite"]["code"]
+        kol_code = code_for(cloud, kol_id)
         kol_kids = []
         for i in range(10):
-            r, data = await _register(client, sender, f"fan{i}@gmail.com", ip=f"45.33.35.{50 + i}", invite=kol_code)
+            r, data = await _register(client, sender, f"fan{i}@gmail.com", ip=f"45.33.35.{50 + i}")
             assert r.status_code == 200
             kid_id = data["account"]["id"]
             kol_kids.append(kid_id)
+            link(cloud, kol_code, kid_id)
             cloud.db.upsert_device(kid_id, f"dev-kol-{i}", "iPhone", "phone", "iOS", "1.0.10", "[]")
 
         # 2. Black-market invite farm: 8 throwaway invitees concentrated on 2 proxy IPs
         farmer = await sign_up(client, sender, "farmer@outlook.com", "android")
         farmer_id = farmer["account"]["id"]
-        farmer_code = farmer["invite"]["code"]
+        farmer_code = code_for(cloud, farmer_id)
         farm_kids = []
         for i in range(8):
             r, data = await _register(
@@ -322,10 +322,10 @@ async def test_detector_auto_disables_invite_farm_and_ip_farm_but_spares_legit_k
                 sender,
                 f"f{i}@throwaway{i % 2}.biz",
                 ip=f"47.92.211.{10 + (i % 2)}",
-                invite=farmer_code,
             )
             assert r.status_code == 200
             farm_kids.append(data["account"]["id"])
+            link(cloud, farmer_code, farm_kids[-1])
         # Give the farmer some settled invite credit to verify automatic clawback
         with cloud.db.tx() as c:
             c.execute("UPDATE accounts SET grant_uy=grant_uy+20000000 WHERE id=?", (farmer_id,))

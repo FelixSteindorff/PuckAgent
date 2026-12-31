@@ -1892,7 +1892,10 @@ private fun RenderBlock(block: MdBlock) {
             )
         }
 
-        is MdBlock.Image -> {
+        // nanoMuse: a picture of another site loads only when the server knows its address, or by hand.
+        is MdBlock.Image -> if (io.github.nanomuse.pictures.KnownPictures.isForeign(LocalContext.current, block.url)) {
+            io.github.nanomuse.pictures.ForeignPicture(block.url, block.alt)
+        } else {
             android.util.Log.d("MdStream", "render Image url=${block.url}")
             // [T-android-markdown-image-gallery-cross-message] Prefer the
             // image-specific handler when provided so the host can collect

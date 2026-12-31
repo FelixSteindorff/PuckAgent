@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nanomuse import apart
 from nanomuse.coding.agents import AGENTS, Session, read_session, which
 from nanomuse.coding.protocol import preview
 from nanomuse.coding.timeline import Timeline
@@ -502,7 +503,7 @@ async def start_run(
         try:
             cmd = command_for(agent, session_id, run.workspace, attempt_text, resume)
             proc = await asyncio.create_subprocess_exec(
-                *cmd,
+                *apart.wrap(cmd),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 stdin=asyncio.subprocess.DEVNULL,

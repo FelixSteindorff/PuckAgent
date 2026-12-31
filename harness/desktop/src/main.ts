@@ -1,11 +1,14 @@
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, powerSaveBlocker, screen, shell, systemPreferences, Tray } from "electron";
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerSaveBlocker, screen, shell, systemPreferences, Tray } from "electron";
 import { randomBytes } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { homedir, release, tmpdir } from "node:os";
+import { homedir, release as kernelRelease, tmpdir } from "node:os";
 import { join } from "node:path";
+import { readableWindow } from "./accessibility";
+import { validAccelerator } from "./accelerator";
+import { lastingPath, writeAutostart } from "./autostart";
 import { nextScreenshotPath } from "./screenshot-path.js";
 import { GLOW_HIDE_MS, GlowClickThrough, type Leak, LeakLog, leakIsEvidence, leakIsReal, pointerAction, staleInstance } from "./glow";
 import { defaultHelperPath, HELPER_NAME, MacHelper } from "./mac-helper";
@@ -18,6 +21,7 @@ import { editContextMenu, installWindowPermissions } from "./window-permissions"
 import { readPrivateJson, writePrivateJson } from "./private-json";
 import { BUNDLE, ensureProfile, PROFILE } from "./profile";
 import { maskProxyUrl, proxyEnv, trustedRelayHosts, validProxyUrl } from "./proxy";
+import { otherInstalled, readRelease, releaseId, releaseLabel, type Release } from "./installed";
 import { HostStartWatch, maskToken, shouldRestartHost, waitedText, type WaitState } from "./host-start";
 import { chooseHostPort } from "./host-port";
 import { closedDuringLoad } from "./load-close";
@@ -115,6 +119,9 @@ const screenshotFlag = process.argv.find((a) => a.startsWith("--screenshot="))?.
  */
 const operatorCheckFlag = process.argv.find((a) => a.startsWith("--operator-check="))?.slice("--operator-check=".length);
 
+// before ready: autostart, the .deb and the AppImage start this program without the start script
+readableWindow(app.commandLine);
+
 if (process.platform === "darwin") {
   // electron/electron#44504: since 29.1 Chromium takes desktopCapturer's thumbnails through
   // ScreenCaptureKit on macOS, and that path drops frames non-deterministically (an empty or
@@ -125,7 +132,7 @@ if (process.platform === "darwin") {
   // Older Linux kernels (e.g. UOS 20 / Kernel 4.19 on Kirin 990) and DDE/Kylin desktops often
   // stall Chromium's GPU process or disable unprivileged user namespaces, leaving `show: false`
   // windows permanently invisible. Detect legacy kernels / UOS / prior GPU crash before ready.
-  const kernelMajor = Number.parseInt(release().split(".")[0] ?? "6", 10);
+  const kernelMajor = Number.parseInt(kernelRelease().split(".")[0] ?? "6", 10);
   const osRelease = (() => {
     try { return readFileSync("/etc/os-release", "utf8"); } catch { return ""; }
   })();
@@ -599,7 +606,7 @@ function details(message: string): string {
   return [
     message,
     "",
-    `Puck Desktop ${app.getVersion()} · dsh ${s.dsh ?? "?"} · ${BUNDLE} ${s.bundle ?? "?"}`,
+    `Puck Desktop ${releaseLabel(release())} · dsh ${s.dsh ?? "?"} · ${BUNDLE} ${s.bundle ?? "?"}`,
     `Electron ${process.versions.electron} · ${process.platform} ${process.arch}`,
     `home: ${harnessHome()}`,
     "",
@@ -846,17 +853,10 @@ interface Prefs {
 const PREFS_DEFAULT: Prefs = { openAtLogin: false, menuBar: process.platform !== "linux", quickChat: true };
 /** ⌥ Space on macOS as in Muse; Ctrl+Alt+Space where Alt+Space is the window menu. */
 const QUICK_CHAT_DEFAULT = process.platform === "darwin" ? "Alt+Space" : "Ctrl+Alt+Space";
-/** One or more modifiers and a key, in Electron's accelerator words; a function key may stand alone. */
-const ACCELERATOR = /^((?:(?:CommandOrControl|CmdOrCtrl|Command|Cmd|Control|Ctrl|Alt|Option|Shift|Super|Meta)\+)*)(Space|Tab|Backspace|Delete|Insert|Return|Enter|Up|Down|Left|Right|Home|End|PageUp|PageDown|F(?:[1-9]|1[0-9]|2[0-4])|[A-Z0-9]|[`\-=\[\]\\;',.\/])$/;
 let prefs: Prefs = PREFS_DEFAULT;
 let tray: Tray | null = null;
 /** Whether the last registration failed because another app holds the combination. */
 let quickChatTaken = false;
-
-function validAccelerator(text: string): boolean {
-  const m = ACCELERATOR.exec(text);
-  return Boolean(m) && (Boolean(m?.[1]) || /^F\d+$/.test(m?.[2] ?? ""));
-}
 
 /** The combination in force: the person's, when it parses, else the platform's default. */
 function quickChatKey(): string {
@@ -963,15 +963,8 @@ function applyMenuBar(): void {
 
 function applyOpenAtLogin(): void {
   if (process.platform === "linux") {
-    // freedesktop autostart: a .desktop entry pointing at this executable (the AppImage or the installed binary)
-    const dir = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "autostart");
-    const file = join(dir, "nanomuse-desktop.desktop");
     try {
-      if (prefs.openAtLogin) {
-        mkdirSync(dir, { recursive: true });
-        const exe = process.env.APPIMAGE || process.execPath;
-        writeFileSync(file, `[Desktop Entry]\nType=Application\nName=Puck\nExec="${exe}"\nIcon=nanomuse-desktop\nX-GNOME-Autostart-enabled=true\nTerminal=false\n`);
-      } else rmSync(file, { force: true });
+      writeAutostart(prefs.openAtLogin, { id: "nanomuse-desktop", name: "Puck", exec: process.env.APPIMAGE || lastingPath(process.execPath) });
     } catch (exc) {
       log(`open at login: ${String(exc)}`);
     }
@@ -1000,7 +993,7 @@ function prefsView(): Prefs & { quickChatKey: string; quickChatDefault: string; 
 async function reportBug(): Promise<{ screenshot: string; url: string }> {
   const s = shipped();
   const facts = [
-    `Puck Desktop ${app.getVersion()} · ${process.platform} ${process.arch}`,
+    `Puck Desktop ${releaseLabel(release())} · ${process.platform} ${process.arch}`,
     `DeepSeek Harness ${s.dsh ?? "?"} · dsh-nanomuse ${s.bundle ?? "?"} · Electron ${process.versions.electron}`,
   ];
   let screenshot = "";
@@ -1021,7 +1014,7 @@ async function reportBug(): Promise<{ screenshot: string; url: string }> {
     template: "bug_report.yml",
     labels: "bug,desktop",
     surface: "Desktop app",
-    version: app.getVersion(),
+    version: releaseLabel(release()),
     os: facts.join(" · "),
     what: screenshot ? `\n\n(Drag the screenshot Puck saved to Downloads, ${screenshot.split(/[\\/]/).pop()}, in here.)` : "",
   });
@@ -1033,7 +1026,7 @@ async function reportBug(): Promise<{ screenshot: string; url: string }> {
 /** The requests the preload bridge forwards from the web client (see preload.ts). */
 function registerBridge(): void {
   // appImage: the Linux build runs from an AppImage (the runtime sets APPIMAGE), so About offers the AppImage of a newer version, not the .deb
-  ipcMain.handle("nanomuse:info", () => ({ version: app.getVersion(), platform: process.platform, arch: process.arch, appImage: Boolean(process.env.APPIMAGE) }));
+  ipcMain.handle("nanomuse:info", () => ({ version: app.getVersion(), build: release().build, base: release().base, platform: process.platform, arch: process.arch, appImage: Boolean(process.env.APPIMAGE), installed: installedNow() }));
   ipcMain.handle("nanomuse:permissions", async () => {
     // the helper's grants, fresh, when it runs — started again when it went away (the
     // "Quit & Reopen" the Screen Recording switch offers ends it); `helper` tells the page
@@ -1109,6 +1102,7 @@ function registerBridge(): void {
   // process that takes the screenshots has to start again — the helper when it is in use,
   // the whole app otherwise.
   ipcMain.handle("nanomuse:relaunch", () => relaunchNow());
+  ipcMain.handle("nanomuse:relaunch-installed", () => restartIntoInstalled());
   ipcMain.handle("nanomuse:updates:snapshot", () => windowsUpdates?.snapshot() ?? null);
   ipcMain.handle("nanomuse:updates:auto-download", async (_e, enabled: boolean) => {
     await windowsUpdates?.setAutoDownload(enabled);
@@ -1928,6 +1922,71 @@ async function relaunchNow(): Promise<boolean> {
   });
 }
 
+// ---------------------------------------------------------------- a newer Puck is installed
+
+let runningRelease: Release | undefined;
+
+/** What runs here, read once: the file on disk may be the next build's already. */
+function release(): Release {
+  return (runningRelease ??= readRelease(app.isPackaged ? resourcesDir() : join(app.getAppPath(), "..", "..", "nanomuse")) ?? { version: app.getVersion() });
+}
+
+/** The other version somebody installed while this one runs (Linux; the other systems replace the app themselves). */
+function installedNow(): { version: string; build?: number } | undefined {
+  if (process.platform !== "linux" || !app.isPackaged || process.env.APPIMAGE) return undefined;
+  const found = otherInstalled(release(), process.execPath);
+  return found && { version: found.version, ...(found.build === undefined ? {} : { build: found.build }) };
+}
+
+/** Electron alone would start this very binary again, whose folder is the old build's. */
+function relaunchInstalled(): void {
+  const found = app.isPackaged && !process.env.APPIMAGE ? otherInstalled(release(), process.execPath) : undefined;
+  // the switches come along by hand: with an execPath Electron drops them, and one of them is
+  // --force-renderer-accessibility, without which a screen reader finds an empty window
+  app.relaunch(found ? { execPath: found.exec, args: process.argv.slice(1) } : undefined);
+}
+
+/** The button on the notice: the same protected way out as every restart. */
+async function restartIntoInstalled(): Promise<boolean> {
+  if (relaunching) return true;
+  if (!exitGuard) return false;
+  const accepted = await exitGuard.requestRestart("relaunch", () => {
+    relaunching = true;
+    relaunchInstalled();
+    app.quit();
+  }, true);
+  if (!accepted) relaunching = false;
+  return accepted;
+}
+
+const INSTALLED_CHECK_MS = 60_000;
+
+/** Tell the page as soon as another version is installed, and the desktop once, for a closed window. */
+function watchInstalled(): void {
+  let known = "";
+  const look = () => {
+    const found = installedNow();
+    const id = found ? releaseId(found) : "";
+    if (id === known) return;
+    known = id;
+    log(found ? `installed: ${id}, running: ${releaseId(release())}` : "installed: the running version again");
+    sendToWindow(mainWindow, "nanomuse:installed", found ?? null);
+    if (found && Notification.isSupported() && !mainWindow?.isFocused()) {
+      const now = releaseLabel(release());
+      const next = releaseLabel(found);
+      const note = new Notification({
+        title: zh ? "请重启 Puck" : de ? "Puck neu starten" : "Restart Puck",
+        body: zh ? `已安装 Puck ${next}，但正在运行的仍是 ${now}。` : de ? `Puck ${next} ist installiert, es läuft aber noch ${now}.` : `Puck ${next} is installed, but ${now} is still running.`,
+      });
+      note.on("click", () => showWindow());
+      note.show();
+    }
+  };
+  look();
+  setInterval(look, INSTALLED_CHECK_MS).unref();
+  app.on("browser-window-focus", look);
+}
+
 let screenGrantWatch: NodeJS.Timeout | null = null;
 let accessibilityGrantWatch: NodeJS.Timeout | null = null;
 
@@ -2163,8 +2222,8 @@ async function boot(): Promise<void> {
 function about(): void {
   const s = shipped();
   const lines = [
-    // the same version line as the web client's About (About.tsx `versionLine`)
-    `Puck Desktop ${app.getVersion()} · harness ${s.bundle ?? "?"}`,
+    `Puck ${releaseLabel(release())}`,
+    ...(release().base ? [zh ? `基于 ${release().base}` : de ? `Basiert auf ${release().base}` : `Based on ${release().base}`] : []),
     zh ? "一个开源的个人智能体，装在你的每一台设备上。" : de ? "Ein quelloffener persönlicher Agent für jedes deiner Geräte." : "An open-source personal agent for every device you own.",
     "",
     `DeepSeek Harness ${s.dsh ?? "?"} (MIT) · ${BUNDLE} ${s.bundle ?? "?"} (GPL-3.0-or-later)`,
@@ -2250,17 +2309,17 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-if (!app.requestSingleInstanceLock({ version: app.getVersion() })) {
+if (!app.requestSingleInstanceLock({ version: releaseId(release()) })) {
   app.quit();
 } else {
   app.on("second-instance", (_e, _argv, _cwd, data) => {
     // the launcher clicked while this instance runs — with its window closed, too (the
     // tray case): showWindow() makes the window again when it is gone
-    if (process.platform === "linux" && staleInstance(app.getVersion(), data)) {
+    if (process.platform === "linux" && staleInstance(releaseId(release()), data)) {
       // Linux: a package upgrade (.deb) leaves the old copy running in the tray; the
       // launcher then starts the new binary, which only wakes the old one. Hand over.
-      log(`second instance is ${(data as { version: string }).version}, this is ${app.getVersion()}: relaunching into the installed version`);
-      app.relaunch();
+      log(`second instance is ${(data as { version: string }).version}, this is ${releaseId(release())}: relaunching into the installed version`);
+      relaunchInstalled();
       app.quit();
       return;
     }
@@ -2269,7 +2328,7 @@ if (!app.requestSingleInstanceLock({ version: app.getVersion() })) {
   });
   app.setAboutPanelOptions({
     applicationName: "Puck",
-    applicationVersion: app.getVersion(),
+    applicationVersion: releaseLabel(release()),
     copyright: "GPL-3.0-or-later · the Puck community · built on DeepSeek Harness (MIT)",
     website: "https://github.com/FelixSteindorff/PuckAgent",
   });
@@ -2289,11 +2348,12 @@ if (!app.requestSingleInstanceLock({ version: app.getVersion() })) {
     prefs = readPrefs();
     applyPrefs();
     exitGuard = new ProtectedExit({ work: workSource, dialog: exitDialog, finish: () => app.quit(), log });
-    log(`Puck Desktop ${app.getVersion()} starting (${process.platform} ${process.arch}, packaged=${app.isPackaged})`);
+    log(`Puck Desktop ${releaseId(release())} starting (${process.platform} ${process.arch}, packaged=${app.isPackaged})`);
     if (operatorCheckFlag) {
       await operatorCheck(operatorCheckFlag);
       return;
     }
+    if (process.platform === "linux" && !screenshotFlag) watchInstalled();
     if (!screenshotFlag) void ensureMacPermissionsAtLaunch().catch((exc: unknown) => log(`permissions: ${String(exc)}`));
     try {
       await boot();

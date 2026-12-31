@@ -35,11 +35,13 @@ struct NanoMuseChatCardsHost: View {
         guard !vm.isProcessing, let last = vm.messages.last, last.role == .assistant, last.error == nil else { return nil }
         guard NanoMuseSteps.hasVisibleText(last.content)
             || last.blocks.contains(where: { $0.kind == .text && NanoMuseSteps.hasVisibleText($0.content) }) else { return nil }
-        return last.id.uuidString
+        return last.blocks.last { $0.kind == .text && $0.nmMid != nil }?.nmMid ?? NanoMuseFeedback.bubble + last.id.uuidString
     }
 
     var body: some View {
         VStack(spacing: 8) {
+            PuckWaitingButton()
+            PuckTresorWaitingButton()
             if let pendingHandOver = handOver.pending, pendingHandOver.sessionKey == key {
                 NanoMuseBrowserHandOverCard(
                     reason: pendingHandOver.reason,
@@ -55,12 +57,14 @@ struct NanoMuseChatCardsHost: View {
                 NanoMuseStopAskCard(ask: ask)
             }
             // C11 / parity #33: 80 % of the free allowance spent — one line, once per pool size.
-            if let line = allowance.headsUp, allowance.pending == nil {
+            if let line = allowance.headsUp {
                 NanoMuseAllowanceHeadsUp(text: line) { allowance.hideHeadsUp() }
             }
             switch flow.stage {
             case .confirming(let s, _) where s == key:
                 NanoMuseAvatarCostCard()
+            case .noModel(let s) where s == key:
+                NanoMuseAvatarNoModelCard()
             case .choosing(let s, _) where s == key, .finalizing(let s, _, _) where s == key:
                 NanoMuseAvatarOptionsCard()
             case .done(let s, let desc) where s == key:
@@ -139,6 +143,7 @@ struct NanoMuseFenceBlockView: View {
                         .font(.body)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                        .modifier(PuckSaidElsewhere())
                 case .block(let kind, let json):
                     NanoMuseFenceCard(kind: kind, json: json)
                 }

@@ -35,7 +35,7 @@ describe("Tasks, now", () => {
   it("answers an approval once, here", async () => {
     store.state.rooms = { tasks: { ...none, waiting: [row({ id: "a", kind: "approval", title: "Send the mail", state: "waiting", thread: "t2" })] } };
     await mount(<NowView />);
-    await press("Decline: Send the mail");
+    await press("No: Send the mail");
     expect(store.changeRooms).toHaveBeenCalledWith({ op: "approval_decide", id: "a", approved: false });
     await press("Open in chat: Send the mail");
     expect(store.openThread).toHaveBeenCalledWith("t2");

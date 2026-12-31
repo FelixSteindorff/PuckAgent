@@ -63,7 +63,8 @@ struct QuickTaskIntent: AppIntent {
                inputConnectionBehavior: .connectToPreviousIntentResult)
     var files: [IntentFile]?
 
-    @Parameter(title: "Model", description: "Specify a model or model group to use. Leave empty to use the app default.")
+    // nanoMuse: kept so that shortcuts made before still run; the server chooses the model
+    @Parameter(title: "Model", description: "This has no effect any more. Your server chooses the model, in Settings under Models.")
     var model: ModelSelectionEntity?
 
     @Parameter(title: "Wait for Result", description: "When enabled, waits for the AI to finish and returns the full response for use in subsequent actions.", default: false)
@@ -150,21 +151,7 @@ struct QuickTaskIntent: AppIntent {
 
         let sid = vm.sessionId ?? "unknown"
 
-        // Resolve model name
-        var modelName = vm.selectedModel.displayName
-        let store = ProviderConfigStore.shared
-        if let binding = store.binding(for: sid) {
-            switch binding.primarySource {
-            case .group(_, let resolvedEntryId):
-                if let entry = store.entry(for: resolvedEntryId) {
-                    modelName = entry.model.displayName
-                }
-            case .directEntry(let modelEntryId, _):
-                if let entry = store.entry(for: modelEntryId) {
-                    modelName = entry.model.displayName
-                }
-            }
-        }
+        // nanoMuse: the server answers and does not say with which model, so none is named here.
 
         // Display name for the task, used by the start/completion notifications
         // and the intent dialog below.
@@ -182,7 +169,7 @@ struct QuickTaskIntent: AppIntent {
             ShortcutNotification.post(
                 id: "shortcut-start-\(sid)",
                 title: AppLocalized("Puck: \(taskName)"),
-                body: AppLocalized("\(modelName) is working on it…"),
+                body: AppLocalized("Puck is working on it."),
                 sessionId: sid
             )
         }
@@ -204,14 +191,13 @@ struct QuickTaskIntent: AppIntent {
                 ShortcutNotification.post(
                     id: "shortcut-done-\(sid)",
                     title: AppLocalized("Puck: \(taskName) Done"),
-                    body: "\(modelName): \(String(responseText.prefix(200)))",
+                    body: String(responseText.prefix(200)),
                     sessionId: sid
                 )
             }
 
             let result = SendPromptResult(
                 sessionId: sid,
-                modelName: modelName,
                 status: "Completed",
                 isNewSession: true,
                 prompt: task.prompt,
@@ -221,7 +207,6 @@ struct QuickTaskIntent: AppIntent {
         }
 
         // Async mode: return immediately
-        let capturedModelName = modelName
         let capturedSid = sid
         let capturedTaskName = taskName
         let capturedPendingId = pendingId
@@ -240,7 +225,7 @@ struct QuickTaskIntent: AppIntent {
                 ShortcutNotification.post(
                     id: "shortcut-done-\(capturedSid)",
                     title: AppLocalized("Puck: \(capturedTaskName) Done"),
-                    body: "\(capturedModelName): \(summary)",
+                    body: summary,
                     sessionId: capturedSid
                 )
             }
@@ -248,13 +233,12 @@ struct QuickTaskIntent: AppIntent {
 
         let result = SendPromptResult(
             sessionId: sid,
-            modelName: modelName,
             status: "Running",
             isNewSession: true,
             prompt: task.prompt
         )
 
-        return .result(value: result, dialog: IntentDialog(stringLiteral: AppLocalized("\(taskName) started with \(modelName).")))
+        return .result(value: result, dialog: IntentDialog(stringLiteral: AppLocalized("\(taskName) started.")))
     }
 
     // This intent previously declared no `parameterSummary`. AppIntents uses the

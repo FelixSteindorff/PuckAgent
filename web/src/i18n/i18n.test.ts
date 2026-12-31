@@ -191,16 +191,17 @@ describe("localReason", () => {
     const { localReason } = await import("./index");
     setLocaleSetting("en");
     expect(localReason("'shell' is in always_ask_tools")).toBe("shell is on your always-ask list");
-    expect(localReason("risk level is 'sensitive' (mode=ask)")).toBe("an action rated sensitive, in ask mode");
-    expect(localReason("auto mode: approval skipped")).toBe("auto mode: not asked");
-    expect(localReason("covered by your 'always' permission for shell:ls")).toBe("covered by your always permission for shell:ls");
+    expect(localReason("it runs a command")).toBe("it runs a command");
     expect(localReason("matched rule tool='shell' match=rm")).toBe("matched rule tool='shell' match=rm");
     setLocaleSetting("zh-CN");
     expect(localReason("'shell' is in always_ask_tools")).toBe("shell 在你的「总是询问」列表里");
-    expect(localReason("risk level is 'sensitive' (mode=ask)")).toBe("这个操作的风险等级是「敏感」，哨兵处于询问模式");
+    expect(localReason("it runs a command")).toBe("要运行一条命令");
     expect(
       localReason("private data was read earlier in this conversation and 'web_fetch' can send data to example.org, which is not on sentinel.egress_allowlist"),
     ).toBe("这段对话早些时候读取过私密数据，而 web_fetch 可能把它发给 example.org，这个地址不在你的允许列表里");
+    setLocaleSetting("de");
+    expect(localReason("command looks dangerous: recursive force delete")).toBe("gefährlicher Befehl: löscht Ordner samt Inhalt ohne Nachfrage");
+    expect(localReason("kim@example.org is not in the address book")).toBe("nicht in deinen Kontakten: kim@example.org");
   });
 });
 

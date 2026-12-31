@@ -2,7 +2,7 @@
 
 An agent that runs shell commands belongs in a box of its own. On a server, a container is that box: the agent sees only its data directory and its workspace.
 
-This page is about the Python runtime (the web app's agent) in Docker. Running the relay (your own sign-in, hub and sync) and pointing the apps at it is [self-hosting.md](self-hosting.md), which also puts the three ways to run nanoMuse yourself in order.
+This page is about the Python runtime (the web app's agent) in Docker. Running the relay (your own sign-in, hub and sync) and pointing the apps at it is [self-hosting.md](self-hosting.md), which also puts the three ways to run Puck yourself in order.
 
 ## Docker
 
@@ -42,7 +42,7 @@ docker logs muse                          # the URL with the access token
 
 `:latest` and `:X.Y.Z` follow releases; `:edge` follows `main`. Without a mounted `config.toml` the image starts from `config.example.toml`, so the model is set from `.env` (`NANOMUSE_LLM_*`) or in the app's Connections screen.
 
-**With a browser.** The `-browser` tags (`:latest-browser`, `:X.Y.Z-browser`, `:edge-browser`; linux/amd64) bundle Chromium and Playwright and start with the browser tool on, so the agent can use websites and you can watch and take over from the phone (see [the app → browser view](app.md#what-is-on-the-screen)). It is about 400 MB larger. `NANOMUSE_BROWSER_ENABLED=1` is what switches the tool on in that image; the same variable works anywhere Playwright and Chromium are installed.
+**With a browser.** The `-browser` tags (`:latest-browser`, `:X.Y.Z-browser`, `:edge-browser`; linux/amd64) bundle Chromium and Playwright and start with the browser tool on, so the agent can use websites and you can watch and take over from the phone (see [the app → browser view](app.md#what-is-on-the-screen)). It is about 400 MB larger. `NANOMUSE_BROWSER_ENABLED=1` is what switches the tool on in that image; the same variable works anywhere Playwright and Chromium are installed. The browser runs with a window on a virtual screen; `NANOMUSE_BROWSER_HEADLESS=1` runs it headless, which takes less memory ([browser.md](browser.md#headless-or-with-a-window)).
 
 The Dockerfile installs the Playwright driver's `libatomic1` dependency before running
 the browser installer, preventing a build failure for a missing `libatomic.so.1`.
@@ -65,7 +65,7 @@ A user-level systemd unit is enough:
 ```ini
 # ~/.config/systemd/user/nanomuse.service
 [Unit]
-Description=nanoMuse
+Description=Puck
 After=network-online.target
 
 [Service]

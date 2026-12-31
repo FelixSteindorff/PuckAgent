@@ -1243,7 +1243,7 @@
     <string name="nm_wait_queued">%1$d di depan Anda, sudah %2$d dtk</string>
     <string name="nm_wait_next">Anda berikutnya, sudah %1$d dtk</string>
     <string name="nm_fb_up">Jawaban bagus</string>
-    <string name="nm_fb_down">Jawaban kurang bagus</string>
+    <string name="nm_fb_down">Jawaban buruk</string>
     <string name="nm_fb_why">Apa yang salah?</string>
     <string name="nm_fb_reason_wrong">Salah</string>
     <string name="nm_fb_reason_unhelpful">Tidak membantu</string>
@@ -1571,4 +1571,14 @@
     <string name="nm_storage_clear_chats">File yang dihapus dari chat terpilih tidak bisa dipulihkan. Pesan, teks yang ditempel, serta media yang digunakan chat lain atau tidak jelas pemiliknya tetap disimpan.</string>
     <string name="nm_storage_delete_failed">Beberapa item tidak dapat dihapus. Periksa daftar dan coba lagi.</string>
     <string name="nm_storage_read_failed">Folder ini tidak dapat dibaca.</string>
+    <string name="nm_open_address_title">Buka alamat ini?</string>
+    <string name="nm_open_address_open">Buka</string>
+    <string name="nm_open_address_no_app">Tidak ada aplikasi di ponsel ini yang membuka alamat ini.</string>
+    <string name="nm_own_page_old_webview">Halaman ini berjalan tanpa skripnya karena belum pasti skrip itu tetap di ponsel ini. Diperlukan Android System WebView 152 atau yang lebih baru.</string>
+    <string name="nm_picture">Gambar</string>
+    <string name="nm_picture_load">Muat gambar dari %1$s</string>
+    <string name="nm_picture_load_named">Muat gambar: %1$s, dari %2$s</string>
+    <string name="nm_picture_loading">Memuat gambar: %1$s</string>
+    <string name="nm_picture_loaded">Gambar dimuat: %1$s</string>
+    <string name="nm_picture_failed">Gambar tidak dapat dimuat.</string>
 </resources>

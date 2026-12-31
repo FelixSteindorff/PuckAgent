@@ -6,9 +6,8 @@ import { AVATAR_STYLES } from "../components/AvatarPicker";
 import { PageBar } from "../components/BackBar";
 import { MuseRoundButton } from "../components/MuseHeader";
 import { primaryBtn, secondaryBtn } from "../components/Form";
-import { StarNudgeOnce } from "../components/StarNudge";
 import { useMenuKeys } from "../components/useMenuKeys";
-import { getLocale, num, useT } from "../i18n";
+import { getLocale, useT } from "../i18n";
 import { regionOf, unavailableLine } from "../providers";
 import { useStore } from "../store";
 import type { StudioSession, StudioView } from "../types";
@@ -130,11 +129,9 @@ export function AvatarStudioScreen() {
   const costLine = (() => {
     if (cost.error) return t("The cost could not be checked: {error}", { error: cost.error });
     if (typeof cost.cny !== "number") return t("Checking the cost…");
-    if (cost.unlimited) return t("About ¥{cny} for {what}; your account has no limit.", { cny: num(cost.cny, 2), what });
-    const left = typeof cost.left_cny === "number" ? num(cost.left_cny, 2) : "?";
     return cost.affordable === false
-      ? t("About ¥{cny} for {what}, more than the ¥{left} left in your allowance.", { cny: num(cost.cny, 2), what, left })
-      : t("About ¥{cny} for {what}; ¥{left} left in your allowance.", { cny: num(cost.cny, 2), what, left });
+      ? t("{what}: more than what is left of the limit the operator of this server set.", { what })
+      : t("{what}, made with the models of your Puck Server.", { what });
   })();
 
   const styleLabel = (id: string | null | undefined) => AVATAR_STYLES.find((s) => s.id === id)?.label;
@@ -163,7 +160,7 @@ export function AvatarStudioScreen() {
                   label={t("Image model")}
                   onClick={() => {
                     setMenu(false);
-                    setTab("connections");
+                    setTab("models");
                   }}
                 />
                 {wearsDrawn && (
@@ -233,7 +230,6 @@ export function AvatarStudioScreen() {
         </div>
 
         {/* the face is done: a moment of delight, and the one fair ask for a star here (once) */}
-        {stage === "done" && poseErrors === 0 && <StarNudgeOnce moment="new_look" />}
 
         {/* describe a new one */}
         <section className="rounded-3xl border border-border/70 bg-surface p-4 shadow-sm space-y-3">
@@ -294,7 +290,7 @@ export function AvatarStudioScreen() {
             {drawing || busy === "draw" ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
             {drawing ? t("Drawing…") : haveCandidates || stage === "choose" ? t("Draw four more") : t("Draw four")}
           </button>
-          <button type="button" onClick={() => setTab("connections")} className="flex w-full items-center justify-between gap-3 py-1 text-left text-[12.5px] text-muted">
+          <button type="button" onClick={() => setTab("models")} className="flex w-full items-center justify-between gap-3 py-1 text-left text-[12.5px] text-muted">
             <span className="min-w-0 flex-1">
               {view === null
                 ? "…"
@@ -395,7 +391,7 @@ export function AvatarStudioScreen() {
         )}
 
         <p className="px-1 text-[12px] leading-snug text-muted">
-          {t("The pictures stay in this computer's workspace under avatar/. Each new look asks your provider for eight pictures (four to choose from and four poses) and four short clips where there is a video model.")}
+          {t("The pictures stay in your server's workspace under avatar/. Each new look asks your provider for eight pictures (four to choose from and four poses) and four short clips where there is a video model.")}
         </p>
         <p className="px-1 text-[12px] leading-snug text-muted">
           <button
@@ -427,7 +423,7 @@ function providerName(host: string, t: (s: string) => string): string {
   if (/openrouter/.test(host)) return "OpenRouter";
   if (/googleapis/.test(host)) return "Gemini";
   if (/x\.ai/.test(host)) return "xAI";
-  if (/^(127\.0\.0\.1|localhost)/.test(host)) return t("this computer");
+  if (/^(127\.0\.0\.1|localhost)/.test(host)) return t("your server");
   return host;
 }
 

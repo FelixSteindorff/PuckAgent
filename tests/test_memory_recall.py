@@ -34,6 +34,7 @@ from nanomuse.server.api import create_app
 from nanomuse.server.service import MuseService
 from nanomuse.tools import Recall, Terminate, ToolCollection
 from nanomuse.ui import HeadlessUI
+from tests.noted import notes
 
 AXES = {
     0: ("flight", "fly", "seat", "window", "机票", "飞机", "tokyo", "trip"),
@@ -468,10 +469,11 @@ async def test_agent_recalls_by_meaning_into_the_prompt(settings: Settings, fake
         memory=memory,
     )
     await agent.run("写邮件给房东，问下周能不能修水龙头")
-    system = llm.calls[0]["messages"][0].content
-    assert "The landlord is Bob Li" in system
-    section = system.split("## What you remember about the user", 1)[1].split("\n##", 1)[0]
-    listed = [ln for ln in section.splitlines() if ln.startswith("- ")]
+    asked = llm.calls[0]["messages"]
+    said = notes(asked)
+    assert "The landlord is Bob Li" in said and "The landlord is Bob Li" not in asked[0].content
+    section = said.split("What you remember about the user:", 1)[1].split("What the user", 1)[0]
+    listed = [ln for ln in section.splitlines() if ln.startswith("| - ")]
     assert len(listed) == 2 and "landlord" in listed[0]  # max_inject respected, the match first
     # the recall tool goes through the fused search as well
     out = await Recall(store=memory).execute(query="给房东写信", limit=2)
@@ -502,14 +504,13 @@ async def test_agent_survives_a_recall_error(settings: Settings, monkeypatch: py
         memory=memory,
     )
     await agent.run("window seat?")
-    assert "Prefers a window seat" in llm.calls[0]["messages"][0].content
+    assert "Prefers a window seat" in notes(llm.calls[0]["messages"])
     memory.close()
 
 
 async def test_fact_stored_in_one_conversation_surfaces_unprompted_in_the_next(
     settings: Settings, fake: FakeEmbeddings
 ):
-    from nanomuse.prompts import MEMORY_OPENING_NOTE
     from nanomuse.schema import Function, ToolCall
     from nanomuse.tools.memory_tools import Remember
 
@@ -575,17 +576,16 @@ async def test_fact_stored_in_one_conversation_surfaces_unprompted_in_the_next(
         memory=memory,
     )
     reply = await conv2.run("I'm heading out now, anything I should know?")
-    first_prompt = llm2.calls[0]["messages"][0].content
-    section = first_prompt.split("## What you remember about the user", 1)[1].split("\n##", 1)[0]
-    assert "Flight to Tokyo on the 12th at 3pm from Haneda" in section
-    assert MEMORY_OPENING_NOTE.strip() in section
+    first = llm2.calls[0]["messages"]
+    assert "Flight to Tokyo on the 12th at 3pm from Haneda" in notes(first)
+    assert "On the first turn of a conversation" in first[0].content
     assert "Haneda" in reply
 
-    # Later turns in the same conversation keep the memories without repeating the opening nudge.
+    # Later turns in the same conversation keep the memories, said once.
     await conv2.run("Thanks, anything else?")
-    second_prompt = llm2.calls[1]["messages"][0].content
-    assert "Flight to Tokyo on the 12th at 3pm from Haneda" in second_prompt
-    assert MEMORY_OPENING_NOTE.strip() not in second_prompt
+    second = llm2.calls[1]["messages"]
+    assert notes(second).count("Flight to Tokyo on the 12th at 3pm from Haneda") == 1
+    assert second[0].content == first[0].content
     memory.close()
 
 

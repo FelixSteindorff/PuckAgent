@@ -102,7 +102,7 @@ export function CodingScreen() {
         {/* where */}
         {(devices.length > 0 || device) && (
           <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
-            <Chip active={!device} onClick={() => setDevice("")} icon={<TerminalSquare size={14} />} label={state.hub?.device?.name ? t("This one · {name}", { name: state.hub.device.name }) : t("This computer")} />
+            <Chip active={!device} onClick={() => setDevice("")} icon={<TerminalSquare size={14} />} label={state.hub?.device?.name ? t("Your server · {name}", { name: state.hub.device.name }) : t("Your server")} />
             {devices.map((d) => (
               <Chip key={d.id} active={device === d.id} onClick={() => setDevice(d.id)} icon={<MonitorSmartphone size={14} />} label={d.name} />
             ))}
@@ -168,7 +168,7 @@ export function CodingScreen() {
             </div>
           ) : shown.length === 0 ? (
             <div className="rounded-3xl border border-dashed border-border/80 px-4 py-8 text-center text-[13.5px] text-muted">
-              {agents && agents.every((a) => !a.installed) ? t("No coding agent found on this computer. Install Cursor, Codex or Claude Code and their chats appear here.") : t("No chats yet.")}
+              {agents && agents.every((a) => !a.installed) ? t("No coding agent found on your server. Install Cursor, Codex or Claude Code there and their chats appear here.") : t("No chats yet.")}
             </div>
           ) : (
             <ul className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border/70 bg-surface">

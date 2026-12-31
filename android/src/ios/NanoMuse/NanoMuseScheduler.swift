@@ -246,8 +246,7 @@ final class NanoMuseScheduler: ObservableObject {
 
     func scheduleBackgroundRefresh() {
         let now = Date()
-        guard let next = [nextDue(after: now)?.at, NanoMuseChatOutreach.shared.nextRefresh(after: now),
-                          NanoMusePublicWatches.shared.nextRefresh(after: now)].compactMap({ $0 }).min() else { return }
+        guard let next = [nextDue(after: now)?.at, NanoMuseChatOutreach.shared.nextRefresh(after: now)].compactMap({ $0 }).min() else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.backgroundTaskId)
         request.earliestBeginDate = max(next, now.addingTimeInterval(15 * 60))
         try? BGTaskScheduler.shared.submit(request)
@@ -262,7 +261,6 @@ final class NanoMuseScheduler: ObservableObject {
         }
         let work = Task { @MainActor [self] in
             await NanoMuseChatOutreach.shared.check(now: now)
-            await NanoMusePublicWatches.shared.check(background: true)
             scheduleBackgroundRefresh()
             task.setTaskCompleted(success: !Task.isCancelled)
         }
@@ -275,11 +273,11 @@ final class NanoMuseScheduler: ObservableObject {
     func catchUp(reason: String) {
         Task {
             await NanoMuseChatOutreach.shared.check()
-            await NanoMusePublicWatches.shared.check(background: false)
+            await NanoMusePublicWatches.shared.handOver()
         }
         guard catchUpTask == nil else { return }
         let now = Date()
-        let feed = NanoMuseFeedFlow.writtenElsewhere ? NanoMuseFeedFlow.routineId : nil
+        let feed = NanoMuseFeedFlow.routineId // the server writes the Feed
         let due = routines.filter { $0.isDue(at: now) && !running.contains($0.id) && $0.id != feed }
         guard !due.isEmpty else { return }
         let task = Task { @MainActor [self] in
@@ -298,32 +296,20 @@ final class NanoMuseScheduler: ObservableObject {
     /// Run one routine now (from the UI or the catch-up). Returns whether the turn finished without an error.
     @discardableResult
     func run(_ id: String, trigger: String = "manual") async -> Bool {
-        guard var r = routine(id: id), !running.contains(id) else { return false }
+        guard var r = routine(id: id), !running.contains(id), id != NanoMuseFeedFlow.routineId else { return false }
         running.insert(id)
         defer { running.remove(id) }
-        let feed = r.id == NanoMuseFeedFlow.routineId
-        let manualFeed = feed && (trigger == "manual" || trigger == "feed-now")
-        let topic = manualFeed ? NanoMuseFeedStore.shared.topicForRequest(manual: true) : nil
-        // Take a scheduled slot before running it, but a separate request for a topic
-        // must not consume a pending daily preparation.
         let startedAt = Date()
-        if topic == nil {
-            r.lastFiredAt = startedAt
-            update(r)
-        }
+        r.lastFiredAt = startedAt
+        update(r)
 
-        let outcome: NanoMuseHeadless.Outcome
-        if feed {
-            outcome = await NanoMuseFeedWriter.run(r, manual: manualFeed, topic: topic)
-        } else {
-            outcome = await NanoMuseHeadless.run(prompt: prompt(for: r), sessionId: r.sessionId, title: r.label,
+        let outcome = await NanoMuseHeadless.run(prompt: prompt(for: r), sessionId: r.sessionId, title: r.label,
                                                 source: "nanomuse-routine", routine: r.label, run: runKind(r))
-        }
         guard var fresh = routine(id: id) else { return outcome.ok }
         if fresh.sessionId == nil, let sid = outcome.sessionId { fresh.sessionId = sid }
         fresh.runs.insert(NanoMuseRoutine.Run(at: startedAt, ok: outcome.ok, note: outcome.note), at: 0)
         if fresh.runs.count > Self.maxRunsKept { fresh.runs = Array(fresh.runs.prefix(Self.maxRunsKept)) }
-        if topic == nil, fresh.repeatMode == .once, fresh.intervalHours == nil { fresh.enabled = false }
+        if fresh.repeatMode == .once, fresh.intervalHours == nil { fresh.enabled = false }
         update(fresh)
         NanoMuseRoutineEvents.finished.send((fresh, outcome))
         return outcome.ok
@@ -447,8 +433,8 @@ enum NanoMuseHeadless {
     /// (`schedule`, `feed`, `goal`, `hub`; NanoMuseProvenance); nil leaves it the person's.
     @MainActor
     static func run(prompt: String, sessionId: String?, title: String?, source: String, routine: String? = nil, run: String? = nil, timeout: TimeInterval = 10 * 60) async -> Outcome {
-        guard ProviderConfigStore.shared.defaultPrimaryGroupId != nil || !ProviderConfigStore.shared.modelEntries.isEmpty else {
-            return Outcome(ok: false, sessionId: sessionId, text: "", note: AppLocalized("Add a model first; routines are run by your agent."))
+        guard NanoMuseCloud.isSignedIn else {
+            return Outcome(ok: false, sessionId: sessionId, text: "", note: AppLocalized("Sign in to your server first; it does the thinking."))
         }
         let vm: AIChatViewModel
         var sid = sessionId

@@ -1,4 +1,4 @@
-/** Retention and conversion: how far the free allowance goes, how fast it runs out, what
+/** Retention and conversion: how far the limit per account goes, how fast it runs out, what
  *  people do after, who runs a key of their own, and weekly retention by sign-up week. */
 
 import type { PageProps } from "../App";

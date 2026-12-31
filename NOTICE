@@ -2,7 +2,7 @@ Puck (PuckAgent)
 Copyright (C) 2026 Felix Steindorff and the Puck contributors
 
 Puck is a modified version of nanoMuse 1.0.12
-(https://github.com/nano-muse/nanoMuse, commit 8560c92), changed since
+(https://github.com/nano-muse/nanoMuse, commit f872ccf1), changed since
 2026-12-28. It is a separate project, not affiliated with or endorsed by
 the nanoMuse authors. The changes are in the git history. The notices of
 nanoMuse follow unchanged.

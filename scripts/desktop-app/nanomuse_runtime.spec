@@ -24,9 +24,9 @@ hidden += collect_submodules("websockets")
 hidden += collect_submodules("anyio")
 hidden += ["pydantic.deprecated.decorator", "tzdata", "PIL.Image", "PIL.ImageDraw", "PIL.ImageFont"]
 
-datas = [
-    (os.path.join(ROOT, "nanomuse", "server", "static"), os.path.join("nanomuse", "server", "static")),
-    (os.path.join(ROOT, "nanomuse", "skills", "builtin"), os.path.join("nanomuse", "skills", "builtin")),
+# everything in the package that is not Python: the web app, the skills, version.json, the catalogues
+datas = collect_data_files("nanomuse")
+datas += [
     (os.path.join(ROOT, "config", "config.example.toml"), "nanomuse"),
 ]
 binaries = []

@@ -13,6 +13,7 @@ import io.github.nanomuse.account.AccountData
 import io.github.nanomuse.cloud.NanoMuseCloud
 import io.github.nanomuse.guard.RiskGate
 import io.github.nanomuse.hub.Hub
+import io.github.nanomuse.ui.feedback.TurnFeedback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -156,6 +157,7 @@ object ConversationSync {
                     _hidden.value = SyncEngine.hidden(store, account) + AccountData.reconcile(ctx)
                     _captions.value = SyncEngine.captions(store, Hub.deviceId(ctx), account)
                     _remoteRows.value = SyncEngine.remoteRows(store, Hub.deviceId(ctx), account)
+                    TurnFeedback.show(ReplyVotes.parse(store.meta(SyncStore.VOTES)).known)
                 }
             }
         }
@@ -314,6 +316,18 @@ object ConversationSync {
             run(ctx) {
                 it.push()
                 runCatching { it.working(sessionId, false) }
+            }
+        }
+    }
+
+    /** A thumb on a reply (null: taken back): it lands on the reply itself, on every device, now or once there is a network. */
+    fun rated(sessionId: String, messageId: String, vote: ReplyVote?) {
+        val ctx = app ?: return
+        val at = System.currentTimeMillis()
+        scope.launch {
+            run(ctx) {
+                it.vote(sessionId, messageId, vote, at)
+                if (active(ctx)) it.push()
             }
         }
     }
@@ -565,6 +579,7 @@ object ConversationSync {
                 _hidden.value = e.hidden() + AccountData.reconcile(ctx)
                 _captions.value = e.captions()
                 _remoteRows.value = e.remoteRows()
+                TurnFeedback.show(e.votes().known)
             }
         }
     }

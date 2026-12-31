@@ -13,14 +13,14 @@
 "NSHealthUpdateUsageDescription" = "Puck 需要寫入健康數據的權限，以便 AI 智能體代您記錄步數、體重和飲水量等數據。";
 "NSContactsUsageDescription" = "Puck 需要訪問通訊錄，以便 AI 智能體代您搜索、查看和管理聯繫人。";
 "NSAppleMusicUsageDescription" = "Puck 需要訪問媒體資料庫，以便 AI 智能體搜索音樂並代您控制播放。";
-"NSMicrophoneUsageDescription" = "Puck 需要使用麥克風進行語音轉文字輸入。";
+"NSMicrophoneUsageDescription" = "Puck 使用麥克風在你說話時錄製語音訊息、與 Puck 通話，並用於語音轉文字輸入。";
 "NSSpeechRecognitionUsageDescription" = "Puck 使用語音識別將您的語音轉換爲文字消息。";
 "NSHomeKitUsageDescription" = "Puck 需要訪問 HomeKit，以便 AI 智能體代您查詢和控制智能家居設備。";
 "NSAlarmKitUsageDescription" = "Puck 使用鬧鐘功能，以便 AI 智能體代您設置鬧鐘和計時器。";
-"NSLocalNetworkUsageDescription" = "Puck 使用本機網路執行偵錯伺服器，並讓 AI 智慧代理存取您自己網路中的服務。"; /* Puck: the app has no VM; the sentence matches Info.plist */
+"NSLocalNetworkUsageDescription" = "Puck 使用本機網路與 Puck 通話、執行偵錯伺服器，並讓 AI 智慧代理存取您自己網路中的服務。"; /* Puck: the app has no VM; the sentence matches Info.plist */
 
 /* Puck: the keys Info.plist declares but this file lacked, so the prompt is in the person's language */
 "NFCReaderUsageDescription" = "Puck 使用 NFC，以便 AI 智慧代理代您讀寫 NFC 標籤。";
 "NSBluetoothAlwaysUsageDescription" = "Puck 使用藍牙，以便 AI 智慧代理代您掃描、連接附近的 BLE 裝置並與之通訊。";
 "NSBluetoothPeripheralUsageDescription" = "Puck 使用藍牙，以便 AI 智慧代理代您掃描、連接附近的 BLE 裝置並與之通訊。";
-"NSFaceIDUsageDescription" = "Puck 使用 Face ID 保護已鎖定的聊天工作階段，只有您能查看其內容。";
+"NSFaceIDUsageDescription" = "Puck 使用 Face ID，確保只有您能核准已儲存的登入資訊並查看已鎖定的聊天工作階段。";

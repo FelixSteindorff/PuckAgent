@@ -34,7 +34,7 @@ const bridge = {
     },
   },
   /** The app's version, its platform and arch; `appImage` when the Linux build runs from an AppImage (so an update is offered as one). */
-  info: (): Promise<{ version: string; platform: string; arch: string; appImage: boolean }> => ipcRenderer.invoke("nanomuse:info"),
+  info: (): Promise<{ version: string; build?: number; base?: string; platform: string; arch: string; appImage: boolean; installed?: { version: string; build?: number } }> => ipcRenderer.invoke("nanomuse:info"),
   /** Where every permission the hands use stands right now; `helper` (0.1.38) when "nanoMuse Computer Use" holds them — the rows to switch on are its, and a grant needs no app restart. */
   permissions: (): Promise<Record<PermissionKind, PermissionState> & { helper?: boolean; helperPath?: string; helperError?: string; screenError?: string; responsibleApp?: { pid?: number; name: string; bundleId?: string; path?: string }; adhocSigned?: boolean; restartingHelper?: boolean; screenNeedsRestart?: boolean; accessibilityNeedsRestart?: boolean; sessionLocked?: boolean; staleAccessibility?: boolean; staleScreen?: boolean; mainAppGrantedOnly?: { accessibility: boolean; screen: boolean } }> => ipcRenderer.invoke("nanomuse:permissions"),
   /** Ask the system for one permission (its own dialog, or the Settings pane); the new state. */
@@ -47,6 +47,13 @@ const bridge = {
   revealPermissionHelper: (): Promise<boolean> => ipcRenderer.invoke("nanomuse:permissions:reveal-helper"),
   /** Quit and start again (after a permission macOS applies only to new processes). */
   relaunch: (): Promise<boolean> => ipcRenderer.invoke("nanomuse:relaunch"),
+  // since 1.1.0: another version was installed while this one runs (Linux)
+  relaunchInstalled: (): Promise<boolean> => ipcRenderer.invoke("nanomuse:relaunch-installed"),
+  onInstalled: (listener: (installed: { version: string; build?: number } | null) => void): (() => void) => {
+    const handler = (_e: unknown, installed: { version: string; build?: number } | null): void => listener(installed);
+    ipcRenderer.on("nanomuse:installed", handler);
+    return () => { ipcRenderer.removeListener("nanomuse:installed", handler); };
+  },
   /** Open an http(s) link in the default browser. */
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke("nanomuse:open-external", url),
   /** Keep the display awake (while the agent works the computer). */

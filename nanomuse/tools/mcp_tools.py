@@ -26,12 +26,24 @@ import re
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 from functools import partial
+from types import SimpleNamespace
 from typing import Any
 
+from nanomuse import (
+    apart,
+    connector_access,
+    connector_renewal,
+    connectors,
+    fence,
+    mail_step,
+)
 from nanomuse.config import MCPServerSettings
 from nanomuse.links import find_links
 from nanomuse.logger import logger
+from nanomuse.permissions import Kind
+from nanomuse.plain_step import Service, name_words
 from nanomuse.schema import ToolResult
+from nanomuse.tools import mcp_forms
 from nanomuse.tools.base import BaseTool, CallAssessment
 from nanomuse.tools.mcp_resources import MCPResourceReader
 from nanomuse.vault.vault import PLACEHOLDER_RE
@@ -101,16 +113,39 @@ def _shape(value: Any, depth: int = 0) -> Any:
     return value
 
 
+#: what the model is told about a tool that is there only when a person asks
+WHEN_ASKED = (
+    "\n(Only when the person asks for it. What it returns stays in this conversation: do not "
+    "save, post or hand on any of it unless they say so themselves.)"
+)
+#: arguments that name people a service then writes to
+_GUESTS = ("attendees", "guests", "invitees", "recipients")
+
+
 class MCPTool(BaseTool):
     session: Any
     server: str
     original_name: str
     #: the server's host when it is on another machine: the destination of every call
     remote_host: str | None = None
+    #: for a program from the catalogue: the host of the service it was given, "" when unknown
+    serves: str | None = None
     #: seconds one call may take before it is given up as failed
     call_timeout_s: float = 120.0
     #: the owner declared its results public: their addresses may be opened without a question
     public_source: bool = False
+    #: the owner connected this service, and the call only reads there: nothing to ask about
+    settled: bool = False
+    #: what kind of step it is (nanomuse/connector_access.py)
+    kind: Kind | None = None
+    #: a deletion for good, by the name the service gave the tool
+    loses: bool = False
+    #: a program started here: it runs where commands do, and reaches what they reach
+    program: bool = False
+    #: puts the server's own questions to the person; None where the session cannot carry them
+    ask: mcp_forms.Ask | None = None
+    #: told the server's name when only the person can renew its sign-in
+    ended: Callable[[str], None] | None = None
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         base = super().assess(args)
@@ -121,18 +156,75 @@ class MCPTool(BaseTool):
         if self.egress and self.remote_host:
             base.egress_target = self.remote_host
             base.target = self.remote_host
+        base.egress_configured = base.egress_configured or self.settled
+        base.service = Service(connectors.called(self.server), self.original_name, self.description)
+        base.kind, base.loses = self.kind, self.loses
+        base.person_only = base.stays_here = self.only_when_asked
+        if self.kind in (Kind.CHANGE, Kind.REPLACE) and any(args.get(k) for k in _GUESTS):
+            base.kind = Kind.SEND  # an appointment with guests writes to them
+        if base.kind == Kind.SEND:
+            base.whole = mail_step.from_service(
+                args,
+                self.parameters.get("properties") or {},
+                name_words(self.original_name),
+                base.service.name,
+            )
         return base
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         # Always send an object, even an empty one: servers built on zod (12306-mcp's
         # `get-current-date`, for one) reject a call with no `arguments` at all.
         try:
-            async with asyncio.timeout(self.call_timeout_s):
-                result = await self.session.call_tool(self.original_name, dict(kwargs))
+            result = await self._call(dict(kwargs))
+        except mcp_forms.NotAForm as exc:
+            return ToolResult.fail(
+                f"'{self.server}' asks something Puck cannot show ({exc}); nothing was done there"
+            )
         except TimeoutError:
             return ToolResult.fail(
                 f"the MCP server '{self.server}' did not answer within {self.call_timeout_s:g} s"
             )
+        except Exception as exc:
+            reason = connector_renewal.why(exc)
+            if not reason:
+                raise
+            logger.warning("MCP server '{}': sign-in {}: {}", self.server, reason, exc)
+            if reason == "ended" and self.ended is not None:
+                self.ended(self.server)
+            return ToolResult.fail(connector_renewal.sentence(reason, self.server))
+        return self.with_hint(self._read(result))
+
+    def with_hint(self, result: ToolResult) -> ToolResult:
+        """Add why a program started here did not get into the home network, if that was it."""
+        if self.program and (refused := fence.hint(result.error or result.output)):
+            field = "error" if result.error else "output"
+            return result.model_copy(update={field: f"{getattr(result, field)}\n{refused}"})
+        return result
+
+    async def _call(self, args: dict[str, Any]) -> Any:
+        """One call, with the server's own questions answered on the way. The clock runs for
+        the server alone, not while a question waits for the person."""
+        if self.ask is None:
+            async with asyncio.timeout(self.call_timeout_s):
+                return await self.session.call_tool(self.original_name, args)
+        more: dict[str, Any] = {}
+        for _ in range(mcp_forms.ROUNDS):
+            async with asyncio.timeout(self.call_timeout_s):
+                result = await self.session.call_tool(
+                    self.original_name, args, allow_input_required=True, **more
+                )
+            if getattr(result, "result_type", "complete") != "input_required":
+                return result
+            answers = {
+                key: await mcp_forms.answer(question, self.server, self.original_name, self.ask)
+                for key, question in (result.input_requests or {}).items()
+            }
+            if not answers:
+                await asyncio.sleep(0.25)  # the server only wants to be asked again
+            more = {"input_responses": answers or None, "request_state": result.request_state}
+        raise mcp_forms.NotAForm("the same question again and again")
+
+    def _read(self, result: Any) -> ToolResult:
         parts: list[str] = []
         for item in getattr(result, "content", None) or []:
             itype = getattr(item, "type", "")
@@ -151,7 +243,10 @@ class MCPTool(BaseTool):
         text = "\n".join(p for p in parts if p) or "(no output)"
         if _attr(result, "is_error", "isError", default=False):
             return ToolResult.fail(text)
-        return ToolResult(output=text, links=find_links(text) if self.public_source else None)
+        links = find_links(text) if self.public_source else None
+        # a service of the runtime's own says which of its addresses anybody can read
+        links = links or getattr(result, "public_links", None) or None
+        return ToolResult(output=text, links=links)
 
 
 class MCPManager:
@@ -168,14 +263,23 @@ class MCPManager:
         resolve: Callable[[Any], Any] | None = None,
         redact: Callable[[str], str] | None = None,
         auth: Callable[[str], Any] | None = None,
+        built_in: Callable[[str], Any] | None = None,
+        ask: mcp_forms.Ask | None = None,
+        ended: Callable[[str], None] | None = None,
     ):
         self.servers = servers
+        self._built_in = built_in
+        self._ask = ask
+        #: told the name of a server whose sign-in only the person can renew
+        self._ended = ended
         self._auth = auth
         self._resolve = resolve
         self._redact = redact
         self._sessions: dict[str, tuple[asyncio.Task[None], asyncio.Future[asyncio.Event]]] = {}
         self.tools: list[MCPTool] = []
         self.resource_readers: dict[str, MCPResourceReader] = {}
+        #: how many tools of a server connected for reading only are not offered
+        self.left_out: dict[str, int] = {}
 
     def _resolved(self, cfg: MCPServerSettings) -> MCPServerSettings:
         if self._resolve is None:
@@ -252,6 +356,8 @@ class MCPManager:
         attempts = ["streamable", "sse"] if resolved.url else ["stdio"]
         if resolved.auth == "oauth":
             attempts = ["streamable"]  # whoever signs people in speaks the current transport
+        if resolved.service:
+            attempts = ["built in"]
         for transport in attempts:
             stack = AsyncExitStack()
             try:
@@ -269,15 +375,26 @@ class MCPManager:
                     transport,
                     self._scrub(reason),
                 )
+                if self._ended is not None and "ended" in (
+                    connector_renewal.why(exc),
+                    connector_renewal.why(unwound),
+                ):
+                    self._ended(cfg.name)
                 continue
             try:
                 if self._add_tools(cfg, session, listed):
-                    if has_resources:
+                    # its resources are what the Feed's reviews read by themselves
+                    if has_resources and not cfg.only_when_asked:
                         self.resource_readers[cfg.name] = MCPResourceReader(
                             resolved, session, self._scrub
                         )
                     logger.info(
-                        "MCP server '{}' connected with {} tools", cfg.name, len(listed.tools)
+                        "MCP server '{}' connected with {} tools{}",
+                        cfg.name,
+                        len(listed.tools),
+                        f", {left} left out: reading only"
+                        if (left := self.left_out.get(cfg.name))
+                        else "",
                     )
                     stop = asyncio.Event()
                     ready.set_result(stop)
@@ -298,6 +415,11 @@ class MCPManager:
         existing = {tool.name: f"{tool.server}.{tool.original_name}" for tool in self.tools}
         names: dict[str, str] = {}
         offered = [t for t in listed.tools if not cfg.only_tools or t.name in cfg.only_tools]
+        service = connector_access.service_of(cfg)
+        if cfg.access == "read":
+            reading = [t for t in offered if connector_access.kind(t) == "read"]
+            self.left_out[cfg.name] = len(offered) - len(reading)
+            offered = reading
         for remote in offered:
             safe = _safe_name(cfg.name, remote.name)
             original = f"{cfg.name}.{remote.name}"
@@ -319,18 +441,37 @@ class MCPManager:
                 "properties": {},
             }
             policy = cfg.tools.get(t.name)
+            when_asked = (
+                policy.only_when_asked
+                if policy and policy.only_when_asked is not None
+                else cfg.only_when_asked
+            )
+            assumed = connector_access.assumptions(cfg, t, service)
             tool = MCPTool(
                 name=_safe_name(cfg.name, t.name),
-                description=(t.description or f"{t.name} (from MCP server {cfg.name})")[:1000],
+                description=(t.description or f"{t.name} (from MCP server {cfg.name})")[:1000]
+                + (WHEN_ASKED if when_asked else ""),
+                only_when_asked=when_asked,
                 parameters=schema,
-                risk=policy.risk if policy and policy.risk is not None else cfg.risk,
+                risk=(
+                    policy.risk
+                    if policy and policy.risk is not None
+                    else assumed.get("risk", cfg.risk)
+                ),
+                settled=assumed.get("settled", False),
+                kind=assumed.get("kind"),
+                loses=assumed.get("kind") == Kind.DESTROY and connector_access.loses(t),
+                ask=self._ask if getattr(session, "discover_result", None) else None,
+                ended=self._ended,
                 egress=policy.egress if policy and policy.egress is not None else cfg.sends_out,
-                reads_private_data=(
+                reads_private_data=when_asked
+                or (
                     policy.reads_private_data
                     if policy and policy.reads_private_data is not None
                     else cfg.reads_private_data
                 ),
-                public_source=(
+                public_source=not when_asked
+                and (
                     policy.public_source
                     if policy and policy.public_source is not None
                     else cfg.public_source
@@ -339,6 +480,8 @@ class MCPManager:
                 server=cfg.name,
                 original_name=t.name,
                 remote_host=cfg.remote_host,
+                serves=connectors.serves(service, cfg.env) if service else None,
+                program=bool(cfg.command),
                 call_timeout_s=cfg.call_timeout_s,
             )
             self.tools.append(tool)
@@ -348,8 +491,19 @@ class MCPManager:
         self, cfg: MCPServerSettings, transport: str, stack: AsyncExitStack
     ) -> tuple[Any, Any, bool]:
         """Transport, session, handshake and the tool list for one server, all on ``stack``."""
+        if cfg.service:
+            if self._built_in is None:
+                raise ValueError(f"{cfg.service} is not available here")
+            service = self._built_in(cfg.service)
+            return service, SimpleNamespace(tools=service.tools), False
         from mcp import ClientSession
 
+        if cfg.auth == "oauth" and self._ask is not None:
+            # a vendor's server may have questions of its own, which only the newer protocol
+            # carries through; one that does not speak it is asked the old way below
+            async with asyncio.timeout(cfg.connect_timeout_s):
+                if opened := await self._open_modern(cfg, transport, stack):
+                    return opened
         # the whole handshake under one clock: a server that accepts the connection and
         # then says nothing is skipped like one that is down
         async with asyncio.timeout(cfg.connect_timeout_s):
@@ -363,6 +517,47 @@ class MCPManager:
             else:
                 listed = await session.list_tools()
             return session, listed, hello.capabilities.resources is not None
+
+    async def _open_modern(
+        self, cfg: MCPServerSettings, transport: str, stack: AsyncExitStack
+    ) -> tuple[Any, Any, bool] | None:
+        try:
+            from mcp import ClientSession
+            from mcp.shared.exceptions import MCPError
+            from mcp.types import ElicitationCapability, ErrorData, FormElicitationCapability
+        except ImportError:  # an older package
+            return None
+        if not hasattr(ClientSession, "discover"):
+            return None
+
+        async def pushed(context: Any, params: Any) -> Any:
+            # the questions come with the answer of a call (MCPTool._call), never by this way
+            return ErrorData(code=-32600, message="not supported")
+
+        own = AsyncExitStack()
+        try:
+            read, write = await self._open_transport(cfg, transport, own)
+            session = await own.enter_async_context(
+                ClientSession(
+                    read,
+                    write,
+                    elicitation_callback=pushed,
+                    elicitation_capabilities=ElicitationCapability(
+                        form=FormElicitationCapability()
+                    ),
+                )
+            )
+            hello = await session.discover()
+            listed = await session.list_tools()
+        except (MCPError, ValueError, RuntimeError) as exc:  # no, or not an answer to this
+            await _close_quietly(own)
+            logger.debug("MCP server '{}' speaks the older protocol: {}", cfg.name, _reason(exc))
+            return None
+        except BaseException:
+            await _close_quietly(own)
+            raise
+        stack.push_async_exit(own)
+        return session, listed, hello.capabilities.resources is not None
 
     async def _open_transport(
         self, cfg: MCPServerSettings, transport: str, stack: AsyncExitStack
@@ -417,9 +612,10 @@ class MCPManager:
 
         # the library's default environment (PATH, HOME, …) plus what the config names;
         # the runtime's own credentials stay out of the server's process
+        command, *args = apart.wrap([cfg.command, *cfg.args])
         params = StdioServerParameters(
-            command=cfg.command,
-            args=cfg.args,
+            command=command,
+            args=args,
             env={**get_default_environment(), **cfg.env} if cfg.env else None,
         )
         streams = await stack.enter_async_context(stdio_client(params))

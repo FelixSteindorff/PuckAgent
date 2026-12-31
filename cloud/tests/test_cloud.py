@@ -259,13 +259,11 @@ def stack():
     return app, client, sender, up, cloud
 
 
-async def sign_up(client, sender, identifier="13800138000", device="pixel", invite="", headers=None):
+async def sign_up(client, sender, identifier="13800138000", device="pixel", headers=None):
     r = await client.post("/v1/auth/code", json={"identifier": identifier}, headers=headers)
     assert r.status_code == 204, r.text
     ident, code = sender.sent[-1]
-    r = await client.post(
-        "/v1/auth/verify", json={"identifier": identifier, "code": code, "device": device, "invite": invite}, headers=headers
-    )
+    r = await client.post("/v1/auth/verify", json={"identifier": identifier, "code": code, "device": device}, headers=headers)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -883,14 +881,15 @@ async def test_open_signup_members_unlimited_everyone_else_has_one_allowance():
         "today": 0,
         "today_usd": 0,
         "allowance_cny": 0.002,
-        "invite_bonus_cny": 5,
-        "invitee_bonus_cny": 5,
+        # no invitations since 0.38: the names stay for the apps of before
+        "invite_bonus_cny": 0,
+        "invitee_bonus_cny": 0,
         # the 0.5 co-creation bonus is gone; the names stay for the apps of the time
         "contribute_bonus_cny": 0,
         "contribute_bonus_available": False,
         "own_key_docs": "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/own-key.md",
         "openrouter_url": "https://openrouter.ai/keys",
-        # 0.17: a mainland phone account is pointed to Bailian first, then OpenRouter, then an invite;
+        # 0.17: a mainland phone account is pointed to Bailian first, then OpenRouter;
         # 0.21 adds the catalogue's facts to the two key ways (additive) and the whole card as `guidance`
         "ways": [
             {
@@ -900,7 +899,6 @@ async def test_open_signup_members_unlimited_everyone_else_has_one_allowance():
                 **WAY_FACTS["bailian"],
             },
             {"id": "openrouter", "url": "https://openrouter.ai/keys", "mainland_only": False, **WAY_FACTS["openrouter"]},
-            {"id": "invite", "url": guest["invite"]["url"], "bonus_cny": 5},
         ],
         "guidance": guest["spend"]["guidance"],
         # what a 0.4 app still reads: the pool as the "cap", no midnight
@@ -945,15 +943,15 @@ async def test_open_signup_members_unlimited_everyone_else_has_one_allowance():
     )
     assert r.status_code == 429
     err = r.json()["error"]
-    assert err["code"] == "allowance_exhausted" and "¥0.002" in err["message"] and "keep working" in err["message"]
+    assert err["code"] == "allowance_exhausted" and "¥" not in err["message"] and "keep working" in err["message"]
     assert (
         err["left"] == 0
         and err["grant"] == 0.002
         and err["own_key_docs"] == "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/own-key.md"
     )
     assert err["invite_url"] == ""
-    assert "co-creation" not in err["message"] and "invite a friend" in err["message"] and "own model key" in err["message"]
-    assert err["invite_bonus_cny"] == 5 and err["invitee_bonus_cny"] == 5
+    assert "The limit the operator of this server set" in err["message"] and "own model key" in err["message"]
+    assert err["invite_bonus_cny"] == 0 and err["invitee_bonus_cny"] == 0
     assert err["contribute_bonus_available"] is False and err["contribute_bonus_cny"] == 0
     # A picture that would go over is refused before it is drawn.
     r = await client.post("/v1/images/generations", headers=headers, json={"model": "qwen-image-3.0", "prompt": "a dragon"})
@@ -962,7 +960,7 @@ async def test_open_signup_members_unlimited_everyone_else_has_one_allowance():
     r = await client.post("/v1/me/contribute", headers=headers, json={"on": True})
     assert r.status_code == 200 and r.json()["bonus_granted"] is False and r.json()["bonus_available"] is False
     me = (await client.get("/v1/me", headers=headers)).json()
-    assert me["spend"]["grant"] == 0.002 and me["spend"]["left"] == 0 and me["contribute"]["on"] is True
+    assert me["spend"]["grant"] == 0.002 and me["spend"]["left"] == 0 and me["contribute"]["on"] is False
     # … the operator's credit does (¥10): the chat goes through again.
     r = await client.post("/v1/admin/credit", headers=admin, json={"identifier": "13800138000", "cny": 10, "note": "thanks"})
     assert r.status_code == 200
@@ -972,9 +970,6 @@ async def test_open_signup_members_unlimited_everyone_else_has_one_allowance():
         "/v1/chat/completions", headers=headers, json={"model": "qwen3.8-27b", "messages": [{"role": "user", "content": "hi"}]}
     )
     assert r.status_code == 200
-    await client.post("/v1/me/contribute", headers=headers, json={"on": False})
-    r = await client.post("/v1/me/contribute", headers=headers, json={"on": True})
-    assert r.json()["bonus_granted"] is False
     assert (await client.get("/v1/me", headers=headers)).json()["spend"]["grant"] == 10.002
 
     # The listed person has no limit and sees none.
@@ -997,7 +992,7 @@ async def test_open_signup_members_unlimited_everyone_else_has_one_allowance():
     listing = (await client.get("/v1/admin/accounts", headers=admin)).json()
     s = listing["settings"]
     assert s["signup_open"] is True and s["allowance_cny"] == 0.002 and s["usd_cny"] == 7.0
-    assert s["invite_bonus_cny"] == 5 and s["invitee_bonus_cny"] == 5 and s["contributors"] == 1 and s["improve_default"] is False
+    assert s["invite_bonus_cny"] == 5 and s["invitee_bonus_cny"] == 5 and s["improve_default"] is False
     assert "daily_cap_cny" not in s and "video_clips_free" not in s
     assert s["prices"]["qwen-image-3.0"]["per_image"] == 0.18
     by_id = {a["identifier"]: a for a in listing["accounts"]}
@@ -1265,22 +1260,6 @@ async def test_the_operator_sees_addresses_clients_and_every_line(stack):
     assert (await client.get("/v1/admin/address", headers=admin)).status_code == 400
     listing = (await client.get("/v1/admin/accounts", headers=admin)).json()["accounts"]
     assert listing[0]["last_ip"] == "198.51.100.2" and listing[0]["last_platform"] == "linux"
-
-    # with "help improve" on, the kept turn carries the address for the operator — and the
-    # training export leaves it out
-    r = await client.post("/v1/me/contribute", headers=headers, json={"on": True})
-    assert r.status_code == 200
-    r = await client.post(
-        "/v1/chat/completions", headers=headers, json={"model": "qwen3.8-27b", "messages": [{"role": "user", "content": "kept"}]}
-    )
-    assert r.status_code == 200
-    kept = (await client.get("/v1/admin/samples", headers=admin)).json()["samples"]
-    assert kept[0]["meta"]["ip"] == "203.0.113.7" and kept[0]["platform"] == "android"
-    exported = (await client.get(f"/v1/admin/samples/export?account_id={data['account']['id']}", headers=admin)).text
-    line = json.loads(exported.strip())
-    assert "ip" not in line["meta"] and "account_id" not in line and line["response"] == "hi"
-    view = (await client.get("/v1/admin/data", headers=admin)).json()
-    assert [(x["hint"], x["samples"]) for x in view["by_account"]] == [("138****8000", 1)]
 
 
 async def test_the_statement_and_the_timeline_filter_across_pages(stack):
@@ -1868,217 +1847,6 @@ def test_a_video_task_seen_twice_stays_charged():
     assert row is not None and row["charged"] == 1
 
 
-async def test_data_controls_keep_the_training_view_only_and_are_deletable(stack):
-    """With IMPROVE_DEFAULT unset the switch starts off: nothing about a chat turn is kept.
-    On: what the person wrote and what the model answered (its tool calls with it) land in
-    ``samples`` — never the system prompt, a tool's result or a picture — for the operator,
-    exported without the account id; a delete removes them, and the switch earns nothing."""
-    app, client, sender, up, cloud = stack
-    data = await sign_up(client, sender, identifier="dev-a@example.com")
-    headers = {"Authorization": f"Bearer {data['api_key']}"}
-    admin = {"X-Admin-Token": "admin"}
-    msgs = [{"role": "user", "content": "hi"}]
-    r = await client.post("/v1/chat/completions", headers=headers, json={"model": "qwen3.8-27b", "messages": msgs})
-    assert r.status_code == 200
-    me = (await client.get("/v1/me", headers=headers)).json()
-    assert me["contribute"]["on"] is False and me["contribute"]["samples"] == 0 and me["contribute"]["default_on"] is False
-    assert (
-        me["contribute"]["privacy_url"] == "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/privacy.md"
-        and "what you wrote" in me["contribute"]["keeps"]["kept"]
-    )
-    assert me["contribute"]["bonus_cny"] == 0 and me["contribute"]["bonus_available"] is False
-    assert (await client.get("/v1/admin/samples", headers=admin)).json() == {"samples": [], "total": 0, "places": {}}
-
-    r = await client.post("/v1/me/contribute", headers=headers, json={"on": True})
-    assert r.status_code == 200
-    assert r.json()["on"] is True and r.json()["samples"] == 0 and r.json()["bonus_granted"] is False
-    # a full agent turn: system prompt, a picture, a tool call and its result
-    turn = [
-        {"role": "system", "content": "SOUL and memory: the person's name is Ada"},
-        {
-            "role": "user",
-            "content": [
-                {"type": "text", "text": "what is this"},
-                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
-            ],
-        },
-        {
-            "role": "assistant",
-            "content": "",
-            "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}],
-        },
-        {"role": "tool", "tool_call_id": "c1", "content": "SECRET FILE CONTENTS"},
-    ]
-    r = await client.post(
-        "/v1/chat/completions",
-        headers={**headers, "User-Agent": "nanoMuse-Android/0.1.27", "Accept-Language": "zh-CN"},
-        json={"model": "qwen3.8-27b", "messages": turn},
-    )
-    assert r.status_code == 200
-    # and a streamed one
-    async with client.stream(
-        "POST", "/v1/chat/completions", headers=headers, json={"model": "qwen3.8-27b", "stream": True, "messages": msgs}
-    ) as r:
-        await r.aread()
-    me = (await client.get("/v1/me", headers=headers)).json()
-    assert me["contribute"]["on"] is True and me["contribute"]["samples"] == 2
-    got = (await client.get("/v1/admin/samples", headers=admin)).json()
-    assert got["total"] == 2 and [s["response"] for s in got["samples"]] == ["你好，世界", "hi"]
-    first = got["samples"][1]
-    assert [m["role"] for m in first["request"]] == ["user", "assistant", "tool"]
-    assert first["request"][0]["content"] == [{"type": "text", "text": "what is this"}, {"type": "image_url", "omitted": True}]
-    assert first["request"][1]["tool_calls"][0]["function"]["name"] == "read"
-    assert first["request"][2] == {"role": "tool", "tool_call_id": "c1", "content": "", "omitted": True}
-    dumped = json.dumps(first)
-    assert "AAAA" not in dumped and "Ada" not in dumped and "SECRET" not in dumped
-    # 0.10: the address goes with the turn for the operator (the test client has none);
-    # 0.31: the kept turn says where it came from — the relay's model (`cloud`), the record's
-    # id for it, the script of what the person wrote — and nothing of who started it when
-    # the app did not say (no X-NanoMuse-Run header here)
-    assert first["meta"] == {
-        "ua": "nanoMuse-Android/0.1.27",
-        "lang": "zh-CN",
-        "ip": first["meta"]["ip"],
-        "source": "cloud",
-        "turn_id": first["meta"]["turn_id"],
-        "script": "latin",
-    }
-    assert len(first["meta"]["turn_id"]) == 16 and "run" not in first["meta"]
-    assert first["platform"] == "android"
-    assert first["prompt_tokens"] == 100 and first["completion_tokens"] == 50
-    account = (await client.get(f"/v1/admin/accounts/{data['account']['id']}", headers=admin)).json()["account"]
-    assert account["contribute"] is True and account["samples"] == 2
-    overview = (await client.get("/v1/admin/overview", headers=admin)).json()
-    assert overview["contributions"] == {"accounts": 1, "samples": 2}
-    # the operator's data view: who has it on, what came in, by day / model / app, the newest turns
-    dv = (await client.get("/v1/admin/data?days=7", headers=admin)).json()
-    assert dv["default_on"] is False and dv["accounts"]["on"] == 1 and dv["accounts"]["total"] == 1 and dv["accounts"]["share"] == 1.0
-    assert dv["totals"]["samples"] == 2 and dv["period"]["samples"] == 2 and dv["period"]["accounts"] == 1
-    assert len(dv["days"]) == 7 and dv["days"][-1]["samples"] == 2 and dv["days"][-1]["turned_on"] == 1 and dv["days"][-1]["accounts"] == 1
-    assert len(dv["by_model"]) == 1 and dv["by_model"][0]["model"] == "qwen3.8-27b" and dv["by_model"][0]["samples"] == 2
-    assert dv["by_model"][0]["tokens"] == dv["period"]["prompt_tokens"] + dv["period"]["completion_tokens"] > 0
-    # each split counts the calls and the questions among them (0.31): the Android call came
-    # after a tool's result, so it continued a question; the streamed one opened its own
-    assert sorted(dv["by_platform"], key=lambda x: x["platform"]) == [
-        {"platform": "android", "samples": 1, "turns": 0},
-        {"platform": "runtime", "samples": 1, "turns": 1},
-    ]
-    assert dv["totals"]["turns"] == 1 and dv["period"]["turns"] == 1 and dv["totals"]["turns_pending"] == 0
-    assert [s["response"] for s in dv["recent"]] == ["你好，世界", "hi"] and dv["recent"][0]["hint"] == data["account"]["hint"]
-    # the export has no account ids
-    r = await client.get("/v1/admin/samples/export", headers=admin)
-    assert r.status_code == 200 and r.headers["content-type"].startswith("application/x-ndjson")
-    lines = [json.loads(ln) for ln in r.text.splitlines() if ln]
-    assert len(lines) == 2 and all("account_id" not in ln for ln in lines)
-    assert {ln["response"] for ln in lines} == {"hi", "你好，世界"}
-    # off again: nothing more is kept; the person still sees their count to delete it,
-    # while admin endpoints immediately hide raw content for opted-out accounts
-    r = await client.post("/v1/me/contribute", headers=headers, json={"on": False})
-    assert r.json()["on"] is False and r.json()["samples"] == 2 and r.json()["bonus_granted"] is False
-    r = await client.post("/v1/chat/completions", headers=headers, json={"model": "qwen3.8-27b", "messages": msgs})
-    assert (await client.get("/v1/admin/samples", headers=admin)).json()["total"] == 0
-    assert (await client.get("/v1/me", headers=headers)).json()["contribute"]["samples"] == 2
-    # 0.29: the same tap deletes the record — every turn (the four made here, whatever the
-    # switch said) and the one picture only this account referenced
-    await asyncio.gather(*app.state.record_tasks)
-    me = (await client.get("/v1/me", headers=headers)).json()
-    assert me["contribute"]["record"] == {"on": True, "turns": 4, "own": 0, "files": 1, "media_bytes": 3, "keep_days": 0}
-    r = await client.delete("/v1/me/samples", headers=headers)
-    assert r.json() == {"deleted": 2, "turns": 4, "files": 1}
-    assert (await client.get("/v1/me", headers=headers)).json()["contribute"]["samples"] == 0
-    assert (await client.get("/v1/me", headers=headers)).json()["contribute"]["record"]["turns"] == 0
-    kinds = [e["kind"] for e in (await client.get("/v1/me/events", headers=headers)).json()["events"]]
-    assert {"contribute.on", "contribute.off", "contribute.deleted"} <= set(kinds) and "contribute.default" not in kinds
-    dv = (await client.get("/v1/admin/data?days=1", headers=admin)).json()
-    assert (
-        dv["accounts"]["on"] == 0
-        and dv["accounts"]["turned_off_ever"] == 1
-        and dv["days"][0]["turned_off"] == 1
-        and dv["days"][0]["deleted"] == 1
-    )
-    # deleting the account takes any samples with it
-    await client.post("/v1/me/contribute", headers=headers, json={"on": True})
-    await client.post("/v1/chat/completions", headers=headers, json={"model": "qwen3.8-27b", "messages": msgs})
-    assert cloud.db.sample_count() == 1
-    assert (await client.post("/v1/auth/delete", headers=headers)).status_code == 204
-    assert cloud.db.sample_count() == 0
-
-
-async def test_improve_default_applies_to_new_accounts_only():
-    """IMPROVE_DEFAULT=1: an account made from now on starts with the switch on, said on its
-    timeline as the relay's default (not as a choice), and may turn it off; an account from
-    before keeps what it had. The invite bonus goes to both sides either way."""
-    app, client, sender, up, cloud = make_stack(allowance_cny=10, invite_bonus_cny=5)
-    before = await sign_up(client, sender, identifier="dev-a@example.com")
-    assert before["contribute"]["on"] is False
-    cloud.s = dataclasses.replace(cloud.s, improve_default=True)  # the operator sets IMPROVE_DEFAULT=1 and restarts
-    me = (await client.get("/v1/me", headers={"Authorization": f"Bearer {before['api_key']}"})).json()
-    assert me["contribute"]["on"] is False and me["contribute"]["default_on"] is True
-    code = (await client.get("/v1/me/invite", headers={"Authorization": f"Bearer {before['api_key']}"})).json()["code"]
-
-    after = await sign_up(client, sender, identifier="dev-b@example.com", invite=code)
-    assert after["contribute"]["on"] is True and after["contribute"]["samples"] == 0 and after["contribute"]["default_on"] is True
-    headers = {"Authorization": f"Bearer {after['api_key']}"}
-    kinds = [e["kind"] for e in (await client.get("/v1/me/events", headers=headers)).json()["events"]]
-    assert "contribute.default" in kinds and "contribute.on" not in kinds
-    r = await client.post(
-        "/v1/chat/completions", headers=headers, json={"model": "qwen3.8-27b", "messages": [{"role": "user", "content": "hi"}]}
-    )
-    assert r.status_code == 200 and cloud.db.sample_count() == 1
-    # +¥5 for each of them at the newcomer's first request (the one just made): the
-    # newcomer's pool is ¥15, the inviter's too; at sign-up it was the allowance alone
-    assert after["spend"]["grant"] == 10 and after["invite"]["invitee_bonus_cny"] == 5
-    me_after = (await client.get("/v1/me", headers=headers)).json()
-    assert me_after["spend"]["grant"] == 15
-    credits = [r_["detail"] for r_ in me_after["recent"] if r_["kind"] == "credit"]
-    assert {"credit_uy": 5_000_000, "from": "invited", "friend": before["account"]["id"][:8]} in credits
-    me = (await client.get("/v1/me", headers={"Authorization": f"Bearer {before['api_key']}"})).json()
-    assert me["spend"]["grant"] == 15 and me["invite"]["invites"] == 1 and me["invite"]["earned_cny"] == 5
-    # the newcomer turns it off: nothing more is kept
-    r = await client.post("/v1/me/contribute", headers=headers, json={"on": False})
-    assert r.json()["on"] is False and r.json()["samples"] == 1
-    await client.post(
-        "/v1/chat/completions", headers=headers, json={"model": "qwen3.8-27b", "messages": [{"role": "user", "content": "hi"}]}
-    )
-    assert cloud.db.sample_count() == 1
-    dv = (await client.get("/v1/admin/data?days=1", headers={"X-Admin-Token": "admin"})).json()
-    assert dv["default_on"] is True and dv["accounts"] == {
-        "total": 2,
-        "on": 0,
-        "off": 2,
-        "share": 0.0,
-        "turned_off_ever": 1,
-        "with_samples": 1,
-    }
-    assert dv["days"][0]["default_on"] == 1 and dv["days"][0]["turned_off"] == 1 and dv["days"][0]["turned_on"] == 0
-
-
-def test_long_samples_are_cut_whole_and_old_cut_rows_still_load():
-    """A conversation over the sample limit is shortened message by message (then text by
-    text) so that what is stored parses; a row cut at a character count by 0.5.1 gives back
-    the messages that are whole instead of failing the list and the export."""
-    from nanomuse_cloud.service import _fit_messages, _load_messages
-
-    msgs = [{"role": "system", "content": "be brief"}] + [
-        {"role": "user" if i % 2 == 0 else "assistant", "content": f"turn {i} " + "x" * 500} for i in range(40)
-    ]
-    text, cut = _fit_messages(msgs, 3000)
-    assert cut and len(text) <= 3000
-    kept = json.loads(text)
-    assert kept[0] == msgs[0] and kept[-1] == msgs[-1] and kept[1]["content"].startswith("turn 3")
-    # one huge paste: the text is cut, the message stays
-    text, cut = _fit_messages([{"role": "user", "content": "y" * 10_000}], 1000)
-    assert cut and len(text) <= 1000 and json.loads(text)[0]["content"].endswith("[…]")
-    text, cut = _fit_messages(msgs[:3], 100_000)
-    assert not cut and json.loads(text) == msgs[:3]
-    # the 0.5.1 shape: JSON cut mid-string
-    old = json.dumps(msgs[:6], ensure_ascii=False)[:1800]
-    back, cut = _load_messages(old)
-    assert cut and 1 <= len(back) < 6 and back[0] == msgs[0]
-    assert _load_messages("") == ([], False)
-    assert _load_messages(json.dumps(msgs[:2])) == (msgs[:2], False)
-
-
 def test_database_from_before_0_4_migrates(tmp_path):
     """A relay upgraded in place: the accounts table lacks the 0.4 columns and the
     partial unique index on invite_code must not be attempted before they exist."""
@@ -2329,32 +2097,6 @@ async def test_requests_under_way_are_held_against_the_allowance():
     assert r.status_code == 429 and r.json()["error"]["code"] == "too_many_in_flight"
 
 
-async def test_samples_page_by_ts_and_id_so_a_busy_second_loses_nothing(stack):
-    """The export reads 1000 rows a page and the console 20; both used to page by `ts<last`,
-    which skipped every other row written in the same second as the page's last one."""
-    app, client, sender, up, cloud = stack
-    data = await sign_up(client, sender)
-    aid = data["account"]["id"]
-    cloud.db.set_contribute(aid, True)
-    ids = [cloud.db.add_sample(aid, "m", '[{"role":"user","content":"hi"}]', str(i), 1, 1) for i in range(2300)]
-    # all of them land within a second or two: the paging has to cope with a page ending mid-second,
-    # and the order stays newest first by the order they happened, not by the random id
-    lines = [json.loads(ln) for ln in "".join(cloud.export_samples()).splitlines() if ln]
-    assert [ln["id"] for ln in lines] == ids[::-1]
-    # the console's paged view, through the API, same thing
-    admin = {"X-Admin-Token": "admin"}
-    seen: list[str] = []
-    before, before_id = 0, ""
-    while True:
-        q = f"/v1/admin/samples?account_id={aid}&limit=700" + (f"&before={before}&before_id={before_id}" if before else "")
-        items = (await client.get(q, headers=admin)).json()["samples"]
-        if not items:
-            break
-        seen += [s["id"] for s in items]
-        before, before_id = items[-1]["ts"], items[-1]["id"]
-    assert seen == ids[::-1]
-
-
 async def test_admin_health_is_aggregates_only(stack):
     app, client, sender, up, cloud = stack
     admin = {"X-Admin-Token": "admin"}
@@ -2595,9 +2337,7 @@ async def test_me_says_where_the_person_is_and_orders_the_ways_on_by_it(tmp_path
             ]
         )
     )
-    app, client, sender, up, cloud = make_stack(
-        geoip_db=str(db), catalog_probe=False, allowance_cny=0.002, invite_url="https://nanomuse.cn/web/?invite="
-    )
+    app, client, sender, up, cloud = make_stack(geoip_db=str(db), catalog_probe=False, allowance_cny=0.002)
     assert app.state.geo.ready
 
     def auth(data, ip):
@@ -2622,9 +2362,9 @@ async def test_me_says_where_the_person_is_and_orders_the_ways_on_by_it(tmp_path
     assert (await client.get("/v1/me", headers=auth(us, "1.2.3.4"))).json()["region"] == "cn"
     assert (await client.get("/v1/me", headers=auth(us, "10.0.0.1"))).json()["region"] == "unknown"
 
-    # the ways on, in order: the mainland to Bailian, the rest to OpenRouter, the invitation last
+    # the ways on, in order: the mainland to Bailian, the rest to OpenRouter
     cn_ways = (await client.get("/v1/me", headers=auth(phone, "8.8.8.8"))).json()["spend"]["ways"]
-    assert [w["id"] for w in cn_ways] == ["bailian", "openrouter", "invite"]
+    assert [w["id"] for w in cn_ways] == ["bailian", "openrouter"]
     assert cn_ways[0] == {
         "id": "bailian",
         "url": "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/own-key.md",
@@ -2632,12 +2372,9 @@ async def test_me_says_where_the_person_is_and_orders_the_ways_on_by_it(tmp_path
         **WAY_FACTS["bailian"],
     }
     assert cn_ways[1] == {"id": "openrouter", "url": "https://openrouter.ai/keys", "mainland_only": False, **WAY_FACTS["openrouter"]}
-    assert (
-        cn_ways[2]["id"] == "invite" and cn_ways[2]["url"].startswith("https://nanomuse.cn/web/?invite=") and cn_ways[2]["bonus_cny"] == 5
-    )
     for who, ip in ((us, "8.8.8.8"), (nowhere, "9.9.9.9")):
         ways = (await client.get("/v1/me", headers=auth(who, ip))).json()["spend"]["ways"]
-        assert [w["id"] for w in ways] == ["openrouter", "bailian", "invite"], who["region"]
+        assert [w["id"] for w in ways] == ["openrouter", "bailian"], who["region"]
 
     # the refusal when the allowance is out says the way that fits the person
     async def exhaust(data, ip):
@@ -2650,12 +2387,12 @@ async def test_me_says_where_the_person_is_and_orders_the_ways_on_by_it(tmp_path
         return r.json()["error"]
 
     err = await exhaust(phone, "8.8.8.8")
-    assert err["region"] == "cn" and [w["id"] for w in err["ways"]] == ["bailian", "openrouter", "invite"]
+    assert err["region"] == "cn" and [w["id"] for w in err["ways"]] == ["bailian", "openrouter"]
     assert "阿里云百炼" in err["message"] and "free tier for mainland China" in err["message"] and "OpenRouter" not in err["message"]
     assert "one key" in err["message"] and "a plan you already pay for (ChatGPT, Claude or Kimi" in err["message"]
     assert err["guidance"]["region"] == "cn" and err["guidance"]["providers"][0]["id"] == "bailian"
     err = await exhaust(us, "8.8.8.8")
-    assert err["region"] == "intl" and [w["id"] for w in err["ways"]] == ["openrouter", "bailian", "invite"]
+    assert err["region"] == "intl" and [w["id"] for w in err["ways"]] == ["openrouter", "bailian"]
     assert "OpenRouter, with one account, one key and pay as you go, or OpenAI first" in err["message"]
     assert "Alibaba Cloud Bailian only signs up accounts from mainland China" in err["message"]
     assert "a plan you already pay for (ChatGPT, Claude or Kimi" in err["message"]
@@ -2666,7 +2403,7 @@ async def test_me_says_where_the_person_is_and_orders_the_ways_on_by_it(tmp_path
     assert [p["id"] for p in err["guidance"]["providers"][:2]] == ["openrouter", "openai"]
     err = await exhaust(nowhere, "9.9.9.9")
     assert err["region"] == "unknown" and "OpenRouter or OpenAI outside mainland China, Alibaba Cloud Bailian inside" in err["message"]
-    assert "invite a friend (+¥5 for each of you)" in err["message"] and "keep working" in err["message"]
+    assert "invite" not in err["message"] and "keep working" in err["message"]
     assert [p["id"] for p in err["guidance"]["providers"][:2]] == ["openrouter", "bailian"]
     # a picture refused up front says the same
     r = await client.post("/v1/images/generations", headers=auth(us, "8.8.8.8"), json={"model": "qwen-image-3.0", "prompt": "a cat"})

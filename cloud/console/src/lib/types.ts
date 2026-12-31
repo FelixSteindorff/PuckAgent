@@ -60,15 +60,10 @@ export interface Settings {
   allowance_cny: number;
   allowance_usd: number;
   invite_bonus_cny: number;
-  invitee_bonus_cny: number;
-  contribute_bonus_cny: number;
-  improve_default: boolean;
   usd_cny: number;
   day_offset_h: number;
-  invite_url: string;
   own_key_docs: string;
   privacy_url: string;
-  contributors: number;
   allowed_identifiers: string[];
   sender: string;
   password_min_len: number;
@@ -112,7 +107,6 @@ export interface Overview {
   signals_today: { sign_ins: number; sign_in_failures: number; budget_refusals: number; upstream_errors: number; content_rejected: number; calls: number };
   top_accounts: { account_id: string; hint: string; identifier: string; requests: number; charged: number; cost_cny: number }[];
   events: EventRow[];
-  contributions: { accounts: number; samples: number };
   settings: Settings;
   online_devices: number;
   version: string;
@@ -124,8 +118,6 @@ export interface SeriesDay {
   sign_in_failures: number;
   new_accounts: number;
   active_accounts: number;
-  invites_used: number;
-  contribute_on: number;
   calls: number;
   budget_refusals: number;
   upstream_errors: number;
@@ -134,8 +126,7 @@ export interface SeriesDay {
 export interface Series {
   generated_at: number;
   days: SeriesDay[];
-  invites: { with_code: number; inviters: number; invited: number; contribute_bonuses: number };
-  contributors: number;
+  invites: { with_code: number; inviters: number; invited: number };
   online_devices: number;
   web: Record<string, unknown> | null;
 }
@@ -201,8 +192,6 @@ export interface RunningCall {
   images: number;
   hands: boolean;
   tools_called?: string[];
-  question_preview?: string;
-  reply_preview?: string;
 }
 export interface RecentCall {
   ts: number;
@@ -230,61 +219,6 @@ export interface RecentCall {
   tools_called?: string[];
   hands: boolean;
   retries: number;
-  question_preview?: string;
-  reply_preview?: string;
-}
-export interface LiveCallDetail {
-  request_id: string;
-  ts: number;
-  account_id: string;
-  account: string;
-  hint: string;
-  conversation: string;
-  turn_no: number;
-  step: number;
-  run: string;
-  model: string;
-  platform: string;
-  status?: string;
-  detail?: string;
-  phase?: "waiting" | "upstream" | "streaming";
-  stream: boolean;
-  age_ms?: number;
-  wait_ms: number;
-  ttft_ms: number | null;
-  total_ms?: number;
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  tokens_out?: number;
-  messages?: number;
-  images: number;
-  hands: boolean;
-  retries: number;
-  tools_called?: string[];
-  contribute?: boolean;
-  content_hidden?: boolean;
-  question: string;
-  reply: string;
-  in_flight: boolean;
-}
-export interface LiveCallResponse {
-  live: LiveCallDetail | null;
-  turn: TurnGroup | null;
-  recorded: boolean;
-}
-export interface TurnConversation {
-  conversation: string;
-  turns: number;
-  calls: number;
-  first_ts: number;
-  last_ts: number;
-  prompt_tokens: number;
-  completion_tokens: number;
-  media: number;
-  hands: number;
-  platform: string;
-  model: string;
-  last_question: string;
 }
 export interface AutoAbuseEvent extends EventRow {
   account_id: string;
@@ -346,7 +280,6 @@ export interface Live {
   recent: RecentCall[];
   since_start: { started_at: number; counts: Record<string, number> };
   models: string[];
-  can_read_data?: boolean;
   settings: { chat_concurrency: number; max_in_flight: number; upstream_timeout_s: number; chat_retries: number };
 }
 
@@ -510,64 +443,8 @@ export interface Hands {
   tools: { tool: string; calls: number; hands: boolean; platforms: Record<string, number> }[];
   accounts: (Labelled & { turns: number; ok: number; first_ts: number; last_ts: number; platforms: string })[];
   devices: { kind: string; devices: number; screen: number; screen_seen_30d: number }[];
-  samples: { turns: number; hands: number; by_platform: { platform: string; turns: number; hands: number; accounts: number }[] };
   hands_tools: string[];
   hands_prefixes: string[];
-}
-
-export interface QualityAccount extends Labelled {
-  channel: string;
-  contribute: boolean;
-  disabled: boolean;
-  created_at: number;
-  platform: string;
-  turns: number;
-  trivial: number;
-  short_replies: number;
-  repeat_share: number;
-  hands: number;
-  with_tools: number;
-  with_pictures: number;
-  avg_user_chars: number;
-  avg_reply_chars: number;
-  avg_messages: number;
-  bytes: number;
-  first_ts: number;
-  last_ts: number;
-  platforms: string;
-  score: number;
-  tier: "high" | "medium" | "low";
-}
-export interface Quality {
-  generated_at: number;
-  days: number;
-  coverage: { samples: number; described: number; backfill_done: boolean; share: number };
-  period: {
-    turns: number;
-    accounts: number;
-    trivial: number;
-    trivial_share: number;
-    short_replies: number;
-    repeated_turns: number;
-    repeated_share: number;
-    repeated_messages: number;
-    hands: number;
-    with_tools: number;
-    with_pictures: number;
-    bytes: number;
-    avg_user_chars: number;
-    avg_reply_chars: number;
-    avg_messages: number;
-  };
-  all_time: { turns: number; accounts: number; bytes: number; trivial: number };
-  series: { day: number; turns: number; accounts: number; trivial: number; hands: number; with_tools: number; with_pictures: number; bytes: number }[];
-  tiers: { tier: string; accounts: number; turns: number }[];
-  top_accounts: QualityAccount[];
-  low_accounts: QualityAccount[];
-  scripted_accounts: QualityAccount[];
-  top_repeats: { hash: string; turns: number; accounts: number; chars: number }[];
-  by_platform: { platform: string; turns: number; accounts: number; trivial: number; hands: number; with_tools: number; with_pictures: number; avg_user_chars: number; bytes: number }[];
-  scoring: { trivial_chars: number; short_reply_chars: number; full_depth_turns: number; high: string; low: string };
 }
 
 export interface Abuse {
@@ -641,7 +518,6 @@ export interface Account {
   invite_code: string;
   invited_by: string;
   invites: number;
-  contribute: boolean;
   first_ip: string;
   last_ip: string;
   last_ua: string;
@@ -727,46 +603,6 @@ export interface Address {
   accounts: { id: string; hint: string; channel: string; created_at: number; n: number; last_seen: number }[];
   place: { country: string; code: string; province: string; city: string; isp: string; local: boolean; text: string } | null;
 }
-export interface Sample {
-  id: string;
-  account_id: string;
-  ts: number;
-  model: string;
-  request: { role: string; content: unknown }[];
-  response: string;
-  prompt_tokens: number;
-  completion_tokens: number;
-  meta: { ua?: string; lang?: string; ip?: string };
-  platform: string;
-  hint?: string;
-}
-
-export interface Leader {
-  id: string;
-  hint: string;
-  identifier: string;
-  channel: string;
-  created_at: number;
-  disabled: boolean;
-  first_ip: string;
-  last_ip: string;
-  invites: number;
-  invited: number;
-  invited_active: number;
-  invited_settled: number;
-  invited_pending: number;
-  invited_same_ip: number;
-  invited_spent_cny: number;
-  earned_cny: number;
-  first_invite_at: number;
-  last_invite_at: number;
-  invitees: Invitee[];
-}
-export interface Invites {
-  generated_at: number;
-  funnel: { with_code: number; inviters: number; invited: number; contribute_bonuses: number };
-  leaders: Leader[];
-}
 export interface PlaceCell {
   country: string;
   code: string;
@@ -823,24 +659,6 @@ export interface Demo {
   days?: number;
 }
 
-export interface DataView {
-  generated_at: number;
-  default_on: boolean;
-  keeps: { kept: string[]; not_kept: string[] };
-  accounts: { total: number; on: number; off: number; share: number; turned_off_ever: number; with_samples: number };
-  /** `samples` counts the calls kept (one row each); `turns` the questions among them — the calls that opened one
-   *  (0.31); `turns_pending` the rows the backfill has not read yet, counted in neither. */
-  totals: { samples: number; turns: number; turns_pending: number; prompt_tokens: number; completion_tokens: number };
-  period: { days: number; samples: number; turns: number; accounts: number; prompt_tokens: number; completion_tokens: number };
-  days: { day: number; samples: number; turns: number; accounts: number; prompt_tokens: number; completion_tokens: number; turned_on: number; turned_off: number; default_on: number; deleted: number }[];
-  by_model: { model: string; samples: number; turns: number; tokens: number }[];
-  by_platform: { platform: string; samples: number; turns: number }[];
-  /** 0.31: who started the kept turns (person, schedule, feed, goal, hub; "" before the apps said) and the key they ran on (cloud, own). */
-  by_run: { run: string; samples: number; turns: number }[];
-  by_source: { source: string; samples: number; turns: number }[];
-  by_account: { account_id: string; hint: string; channel: string; contribute: boolean; created_at: number; samples: number; turns: number; prompt_tokens: number; completion_tokens: number; first_ts: number; last_ts: number; models: string[] }[];
-  recent: Sample[];
-}
 /** What the apps report around turns (0.31): GET /v1/admin/client-events/summary. Codes and counts, never a message. */
 export interface ClientEventsSummary {
   period: { days: number; since: number };
@@ -870,96 +688,6 @@ export interface RecordView {
   days: { day: number; turns: number; questions: number; accounts: number; media: number; media_bytes: number }[];
 }
 
-/** A message as the record keeps it: pictures, clips and audio are `blob:sha256:…` references (GET /v1/admin/blobs/{sha256}). */
-export interface TurnMessage {
-  role: string;
-  content?: unknown;
-  tool_calls?: { id?: string; type?: string; function?: { name?: string; arguments?: string } }[];
-  tool_call_id?: string;
-  reasoning_content?: string;
-  name?: string;
-  /** the laid-out view cut this message's text (turnview.TEXT_MAX); the whole call has it */
-  truncated?: boolean;
-}
-/** One model call inside a question, as the laid-out view carries it. */
-export interface TurnStep {
-  call: { id: string; ts: number; model: string; step?: number; status: string; source: string; platform: string; prompt_tokens: number; completion_tokens: number; trajectory?: string; trajectory_step?: number; run?: string };
-  /** messages in this call's request (the whole history the model saw) */
-  messages: number;
-  /** what the model answered: its words, or the tools it called */
-  reply: TurnMessage;
-  /** what came back before the next call: tool results, the hands' screenshots, a message the person added */
-  then: TurnMessage[];
-}
-/** One question with every model call it took — GET /v1/admin/record/turns (0.31). */
-export interface TurnGroup {
-  key: string;
-  account_id: string;
-  hint: string;
-  ts0: number;
-  ts1: number;
-  calls: number;
-  conversation: string;
-  device: string;
-  platform: string;
-  run: string;
-  turn: number;
-  source: string;
-  sources: string[];
-  models: string[];
-  script: string;
-  trajectory: string;
-  prompt_tokens: number;
-  completion_tokens: number;
-  /** pictures and clips the calls carried, the history included (the filter and the figures use it) */
-  media: number;
-  partial: number;
-  status: string;
-  ended: string;
-  /** the person's message that opened the question (null when the request had none) */
-  person: TurnMessage | null;
-  steps: TurnStep[];
-  /** the reply the person saw: the last call's words */
-  reply: string;
-  /** the tools called, in order */
-  tools: string[];
-  /** true when loaded from fast turn_summaries; expand fetches GET /v1/admin/record/turns/{key} */
-  summary_only?: boolean;
-}
-export interface TurnGroups {
-  turns: TurnGroup[];
-  pending: number;
-  total: number;
-  mode?: string;
-}
-/** One call of the record in full — GET /v1/admin/turns/{id}. */
-export interface TurnFull {
-  id: string;
-  account_id: string;
-  hint: string;
-  ts: number;
-  model: string;
-  platform: string;
-  device: string;
-  conversation: string;
-  source: string;
-  status: string;
-  request: { model?: string; messages?: TurnMessage[]; tools?: unknown[] } & Record<string, unknown>;
-  response: { message?: TurnMessage; usage?: Record<string, number>; finish_reason?: string };
-  prompt_tokens: number;
-  completion_tokens: number;
-  media: number;
-  media_bytes: number;
-  meta: Record<string, unknown>;
-  run?: string;
-  turn?: number;
-  step?: number;
-  trajectory?: string;
-  trajectory_step?: number;
-  script?: string;
-  turn_key?: string;
-  turn_start?: boolean;
-}
 export interface Sync {
   accounts_enabled: number;
   accounts_disabled: number;
@@ -1078,25 +806,6 @@ export interface Controls {
   admin_email_set: boolean;
   audit: AuditRow[];
 }
-export interface NudgesPolicy {
-  version: number;
-  star: {
-    enabled: boolean;
-    url: string;
-    moments: { signed_in: boolean; tasks: number[]; new_look: boolean; exhausted: boolean; days_used: number[]; goal_done: boolean };
-    cooldown_days: number;
-    max_asks: number;
-    text: string;
-    text_zh: string;
-  };
-}
-export interface Nudges {
-  nudges: NudgesPolicy;
-  defaults: NudgesPolicy;
-  stored: boolean;
-  updated_at: number | null;
-}
-
 export type AdminPerm =
   | "analytics.read"
   | "users.read"

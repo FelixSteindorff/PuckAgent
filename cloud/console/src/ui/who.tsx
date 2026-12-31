@@ -8,7 +8,7 @@ import { nameOf, useT, useZh } from "../lib/i18n";
 import { onPlaces, placeOf, placesVersion } from "../lib/places";
 import { openAccountHash, openAddressHash } from "../lib/router";
 import { platformColor, statusColor } from "./charts";
-import { Pill, cx, type Tone } from "./primitives";
+import { Pill, cx } from "./primitives";
 
 export const usePlaces = () => useSyncExternalStore(onPlaces, placesVersion);
 
@@ -107,11 +107,6 @@ export function StatusPill({ status, detail }: { status: string; detail?: string
   );
 }
 
-export function TierPill({ tier }: { tier: string }) {
-  const T = useT();
-  const tone: Tone = tier === "high" ? "ok" : tier === "low" ? "bad" : "warn";
-  return <Pill tone={tone}>{nameOf(T.tiers, tier)}</Pill>;
-}
 
 export const Client = ({ ua }: { ua: string | null | undefined }) => <span title={ua || ""}>{clientLine(ua)}</span>;
 

@@ -1,21 +1,21 @@
-# nanoMuse Desktop
+# Puck Desktop
 
-The computer's Muse, in a window: nanoMuse built on
+The computer's Puck, in a window: Puck built on
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`), laid out
 screen by screen in [desktop-muse.md](desktop-muse.md), with the account, the face,
 Hands on this computer's screen and Reach to every other device of the account as
 plugins ([harness.md](harness.md)). Windows 10+, macOS 12+, and Linux (x64 and arm64); one
-installer each, nothing to install first: the harness, the nanoMuse bundle and the
+installer each, nothing to install first: the harness, the Puck bundle and the
 runtime for the hands are inside.
 
 Chat paragraphs follow the first letter with a clear writing direction. Persian and Arabic paragraphs can sit alongside English ones. Code blocks stay left to right.
 
-When you send an image attachment in chat, nanoMuse checks the file contents
+When you send an image attachment in chat, Puck checks the file contents
 to identify PNG, JPEG, GIF and WebP images. For example, it sends a PNG named
-`photo.jpg` as a PNG and leaves the original file unchanged. If nanoMuse
+`photo.jpg` as a PNG and leaves the original file unchanged. If Puck
 cannot read the image, save a copy as JPG or PNG and try again.
 
-If the system reports no image type, nanoMuse also checks common image file extensions when you pick or drop a file. With media sync on, it checks the format again before uploading an older attachment.
+If the system reports no image type, Puck also checks common image file extensions when you pick or drop a file. With media sync on, it checks the format again before uploading an older attachment.
 
 You can open the first setup screen and load the local chat list while offline.
 If this computer loses its connection to the relay, device chats keep drafts and
@@ -38,41 +38,31 @@ notice can appear again. The app checks at launch and while in the foreground,
 at most once every 15 minutes unless you press Refresh. Failed checks do not block
 chat. Notices contain plain text, and a linked HTTPS page opens only when clicked.
 
-**Settings → Permissions → Safety level** offers Cautious, Balanced and
-Unattended. In a task you start here, Unattended can open a new app and use
-ordinary screen input in a verified application window. The harness, system
-and remote device permission rules still apply. With the standard Linux and
-Windows screen backends, it can open an app and inspect the screen. Input stops
-when the runtime cannot verify the window. If you enabled Unattended in an
-earlier build, enable first-use actions under Safety level.
-
-In Unattended mode, approval and question cards stay off. Only a missing
-login or verification code can prompt you to take over in a local chat.
-The agent can use non-payment login details already provided for this task.
-If a step needs new permission or the target cannot be verified, the agent skips
-it, continues authorized work and reports the limitation. See
-[Unattended screen input](gui.md#unattended-screen-input).
+**Settings → Permissions → How often should Puck ask?** shows the level your server
+keeps for all your devices and changes it there ([sentinel.md](sentinel.md#levels)). The
+chats that run on this computer itself, without the server, know Cautious and Balanced; with
+Independent they ask as in Balanced. Without a server the page offers those two. An earlier
+choice of Unattended acts as Balanced.
 
 | | |
 | --- | --- |
-| Windows | `nanoMuse-Desktop-<version>-win-x64.exe` (NSIS; no certificate, so SmartScreen asks for *Run anyway*) |
-| macOS | `nanoMuse-Desktop-<version>-mac-arm64.dmg` / `-mac-x64.dmg` (and `.zip`); ad-hoc signed unless a release was signed and notarized, then *Open Anyway* once in System Settings → Privacy & Security |
-| Linux | `nanoMuse-Desktop-<version>-linux-x64.deb` / `-linux-arm64.deb` (preferred), plus x64 `.AppImage` / `.tar.gz`; see [Linux notes](#linux-notes) |
+| Windows | `Puck-Desktop-<version>-win-x64.exe` (NSIS; no certificate, so SmartScreen asks for *Run anyway*) |
+| macOS | `Puck-Desktop-<version>-mac-arm64.dmg` / `-mac-x64.dmg` (and `.zip`); ad-hoc signed unless a release was signed and notarized, then *Open Anyway* once in System Settings → Privacy & Security |
+| Linux | `Puck-Desktop-<version>-linux-x64.deb` / `-linux-arm64.deb` (preferred), plus x64 `.AppImage` / `.tar.gz`; see [Linux notes](#linux-notes) |
 
-Every release carries them (`.github/workflows/desktop-app.yml`; `SHA256SUMS-desktop.txt`
+Puck has no ready-made downloads yet; on Linux `release/linux-app.sh` builds and installs the app
+([release/README.md](../release/README.md)). A release carries the files above (`.github/workflows/desktop-app.yml`; `SHA256SUMS-desktop.txt`
 beside them). Windows releases also carry the update metadata electron-updater reads: `latest.yml`,
 which names the installer and its SHA-512, and the installer's `.exe.blockmap`. CI checks the set with electron-updater itself before
 anything is attached: it must find the candidate version in `latest.yml`, download the
 installer from a test feed and verify it, and refuse one whose bytes do not match
-(`harness/desktop/scripts/update-feed-check.mjs`). The feed the metadata is built for is the
-download mirror's [nanomuse.cn/dl/win/](https://nanomuse.cn/dl/win/), which moves to a new
-release only once its `latest.yml`, installer and `.blockmap` are all there and the installer's
-bytes match; until then it serves the previous release. The code is under
+(`harness/desktop/scripts/update-feed-check.mjs`). The feed the metadata is built for is
+the files of the [latest release](https://github.com/FelixSteindorff/PuckAgent/releases/latest). The code is under
 [`harness/`](../harness/): the bundle of plugins in
 `harness/dsh-nanomuse`, the Electron shell in `harness/desktop`; how to build it yourself is
 in [harness/README.md](../harness/README.md). Up to 0.1.29 the same installers wrapped the
 Python runtime and the web app in an Electron shell of their own (`desktop/app`) and the
-harness build shipped beside them as *nanoMuse Harness*; from 0.1.30 there is the one
+harness build shipped beside them as *Puck Harness*; from 0.1.30 there is the one
 desktop, and it installs over the old one (same application id).
 
 
@@ -82,13 +72,13 @@ AI/ML API is listed under **Search** in Connectors, at `https://mcp.aimlapi.com/
 
 MCP connectors accept tool lists in JSON or server-sent events (SSE), including CRLF event separators and JSON split across multiple data lines. Disabled tools are removed from the list advertised to the agent in either format.
 
-On Linux and macOS, **Settings → General → About** shows the installed version and the latest published release. A local test build can be newer than the published release.
+On Linux and macOS, **Settings → General → About** shows version and build of this computer, the nanoMuse it is based on, the versions of your other devices ([how they are counted](every-device.md#versions)) and the latest published release. A local test build can be newer than the published release. On Linux the app notices within a minute when another Puck was installed while it runs, says so and offers *Restart now*, which asks first when work is still running.
 
 If the desktop host exits after startup, the app tries to restart it once. After ten minutes of running, the host can restart automatically again. Two exits in quick succession open the recovery dialog. Timeout errors from sync, account and model refresh requests include the operation name and wait time.
 
 ## Following public sources
 
-In Feed settings, *Public sources* lists accounts, projects, researchers, topics and websites nanoMuse can check for you. For example, mentioning a repository you maintain can start a watch for issues there. Repeated references can suggest a source for confirmation. A site can advertise its own RSS or Atom feed. You can follow, pause or dismiss individual sources. The first read establishes a baseline. With desktop running, daily preparation and chat check-ins enabled, a relevant new item can start a conversation in your main chat. Read the [source coverage](app.md#following-public-sources-over-time) for the research identifiers, polling intervals and limits.
+In Feed settings, *Public sources* lists accounts, projects, researchers, topics and websites Puck can check for you. For example, mentioning a repository you maintain can start a watch for issues there. Repeated references can suggest a source for confirmation. A site can advertise its own RSS or Atom feed. You can follow, pause or dismiss individual sources. The first read establishes a baseline. With desktop running, daily preparation and chat check-ins enabled, a relevant new item can start a conversation in your main chat. Read the [source coverage](app.md#following-public-sources-over-time) for the research identifiers, polling intervals and limits.
 
 To also see these updates on your phone, turn on conversation sync for both devices. Sharing public updates is on by default in this computer’s Feed settings, unless you previously turned it off. Future messages based only on public evidence can then appear in the main chat of the same account. Older updates are not copied, and messages based on private sources stay on this computer.
 
@@ -98,10 +88,10 @@ The Windows x64 app checks for a newer stable release after starting and every s
 hours. Settings shows the running app's version and the same update state as the
 corner menu, with **Check now** to refresh immediately.
 
-If you open nanoMuse during installation, it waits while setup copies and checks the
+If you open Puck during installation, it waits while setup copies and checks the
 files. Setup retries once if a file is missing. A missing uninstaller no longer prevents
-nanoMuse from opening. If setup was interrupted or a startup file is missing, quit
-nanoMuse from the tray and run the Windows installer again in the same folder.
+Puck from opening. If setup was interrupted or a startup file is missing, quit
+Puck from the tray and run the Windows installer again in the same folder.
 You can keep your chats and settings. A replacement
 installer with the same version number does not trigger an automatic update.
 
@@ -144,7 +134,7 @@ receive tasks right now. To check conversation sync, open **Settings → Data co
 Version 1.0.12 fixes an error that could stop the desktop app from reading
 a successful sync response even when the device appeared online.
 If this computer loses its connection to the relay, the other devices’ status
-is unavailable until it reconnects. If only a phone is offline, open nanoMuse
+is unavailable until it reconnects. If only a phone is offline, open Puck
 on that phone and check the first switch under **Devices**. Remote control can
 stay off.
 
@@ -156,14 +146,14 @@ to the installed `nanomuse-desktop.exe`; `relay.example` and the installation pa
 Accounts, devices and server-side conversation history belong to each relay separately.
 An account on the hosted service does not become an account on a new relay.
 
-1. Choose **Quit** in nanoMuse, including its tray menu, and let it finish quitting.
+1. Choose **Quit** in Puck, including its tray menu, and let it finish quitting.
    Closing the window can leave the app running. A second launch would then reuse that
    process, including its previous environment.
 2. Open PowerShell and start the app with your relay and a separate data directory:
 
    ```powershell
    $env:NANOMUSE_CLOUD_URL = 'https://relay.example'
-   $env:NANOMUSE_DESKTOP_HOME = Join-Path $env:LOCALAPPDATA 'nanoMuse-self-hosted'
+   $env:NANOMUSE_DESKTOP_HOME = Join-Path $env:LOCALAPPDATA 'Puck-self-hosted'
    Start-Process -FilePath 'C:\Path\To\nanomuse-desktop.exe'
    ```
 
@@ -181,19 +171,19 @@ set it to the same relay address. The separate home above starts with its own pr
 and credentials. Changing an own-key model provider's base URL does not change the
 account relay.
 
-The app's **Network** proxy setting bypasses nanoMuse Cloud, including the relay's
+The app's **Network** proxy setting bypasses Puck Server, including the relay's
 sign-in, Hub and sync traffic. `DEFAULT_RELAY_HOST` in the shell's `proxy.ts` contributes
 to `NO_PROXY`; it does not select another relay. This launch option points Desktop at
 your server. It does not repair a connection reset on the hosted relay's network path.
 
 ## Using your own relay on Linux
 
-Fully quit nanoMuse, including its tray process, before launching the AppImage with your relay and a separate data directory:
+Fully quit Puck, including its tray process, before launching the AppImage with your relay and a separate data directory:
 
 ```sh
 env NANOMUSE_CLOUD_URL='https://relay.example' \
   NANOMUSE_DESKTOP_HOME="$HOME/.nanomuse/desktop-self-hosted" \
-  /path/to/nanoMuse.AppImage
+  /path/to/Puck.AppImage
 ```
 
 Replace the relay address and AppImage path, then register or sign in on that relay. Use the same command and data directory on later launches; a normal AppImage launch does not inherit these variables. The separate-account and profile-override rules above also apply.
@@ -207,7 +197,9 @@ right-click an editable field to cut, copy, paste or select all. The Edit menu a
 usual keyboard shortcuts also work. Page scripts cannot read the clipboard; pasting
 through the native menu or a keyboard shortcut is your explicit editing action.
 
-On first start, choose an example task, connect a model or skip that step, and start the conversation. The example appears as a draft in the main chat. You can edit it before sending. If the main chat already has a draft, nanoMuse keeps it. Other chats are unaffected. You can sign in to nanoMuse Cloud, sign in with ChatGPT, or add a provider key on the model page. A new Cloud account is offered a password, and macOS asks for the permissions the hands need.
+On first start, choose an example task, connect a model or skip that step, and start the conversation. The example appears as a draft in the main chat. You can edit it before sending. If the main chat already has a draft, Puck keeps it. Other chats are unaffected. You can sign in to Puck Server, sign in with ChatGPT, or add a provider key on the model page. A new Cloud account is offered a password, and macOS asks for the permissions the hands need.
+
+For a screen reader every message in the chat opens with a heading that is not drawn: who speaks and when, for example *You, from iPhone, 14:05*. The key for headings (H in Orca and NVDA) goes from message to message. The chat is level 2, every message and every card that waits for you level 3, the headings inside an answer start at level 4. An answer in several blocks has one heading, steps have none ([app.md](app.md#what-is-on-the-screen) has the same for the web app).
 
 On Windows, ChatGPT sign-in and its status check can start a runtime through a recognized Node `.cmd` launcher, including the supported npm form. Other batch programs are refused; use the runtime executable or a supported Node launcher.
 
@@ -222,11 +214,11 @@ the Settings pages (Connectors, Computer use, File system access, Dictation,
 Permissions, Data controls with export and reset), a search box in the nav to
 find a setting by the words on it, the full-window first run. The agent
 is dsh's (its agent loop, tools, skills, goals, plan mode, compaction, sub-agents, MCP),
-speaking as nanoMuse through the `nanomuse` preset, with:
+speaking as Puck through the `nanomuse` preset, with:
 
 - **the account**: a phone number or an e-mail and a code (or a password, with a friend's
-  invite code) against [nanoMuse Cloud](cloud.md); the key in dsh's credential store; the
-  account's models as the *nanoMuse Cloud* provider of the harness's own OpenAI-compatible
+  invite code) against [Puck Server](cloud.md); the key in dsh's credential store; the
+  account's models as the *Puck Server* provider of the harness's own OpenAI-compatible
   adapter (nothing of ours sits in the model path); Settings → Account is the whole account
   as the phone has it (the pool in yuan with the ways on when it runs low, the invite code,
   usage by kind and by model, the password, the devices holding a key, the timeline, deletion),
@@ -238,7 +230,7 @@ speaking as nanoMuse through the `nanomuse` preset, with:
   Linux builds do not; a clip the preview cannot play is refused there), previews it in the
   face's round frame, and plays it muted in a loop for every mood;
   it stays on this computer as `$DSH_HOME/nanomuse/avatar/own-clip.mp4`, is never sent to
-  nanoMuse Cloud, and *Default face* removes it (the fallback rule is in
+  Puck Server, and *Default face* removes it (the fallback rule is in
   [avatar.md](avatar.md));
 - **Hands** on this computer: `nanomuse mcp` from the bundled runtime over stdio, the
   runtime's `computer_screen` and `computer_act` tools with their approvals, so "what is
@@ -279,15 +271,15 @@ speaking as nanoMuse through the `nanomuse` preset, with:
   CLI, the run streams in with its tools, *Stop* ends it) and then the account's other computers',
   over the `coding.*` hub actions this computer announces too; a device card's *Coding
   agents* chip opens the page on that computer ([coding-agents.md](coding-agents.md)).
-- **Network** (Settings → nanoMuse Cloud → Network): one proxy for what the app sends out
+- **Network** (Settings → Puck Server → Network): one proxy for what the app sends out
   (`http://host:port`, `https://`, `socks5://` or `socks5h://`, a `user:pass@` allowed and
   shown masked). Everything the dsh Host sends goes through it: your own keys, the ChatGPT
   sign-in's calls, *List models*, the pages the tools read, connectors, the update check,
-  and the hands' runtime (`nanomuse mcp` inherits the same variables). nanoMuse Cloud (the relay, the hub's WebSocket, the sync) and loopback never
+  and the hands' runtime (`nanomuse mcp` inherits the same variables). Puck Server (the relay, the hub's WebSocket, the sync) and loopback never
   do. The shell keeps it in `desktop.json` (mode 0600, since the address may carry a
   password) next to *open at login* and puts it on the dsh
   Host's environment at start (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` for SOCKS, `NO_PROXY`
-  with `localhost,127.0.0.1,::1`, `cloud.nanomuse.cn` and the relay named by the trusted
+  with `localhost,127.0.0.1,::1` and the relay named by the trusted
   `NANOMUSE_CLOUD_URL` launch setting, and
   `NODE_USE_ENV_PROXY=1`, which is what makes Node's fetch read them), so it takes effect
   after a restart; *Restart now* under the row restarts the Host with the window up, and
@@ -325,7 +317,7 @@ speaking as nanoMuse through the `nanomuse` preset, with:
   fails, the restart is cancelled and the work gate is opened again.
 - **Each model call tells the account's record where it sat** (relay 0.31). The harness's
   model adapter sends a provider's headers the same on every request, and a call's
-  provenance changes with each, so the `nanoMuse Cloud` provider row points at a loopback
+  provenance changes with each, so the `Puck Server` provider row points at a loopback
   door of the plugin's own (`http://127.0.0.1:<port>/v1`). The door asks for the port it had
   at the last start (kept in the plugin's state as `doorPort`), so the row is right as it is;
   when that port is taken, or the row was written by 1.0.7 and names the relay itself, the row
@@ -353,7 +345,8 @@ speaking as nanoMuse through the `nanomuse` preset, with:
   reply's tail carries a thumb up and a thumb down beside the quote button. A thumb down
   opens five one-word reasons (*Wrong*, *Not helpful*, *Should not have done that*, *Too
   slow*, *Something else*) and *Skip*; a second click on the same thumb takes the mark
-  back; a mark on an earlier reply names that reply's turn, counted from your messages
+  back. The mark is on the reply itself and shows on every device of the account, also under
+  the replies another device wrote ([cloud.md](cloud.md#conversation-sync)); a mark on an earlier reply names that reply's turn, counted from your messages
   above it. Right after Stop, one line above the composer asks *Why did you stop it?* with
   *It was going wrong*, *Too slow*, *Changed my mind*, *It was already done*, *Something
   else* and *Skip*; the line goes with the answer, with Skip, with the next turn, or on
@@ -374,18 +367,14 @@ show, under the turn that did not run, in the chat:
 - one sentence (*The free allowance is used up.*) and that your sign-in and your devices
   keep working whichever way you pick;
 - **your own model key**: the provider rows for where you are (the same rows as Settings →
-  nanoMuse Cloud, with *Add key* and *Get a key* inline), *Other providers and what each key
+  Puck Server, with *Add key* and *Get a key* inline), *Other providers and what each key
   covers* folded under them, the list the relay sends with the refusal and with `/v1/me`
   (`spend.guidance`, [cloud.md](cloud.md#allowance)), not one written into the app, and
   the *Step-by-step guide* ([own-key.md](own-key.md));
 - **a plan you already pay for**: the ChatGPT sign-in, right there, with the relay's caveat
   about it;
 - **invite a friend**: the bonus for each of you, paid after the friend's first request, and *Copy the link*;
-- a star on GitHub, once, when the nudge policy allows it: the card's title and buttons are
-  the app's; its sentence is the app's too unless the relay's policy carries one (`star.text`,
-  `star.text_zh`, up to 200 characters; a Chinese UI takes `text_zh`, else `text`;
-  [cloud.md](cloud.md));
-- *Open Settings → nanoMuse Cloud* and *Try again* (the same words are sent again once a
+- *Open Settings → Puck Server* and *Try again* (the same words are sent again once a
   way on is set up).
 
 The relay's other refusals are one plain sentence each, in the app's language, never the
@@ -395,17 +384,17 @@ status code or the JSON body:
 | --- | --- | --- |
 | `413` (the request is too big for the relay or the model's window) | *That message is too large for the model's window. Shorten it, leave out some attachments, or start a new chat.* | *New chat* |
 | `400 content_rejected` (the provider's content check declined the words; a provider's own `DataInspectionFailed` on your own key reads the same) | *The model provider's content check declined this request. Try different words, or start a new chat if it keeps happening: the words it objects to can be earlier in the conversation.* | *New chat*, *Try again* |
-| `401` (the key was retired elsewhere: a sign-out of every device, a deleted account) | *This sign-in is no longer valid. Sign in again under Settings → nanoMuse Cloud.* The desktop signs itself out at the same time, as it does when `/v1/me` answers 401. | *Sign in* |
-| `403` (the account is disabled, or the relay does not take it) | *This account cannot use nanoMuse Cloud right now.*, with the relay's own words under it | *Open Settings → nanoMuse Cloud* |
+| `401` (the key was retired elsewhere: a sign-out of every device, a deleted account) | *This sign-in is no longer valid. Sign in again under Settings → Puck Server.* The desktop signs itself out at the same time, as it does when `/v1/me` answers 401. | *Sign in* |
+| `403` (the account is disabled, or the relay does not take it) | *This account cannot use Puck Server right now.*, with the relay's own words under it | *Open Settings → Puck Server* |
 | `429` without the allowance code (too many requests at once, the provider busy) | *Too many requests at once. Wait a moment and try again.*, with the relay's `retry_after` when it sent one | *Try again* |
 | `429 daily_cap` (a relay that sets a daily share) | *Today's share of the allowance is used up. It resets tomorrow.*, with the relay's own words under it | *Try again* |
-| `404 model_not_offered` | *nanoMuse Cloud does not offer that model any more.* | *Open Settings → nanoMuse Cloud* |
-| `5xx`, or no answer at all (connection refused, timeout) | *nanoMuse Cloud did not answer.* / *Could not reach nanoMuse Cloud. Check the connection and try again.* | *Try again* |
+| `404 model_not_offered` | *Puck Server does not offer that model any more.* | *Open Settings → Puck Server* |
+| `5xx`, or no answer at all (connection refused, timeout) | *Puck Server did not answer.* / *Could not reach Puck Server. Check the connection and try again.* | *Try again* |
 | `429 allowance_exhausted` with `paused: true` (relay 0.22: the operator paused the free allowance, [cloud.md](cloud.md#controls)) | the same allowance card, led by *The free allowance is paused on this relay for now, not used up. Your sign-in, your devices and what is left stay as they are.* | the ways on, *Try again* |
-| `503 service_paused` | *nanoMuse Cloud is paused by its operator for now; your sign-in and your data are kept. Try again later.* | *Try again* |
+| `503 service_paused` | *Puck Server is paused by its operator for now; your sign-in and your data are kept. Try again later.* | *Try again* |
 | `503 sync_paused` | *Conversation sync is paused on this relay for now; what is stored is kept and your devices keep working on their own.* | *Try again* |
 | `503 hub_paused` | *The device hub is paused on this relay for now; each device keeps working on its own.* | *Try again* |
-| `403 signup_closed` (at sign-in only) | the relay's own sentence: *New sign-ups are paused on this relay for now; existing accounts keep working.* | *Open Settings → nanoMuse Cloud* |
+| `403 signup_closed` (at sign-in only) | the relay's own sentence: *New sign-ups are paused on this relay for now; existing accounts keep working.* | *Open Settings → Puck Server* |
 
 A refusal is not retried: before 0.1.40 the harness took the relay's `429` for a rate
 limit and tried five more times (about twenty seconds) before the raw reply appeared; now
@@ -417,12 +406,12 @@ waterfall and rewrites the failure to `nanomuse/<kind>`) and the chat's `turn-er
 
 The pages outside the chat that talk to the relay (sign-in, the models list, the account
 sheet, the avatar studio, the connectors, the devices) follow the same rule for the common
-cases: the relay out of reach says *nanoMuse Cloud could not be reached. Check the connection
-and try again.*, a deadline passed *nanoMuse Cloud did not answer in time. Try again in a
+cases: the relay out of reach says *Puck Server could not be reached. Check the connection
+and try again.*, a deadline passed *Puck Server did not answer in time. Try again in a
 moment.*, a `429` *Too many requests just now. Wait a moment and try again.*, a `401` *Not
-signed in to nanoMuse Cloud, or the sign-in has expired. Sign in again.*, a `5xx` *nanoMuse
+signed in to Puck Server, or the sign-in has expired. Sign in again.*, a `5xx` *Puck
 Cloud ran into a problem (503). Try again in a minute.* with the status; and when the
-desktop's own host on loopback does not answer at all, *This computer's nanoMuse is not
+desktop's own host on loopback does not answer at all, *This computer's Puck is not
 answering. Restart the app and try again.* Anything else reads *That did not work:* with the
 message as it came (`failureText` in `src/client/api.ts`; the host turns a `fetch failed` or
 a timeout on its side into the codes `unreachable` 503 and `timeout` 504).
@@ -500,12 +489,12 @@ Closing the window while its page loads no longer reports a startup failure or q
 
 `~/.nanomuse/desktop` (`NANOMUSE_DESKTOP_HOME` moves it) is the app's dsh home: the
 profile under `profiles/nanomuse` (the bundle list, the person's own `cordis.patch.yml`
-where Settings and the sign-in write the `nanoMuse Cloud` provider), dsh's credential
+where Settings and the sign-in write the `Puck Server` provider), dsh's credential
 store with the account key, the sessions, `desktop.log` with the shell's and the Host's
 lines, and `port`, the loopback port the Host had last time, tried first on the next
 launch (then 38421, then any free one) so the window's origin, and with it everything
 the browser side keeps in that origin's storage, stays the same from launch to launch. A
-home kept by nanoMuse Harness 0.1.28–0.1.29 under `~/.nanomuse/harness`
+home kept by Puck Harness 0.1.28–0.1.29 under `~/.nanomuse/harness`
 is taken over once. `NANOMUSE_CLOUD_URL` points the account at another relay;
 `NANOMUSE_PY` points the preset at another runtime for the hands. The CLI's own `~/.dsh`
 is not touched. `nanomuse/hands.json` under the home (mode 0600) is the hands model as
@@ -547,7 +536,7 @@ successful pull continues from the saved cursor.
 
 The preset also includes `skill-creator`, a guide for writing and checking reusable skills. Its model-neutral instructions are shared with Android and the Python runtime. Both bundled guides load only when requested and do not change approval permissions.
 
-The nanoMuse preset includes a `nanomuse-desktop` skill. Its description appears in the
+The Puck preset includes a `nanomuse-desktop` skill. Its description appears in the
 native DeepSeek Harness skill catalog; the `skill` tool loads its full guide only when
 needed. Ask how to connect a second-brain folder or configure a desktop capability, and
 the agent has local instructions for the current desktop instead of searching app source.
@@ -562,11 +551,15 @@ settings without an agent-facing tool stay in their existing settings pages.
 
 ## Models
 
+With an account whose server runs a Puck, the page begins with that server's models, for all
+your devices ([models.md](models.md)). What follows under *Only on this computer* is this
+app's own choice:
+
 Settings → Models, right after General, is one row per thing a model does: *Chat*,
-*Operating the screen*, *Making pictures*, *Making clips*. Each picker lists nanoMuse Cloud
+*Operating the screen*, *Making pictures*, *Making clips*. Each picker lists Puck Server
 first while you are signed in only when the relay's live menu covers that row, its
 lane-specific recommendation marked, then one group per provider
-you added under Settings → nanoMuse Cloud, each group holding only the models that can do
+you added under Settings → Puck Server, each group holding only the models that can do
 that row's job (the screen needs a model that sees images; the hands speak OpenAI's shape,
 so an Anthropic or native Gemini key is named under the row but not listed). A row nothing
 can do shows one sentence naming who could and *Add a provider*.
@@ -584,11 +577,11 @@ desktop keeps that trimmed chat model list in `cloud.json`, the model pickers, a
 restarts and across later key updates instead of merging the full `/models` list back in.
 
 What a row uses when you have not chosen: the provider new chats answer through, when it
-is one of your own and has a model for the job (its catalogue default); else nanoMuse
+is one of your own and has a model for the job (its catalogue default); else Puck
 Cloud while signed in only when its live menu offers the job; else the first of your
 providers that can. Version 1.0.10 uses the [Cloud web tools](cloud.md) for hosted pictures and character video. The three rows that
 follow this order have *Automatic* as their first entry, with the row saying what it gives
-right now (*Currently nanoMuse Cloud · qwen3.5-397b-a17b* for screen operation, say); pick it to drop a choice you
+right now (*Currently Puck Server · qwen3.5-397b-a17b* for screen operation, say); pick it to drop a choice you
 made and let the row follow the order again. A chat pick is the default for new chats and
 moves the main chat with it (*Applies to the main chat and to new chats; a side chat keeps
 its model.*); a side chat keeps the model it was given, and the same pick twice writes
@@ -604,7 +597,7 @@ explicitly enabled its legacy DashScope media proxy). Hosted character video tak
 
 After you save a key, a small card asks *Use it for* with a toggle per thing the key can
 handle, all on; *Use it* switches those rows to that provider, *Not now* changes nothing.
-When a model of your own fails under a turn, the card offers *Use nanoMuse Cloud this
+When a model of your own fails under a turn, the card offers *Use Puck Server this
 time* while signed in: that one message is sent again through the account and the chat
 goes back to its model when the turn ends; the Models page stays as it was. *Use it* with
 chat ticked moves the main chat too. Nothing falls
@@ -616,12 +609,12 @@ because of that setting and keeps the original error under *What came back*. Ret
 after the model configuration is corrected, or open Settings → Models to choose
 another model. Starting a new chat does not correct an invalid output setting.
 
-While signed in, the page starts with one switch, *Use nanoMuse Cloud models*. Off, the
+While signed in, the page starts with one switch, *Use Puck Server models*. Off, the
 account's models leave every picker and the automatic order, the harness's side calls (a
 chat's title, a compaction) run on the chat row's own model instead, and a chat that still
 sits on a Cloud model is not sent: a card says so and offers another model, a new chat, or
-*Use nanoMuse Cloud this time*, the only thing that spends the allowance while the switch
-is off. You stay signed in; sync, your devices and Settings → nanoMuse Cloud keep working.
+*Use Puck Server this time*, the only thing that spends the allowance while the switch
+is off. You stay signed in; sync, your devices and Settings → Puck Server keep working.
 Switching off while the chat row is the account's moves that row to your own chat model
 when you have one; when you have none, the switch is refused with one sentence under it and
 stays on, since nothing else could answer (the same rule on every client). The rule holds the
@@ -631,7 +624,7 @@ sentence; before 1.0.1 the chat fell onto dsh's stock default, which no key serv
 
 The profile's `node_modules/dsh-nanomuse` is a link (a junction on Windows) to the plugin
 inside the installed app, rewritten at every launch whose install folder differs from the
-link's target: an update that moved the app, say from `Programs\nanoMuse\nanomuse-desktop`
+link's target: an update that moved the app, say from `Programs\Puck\nanomuse-desktop`
 to `Programs\nanomuse-desktop`, leaves a link pointing nowhere, and 0.1.39 could not start
 over it (`EEXIST: file already exists, symlink …` in `desktop.log`). Since 0.1.40 the stale
 link is removed as a link and remade; should that still fail, the message names the path to
@@ -640,21 +633,21 @@ just after an in-app update, is tried again for about a second before the start 
 as failed.
 
 On Windows, read-only and workspace-write PowerShell commands run through DSH's restricted-token
-ACL sandbox. Because the Electron-hosted process has no console of its own, nanoMuse puts a
+ACL sandbox. Because the Electron-hosted process has no console of its own, Puck puts a
 short-lived Node-mode trampoline in front of that exact runner and gives it a windowless (or
 hidden fallback) console before the token is restricted. The PowerShell child inherits the
 console instead of failing during DLL initialization with `0xC0000142`, including after a
 temporary sandbox directory has been cleaned and recreated. The trampoline does not weaken the
 ACL policy and is not used for full-access commands.
 
-Before starting the Windows host, nanoMuse checks whether a fresh child of the inherited
+Before starting the Windows host, Puck checks whether a fresh child of the inherited
 temporary directory accepts the sandbox's Low integrity label. If that fails, it tries an
 app-specific directory under local app data, then the desktop's user-data directory. Only
 the host's `TEMP`, `TMP` and `TMPDIR` change; Windows account settings, existing files and
 sandbox restrictions stay unchanged. `desktop.log` records each rejected path, the failed
 stage and error code. If no candidate works, sandbox commands remain blocked: choose a
 writable Windows temporary directory that supports Low integrity labels, fully quit
-nanoMuse, then restart it. Closing the window alone can leave the host running.
+Puck, then restart it. Closing the window alone can leave the host running.
 
 A first start can be slow, on Windows in particular. The Host prints its address only once
 every plugin of the profile has been loaded, and a fresh install has some 20 000 files under
@@ -670,7 +663,7 @@ is still starting. `desktop.log` carries `host: ready after N min` when a start 
 than half a minute. A second start is quicker, since the files have been checked once;
 should every start stay slow, excluding the install folder from real-time scanning helps.
 
-Edits to an own-key provider in Advanced model settings survive app restarts. Removing its provider row removes the saved nanoMuse source and moves the chat selection to another available source; saved keys stay in the credential vault. A chat-model list loaded empty from configuration disables that source instead of restoring the default catalog, while image and video entries remain. The host can refuse deletion of a custom source's last model; remove the provider row to disable that source. To remove a source and its key together, use Settings → Account. Use Settings → Models to choose another source or switch nanoMuse Cloud models off.
+Edits to an own-key provider in Advanced model settings survive app restarts. Removing its provider row removes the saved Puck source and moves the chat selection to another available source; saved keys stay in the credential vault. A chat-model list loaded empty from configuration disables that source instead of restoring the default catalog, while image and video entries remain. The host can refuse deletion of a custom source's last model; remove the provider row to disable that source. To remove a source and its key together, use Settings → Account. Use Settings → Models to choose another source or switch Puck Server models off.
 
 ## macOS permissions
 
@@ -710,7 +703,7 @@ If the helper quits during a click or drag, its next launch checks the recorded 
 What you do, once, on a Mac that has not granted anything yet (checked on macOS 27.0.1,
 Apple silicon):
 
-1. Open nanoMuse from the Applications folder (drag it there from the disk image first; see
+1. Open Puck from the Applications folder (drag it there from the disk image first; see
    *The quarantine flag* below). Settings → Computer use → Permissions, or the first time the
    hands are about to be used: a short dialog of ours says what is being asked and why.
 2. **Screen Recording.** The system's dialog appears (*"nanoMuse Computer Use" would like to
@@ -718,8 +711,8 @@ Apple silicon):
    *Screen & System Audio Recording* on macOS 15 and later) lists **nanoMuse Computer Use**;
    switch it on. macOS may offer to *Quit & Reopen* the helper: either answer is fine, the
    app starts the helper again by itself and the next screenshot is the real screen. Nothing
-   of nanoMuse itself restarts; the conversation goes on.
-3. **Accessibility.** The system's dialog again, then the switch next to **nanoMuse Computer
+   of Puck itself restarts; the conversation goes on.
+3. **Accessibility.** The system's dialog again, then the switch next to **Puck Computer
    Use** in the Accessibility pane; macOS asks for your password or Touch ID to flip it. It
    may take a few seconds for the helper to restart and pick up the change.
 
@@ -793,8 +786,8 @@ Then choose *Try* next to *Take a test screenshot* in Settings → Computer use.
 error above.
 
 **The quarantine flag.** The disk image you download carries macOS's quarantine flag, and so
-does every file copied out of it, the helper included. Opening nanoMuse settles the flag for
-nanoMuse (Gatekeeper's dialog, *Open Anyway*) but not for the helper, which LaunchServices
+does every file copied out of it, the helper included. Opening Puck settles the flag for
+Puck (Gatekeeper's dialog, *Open Anyway*) but not for the helper, which LaunchServices
 starts as an app of its own. A quarantined, unapproved helper is started from a *translocated*
 copy (a read-only mount under `/private/var/folders/…/AppTranslocation/<random>/d/` whose
 name changes on every launch), and Gatekeeper's own *could not verify* dialog can come up
@@ -805,7 +798,7 @@ the app removes the flag from the helper before the first launch (`xattr -dr
 com.apple.quarantine` on `Contents/Helpers/nanoMuse Computer Use.app`; the log says
 `helper: removed the quarantine flag…`), after which the helper starts in place and its rows
 stay. This needs the bundle to be writable; your own copy in Applications is. Run from the
-disk image or straight from Downloads, nanoMuse itself is translocated, the helper cannot be
+disk image or straight from Downloads, Puck itself is translocated, the helper cannot be
 fixed and is not started; the log says *move it to the Applications folder and open it
 again*, and the hands use the app's own path meanwhile (below).
 
@@ -825,22 +818,22 @@ More to know:
   and takes the window's picture through the helper too (`GET /windows`, `POST /window`;
   ScreenCaptureKit's `SCContentFilter(desktopIndependentWindow:)` on macOS 14+), so the
   helper's Screen Recording row covers it. The events are still posted from the runtime
-  (`CGEventPostToPid`), which macOS attributes to **nanoMuse** itself: window mode needs
-  the *nanoMuse* row in the Accessibility pane on top of the helper's two, and falls back to
+  (`CGEventPostToPid`), which macOS attributes to **Puck** itself: window mode needs
+  the *Puck* row in the Accessibility pane on top of the helper's two, and falls back to
   the whole screen with a notice when it is missing. Without the helper bundle the runtime
   captures windows itself (`CGWindowListCreateImage`; the runtime's log says `window mode:
-  the runtime captures windows itself …`) and needs the *nanoMuse* Screen Recording row as
+  the runtime captures windows itself …`) and needs the *Puck* Screen Recording row as
   well. Settings → Computer use says whether window mode is available.
 - macOS 15 and later asks again from time to time whether an app that captures the screen
   without the system's picker may go on; answer *Allow* for nanoMuse Computer Use.
 - To start the permission flow over: `tccutil reset ScreenCapture
   io.github.nanomuse.desktop.computer-use; tccutil reset Accessibility
   io.github.nanomuse.desktop.computer-use`, then Settings → Computer use → Permissions again.
-  A grant left on *nanoMuse Desktop* / *nanoMuse* from an earlier version is used by window
+  A grant left on *Puck Desktop* / *Puck* from an earlier version is used by window
   mode only (above) and can otherwise be switched off.
 
 Without the helper bundle (a build without it, a development run before `build.sh`) the
-app works as before 0.1.38: the grants are nanoMuse Desktop's own
+app works as before 0.1.38: the grants are Puck Desktop's own
 (`io.github.nanomuse.desktop`), read through `@computer-use/node-mac-permissions` and
 `@computer-use/mac-screen-capture-permissions`, the picture comes from `desktopCapturer`
 and the input from `@computer-use/nut-js`, and a Screen Recording grant needs the app
@@ -887,14 +880,14 @@ first, as a bundle of its own (same identity, hardened runtime, its own identifi
 outer app. A local macOS build wants `build.sh` run before `npm run dist:dir`; without it
 electron-builder only warns that the source is missing and the app ships without the
 helper, on the pre-0.1.38 path. A Swift warning in the helper fails `build.sh`, as a
-warning in the iOS app fails its build: the helper is nanoMuse code.
+warning in the iOS app fails its build: the helper is Puck code.
 
 ## Linux notes
 
 - **The `.deb` is the one to prefer** (Debian, Ubuntu and their derivatives): it installs
-  `/opt/nanoMuse/nanomuse-desktop`, the icon set and the desktop entry, and the launcher
-  finds it. `sudo apt install ./nanoMuse-Desktop-<version>-linux-x64.deb` on x64, or
-  `sudo apt install ./nanoMuse-Desktop-<version>-linux-arm64.deb` on ARM64 Linux (such as
+  `/opt/Puck/nanomuse-desktop`, the icon set and the desktop entry, and the launcher
+  finds it. `sudo apt install ./Puck-Desktop-<version>-linux-x64.deb` on x64, or
+  `sudo apt install ./Puck-Desktop-<version>-linux-arm64.deb` on ARM64 Linux (such as
   Raspberry Pi OS, Ubuntu ARM64, or Debian ARM64). On Linux arm64, screen operation falls
   back to the bundled Python runtime's X11 `pyautogui`/`xdotool` and `mss` driver because
   `@computer-use/nut-js` ships x64 Linux prebuilds only.
@@ -902,7 +895,7 @@ warning in the iOS app fails its build: the helper is nanoMuse code.
   `libfuse2`, or `fusermount` is not permitted (containers, some corporate images; the log
   says `fusermount: mount failed: Operation not permitted` / `Cannot mount AppImage, please
   check your FUSE setup`), place the AppImage in a folder for this version. In that folder,
-  run `./nanoMuse-Desktop-<version>-linux-x64.AppImage --appimage-extract` once. Launch
+  run `./Puck-Desktop-<version>-linux-x64.AppImage --appimage-extract` once. Launch
   `./squashfs-root/AppRun` each time and keep the folder while the app is open. A second
   launch in temporary extraction mode can remove files still in use by the first window.
   You can also unpack the **`.tar.gz`** and run `./nanomuse-desktop` from its folder.
@@ -911,7 +904,7 @@ warning in the iOS app fails its build: the helper is nanoMuse code.
   whose window had been closed stayed alive for the tray and did not answer; the click
   looked dead. Since 0.1.37 the running copy opens its window again on the click; a copy
   from before that is still in the tray: quit it there (*Quit*), or
-  `pkill -f /opt/nanoMuse/nanomuse-desktop`, and click again. Closing the window keeps the
+  `pkill -f /opt/Puck/nanomuse-desktop`, and click again. Closing the window keeps the
   app in the tray only while the menu-bar switch (Settings → General → App behavior) is on;
   with it off, closing the window quits. **Ctrl+Q** quits from the window either way (Help →
   Quit; the menu bar shows on Alt).

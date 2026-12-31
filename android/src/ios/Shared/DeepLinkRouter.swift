@@ -115,15 +115,9 @@ enum DeepLinkRouter {
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
 
         switch head {
-        case "providers":
-            coord.pendingSettingsTarget = (arg?.isEmpty == false)
-                ? .providerDetail(instanceId: arg!)
-                : .providers
-
-        case "model-groups", "model_groups":
-            coord.pendingSettingsTarget = (arg?.isEmpty == false)
-                ? .modelGroupDetail(groupId: arg!)
-                : .modelGroups
+        // nanoMuse: providers and models are the server's; a link to the phone's own opens its page
+        case "models", "providers", "model-groups", "model_groups":
+            coord.pendingSettingsTarget = .models
 
         case "usage", "usage-stats", "usage_stats":
             coord.pendingSettingsTarget = .usage

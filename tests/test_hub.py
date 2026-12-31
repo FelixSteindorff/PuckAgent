@@ -377,7 +377,6 @@ class FakeRelay:
         self.ready = threading.Event()
         self.frames: queue.Queue[dict[str, Any]] = queue.Queue()  # from the runtime, in order
         self.skipped: list[dict[str, Any]] = []  # frames next_frame() passed over
-        self.invites: list[str] = []  # invite codes seen by the (faked) verify call
         self.hello: dict[str, Any] | None = None
         self.ws: Any = None
         self.phone_handler: Callable[[dict[str, Any]], list[dict[str, Any]]] | None = None
@@ -811,9 +810,8 @@ def hub_server(
         return {"ok": True, "channel": "email"}
 
     async def fake_verify(
-        self: CloudClient, identifier: str, code: str, device: str = "", invite: str = ""
+        self: CloudClient, identifier: str, code: str, device: str = ""
     ) -> dict[str, Any]:
-        relay.invites.append(invite)  # what the web/app sent along (a friend's code, or "")
         if code != "123456":
             from nanomuse.cloud import CloudError
 
@@ -856,6 +854,7 @@ def test_sign_in_joins_hub_and_lists_devices(hub_server) -> None:
     before = client.get("/api/hub").json()
     assert before["state"] == "signed_out" and before["account"]["signed_in"] is False
     assert "devices" not in service.app.tools
+    # a page from before build 26 may still send a friend's code: taken without complaint, not passed on
     bad = client.post(
         "/api/cloud/verify",
         json={"identifier": "x@example.com", "code": "000000", "invite": "abcd-2345"},
@@ -863,8 +862,6 @@ def test_sign_in_joins_hub_and_lists_devices(hub_server) -> None:
     assert bad.status_code == 400
     account = sign_in(client)
     assert account["signed_in"] is True and account["hint"] == "s***@example.com"
-    # the invite code travels to the relay as typed (it normalises), and is absent when not given
-    assert relay.invites == ["abcd-2345", ""]
     hub = wait_for(lambda: (h := client.get("/api/hub").json())["state"] == "connected" and h)
     assert relay.hello["device"]["name"] == "Desk"
     assert relay.hello["device"]["kind"] == "computer"
@@ -1409,8 +1406,7 @@ def test_task_approval_is_relayed_and_answered_by_the_device(hub_server) -> None
         approval = relay.next_frame("event")
     body = approval["body"]
     assert body["device"] == "Desk" and "echo careful" in body["preview"] and body["approval_id"]
-    # what an answer remembered on the phone covers: the Sentinel's own key, not the preview
-    assert body["grant_key"] == "shell:echo"
+    assert body["covers"] == "task"
     assert body["grant_target"] == wire_grant_target("shell", "echo", {"command": "echo careful"})
     # the card is pending here too; the phone answers it over the hub
     pending = client.get("/api/state").json()["pending_approvals"]
@@ -1446,11 +1442,11 @@ def test_remote_control_off_refuses_everything_but_info(hub_server) -> None:
     assert res["body"]["user"] and "shell" in res["body"]["actions"]
     relay.call_runtime("shell", {"command": "echo hi"}, "s2")
     # with remote control on, the person at this computer still agrees first: a card here,
-    # addressed to the phone, offering once / always for that device
+    # addressed to the phone
     pending = wait_for(lambda: client.get("/api/state").json()["pending_approvals"])
     card = pending[0]
     assert card["tool"] == "remote_control" and card["target"] == "phone-1"
-    assert card["grant_options"] == ["once", "always"] and "echo hi" in card["summary"]
+    assert card["covers"] == "once" and "echo hi" in card["summary"]
     assert card["args"]["device"] == "Pixel" and card["args"]["action"] == "shell"
     # the phone cannot answer that card itself — it is not one of its own run's cards
     relay.call_runtime("approve", {"approval_id": card["id"], "allow": True}, "a0")
@@ -1458,13 +1454,20 @@ def test_remote_control_off_refuses_everything_but_info(hub_server) -> None:
     client.post(f"/api/approvals/{card['id']}", json={"approved": True, "scope": "always"})
     res = relay.next_frame("result")
     assert res["id"] == "s2" and res["ok"] is True and res["body"]["stdout"].strip() == "hi"
-    # the standing answer is an ordinary grant: no card next time, revocable like the others
-    relay.call_runtime("shell", {"command": "echo again"}, "s3")
-    res = relay.next_frame("result")
-    assert res["ok"] is True and res["body"]["stdout"].strip() == "again"
-    grants = client.get("/api/activity").json()["grants"]
-    assert any(g["tool"] == "remote_control" and g["target"] == "phone-1" for g in grants)
-    client.delete("/api/approvals/grants/remote_control:phone-1")
+    assert client.get("/api/activity").json()["grants"] == []
+    # a call that names its task: one yes for its commands, and none for a dangerous one
+    relay.call_runtime("shell", {"command": "echo one", "task": "job"}, "s3")
+    card = wait_for(lambda: client.get("/api/state").json()["pending_approvals"])[0]
+    assert card["covers"] == "task"
+    client.post(f"/api/approvals/{card['id']}", json={"approved": True})
+    assert relay.next_frame("result")["body"]["stdout"].strip() == "one"
+    relay.call_runtime("shell", {"command": "echo two", "task": "job"}, "s4")
+    assert relay.next_frame("result")["body"]["stdout"].strip() == "two"
+    relay.call_runtime("shell", {"command": "sudo true", "task": "job"}, "s5")
+    card = wait_for(lambda: client.get("/api/state").json()["pending_approvals"])[0]
+    assert card["covers"] == "once"
+    client.post(f"/api/approvals/{card['id']}", json={"approved": False})
+    assert relay.next_frame("result")["error"] == "not_allowed"
     relay.call_runtime("files", {"path": "."}, "f1")
     card = wait_for(lambda: client.get("/api/state").json()["pending_approvals"])[0]
     client.post(f"/api/approvals/{card['id']}", json={"approved": False})
@@ -1534,13 +1537,10 @@ def test_device_chat_abandonment_stops_target_and_clears_working_state(
     assert not relay.drain("call")
 
 
-@pytest.mark.parametrize("unattended", [None, "unattended", "unattended_local"])
-def test_device_chat_relays_its_approval_card_back(hub_server, unattended) -> None:
+def test_device_chat_relays_its_approval_card_back(hub_server) -> None:
     client, service, _llm, relay = hub_server
     sign_in(client)
     wait_for(lambda: client.get("/api/hub").json()["state"] == "connected")
-    if unattended:
-        client.put("/api/settings", json={"sentinel_mode": unattended}).raise_for_status()
     approved: list[dict[str, Any]] = []
     approved_task: list[str] = []
 
@@ -1579,14 +1579,6 @@ def test_device_chat_relays_its_approval_card_back(hub_server, unattended) -> No
     relay.phone_handler = phone
     r = client.post("/api/hub/ask", json={"device": "Pixel", "text": "delete the draft"})
     thread = r.json()["thread"]
-    if unattended:
-        wait_for(lambda: approved)
-        assert approved == [{"approval_id": "ap-phone-1", "allow": False}]
-        wait_for(lambda: not service.threads[thread["id"]].busy)
-        events = client.get(f"/api/threads/{thread['id']}/events").json()["events"]
-        assert not any(e["type"] == "approval" for e in events)
-        assert [e["text"] for e in events if e["type"] == "assistant"] == ["Stopped."]
-        return
     card = wait_for(
         lambda: [
             e

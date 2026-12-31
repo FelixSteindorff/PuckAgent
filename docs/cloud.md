@@ -1,16 +1,14 @@
-# nanoMuse Cloud
+# Puck Server
 
 The admin console distinguishes an invalid token from a service failure. Only a 401 rejects the token; network and server errors keep the entered token for retry, and a late rejection from an older request cannot lock a newer sign-in.
 
 Daily analytics labels and tooltips use the site's configured timezone offset, including UTC, regardless of the operator's browser timezone.
-Unchanged settings polls preserve unsaved allowance, invite bonus and nudge-policy edits. A changed server value still refreshes the corresponding editor.
-Switching accounts in the admin drawer clears the samples list and ignores pending sample responses and errors from the previous account.
+Unchanged settings polls preserve unsaved allowance edits. A changed server value still refreshes the corresponding editor.
 Changing an Activity filter discards pending responses from the previous filter. Automatic refresh pauses while older event pages are being read, so it cannot discard a pending or already loaded More page.
 The admin console counts each demo visit once in its daily chart, including visits present in both the active and recent lists. Days follow the site's configured timezone offset.
 The admin console classifies legacy Python runtime sessions with an `AsyncOpenAI/Python` user agent as runtime sessions, matching the relay.
 
-The "start now" path: sign up with a phone number (mainland China; the code comes by SMS)
-or an e-mail address, get a free allowance, and use nanoMuse without an API key of your own.
+The "start now" path: sign up with an e-mail address and use the models your server offers, within the allowance its operator set, without an API key of your own.
 Bringing your own key still works exactly as before: this is one more
 provider, not a replacement.
 
@@ -20,51 +18,53 @@ Admin-console refreshes keep the newest response for each URL. Responses from be
 
 ## In the app
 
-Since 0.1.20 the account is where every app starts: the first screen asks for a
-phone number or an e-mail address and sends a six-digit code (or, once you have
+Since 0.1.20 the account is where every app starts: the first screen asks for an
+e-mail address and sends a six-digit code (or, once you have
 set one, takes your password) and then asks which model answers: the account's
-own (the Cloud) or a key of your own. Codes by SMS reach mainland China numbers
-only (号码认证服务 sends nowhere else); a Hong Kong, Taiwan or overseas number is
+own (the Cloud) or a key of your own. A phone number is offered only on a
+server that sends SMS (`sign_in` in `/v1/config`, relay 0.38: `["email"]` or
+`["email", "phone"]`). Codes by SMS reach mainland China numbers
+only (号码认证服务 sends nowhere else); there, a Hong Kong, Taiwan or overseas number is
 told so at once (`phone_region`) and signs in with an e-mail address instead.
 Signing out brings that screen back
 (self-hosters: `[cloud] required = false` or `NANOMUSE_CLOUD_REQUIRED=0` on the
 runtime). The screen is a door, not a wall: *Use your own API key instead* steps
 past it into setup's own-key path, and with a key of your own the app works
 signed out (chat, hands, pictures, clips); the sign-in waits under
-*Connections* (phones: *Settings → nanoMuse Cloud*) for the Cloud models, sync
+*Connections* (phones: *Settings → Puck Server*) for the Cloud models, sync
 and your devices. After the code the app has:
 
-- a provider called **nanoMuse Cloud** under *Settings → Providers*, an
+- a provider called **Puck Server** under *Settings → Providers*, an
   ordinary OpenAI-compatible provider whose key is the token the relay issued;
 - the account's chat model, `deepseek-v4.1-flash-1017`, and its screen model,
   `qwen3.5-397b-a17b`, under *Settings → Models* (web console: *Connections*).
   The hosted relay calls Baidu Qianfan. Existing sessions and account balances carry over.
   A row you have not set follows one
   order: the chat model's provider when it is a key of yours that can do the
-  job, else nanoMuse Cloud while signed in, else the first key of yours that
+  job, else Puck Server while signed in, else the first key of yours that
   can; the *Automatic* entry of the row says what that gives right now, and a
   key you add later asks *Use it for* before any row moves
   ([own-key.md](own-key.md#which-model-does-what)).
 
-Android, iPhone and desktop 1.0.10 hide the hosted media entries in their native pickers. With those installed versions, open the [Cloud image page](https://cloud.nanomuse.cn/app/?image=generate) or [Cloud video page](https://cloud.nanomuse.cn/app/?video=wizshot) in a browser and sign in with your existing account. No reinstall or provider key is needed.
+Android, iPhone and desktop 1.0.10 hide the hosted media entries in their native pickers. With those installed versions, open your server's image page (`/app/?image=generate`) or video page (`/app/?video=wizshot`) in a browser and sign in with your existing account. No reinstall or provider key is needed.
 
 For a picture from text, the account uses `musesteamer-air-image` and returns one picture per request. Editing a reference image, including redrawing an avatar in different poses, requires an image-editing provider of your own.
 
-To make a short character video, sign in to the [Cloud video page](https://cloud.nanomuse.cn/app/?video=wizshot) with the same account. Describe the action and supply accessible HTTPS links to a portrait and 10 to 60 seconds of reference speech in WAV format. An optional shot image must have a short edge of at least 720 pixels. If omitted, the portrait serves as the shot image. The page requests four seconds of silent performance from `ernie-wizshot-me`. Reopening the page in the same browser checks the same task. Download the finished clip while its link is valid. Older apps that can send only a prompt or an initial frame can use this page or their own video provider.
+To make a short character video, sign in to your server's video page (`/app/?video=wizshot`) with the same account. Describe the action and supply accessible HTTPS links to a portrait and 10 to 60 seconds of reference speech in WAV format. An optional shot image must have a short edge of at least 720 pixels. If omitted, the portrait serves as the shot image. The page requests four seconds of silent performance from `ernie-wizshot-me`. Reopening the page in the same browser checks the same task. Download the finished clip while its link is valid. Older apps that can send only a prompt or an initial frame can use this page or their own video provider.
 
-*Settings → nanoMuse Cloud* (the *Account* screen) shows who is signed in (a
+*Settings → Puck Server* (the *Account* screen) shows who is signed in (a
 masked hint, never the number) and since when; sets, changes or removes the
 **password** (the relay sets the minimum, eight characters by default; scrypt on the relay; locked for a while
 after repeated wrong attempts, and a fresh code sign-in opens it again); today's
-spend against the allowance in ¥ and $ with a meter; **usage by kind** (chat,
+use, and how much of the limit is used when the operator set one; **usage by kind** (chat,
 pictures, video) today and in all, and **by model**; the
 **sign-ins**: every device holding a key, how it signed in (code or password),
 when it was last used, each revocable; the account's own **history** (sign-ins,
 password changes, refusals; never message content); and the ways
 out: *Sign out* on this device, *Sign out everywhere*, *Delete the account*.
-The allowance belongs to the address: signing in again, on
-this phone or another, gives a new key for the same account and does not grant
-a second allowance.
+The limit belongs to the address: signing in again, on
+this phone or another, gives a new key for the same account and does not start
+the count over.
 
 **What a sign-out leaves on the phone** (0.1.40, contract C12). A sign-out (on
 this device, everywhere, or to use a different server) asks one question,
@@ -119,11 +119,6 @@ The relay is the code in [`cloud/`](../cloud/README.md). It stores:
   `CALLS_KEEP_DAYS` (90) are removed, and the operator's *Live* and *Usage*
   pages read these rows in aggregate (how busy the model endpoint is, how
   fast it answers, which platforms queue);
-- since relay 0.28, beside each kept turn (*Help improve*, below) a shape row
-  (`sample_stats`): message count, character counts, tool calls, pictures,
-  whether the prompt was trivially short, and a hash of the person's message
-  so repeats can be counted. The quality page reads the shapes, not the turns;
-  deleting the turns deletes the shapes;
 - since relay 0.28, a device may say in its hub hello which model it runs on
   (`llm {provider, model}`, the two ids and nothing else: never a key, an
   address or a setting), so the operator can see which providers people
@@ -152,7 +147,7 @@ The relay is the code in [`cloud/`](../cloud/README.md). It stores:
   credential itself stays on the device that holds it; the relay refuses an
   entry that carries anything named like one. Never a key or a setting.
 - the agent's living Markdown documents (`/v1/me/docs`): `SOUL.md` (body only on mobile so local icon frontmatter stays on the device), `USER.md`, `MEMORY.md` (`GLOBAL.md` on mobile), `IDENTITY.md`, and `AGENTS.md`. The relay returns a list with a name and revision for each document. To change a document, send its revision as `base_rev`. Omitting it or sending `0` only creates a missing document or repeats identical content. A different copy returns `409 doc_conflict` with the current document. The relay accepts up to 256 KiB for `soul` and `memory`, 128 KiB for `agents`, and 64 KiB for `user` and `identity`. It rejects obvious API keys or private keys (`400 no_secrets_in_docs`). When one device saves a change, the Hub broadcasts `{"type": "docs", "rev", "names", "device"}` so other signed-in devices pull it (`plan` is the goals and routines of the always-on runtime as JSON: written by it, only shown elsewhere); conflicting `memory` updates merge deterministically by bullet union. Deleting the account deletes all stored documents.
-- the account's **synced own-key API providers** (`/v1/me/providers`, *Sync API providers between my devices*, on by default under Data controls): API-key-based catalogue vendors and custom OpenAI/Anthropic/Gemini-compatible endpoints (label, protocol, base URL, `append_v1`, API key, model list, capabilities, custom User-Agent, Azure mode, enabled flag). Every payload is encrypted at rest with AES-256-GCM using a domain-separated key bound to the account and provider ID (`aad = "<account_id>:provider:<provider_id>"`); local loopback URLs (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, `*.localhost`), OAuth/device-code subscriptions, and `nanoMuse Cloud` itself are never synced. Changes broadcast `{"type": "providers", "rev", "ids", "device", "enabled"?}` over the Hub. Turning the switch off, calling `DELETE /v1/me/providers`, or deleting the account immediately deletes every encrypted provider row from the relay while leaving local device configurations intact.
+- the account's **synced own-key API providers** (`/v1/me/providers`, *Sync API providers between my devices*, on by default under Data controls): API-key-based catalogue vendors and custom OpenAI/Anthropic/Gemini-compatible endpoints (label, protocol, base URL, `append_v1`, API key, model list, capabilities, custom User-Agent, Azure mode, enabled flag). Every payload is encrypted at rest with AES-256-GCM using a domain-separated key bound to the account and provider ID (`aad = "<account_id>:provider:<provider_id>"`); local loopback URLs (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, `*.localhost`), OAuth/device-code subscriptions, and `Puck Server` itself are never synced. Changes broadcast `{"type": "providers", "rev", "ids", "device", "enabled"?}` over the Hub. Turning the switch off, calling `DELETE /v1/me/providers`, or deleting the account immediately deletes every encrypted provider row from the relay while leaving local device configurations intact. An iPhone app hands over once what the account does not have and then leaves this sync ([models.md](models.md#providers)). Because an older iPhone app with the same Apple ID can lose its key and still send its entry, an empty `api_key` from an iPhone keeps the stored key (relay 0.40), but only while address and protocol are the same; with another address the old key is dropped, never sent there. `keeps_keys: true` in the list says that the relay does this.
 - since relay 0.19, the **synced conversations** (*Sync conversations between
   my devices*, on by default): the text of the account's chats (each
   conversation's title, kind and which device started it, each message's role,
@@ -207,43 +202,23 @@ and that the same address signing up again is a new, empty account. See
 
 ## Data controls
 
-For oversized samples, the relay reserves space for the opening message and final exchange, then fits recent messages within the remaining limit.
+Puck collects no conversations to train models. The switch *Help improve* that
+nanoMuse has under *Settings → Data controls* is not in Puck, and since relay 0.38
+the relay has nothing behind it: it keeps no copy for training, exports none and shows
+the operator no conversation.
 
-*Settings → Data controls → Help improve nanoMuse's AI models* is a switch each
-person owns, the same on the phone, the web app, the desktop and the console.
-Off, the relay forwards a chat request and keeps nothing of it. On, each turn
-is kept as a training view: what you wrote, what the model answered and the
-tool calls it chose, with the model, the token counts and the app's platform
-and language from the request headers, tied to the account id only, never the
-system prompt (your memory, SOUL and instructions), never what a tool returned
-(your files, your screen, what another app showed), never a picture, a clip or
-a voice note (a marker stands where one was). The point is a training set for
-the community's own open model. From relay 0.31 a turn the app ran on a key
-of your own and sent up to the record (`POST /v1/turns`) is kept in the same
-training view when the switch is on — a turn is a turn whichever key answered
-it — and each kept turn says where it came from (`meta.source` `cloud` or
-`own`, `meta.run`, `meta.turn`, `meta.turn_id` naming the record's turn, the
-script of what you wrote; see [Provenance](#provenance)), so the app's later
-word on it (a thumb, why it was stopped) can be joined by the turn's id. The page shows how many turns are kept; turn
-the switch off at any time (nothing more is kept) and delete what was kept
-with one tap; deleting the account deletes it too. Nothing is credited for
-the switch either way. On `cloud.nanomuse.cn` the switch is **on for accounts
-created from relay 0.9 on, until the person turns it off**: the privacy
-policy says so, the page says so next to the switch, and accounts from before
-keep the choice they had made; a self-hosted relay sets its own default with
-`IMPROVE_DEFAULT`. Since relay 0.29 the switch decides only whether the
-training view of a turn joins the training set; the turn itself is in [the
-record](#the-record) either way, and the same delete tap removes both
-(`DELETE /v1/me/samples` answers `{deleted, turns, files}`). The operator sees the kept turns on the admin page's *Data
-controls* panel (how many accounts have it on, turns by day, model and app,
-the newest turns, every account's kept conversations in full) and exports them
-as JSON lines without account ids or addresses (`GET /v1/admin/samples/export`,
-`?account_id=` for one account's). From relay 0.31 each exported line carries
-`subject`, a pseudonym for the account (an HMAC of the account id under the
-relay's secret, 16 hex characters: the same account is the same subject in
-every export, and nothing recovers the account from it without the secret),
-and the [deletions ledger](#deletions) names the subjects whose data was
-deleted since, so a set built from an earlier export can drop them. The relay does not receive a location (the
+Two things stay because existing installations need them:
+
+- **Older apps.** `POST /v1/me/contribute` still answers, whatever is asked for, with
+  `on: false`, and `/v1/me.contribute` says the same, so an app from before shows the
+  switch as off and nothing is kept.
+- **What an older version kept.** Turns somebody gave before the update stay in the
+  database until that person deletes them: nothing is removed without being asked.
+  *Settings → Data controls → Delete saved records* removes them together with
+  [the record](#the-record) (`DELETE /v1/me/samples` answers `{deleted, turns, files}`),
+  and so does deleting the account. `contribute.samples` counts what is left.
+
+The relay does not receive a location (the
 apps never send one), but from relay 0.10 it records the network address and
 the client software (`User-Agent`: the Android app and its version, the
 runtime on Windows / macOS / Linux, a browser) with each sign-in, request,
@@ -284,9 +259,11 @@ guessing from counts. A turn is:
   the request came from (the operator's view only).
 
 It is written after the answer has left, off the request's path, and is never
-the reason a chat fails. It does not depend on *Help improve* (that switch is
-about the training set) or on *Sync conversations* (that is the apps' own
-copy of a chat); `RECORD_TURNS=0` on a relay you run keeps none of it. The files of synced
+the reason a chat fails. It does not depend on *Sync conversations* (that is the apps' own
+copy of a chat). The record is off unless the relay's operator sets `RECORD_TURNS=1`; in
+earlier versions it was on unless set to 0. While it is off, `POST /v1/turns` answers 404 and the apps
+stop sending; turns kept before can still be read and deleted. The console's
+figures on people's own model keys (`own_keys`) come from it and only grow with `RECORD_TURNS=1`. The files of synced
 chats still travel there; one that no chat or profile names any more goes after seven days.
 The timestamp is captured when the reply finishes. Records from the same account
 are saved in that order, including replies with media, while other accounts can
@@ -303,18 +280,12 @@ only for an account that holds a reference to it (one of its turns, its
 profile's clips, an upload of its own); knowing a hash opens nothing. Naming a
 `blob:sha256:` hash in a chat message only attaches a file the account already
 holds; another account's hash neither grants access nor prevents deletion. The
-person's view leaves the address out. The operator: `GET /v1/admin/turns`,
-the export as JSON lines (`/v1/admin/turns/export`, account ids included:
-this is the account's data, not the training set, which stays
-`/v1/admin/samples/export` without them), one file at
-`/v1/admin/blobs/{sha256}`, and `GET /v1/admin/record` for the figures:
-turns and files in all and per day, the store against its cap.
+person's view leaves the address out. The operator sees figures only, `GET
+/v1/admin/record`: turns and files in all and per day, the store against its cap.
+There is no route that shows the operator what was said; whoever runs the server can
+still read its database, because a turn is stored compressed, not encrypted.
 
-In the admin console, changing a filter on Turns or an account's ledger and events
-starts a new list. An older page still loading cannot add its rows to that list
-or replace its error and loading state.
-
-History and sample pages use the existing timestamp indexes to skip newer seconds before applying the insertion-order tie-break. Exports and the analytics backfill use the same paging boundary; no database migration is needed.
+History pages use the existing timestamp indexes to skip newer seconds before applying the insertion-order tie-break.
 
 **Turns on your own key.** From 1.0.7 an app that ran a turn on a key of its
 own sends it up afterwards, so the record is whole wherever the model was:
@@ -326,8 +297,7 @@ and `provider`, `ts`, `conversation`, `id` and `status` as the app has
 them (with `status: partial`, `ended` in the app's word: `aborted`, `error`,
 `abandoned`), and from relay 0.31 `run`, `turn`, `step`, `trajectory`,
 `trajectory_step` and `platform` as [Provenance](#provenance) defines them;
-the row says `source: own`. With *Help improve* on, the turn's training view
-is kept too, as for a turn the relay answered. The Python runtime does this
+the row says `source: own`. The Python runtime does this
 for every model call that does not go to the relay — a configured provider,
 the ChatGPT sign-in, the hands' own model — while an account is signed in on
 the computer: the call is sent up afterwards from a queue in memory, with
@@ -348,10 +318,11 @@ the others download them instead of rendering their own. The clips go with
 the face: `clips: null`, another avatar or `DELETE /v1/me/profile` clears
 them.
 
-**How it goes.** *Settings → Data controls*' delete removes the record with
-the training turns: every turn of the account and every file only it
-referenced; deleting the account does the same; `RECORD_KEEP_DAYS` (0 on
-`cloud.nanomuse.cn`: kept until you delete it) sweeps older turns once an
+**How it goes.** *Settings → Data controls*' delete removes the record:
+every turn of the account and every file only those turns
+referenced. The files of synced chats and the face's clips stay; deleting the account
+takes them too. `RECORD_KEEP_DAYS` (0, the
+default: kept until you delete it; it also holds for turns of a record since switched off) sweeps older turns once an
 hour. The files are bounded by `MEDIA_MAX_GB`: past it the least recently
 used go first, the turns stay and show a reference to nothing where those
 pictures were; a clip a profile wears is never trimmed. A file the disk would
@@ -360,8 +331,7 @@ it is gone. `/v1/me.contribute.record` tells the apps what is held:
 `{on, turns, own, files, media_bytes, keep_days}`, and the answer to `POST
 /v1/me/contribute` carries the same `record`. The account page at `/app`
 shows the record (turns, own-key turns, files, how long the relay keeps
-them) above the *Help improve* switch, and offers the one delete whenever
-either holds anything. Each file counts once per account, even when several
+them) and offers the delete whenever it holds anything. Each file counts once per account, even when several
 conversations reference it. The relay looks up the account’s calls and file
 references without reading conversation bodies.
 
@@ -375,46 +345,25 @@ person it opens, from a tool or the assistant it continues; a request with
 no message of either kind opens. Every row carries `turn_key`, the id of the
 row that opened its question (a continuation finds it by the conversation's
 `turn` number, or failing that the nearest earlier opener in the same
-conversation), so the question's calls group in SQL; the training view's
-shape rows carry the same two fields. Rows from before get theirs from a
+conversation), so the question's calls group in SQL. Rows from before get theirs from a
 backfill in the analytics loop, oldest first; until it reaches them they are
 counted in neither figure and `GET /v1/admin/record` reports them as
 `questions.pending`. The figures: `/v1/admin/record` has `questions` beside
 `n` for the whole, the period and each day, and a `questions` block (how
 many, how many carried a picture or ran the hands by the trajectory the app
 named, how many calls each took as buckets `1`, `2-3`, `4-7`, `8-15`,
-`16+`, and the mean); `/v1/admin/data` has `turns` beside `samples` in its
-totals, days, models, platforms, runs, sources and accounts.
+`16+`, and the mean).
 
 **What that costs.** A turn's row carries its request, and the columns the
 figures sum sit after it in the row, so a sum that read them walked every
 body: half a minute for a week of turns on a 30 GB file, more with the
-cache cold. The figures and the question-by-question list read an index of
+cache cold. The figures read an index of
 those columns instead (`turns_figures`, built at the first start after the
 upgrade in one pass over the record) and answer in well under a second. The
 backfill reads and rewrites the record's rows a hundred at a time, writes
 them twenty-five per transaction, and pauses after each page for as long as
 the page took, so the console and the apps keep their share of the disk
 while it runs: an hour or so for a hundred thousand calls.
-
-To read a question whole, `GET /v1/admin/record/turns` returns the newest
-questions first, each laid out once from its calls: the person's message,
-a step per call (the call's figures, what the model said or the tools it
-called, and what came back before the next call — tool results, the hands'
-screenshots, a message the person added), the reply the person saw, the
-tools in order, and the figures summed (`calls`, tokens, `media`, `models`,
-`sources`, `partial`). Texts over 4000 characters are cut with `truncated:
-true`; `GET /v1/admin/turns/{id}` has the whole call. Filters: `account_id`,
-`conversation`, `platform`, `run`, `source`, `model`, `script`, `media=1`
-(a picture somewhere in the question), `hands=1` (a trajectory named),
-`since`; pages of up to 100 with `before` (the question's last timestamp)
-and `before_key`. The console's *Question by question* page shows the same:
-the pictures and screenshots inline where they were sent (fetched with the
-admin token, so an `<img>` alone would not do), each tool call with its
-arguments folded, the final reply marked, and the whole call one click away;
-the *Data and sync* page shows questions beside calls everywhere it counted
-calls before, and an account's *Kept turns* tab (one row per call) links to
-the same page filtered to that account.
 
 ## Provenance
 
@@ -437,9 +386,9 @@ and the relay stores *not said*, never a guess.
 `X-NanoMuse-Device` and `X-NanoMuse-Conversation` (1.0.7) are unchanged and
 go with these. The relay keeps the six in the turn's row of the record
 (`run`, `turn`, `step`, `trajectory`, `trajectory_step`, read back on `GET
-/v1/turns` when said), in the kept turn's meta when the switch is on, in the
+/v1/turns` when said) and in the
 call's telemetry row (`run`, so the Usage and Platforms pages can tell a
-person's turn from a routine's) and in the training view's shape rows. The
+person's turn from a routine's). The
 record's row also carries `script`, one word for the script of the person's
 last message (`zh`, `ja`, `ko`, `ru`, `ar`, `th`, `hi`, `he`, `el`, `latin`,
 or none), computed as the turn is written and kept instead of the
@@ -472,9 +421,7 @@ kinds and what their `data` holds:
 | `app.opened`, `screen.viewed` | `screen?` (a screen's code name) |
 
 The operator reads them at `GET /v1/admin/client-events` (newest first;
-`kind=` a comma list, `account_id=`, `before=` the last id shown), exports
-them as JSON lines with the `subject` pseudonym and no account id
-(`/v1/admin/client-events/export?since=`), and sees the figures on the admin
+`kind=` a comma list, `account_id=`, `before=` the last id shown) and sees the figures on the admin
 page's *Data controls* panel (`/v1/admin/client-events/summary?days=`: by day
 and kind, and the split of each kind's codes: what the Sentinel decided, how
 approvals went, why replies were stopped, how the thumbs fell). *Settings →
@@ -483,16 +430,15 @@ removes them too.
 
 ## Deletions
 
-A training set built from an export outlives the relay's rows: when a person
+When a person
 deletes their kept data (`DELETE /v1/me/samples`) or their account (`POST
 /v1/auth/delete`), the relay writes one line to a ledger — the account's
 `subject` pseudonym, the time and the scope (`samples` or `account`) — and
 nothing else about them stays. `GET /v1/admin/deletions?since=` lists the
-lines, oldest first; whoever builds a set from the exports reads it before
-each build and drops every line of those subjects. The pseudonym names nobody
+lines, oldest first. A relay from before 0.38 could export turns under that
+pseudonym; whoever has such an export drops every line of those subjects. The pseudonym names nobody
 without the relay's secret, and the ledger is all that outlives the account on
-purpose. The person console's *Data controls* page says so next to the delete,
-and the privacy page repeats it.
+purpose.
 
 ## Conversation sync
 
@@ -573,14 +519,26 @@ desktop window comes back to the front, and once a minute; on the desktop a
 turn already received from another device stays above any prompt sent on this
 computer after it arrived, even if the two devices' clocks disagree.
 
+**Titles the server makes (relay 0.40).** The runtime names a side chat nobody
+has named, after its first exchange ([app.md](app.md#what-is-on-the-screen)). It pushes
+the title with `title_auto: true` and `instead_of`, the name the chat had when it
+looked. The relay takes it only while the chat is still called that or has no
+title, and keeps the mark; a person's own name then replaces it whatever the
+clocks say, also one given on a device that was offline. A device that pulls a
+row with `title_auto` keeps a name given there that has not gone up yet. An older
+app shows the title like any other; an older relay drops both fields and treats
+the title as a rename.
+
 The API, all under the account's key (401 without one; 409 `sync_off` while the
 switch is off, for reads as well as writes):
 
 ```
 GET    /v1/sync/state                   → {enabled, cursor, counts{conversations, messages}, limits{messages, text_bytes, conversations}, working[]}
 PUT    /v1/sync/state   {enabled}       → the same; false deletes everything stored, the counter keeps counting
-GET    /v1/sync/changes ?since=0&limit=500&scope=all|main&tail=K   → {cursor, more, conversations[], messages[], skipped?}
+GET    /v1/sync/changes ?since=0&limit=500&scope=all|main&tail=K   → {cursor, more, conversations[], messages[], feedback[], recordings[], skipped?}
 POST   /v1/sync/changes {device, conversations[], messages[]}   → {cursor, accepted, rejected[{cid | mid, reason, cid_main?}]}
+POST   /v1/sync/feedback {device, feedback[{mid, vote, reason?, at?}]}   → {cursor, accepted, rejected[{mid, reason}]}   the thumbs on replies (0.36)
+POST   /v1/sync/recordings {device, recordings[{mid?, sha256?}]}   → {cursor, accepted}   recordings of voice messages deleted, their words stay (0.39)
 POST   /v1/sync/working {cid, working, device?, state?, detail?}   → 204; the hub tells the other devices (0.31: state and step ride along)   404 no_conversation
 DELETE /v1/sync/changes                 → the state, counts at zero     everything stored, switch unchanged
 DELETE /v1/sync/conversations/{cid}     → {cursor, deleted: true}      a tombstone the other devices apply; 404 no_conversation
@@ -618,9 +576,12 @@ conversation mapping before upload, so a lost response followed by a restart als
 keeps the same conversation ID.
 
 A conversation is `{cid, kind: main | side, title, device, device_name,
-created_at, updated_at, deleted, seq}` and a message `{mid, cid, seq, device,
+created_at, updated_at, deleted, seq, title_auto?}` and a message `{mid, cid, seq, device,
 device_name, role: user | assistant, text, truncated, attachments[{name, mime,
-size, sha256?}], created_at, deleted}` (`sha256` names the file at `/v1/blobs`); `cid` and `mid` are opaque IDs the device makes (4–64
+size, sha256?}], created_at, deleted, stays_here?, pictures?}` (`sha256` names the file at `/v1/blobs`;
+`stays_here: true`, relay 0.37, marks a message of a conversation that used a tool with
+[`only_when_asked`](configuration.md#only-when-asked): the device that pulls it shows it and
+neither learns from it nor posts it by itself; an older relay drops the field); `cid` and `mid` are opaque IDs the device makes (4–64
 characters of `a-z 0-9 . _ : -`, folded to lower case), times are Unix seconds.
 Every accepted change takes the account's next `seq`; a device keeps the
 highest `cursor` it has pulled and asks for `since=` that. A push is idempotent
@@ -628,7 +589,8 @@ highest `cursor` it has pulled and asks for `since=` that. A push is idempotent
 takes the newer title; a time more than a week past the relay's clock, or
 before the conversation began, is read as the conversation's `created_at`,
 relay 0.25, where earlier relays measured the week from `created_at` and so
-dropped every rename of a chat older than a week) and at most 200 messages or
+dropped every rename of a chat older than a week; a header without a title takes
+none away, relay 0.40) and at most 200 messages or
 conversations long (413 `too_many_messages`). A page lists its conversations and messages in `seq`
 order, and the relay adds the conversation of every message in the page even
 when that conversation's own `seq` lies ahead (a rename moves it), so a client
@@ -641,6 +603,52 @@ tombstone keeps its row for 30 days and is then swept. After an accepted push
 or a deletion the hub tells the account's other devices with a `sync` frame
 (`DELETE` from the console carries the deleting device in `X-Nanomuse-Device`
 so it can skip its own echo).
+
+<a id="pictures"></a>**Pictures that load by themselves (relay 0.41).** A reply and a Feed entry may carry
+`pictures`, a list of whole addresses. An app loads what stands in the text as `![…](address)`
+from another site by itself only when the address is in that list, and shows anything else as
+its description with a button ([sentinel.md](sentinel.md#seen-addresses)). No list means no
+address. It holds for a picture, for the first frame of a video and for a sound alike, because all three are
+requested the same way. The address is compared as it is requested, in one
+spelling: host in lower case, no fragment, escapes in capitals. `?auto_play=true` is part of it, so a sound the model made start by itself
+was not seen in that form and waits. The list may also name addresses the text only links to.
+
+Only the account's own runtime makes the list, from what the conversation has seen. The relay
+takes `pictures` from `POST /v1/sync/changes` and `POST /v1/sync/feed` only when the key belongs
+to the `device` named in the request and that device is a computer that offers `chat.send`
+([hub.md](hub.md)). From any other device the row is kept and the field left out, without a
+refusal. At most 50 addresses are kept, and only on `assistant` messages. The runtime itself does not
+believe the field in another device's row either: it goes by what it has seen. An older relay
+drops the field, and an older app does not know it.
+
+**The thumbs on replies (relay 0.36).** A thumb belongs to the reply, not to the
+device it was set on. `POST /v1/sync/feedback` puts `up`, `down` or `""` (taken
+back) on the assistant message `mid`, with one of the reason codes `wrong`,
+`unhelpful`, `unsafe`, `slow`, `other` after a thumb down and `at`, when it was
+set; the later one stands. At most 100 in one request (413 above that). A row is
+refused with `bad_mid`, `unknown_mid` (the reply has not arrived yet),
+`not_a_reply` or `bad_vote`. The change takes the account's next `seq`, the other
+devices get a `sync` frame, and `GET /v1/sync/changes` hands it out as
+`feedback[{mid, cid, vote, reason, at, seq}]` beside the messages, which stay as
+they are; a client applies it after the page's messages. A device keeps a thumb
+set without a network and sends it later, and tries again for an hour while the
+relay does not know the reply. An older relay answers 404, and the thumb stays on
+that device. The runtime learns interests from these thumbs ([app.md](app.md)).
+The `turn.feedback` record ([client events](#client-events)) is sent as before and
+is only a code for the relay's own counts.
+
+**Voice messages (relay 0.39).** An attachment with `voice: true` and `seconds` is the
+recording of a message whose `text` is what was recognised. The runtime that recognised it
+pushes the message, also one that was recorded on a phone, and only once the words are there.
+How long recordings stay is the account's setting on its server; when one is deleted,
+`POST /v1/sync/recordings` names it by its message (`mid`), by its file (`sha256`) or both, at most
+200 in one request. The attachment then says `gone: true` and has no `sha256`, the words stay, and the
+relay removes the file unless another message has it. The change takes the account's next `seq` and
+comes back in `changes` as `recordings[{mid, cid, seq}]`; the message itself does not come again, so an
+older client keeps showing the recording and finds nothing when it is played. `DELETE
+/v1/blobs/{sha256}` does the same for a file while conversation sync is off; a file that a message, a
+turn or the profile names stays. An older relay answers 404 or 405, and the runtime tells it again
+every hour.
 
 If another device clears the synced copy while the Python runtime is offline,
 the relay may answer `unknown_cid` for a new message in an existing chat.
@@ -656,27 +664,26 @@ The admin console's Usage dates, day picker and People sign-up chart follow the
 relay's `DAY_OFFSET_H` calendar. Viewing them from a different browser timezone
 does not shift a day's label or move its sign-ups into an adjacent day.
 
-nanoMuse is a community project and charges nothing. The public relay at
-`cloud.nanomuse.cn` is paid for by the developer, so each account has a pool
-to draw on, for its lifetime, not by the day (relay 0.5):
+Puck charges nothing and runs no public relay. Whoever runs a server pays for the
+models it offers, so the operator can set a limit for each account, for its lifetime, not
+by the day (relay 0.5). These are the defaults; the operator sets all of them:
 
-| | `cloud.nanomuse.cn` |
+| | Default |
 |---|---|
-| sign-up | open to anyone with a mainland China mobile number or an e-mail address |
-| free allowance | **¥10 per account** at the time of writing, for hosted chat, screen operation, picture and video generation; it does not reset. The figure is the relay's to set (it can go up without an app update; the apps print what the relay says, `/v1/config`), and the account page always shows the current one |
-| invitations | each *new* person who signs up with your code adds **¥5** (again, the relay's figure) to your pool, and the same to theirs; both sides get it after your friend's first request, not at sign-up |
+| sign-up | open to anyone with an e-mail address, and with a mainland China mobile number where the operator set up SMS |
+| limit | `ALLOWANCE_CNY`, 10 by default, counted in yuan at the list prices of the models: hosted chat, screen operation, picture and video generation draw on it; it does not reset. 0 means no limit. The amount is between the operator and the provider; people see only how much of the limit is used |
 | when it is gone | bring your own key or a plan you already pay for: in mainland China, [Alibaba Cloud Bailian](own-key.md) first (one key covers chat, the hands, pictures and clips); elsewhere, [OpenRouter](https://openrouter.ai/keys) or OpenAI first (Bailian only signs up accounts from mainland China); a ChatGPT, Claude or Kimi plan signs in where the client has the flow; any OpenAI-compatible endpoint works; sign-in and your devices are unaffected |
-| members | the developer and the people they list have no allowance limit and use the same hosted models |
+| members | the people the operator lists have no limit and use the same hosted models |
 | rate | 30 requests per minute |
 | tokens | no ceiling; usage is metered and shown |
 
 Chat and screen calls are metered using the provider's token usage. Text-to-image calls are priced per picture. Video uses the provider's reported running time and resolution, which can differ from the requested duration. Model entries in `/v1/models` carry the relay's rates, and `/v1/estimate` previews a media request. The account keeps its existing balance when the relay changes providers.
 
-*Settings → nanoMuse Cloud* shows what was used of the pool in ¥ and $, what
-is left, and how the pool grows. At 80 % the app says so once; when the pool
-is spent the relay refuses with `allowance_exhausted` and the app shows the
-ways on: your own key, a plan you already pay for, or an invitation (+¥5 for
-each of you, or whatever the relay says that day). Which provider comes first
+*Settings → Puck Server* shows how much of the limit is used, in percent, only
+when there is a limit and the server offers models. At 80 % the app says so
+once; when the limit is reached the relay refuses with `allowance_exhausted`
+and the app shows the ways on: your own key or a plan you already pay for. The
+operator can raise the limit. Which provider comes first
 follows where you are (0.1.34: the relay's `region`, read from the number's
 country code or from an offline copy of ip2region on its own disk; nothing is
 sent anywhere): a mainland China account is pointed to Alibaba Cloud Bailian
@@ -701,18 +708,19 @@ A provider whose vendor wants one stable id per conversation (the catalogue's
 that header named: the phone apps of 1.0.1 and before read `providers` only and
 do not send the id, so they never offer it; the apps that send it append the
 list to `providers`.
-Other relays may set other rules
-(`ALLOWANCE_CNY`, `INVITE_BONUS_CNY`, `SIGNUP_OPEN`, `ALLOWED_IDENTIFIERS`;
-all three figures adjustable while the relay runs, relay 0.15; see
-[`cloud/README.md`](../cloud/README.md)). The operator can see who invited
-whom: the admin page's *Invites* view ranks the inviters by the accounts their
-code brought, with how many of those ever made a request, how many are still
-pending (no first request yet, so no bonus yet) and how many were seen from
-one of the inviter's own addresses, and an account's page names its inviter
-and lists the people it brought (`GET /v1/admin/invites`). Padding one's own
-pool is not worth the trouble: the bonus is paid once the invitee has
-accumulated real successful provider spend (`INVITE_SETTLE_MIN_SPENT_UY`, 200
-micro-yuan by default) from a network address different from the inviter's.
+The rules are the operator's
+(`ALLOWANCE_CNY`, `SIGNUP_OPEN`, `ALLOWED_IDENTIFIERS`;
+the first two adjustable while the relay runs, relay 0.15; see
+[`cloud/README.md`](../cloud/README.md)).
+
+Up to relay 0.37 people could invite others with a code and both got credit for
+it. Since 0.38 no code is made or taken. An older app that sends one signs in as
+if it had not, `GET /v1/me/invite` answers with an empty code, and the bonus
+amounts in `/v1/config` and `/v1/me` are 0. Credit that was earned stays, and a
+bonus still open from before is paid by the old rule: once the invited account
+has made real requests (`INVITE_SETTLE_MIN_SPENT_UY`, 200 micro-yuan by default)
+from another network address. A code never decided who may sign in. That is done
+by `SIGNUP_OPEN=0` with `ALLOWED_IDENTIFIERS`, which stays.
 
 Password sign-in reserves a network attempt before checking a password, so
 concurrent guesses share the `LOGIN_FAIL_PER_IP_HOUR` limit. Successful checks
@@ -744,26 +752,6 @@ out, and the route says nothing about whether the number has an account or wheth
 it is off; the person is told `403 account_disabled` when they sign in with a code,
 or with the right password (a wrong one is answered like any wrong password).
 
-nanoMuse asks for one thing in return: a star on
-[GitHub](https://github.com/nano-muse/nanoMuse), which is what helps the
-project be found. The moments are the relay's to set, not the app's (0.1.35):
-`GET /v1/nudges` says when an ask is fair: after the third, tenth and
-thirtieth task it finishes for you, on the seventh and thirtieth day you open
-it, when a goal is reached, when a new face is drawn, once on the account page,
-and when the pool is spent, with at least a week between two asks and at most
-four per device. Each ask is a card where it happens; "Not now" counts as one,
-and none comes back after you have been to the page or said "I already
-starred" (per device; the account does not carry the flag). The operator changes the
-policy on the admin page (*Settings › Star asks*) without an app update; every
-app keeps the same defaults built in for when the relay cannot be reached. The
-policy says *when* and, if the operator wants, *what*: the words on the card
-are each app's own, in its language, unless the policy carries a sentence:
-`star.text` (English) and `star.text_zh` (简体中文), each at most 200
-characters, empty by default. An app in Chinese shows `text_zh` when it is
-set, else `text` when it is set, else its own sentence; an app in any other
-language shows `text` when it is set, else its own. Only the sentence on the
-card changes; its title and buttons stay the app's. Apps built against relay
-0.22 and earlier ignore the two fields.
 
 ## Controls
 
@@ -780,7 +768,7 @@ why. What an app sees when one of the five pauses is off:
 
 | switch | what the app gets while it is off |
 |---|---|
-| **Free allowance** | a limited account (no key of its own, not a member) asking a model gets **429 `allowance_exhausted`** with `paused: true` and `reason: "allowance_paused"`, the same shape as a spent pool, so every app shows its own-key card as it does today, with a message saying the allowance is paused for now rather than spent. Members, sign-in, devices and sync are unaffected |
+| **Shared models** (`free_allowance`) | a limited account (no key of its own, not a member) asking a model gets **429 `allowance_exhausted`** with `paused: true` and `reason: "allowance_paused"`, the same shape as a spent pool, so every app shows its own-key card as it does today, with a message saying the operator has paused the models for now. Members, sign-in, devices and sync are unaffected |
 | **Sign-ups** | a phone number or an e-mail address that has no account yet gets **403 `signup_closed`** from `POST /v1/auth/code` and from `/v1/auth/verify`, before any code is sent; `signup_open` in `/v1/config` turns false. Every existing account signs in and works as before |
 | **Cloud service** | every API call answers **503 `service_paused`** with `paused: true`, except the health check, `/v1/config`, the admin console and `/v1/admin/*`; every hub socket is closed with `4003 hub_paused`. Nothing is deleted; a signed-in app keeps its key and signs back in when the switch returns |
 | **Conversation sync** | `/v1/sync/*` pushes and pulls answer **503 `sync_paused`**; `GET /v1/sync/state` still answers and says `paused: true`. What is stored stays; each device keeps working on its own |
@@ -792,10 +780,10 @@ before it tries. The apps handle the codes as any refusal: the phones and the
 console show the relay's sentence; the `allowance_exhausted` shape is the one
 they already draw a card for.
 
-The sixth switch, **nanoMuse clients only** (relay 0.28, on by default), works
-the other way round: while it is on, the models answer the nanoMuse apps, the
+The sixth switch, **Puck clients only** (relay 0.28, on by default), works
+the other way round: while it is on, the models answer the Puck apps, the
 desktop app, the Python runtime and the web console in a browser, and any
-other software calling `/v1/chat/completions` with a nanoMuse key (a pool
+other software calling `/v1/chat/completions` with a Puck key (a pool
 worker, an SDK, a script, the unbranded upstream app) gets **403
 `client_not_supported`** with the client's name under `client` and a sentence
 saying to use a key of its own there. The relay reads the `User-Agent` for
@@ -813,7 +801,7 @@ filter does not prove application identity; account authentication, allowance
 checks and request limits still apply.
 
 **Thresholds.** A rule says *when the account count reaches N, do one
-thing*: close sign-ups, pause the allowance, pause sync, or only notify. Rules
+thing*: close sign-ups, pause the shared models, pause sync, or only notify. Rules
 are checked when an account is created and once a minute; a rule fires once
 (the count it fired at and the time are kept and shown), and *re-arm* or a
 changed threshold lets it fire again. Every firing writes an audit line and a
@@ -864,9 +852,8 @@ The relay is also the meeting point for the account's devices: the **hub** at
 turns it off, `HUB_FRAME_LIMIT` caps one frame (files and screenshots travel
 inside frames, 16 MB by default).
 
-The apps talk to `https://cloud.nanomuse.cn` by default. *Use a different
-server* under the phone's sign-in form takes the address of a relay you run
-yourself ([android.md](android.md), [ios.md](ios.md)); the desktop reads it from
+The apps have no server built in and ask for the address of yours. On a phone it is
+the first thing the start asks for ([android.md](android.md), [ios.md](ios.md)); the desktop reads it from
 the plugin's `config.baseURL` ([desktop.md](desktop.md)) and the web console is
 whatever relay serves it at `/app`.
 
@@ -876,28 +863,28 @@ The app's calls, all JSON:
 
 ```
 GET  /healthz                                                 → {ok, version, models[], paused[]}; no key
-GET  /v1/config                                               → {version, signup_open, paused[], allowance_cny, allowance_usd, invite_bonus_cny, invitee_bonus_cny, usd_cny, invite_url, own_key_docs, openrouter_url, privacy_url, repo_url, improve_default, code_ttl_s, password_min_len}; no key, a minute's cache
-POST /v1/auth/code          {identifier}                      → 204 (a disabled account gets the same 204 and nothing is sent); 400 phone_region, 403 not_invited | signup_closed, 429 code_too_often | domain_limited, 502 send_failed
-POST /v1/auth/verify        {identifier, code, device, invite?, device_id?, device_kind?} → {api_key, base_url, account, tokens, models, created, region}; the optional identity binds the key to that Hub device (hub.md); 400 code_wrong | code_expired | bad_device, 403 account_disabled
+GET  /v1/config                                               → {version, signup_open, paused[], allowance_cny, allowance_usd, invite_bonus_cny, invitee_bonus_cny, usd_cny, invite_url, own_key_docs, openrouter_url, privacy_url, repo_url, improve_default, code_ttl_s, password_min_len, sign_in}; no key, a minute's cache
+POST /v1/auth/code          {identifier}                      → 204 (a disabled account gets the same 204 and nothing is sent); 400 bad_identifier | phone_region | channel_unsupported, 403 not_invited | signup_closed, 429 code_too_often | domain_limited, 502 send_failed
+POST /v1/auth/verify        {identifier, code, device, device_id?, device_kind?} → {api_key, base_url, account, tokens, models, created, region}; the optional identity binds the key to that Hub device (hub.md); 400 code_wrong | code_expired | bad_device, 403 account_disabled
 POST /v1/auth/login         {identifier, password, device, device_id?, device_kind?} → the same; 401 bad_credentials, 429 locked, 400 bad_device
 POST /v1/auth/password      Bearer  {password, current?}      → 204; "" with current removes it; 400 password_short | password_long | password_weak | password_wrong | password_required
 POST /v1/auth/session-key   Bearer  {device?, ttl_s?}         → {api_key, expires_at}; a key that lapses on its own (90 days at most), issued with a computer Hub reservation that its runtime may replace once with a free id; 403 session_from_session
 GET  /v1/me                 Bearer                            → {region: cn | intl | unknown, account{…, has_password, sessions, signed_in_via}, usage{today, total by kind / model}, tokens, spend{…, ways, guidance}, invite, contribute, models, defaults, base_url, clips, recent, nudges, paused[]}
-GET  /v1/me/invite          Bearer                            → {code, url, invites, bonus_cny, invitee_bonus_cny, bonus_when: "first_use", settled, pending, earned_cny, friends[]}
+GET  /v1/me/invite          Bearer                            → for older apps: no code, no address, every count and bonus 0
 GET  /v1/estimate           Bearer  ?images=5&clips=4&image_model=&video_model=&size=  → {cny, usd, parts[{kind, model, count, seconds?, cny}], left_cny, grant_cny, unlimited, affordable}; nothing charged
-POST /v1/me/contribute      Bearer  {on}                      → {on, samples, default_on, keeps[], privacy_url}; the "help improve" switch
-DELETE /v1/me/samples       Bearer                            → {deleted}; every turn kept from this account
-GET  /v1/nudges                                               → {version, star{enabled, url, moments{signed_in, tasks[], new_look, exhausted, days_used[], goal_done}, cooldown_days, max_asks, text, text_zh}}; no key, cached an hour
+POST /v1/me/contribute      Bearer  {on}                      → {on: false, samples, …}; for older apps, always off
+DELETE /v1/me/samples       Bearer                            → {deleted, turns, files}; the record, and what an older version kept
+GET  /v1/nudges                                               → for older apps that ask when to ask for a star: never; no key, cached an hour
 GET  /v1/me/profile         Bearer  ?face=false               → {rev, device, name, avatar, …, face?, connectors: [{id, label, url, auth, device, device_id, enabled, at}]}
 PUT  /v1/me/profile         Bearer  {device, name?, avatar?, …, face?, connectors?}  → {rev, device}; a field that is absent keeps what is stored (relay 0.25); a device's connectors replace only its own; 400 no_secrets_in_profile, too_many_connectors
 DELETE /v1/me/profile       Bearer                            → 204
 GET  /v1/me/docs            Bearer  ?since_rev=0&meta=false   → {rev, docs: [{name, rev, content?, sha256, updated_at, device}]}
 PUT  /v1/me/docs/{name}     Bearer  {content, base_rev?, device?} → {name, rev, sha256, updated_at, device, changed}; 400 bad_doc_name, no_secrets_in_docs; 409 doc_conflict (with current); 413 too_large
 DELETE /v1/me/docs          Bearer                            → {deleted}; deletes all synced documents
-GET  /v1/me/push            Bearer                             → {available, phones: [{device, preview, updated_at, end}]}
-PUT  /v1/me/push/phone      Bearer  {token, environment, preview, device} → the same; an iPhone's APNs token
+GET  /v1/me/push            Bearer                             → {available, settled, phones: [{device, preview, updated_at, end}]}; `settled: true`: `send` can take a notification back
+PUT  /v1/me/push/phone      Bearer  {token, environment, preview, device, forms?} → the same; an iPhone's APNs token; `forms` are the forms of a question it has buttons for, `ask` and `open` ([below](#answering-on-the-notification))
 POST /v1/me/push/phone/remove  Bearer  {token}                 → the same
-POST /v1/me/push/send       Bearer  {title, body, kind, tag, url, badge} → {sent, phones, error?}; kind: approval, question, background, test
+POST /v1/me/push/send       Bearer  {title, body, kind, tag, url, badge, id?, form?, until?} → {sent, phones, error?}; kind: approval, question, background, test; or {kind: "settled", ids, badge?} when questions were answered or ran out
 POST /v1/push/wake          -       {token, environment, kind} → {sent}; only with PUSH_GATEWAY_OPEN=1: another relay wakes a phone, without any text
 GET  /v1/me/connectors      Bearer  ?kind=phone                → {connectors: [{name, note?, label?, url, headers?, shared?, device?}], can_share, share_new}; the MCP servers this device connects to: those a self-hosted relay's operator set up in the CLOUD_CONNECTORS file, by account and device kind, and those the person shared from any device (`shared`). For the same name or address the operator's comes, so a device keeps its own key
 PUT  /v1/me/connectors/{name}  Bearer  {url, headers?, label?, note?} → {ok}; shares one HTTP server with every device of the account, encrypted at rest like provider keys; 400 bad_name, bad_url, url_userinfo, local_url, bad_headers; 409 connector_limit (32)
@@ -905,12 +892,19 @@ DELETE /v1/me/connectors/{name}  Bearer                      → {deleted}; the 
 DELETE /v1/me/docs/{name}   Bearer                            → {deleted}
 GET  /v1/me/models/roles    Bearer                            → which model answers the chat and which the background work; only with `CLOUD_MODEL_ROLES=1` and a runtime's `/models/v1` as `UPSTREAM_BASE`
 PUT  /v1/me/models/roles    Bearer  {role, source, model}     → the same view; `role` is `chat` or `background`, an empty `source` goes back to the stand-in
+GET  /v1/me/models/page     Bearer  ?speech=1&standin=1&call=1 → the page *Models*: every provider and every task of the runtime; same conditions as the model roles. The three flags say which newer tasks the app has words for, `call` (relay 0.41) the model for calls ([models.md](models.md#for-developers))
+POST /v1/me/models/page     Bearer  {op, ...}                 → one change and the page afterwards, with `error {code, detail}` when it was refused ([models.md](models.md#for-developers)); a key in it goes to the runtime's vault and is not kept here
 GET  /v1/me/plan             Bearer                            → the goals, routines and reminders the runtime keeps and carries out; same conditions as the model roles
-POST /v1/me/plan             Bearer  {op, id?, ...}            → the plan after the change; `op` is `goal_new`, `goal_change`, `goal_delete`, `goal_run` or the same with `routine_`, or one of the rooms' changes below; 400 bad change, 410 the entry is gone or already answered
-GET  /v1/me/rooms            Bearer                            → {stamp, tasks{waiting[], running[], planned[], done[]}, ideas{source, busy, ideas[], answered[]}, triggers{items[], available}, posts[]}; what the runtime works on, proposes and keeps, the same on every device
+POST /v1/me/plan             Bearer  {op, id?, ...}            → the plan after the change; `op` is `goal_new`, `goal_change`, `goal_delete`, `goal_run` or the same with `routine_`, or one of the rooms' changes below; 400 bad change, 410 `gone`: the entry is gone or already answered; for `approval_decide` with `reason`, `approved` and `on` ([below](#answering-on-the-notification))
+GET  /v1/me/avatar           Bearer                            → {available, image_model, video_model, worn, current}; the runtime's [avatar studio](avatar.md#on-the-iphone) and the drawing under way (relay 0.40); 404 `too_old`: the server behind this relay needs an update
+POST /v1/me/avatar           Bearer  {op, ...}                 → one step and the studio afterwards, with `error` when it was refused (`no_model`, `no_video`, `no_face`, `busy`, `over`); `op` is `begin`, `start`, `fill`, `choose`, `cancel`, `moods` or `clips`
+GET  /v1/me/avatar/{session}/{index}  Bearer                   → one of the pictures to choose from, passed through and not kept here; 410 for one that is gone
+GET  /v1/me/watches          Bearer                            → {enabled, revision, watches: [{id, kind, target, label, status, origin, last_checked, unavailable}]}; the public sources the runtime follows (relay 0.40); 404 `too_old` with an older server
+POST /v1/me/watches          Bearer  {op, ...}                 → one change and the list afterwards; `op` is `edit` (with the `revision` that was seen; `error` says why it was refused) or `take_over` with `watches`, the list a phone kept itself, answered by `results`: `taken`, `known`, `full` or `invalid` for each
+GET  /v1/me/rooms            Bearer                            → {stamp, tasks{waiting[], running[], planned[], done[]}, ideas{source, busy, ideas[], answered[]}, triggers{items[], available}, posts[], feed, vault_waits?}; what the runtime works on, proposes and keeps, the same on every device
 GET  /v1/me/files            Bearer                            → {files: [{path, name, size, modified, kind, starred, thread, thread_title, chat}]}; what the runtime made, and what is starred; never the browser's profile
 GET  /v1/me/files/{path}     Bearer                            → the file's bytes; 410 for one that is gone, hidden or in the browser's profile
-GET  /v1/me/providers       Bearer  ?since_rev=0              → {enabled, rev, count, providers: [{id, rev, updated_at, device, deleted, provider?, label?, protocol?, base_url?, append_v1?, api_key?, models?, custom_models?, capabilities?, custom_user_agent?, azure_mode?, enabled?}]}
+GET  /v1/me/providers       Bearer  ?since_rev=0              → {enabled, rev, count, keeps_keys, providers: [{id, rev, updated_at, device, deleted, provider?, label?, protocol?, base_url?, append_v1?, api_key?, models?, custom_models?, capabilities?, custom_user_agent?, azure_mode?, enabled?}]}
 PUT  /v1/me/providers/state Bearer  {enabled, device?}        → {enabled, rev, count}; false deletes every stored provider entry immediately
 PUT  /v1/me/providers/{id}  Bearer  {provider, label, protocol, base_url, api_key, ...} → {id, rev, updated_at, device, deleted, changed}; AES-256-GCM at rest; 400 local_url, url_userinfo, bad_api_key; 409 providers_sync_off, provider_limit
 DELETE /v1/me/providers     Bearer                            → {deleted, enabled, rev, count}; wipes all synced providers while keeping the switch unchanged
@@ -926,17 +920,30 @@ DELETE /v1/devices/{id}     Bearer                            → 204; 409 devic
 ```
 
 The rooms' changes go to `POST /v1/me/plan` as well, so a device has one way to change anything:
-`approval_decide {id, approved}`, `proposal_decide {id, approved}`, `task_stop {thread}`,
+`approval_decide {id, approved, reason?, device?, via?, seen?}` (yes or no; `by_hand: true` in that row says that a yes may take a [confirmation](sentinel.md#by-hand), with `amount` where a sum could be read; `covers` of the row in `tasks.waiting` says what a
+yes holds for, `task` or `once`, `whole` has a mail with every word, and `timeout` how many seconds the card waits),
+`safety_level_set {level}` (`cautious`, `balanced` or `independent`: how often Puck asks, on every device,
+[sentinel.md](sentinel.md#levels); the plan carries the level as `safety_level`, and an older runtime leaves it out),
+`notify_mail_text_set {on}` (whether a question about a mail shows on a phone how its text begins; the plan
+carries it as `notify_mail_text`, false until somebody turns it on),
+`voice_keep_set {days}` (how long recordings of voice messages stay: 0, 7, 30, 365 or -1 for always; the plan
+carries `voice {listen, speak, keep_days, kept, would_go}`, where `would_go` says how many each choice deletes at once),
+`proposal_decide {id, approved}`, `task_stop {thread}`,
 `idea_accept {id, idea?, language?}` (answers with `chat:<thread>`, `routine:<id>` or `goal:<id>`),
 `idea_dismiss {id, idea?}`, `idea_refresh`, `trigger_new`, `trigger_change`, `trigger_delete`,
-`trigger_run`, `file_star {path, on}` and `post_save {id?, title, body, area, ts, on}`. A routine carries a short `title`
+`trigger_run`, `file_star {path, on}`, `post_save {id?, title, body, area, ts, on}`, `feed_look` (look for
+new finds now), `feed_wishes {text, before}` (what the Feed is about, at most 2000 characters; `before` is the
+text the device showed, and a 400 says that it was changed meanwhile) and `proactivity_set {level}` (`off`, `low`, `default` or `high`). `feed` in `/v1/me/rooms` is
+the `discovery` of `GET /api/feed/posts` ([app.md](app.md#feed-discovery)) with that text as `wishes`; an older runtime leaves either out. A routine carries a short `title`
 beside its `text`; `routine_new` and `routine_change` take one, and an empty one goes back to the
 name from the text. A routine that runs when something happens is a `trigger`: its row in `/v1/me/rooms`
 carries `title` (empty for a watch nobody named, which each client calls by its own word) and `status`
 (`active` or `paused`), and `trigger_change` takes `text`, `match`, `title`, `lead_minutes` and `paused`. An answer
 counts once: the second device gets 410 and shows that it has been answered. The synced `plan`
 document carries `rooms {stamp, waiting}`; a device reads `/v1/me/rooms` again when the stamp changes,
-and `waiting` is the number in the tab's name.
+and `waiting` is the number in the tab's name. With a password vault beside the runtime the rooms also hold
+`vault_waits`, since when (Unix time) a request for a saved login is open, 0 when none is: it names neither the website
+nor the reason, and moves the stamp, so that a device knows when to ask the vault ([hub.md](hub.md)).
 
 `code_ttl_s` and `password_min_len` in `/v1/config` are the relay's `CODE_TTL_S`
 and `PASSWORD_MIN_LEN`; the web console prints them in its sign-in and password
@@ -981,8 +988,8 @@ Errors have the form `{"error": {"message", "type": "nanomuse_cloud", "code"}}`.
 Relay 0.22 adds the codes of the
 operator's [switches](#controls): `403 signup_closed`, `503 service_paused`,
 `503 sync_paused`, `503 hub_paused` (and the hub's close code `4003
-hub_paused`), and `allowance_exhausted` with `paused: true` when the free
-allowance is paused rather than spent; `/healthz`, `/v1/config` and `/v1/me`
+hub_paused`), and `allowance_exhausted` with `paused: true` when the shared
+models are paused; `/healthz`, `/v1/config` and `/v1/me`
 list the switches that are off under `paused`.
 
 **Before the model says anything (relay 0.31).** A streamed chat turn may begin with
@@ -1016,6 +1023,41 @@ itself; the frames are in [hub.md](hub.md). Conversations: `/v1/sync/state`,
 [Conversation sync](#conversation-sync) above.
 
 
+#### Answering on the notification
+
+The runtime sends a question with its `id`, the end of its waiting as `until` (seconds since 1970, also
+Apple's expiry) and a `form`:
+
+- `ask`: *No* and *Yes*, the category `puck.ask`. Only when the tool stated everything a yes agrees to,
+  nothing but a mail's text is left out and the rest fits (title 120 characters, text 250, 4096 bytes in all), and never for buying or
+  deleting for good.
+- `open`: *No*, the category `puck.open`; a tap opens the question.
+
+Title and text are a question in everyday words, in German or English. They hold no tool names and no
+arguments; for a mail they hold recipients, sender, subject and
+attachments, and the beginning of its text only while `notify_mail_text` is on. `mark` (64 hex digits)
+stands for the whole step, also for what the words leave out; it goes along with `ask` only.
+
+The relay turns `ask` into `open` for a phone without the preview and whenever it would have to cut,
+and sends no category and no id to a phone that registered no `forms`, or through `PUSH_GATEWAY`. The
+notification carries `puck: {kind, url, id, mark?}`.
+
+The phone answers with `approval_decide {id, approved, device, via: "notification", seen}`. `seen` is
+the SHA-256 (hex) of id, title and text of the notification it shows, and of `mark` when it has one,
+joined by line feeds. With this
+`via` a yes counts only when `seen` fits the question that is waiting; a no always counts. An answer
+that does not count gets 410 `gone` with a `reason`:
+
+- `answered`, with `approved` (what it was) and `on` (the device, `web` for the web app, or empty). The
+  same answer again from the same `device` gets 200: the first reply may have been lost.
+- `expired`: nobody waits for it any more, also after a restart of the runtime.
+- `changed`: the notification showed something else. The question goes on waiting.
+- `app`: this one can be allowed only in the app. The question goes on waiting.
+
+When a question ends, `settled` reaches the phones with `forms` as a silent push,
+`puck: {kind: "settled", ids, badge?}`, and the app removes their notifications. Apple promises no
+delivery for these, so nothing depends on it.
+
 ## Official announcements
 
 Android, iOS and desktop builds with announcement support read official notices from
@@ -1046,8 +1088,8 @@ lowercase letters, digits, underscores and hyphens, at most 64 characters. The r
 stores at most 100 notices. Times are Unix seconds; expiry must follow publication.
 Older clients keep working and simply do not request this endpoint.
 
-Setting `allowance_cny` to 0 in the console removes the personal monetary allowance;
+Setting `allowance_cny` to 0 in the console removes the limit per account;
 `signup_tokens=0` and `daily_cap_tokens=0` remove their respective token ceilings.
 Request frequency, concurrent-request limits, account restrictions and service controls
-continue to apply. The free-service pause switch still pauses non-member accounts when
-the personal allowance is unlimited.
+continue to apply. The switch *Shared models* still pauses non-member accounts when
+there is no limit.

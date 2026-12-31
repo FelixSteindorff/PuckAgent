@@ -25,10 +25,10 @@
           "id": "commute-brief",
           "emoji": "🚦",
           "title": "Before you leave each morning, I'll tell you the traffic, the weather and the first thing on your plate.",
-          "body": "A morning routine: I check the weather where you are, the traffic on your commute, glance at your calendar and boil the morning down to three sentences.",
+          "body": "A morning routine: I look at the weather where you are, your way to work and your day, and boil the morning down to a few sentences.",
           "kind": "ROUTINE",
           "time": "07:30",
-          "prompt": "Morning brief: check today's weather and commute traffic, read my calendar for today, and tell me in at most five sentences the three things that matter most and what to bring."
+          "prompt": "Morning brief before I leave: tell me briefly what matters for my day and my way to work, and what to bring. Use anything I have connected and decide yourself what is worth telling."
         },
         {
           "id": "parcel-track",

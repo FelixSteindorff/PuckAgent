@@ -68,6 +68,10 @@ final class NanoMuseServerReply {
             if let start = block.toolStartTime { block.toolDuration = Date().timeIntervalSince(start) }
             vm?.publishUnlessTransitioning()
         case "text":
+            if let pictures = body["pictures"] as? [String], !pictures.isEmpty {
+                open()
+                if let message { PuckPictures.shared.learn(pictures, in: message.id) }
+            }
             write(Self.trimmed(body["text"]), in: id, done: body["growing"] as? Bool != true)
         case "question":
             let text = Self.trimmed(body["text"])
@@ -76,7 +80,7 @@ final class NanoMuseServerReply {
             // Now it is the person's turn: no "is on it" under the question.
             cards[id]?.message.isAwaitingModelResponse = !pending
             vm?.publishUnlessTransitioning()
-            if pending, spoken.insert(id).inserted { NanoMuseVoiceOver.say(text) }
+            if pending, spoken.insert(id).inserted, !PuckReaderView.followsTheWork { NanoMuseVoiceOver.say(text) }
         case "approval":
             ask(body, server: server, connection: connection)
         case "approval_result":
@@ -92,17 +96,22 @@ final class NanoMuseServerReply {
 
     /// A step the server may not take on its own: the card, on this chat.
     private func ask(_ body: [String: Any], server: HubDevice, connection: @escaping @MainActor @Sendable () -> NanoMuseHub?) {
-        guard let id = body["approval_id"] as? String, let question = NanoMuseRemoteQuestion(body: body), let vm,
+        guard let id = body["approval_id"] as? String, var question = NanoMuseRemoteQuestion(body: body), let vm,
               asking.insert(id).inserted else { return }
         let session = vm.nmSessionKey
         Task { @MainActor [weak self] in
-            let outcome = await NanoMuseRemoteApprovals.shared.decide(question, from: server, sessionId: session)
             // A card that went away with the connection comes again with the next one.
-            self?.asking.remove(id)
-            guard let allow = outcome.allow else { return }
-            var args: [String: Any] = ["approval_id": id, "allow": allow]
-            if let reason = outcome.declineReason { args["reason"] = reason }
-            _ = try? await connection()?.call(to: server.id, action: "approve", args: args, timeout: 30)
+            defer { self?.asking.remove(id) }
+            while true {
+                let outcome = await NanoMuseRemoteApprovals.shared.decide(question, from: server, sessionId: session)
+                guard let allow = outcome.allow else { return }
+                var args: [String: Any] = ["approval_id": id, "allow": allow]
+                if let reason = outcome.declineReason { args["reason"] = reason }
+                let answer = try? await connection()?.call(to: server.id, action: "approve", args: args, timeout: 30)
+                // a plain yes was not enough after all: the same question, with what it takes
+                guard allow, answer?["error"] as? String == "confirm_needed", !question.byHand else { return }
+                question.byHand = true
+            }
         }
     }
 
@@ -210,16 +219,25 @@ final class NanoMuseServerReply {
         }
     }
 
+    /// The words the person hears, when the answer is read to them.
+    func readAloud(_ text: String, mid: String, spoken: Bool, personal: Bool) {
+        guard let vm else { return }
+        NanoMuseReadAloud.shared.answered(text, mid: mid, spoken: spoken, personal: personal, in: vm)
+    }
+
     /// The run is over with an answer: it takes the place of the words after the last step.
-    func answered(_ text: String) {
+    func answered(_ text: String, mid: String) {
         clearNote()
         settleSteps(.answered)
+        message?.nmPictures(of: mid)
         guard !text.isEmpty else {
+            if let last = message?.blocks.last, last.kind == .text { last.nmMid = mid }
             close()
             return
         }
         open()
         guard let message else { return }
+        message.nmPictures(of: mid)
         if let last = message.blocks.last, last.kind == .text {
             set(last, of: message, text, final: true)
         } else {
@@ -227,6 +245,7 @@ final class NanoMuseServerReply {
             message.blocks.append(block)
             set(block, of: message, text, final: true)
         }
+        message.blocks.last?.nmMid = mid
         close()
     }
 

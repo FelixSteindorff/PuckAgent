@@ -54,22 +54,15 @@ final class NanoMuseAppearance: ObservableObject {
     static let shared = NanoMuseAppearance()
 
     static let avatarSizeKey = "nanomuse.appearance.avatar_size"
-    static let headerModelKey = "nanomuse.appearance.header_model"
 
     /// The face's size in the big header. Default: extra large (76 pt).
     @Published var avatarSize: NanoMuseAvatarSize {
         didSet { UserDefaults.standard.set(avatarSize.rawValue, forKey: Self.avatarSizeKey) }
     }
 
-    /// Show the model answering under the name when the agent is idle. Default off.
-    @Published var headerModel: Bool {
-        didSet { UserDefaults.standard.set(headerModel, forKey: Self.headerModelKey) }
-    }
-
     private init() {
         let defaults = UserDefaults.standard
         avatarSize = NanoMuseAvatarSize.stored(defaults.string(forKey: Self.avatarSizeKey))
-        headerModel = defaults.bool(forKey: Self.headerModelKey)
     }
 }
 
@@ -109,10 +102,8 @@ struct NanoMuseAppearanceView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    NanoMuseRowDivider()
-                    NanoMuseToggleRow(title: AppLocalized("Show the model under the name"), isOn: $appearance.headerModel)
                 }
-                NanoMuseCaption(text: AppLocalized("How big the face is on the home header. Hidden keeps the name only.") + " " + AppLocalized("Muse shows only the name. Turn this on to see the model group and provider · model under it; tap them to switch. Off, the model is under ••• → Model and in Settings."))
+                NanoMuseCaption(text: AppLocalized("How big the face is on the home header. Hidden keeps the name only."))
             }
 
             // The chat.

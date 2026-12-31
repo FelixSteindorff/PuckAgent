@@ -58,6 +58,7 @@ struct NanoMuseFullscreenComposerView: View {
                                 .padding(.vertical, 6)
                                 .background(Color.primary.opacity(scheme == .dark ? 0.1 : 0.06))
                                 .clipShape(Capsule())
+                                .modifier(PuckChip(attachment: att, remove: onRemoveAttachment.map { remove in { remove(att) } }))
                             }
                         }
                         .padding(.horizontal, 16)

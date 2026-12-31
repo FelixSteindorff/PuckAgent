@@ -192,44 +192,6 @@ def test_unattended_rejects_other_or_mixed_reasons(reason):
     assert not login_handoff(reason)
 
 
-@pytest.mark.parametrize("mode", ["unattended", "unattended_local"])
-async def test_unattended_browser_and_phone_only_hand_over_for_local_login(
-    settings, mode, tmp_path
-):
-    settings.sentinel.mode = mode
-    gate = make_sentinel(settings, AutoApproveUI())
-    link = PhoneLink(shots_dir=settings.agent.workspace / "screenshots")
-    FakePhone(link, [HOME_SCREEN])
-    holds, events = make_holds()
-    phone = PhoneAct(
-        link=link,
-        gui=GUISettings(),
-        holds=holds,
-        can_hand_over=gate.allows_handoff_reason,
-        hand_over_timeout=0.01,
-    )
-    browser, frames = tool_with(FakeBackend(), tmp_path)
-    browser.holds = holds
-    browser.can_hand_over = gate.allows_handoff_reason
-    browser.hand_over_timeout = 0.01
-    for run in ("hub", "goal", "person"):
-        token = gate.begin_task("Check my account", run=run)
-        try:
-            for tool in (browser, phone):
-                for reason in ("", "Grant permission", "输入支付验证码", "选择登录选项"):
-                    assert not (await tool.execute(action="hand_over", reason=reason)).ok
-                if run != "person":
-                    assert not (await tool.execute(action="hand_over", reason="请登录")).ok
-            assert not events and not frames
-            if run == "person":
-                for tool in (browser, phone):
-                    result = await tool.execute(action="hand_over", reason="请输入登录验证码")
-                    assert result.ok
-                assert [ev["tool"] for ev in events if ev["status"] == "on"] == ["browser", "phone"]
-        finally:
-            gate.end_task(token)
-
-
 # ----------------------------------------------------------------------------- the tools
 async def test_browser_tool_waits_for_the_user_and_hands_over(tmp_path: Path):
     tool, frames = tool_with(FakeBackend(), tmp_path)
@@ -455,3 +417,80 @@ def test_holds_api_and_hello_state(server):
     r = client.post("/api/browser/main/control", json={"action": "handed_back"})
     assert r.status_code == 200 and r.json()["hold"]["status"] == "off"
     assert not svc.app.holds.is_held("main", "browser")
+
+
+def test_only_a_hand_over_by_the_agent_is_pushed(server, monkeypatch):
+    client, svc, _ = server
+    pushed: list[dict[str, Any]] = []
+    monkeypatch.setattr(svc.push, "notify", lambda title, body, **kw: pushed.append({"body": body}))
+    sub = {"endpoint": "https://push.example/1", "keys": {"p256dh": "x", "auth": "y"}}
+    client.post("/api/push/subscribe", json={"subscription": sub})
+    assert svc.push.reachable
+
+    hold = svc.app.holds.open("main", "browser", by="agent", reason="sign in to the shop")
+    assert [p["body"] for p in pushed] == ["sign in to the shop"]
+    svc.app.holds.done(hold.id)
+    client.post("/api/holds", json={"thread": "main", "tool": "browser"})
+    assert len(pushed) == 1
+
+
+def test_the_page_as_controls_is_for_the_one_who_has_it(server, monkeypatch):
+    client, svc, _ = server
+    client.put("/api/connections/browser", json={"enabled": True})
+    done: list[dict[str, Any]] = []
+
+    async def page(_: Any) -> dict[str, Any]:
+        return {"url": "https://shop.example/", "items": []}
+
+    async def action(_: Any, name: str, **body: Any) -> dict[str, Any]:
+        done.append({"action": name, **body})
+        return await page(_)
+
+    async def sites(_: Any) -> list[dict[str, Any]]:
+        return [{"site": "shop.example", "signed_in": True, "since": ""}]
+
+    async def sign_out(_: Any, site: str) -> None:
+        done.append({"out": site})
+
+    for name, fake in {
+        "user_page": page,
+        "user_page_action": action,
+        "signed_in_sites": sites,
+        "sign_out_site": sign_out,
+    }.items():
+        monkeypatch.setattr(type(svc.browser), name, fake)
+    fill = {"action": "fill", "ref": "a-1", "text": "s3cret"}
+    url = "/api/browser/main/page"
+    assert client.get(url).status_code == client.post(url, json=fill).status_code == 409
+    assert done == []
+
+    client.post("/api/holds", json={"thread": "main", "tool": "browser"})
+    assert client.get(url).json()["url"] == "https://shop.example/"
+    answer = client.post(url, json=fill)
+    assert answer.status_code == 200 and "s3cret" not in answer.text
+    assert done[0]["action"] == "fill" and done[0]["text"] == "s3cret"
+    assert "s3cret" not in client.get("/api/threads/main/events").text
+    assert client.post(url, json={"action": "run"}).status_code == 422
+
+    # signing out waits until nobody has the page
+    assert client.get("/api/browser-sites").json()["sites"][0]["site"] == "shop.example"
+    assert client.delete("/api/browser-sites/shop.example").status_code == 409
+    client.post("/api/browser/main/control", json={"action": "handed_back"})
+    assert client.delete("/api/browser-sites/shop.example").status_code == 200
+    assert done[-1] == {"out": "shop.example"}
+
+
+def test_pictures_of_what_a_person_typed_go_with_the_hold(server):
+    from nanomuse.tools.browser import BrowserFrame
+
+    client, svc, _ = server
+    hold = client.post("/api/holds", json={"thread": "main", "tool": "browser"}).json()
+    for private in (False, True):
+        svc.ui.on_browser_frame(
+            BrowserFrame("https://a.example/", "A", "x", b"jpeg", True, "main", private=private)
+        )
+    old, typed = svc.ui.browser_frames["main"]
+    assert client.get(f"/api/browser/main/frames/{typed}.jpg").status_code == 200
+    client.post(f"/api/holds/{hold['id']}/done")
+    assert client.get(f"/api/browser/main/frames/{typed}.jpg").status_code == 404
+    assert client.get(f"/api/browser/main/frames/{old}.jpg").status_code == 200

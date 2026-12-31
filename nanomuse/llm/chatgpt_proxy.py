@@ -21,6 +21,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from loguru import logger
 
+from nanomuse.llm import effort
 from nanomuse.llm.chatgpt import (
     BUILTIN_MODELS,
     MODELS_CLIENT_VERSION,
@@ -125,15 +126,20 @@ class ModelList:
         self.proxy = proxy or None
         self._cached: list[str] = []
         self._at = 0.0
+        #: model → what the list says of it (how long it can think), from the last answer
+        self.about: dict[str, list[str]] = {}
 
     async def ids(self) -> list[str]:
+        return await self.listed() or list(BUILTIN_MODELS)
+
+    async def listed(self) -> list[str]:
+        """What OpenAI lists for this sign-in; empty when it did not answer."""
         if self._cached and time.monotonic() - self._at < MODELS_CACHE_S:
             return list(self._cached)
         ids = await self._fetch()
         if ids:
             self._cached, self._at = ids, time.monotonic()
-            return list(ids)
-        return list(BUILTIN_MODELS)
+        return list(ids)
 
     async def _fetch(self) -> list[str]:
         try:
@@ -164,12 +170,15 @@ class ModelList:
                 await http.aclose()
         rows = data.get("models") if isinstance(data, dict) else None
         out: list[str] = []
+        self.about = {}
         for row in rows if isinstance(rows, list) else []:
             if not isinstance(row, dict) or row.get("visibility") in ("hide", "none"):
                 continue
             model_id = str(row.get("slug") or row.get("id") or "").strip()
             if model_id and model_id not in out:
                 out.append(model_id)
+                if facts := effort.listed(row):
+                    self.about[model_id] = facts
         return out
 
 

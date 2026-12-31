@@ -74,7 +74,8 @@ export interface HarnessBridge {
   /** Absent from older shells; null snapshots keep the existing external update path. */
   updates?: WindowsUpdateBridge
   /** `appImage` (1.0.0): the Linux build runs from an AppImage, so an update should be one too. */
-  info(): Promise<{ version: string; platform: string; arch: string; appImage?: boolean }>
+  // `build`, `base` and `installed` since 1.1.0; `installed` is another version put here while this one runs (Linux)
+  info(): Promise<{ version: string; build?: number; base?: string; platform: string; arch: string; appImage?: boolean; installed?: { version: string; build?: number } }>
   // `helper` since 0.1.38: true when "nanoMuse Computer Use" (the shell's helper app) holds the
   // grants — the rows to switch on in the panes are its, and a grant needs no app restart
   permissions(): Promise<Record<PermissionKind, PermissionState> & { helper?: boolean; helperPath?: string; helperError?: string; screenError?: string; responsibleApp?: { pid?: number; name: string; bundleId?: string; path?: string }; adhocSigned?: boolean; restartingHelper?: boolean; screenNeedsRestart?: boolean; accessibilityNeedsRestart?: boolean; sessionLocked?: boolean; staleAccessibility?: boolean; staleScreen?: boolean; mainAppGrantedOnly?: { accessibility: boolean; screen: boolean } }>
@@ -95,6 +96,9 @@ export interface HarnessBridge {
   // since 0.1.33
   // New shells report whether the restart completed; older shells return void.
   relaunch?(): Promise<boolean | void>
+  // since 1.1.0: into the version that was installed meanwhile
+  relaunchInstalled?(): Promise<boolean>
+  onInstalled?(listener: (installed: { version: string; build?: number } | null) => void): () => void
   // since 0.1.34
   guidePermissions?(): Promise<Record<PermissionKind, PermissionState>>
   setContentProtection?(on: boolean): Promise<void>

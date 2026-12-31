@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Puck</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body class="small">
+<main>
+  <h1 data-t="settings.title"></h1>
+  <div class="switch"><input type="checkbox" id="background" aria-describedby="background-help"><label for="background" data-t="settings.background"></label><p id="background-help" class="muted" data-t="settings.background.help"></p></div>
+  <div class="switch"><input type="checkbox" id="autostart" aria-describedby="autostart-help"><label for="autostart" data-t="settings.autostart"></label><p id="autostart-help" class="muted"></p></div>
+  <div class="switch"><input type="checkbox" id="notifications" aria-describedby="notifications-help"><label for="notifications" data-t="settings.notifications"></label><p id="notifications-help" class="muted"></p></div>
+  <div class="switch"><input type="checkbox" id="shortcut" aria-describedby="shortcut-help"><label for="shortcut" data-t="settings.shortcut"></label><p id="shortcut-help" class="muted"></p>
+    <label class="plain" for="shortcutKey" data-t="settings.key"></label><select id="shortcutKey"></select></div>
+  <div class="switch"><input type="checkbox" id="tray" aria-describedby="tray-help"><label for="tray" data-t="settings.tray"></label><p id="tray-help" class="muted" data-t="settings.tray.help"></p></div>
+  <div class="switch"><input type="checkbox" id="newVersions" aria-describedby="newVersions-help"><label for="newVersions" data-t="settings.newVersions"></label><p id="newVersions-help" class="muted" data-t="settings.newVersions.help"></p></div>
+  <fieldset class="part" aria-labelledby="computer-title">
+    <div class="switch"><input type="checkbox" id="useComputer" aria-describedby="useComputer-help computer-state"><label for="useComputer" id="computer-title" data-t="settings.useComputer"></label><p id="useComputer-help" class="muted" data-t="settings.useComputer.help"></p>
+      <p id="computer-state" class="muted"></p><p id="computer-level" class="muted" hidden></p></div>
+    <div class="buttons" id="computer-buttons" hidden>
+      <button id="acceptLevel" type="button" aria-describedby="computer-level" data-t="settings.acceptLevel" hidden></button>
+      <button id="showCopies" type="button" data-t="settings.showCopies"></button>
+    </div>
+  </fieldset>
+  <div class="buttons">
+    <button id="close" type="button" data-t="close"></button>
+  </div>
+  <p id="problem" class="problem" role="alert"></p>
+  <p id="status" class="muted" role="status"></p>
+</main>
+<script src="strings.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>

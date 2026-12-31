@@ -101,7 +101,7 @@ private struct OffloadPermissionDialogContent: View {
                 Button {
                     OffloadPermissionManager.shared.respond(to: request.id, allowed: true)
                 } label: {
-                    Text("Allow in Session")
+                    Text(AppLocalized("approval.yes")) // nanoMuse: yes or no, as on every card
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -112,7 +112,7 @@ private struct OffloadPermissionDialogContent: View {
                 Button {
                     OffloadPermissionManager.shared.respond(to: request.id, allowed: false, reason: declineReason) // nanoMuse
                 } label: {
-                    Text("Deny in Session")
+                    Text(AppLocalized("approval.no")) // nanoMuse
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)

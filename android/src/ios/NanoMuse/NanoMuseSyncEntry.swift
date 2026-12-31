@@ -34,6 +34,12 @@ struct NanoMuseSyncEntry: Codable {
         pushedTitle != title || restoring.contains(cid)
     }
 
+    /// The person named the chat here and the relay does not know yet: a title the server
+    /// made (`title_auto`, relay 0.40) does not replace that name, which goes up next.
+    func renamedHere(_ title: String) -> Bool {
+        !title.isEmpty && title != (pushedTitle ?? "")
+    }
+
     func titleToSend(_ title: String) -> String? {
         // A missing parent needs an ID, not a copy of its cleared title.
         title.isEmpty || pushedTitle == title ? nil : title

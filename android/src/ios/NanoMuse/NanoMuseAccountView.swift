@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// The sections of the account page under the identity line, in the order of the Android
-/// account screen: the password, the devices holding a key, a star row (once, as the policy
-/// says), the pool in yuan with the ways on when it runs low (your own key, an invitation — and
-/// a star, once), the invite code, what was used by kind and by model, the account's timeline.
+/// account screen: the password, the devices holding a key, the operator's limit when there is
+/// one, with the ways on when it is nearly used, what was used by kind and by model, the
+/// account's timeline.
 /// Lives inside `NanoMuseCloudView`'s `Form`, which adds the links and the ways out below.
 /// Everything comes from the relay each time the page opens; nothing of it is kept on the phone.
 struct NanoMuseAccountSections: View {
@@ -15,144 +15,56 @@ struct NanoMuseAccountSections: View {
     @State private var events: [NanoMuseEvent] = []
     @State private var error: String?
     @State private var usageScope = 0
-    @State private var starAsk = false
-    /// The allowance is used up and the policy says this is a moment to ask: the star row under the ways on.
-    @State private var exhaustedAsk = false
-    /// The vendor (or plan) whose sheet is open, from the ways on.
-    @State private var pick: NanoMuseVendorPick?
 
     var body: some View {
         Group {
             passwordSection
             sessionsSection
-            if starAsk {
-                Section {
-                    NanoMuseStarCard(text: NanoMuseStar.words(for: .signedIn)) {
-                        starAsk = false
-                    }
-                }
-            }
-            allowanceSection
-            if let invite = sheet?.invite { inviteSection(invite) }
+            limitSection
             usageSection
             if !events.isEmpty { timelineSection }
         }
         .task { await load() }
-        .sheet(item: $pick) { p in NanoMuseVendorSheet(vendor: p.vendor, signIn: p.auth) }
     }
 
-    // MARK: - Allowance
+    // MARK: - The operator's limit
 
     @ViewBuilder
-    private var allowanceSection: some View {
-        Section {
-            if let sheet {
-                if sheet.member || sheet.spend?.unlimited == true {
-                    Text(AppLocalized("Member: no cap on this account."))
-                        .font(.subheadline)
-                } else if let spend = sheet.spend, let grant = spend.grant, grant > 0 {
-                    let left = spend.remaining ?? 0
+    private var limitSection: some View {
+        if let sheet {
+            if sheet.offersModels, let spend = sheet.spend, let used = spend.limitUsed {
+                Section {
                     VStack(alignment: .leading, spacing: 6) {
-                        ProgressView(value: min(spend.total / grant, 1))
-                        Text(String(format: AppLocalized("%@ of %@ left"), yuan(left), yuan(grant)))
+                        ProgressView(value: Double(used), total: 100)
+                            .accessibilityHidden(true)
+                        Text(String(format: AppLocalized("The operator of this server set a limit for your account. %d%% of it is used."), used))
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        if let usd = spend.usdCny, usd > 0 {
-                            let spent = yuan(spend.total)
-                            let dollars = (spend.total / usd).formatted(.number.precision(.fractionLength(2)))
-                            Text(String(format: AppLocalized("%@ spent (about $%@)"), spent, dollars))
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                        }
                     }
                     .padding(.vertical, 4)
-                    if spend.low { waysOn(spend) }
-                } else if let spend = sheet.spend {
-                    Text(String(format: AppLocalized("Spent so far: %@. No allowance figure from this relay."), yuan(spend.total)))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else if let account {
-                    // an older relay: tokens, as before
-                    let remaining = account.remaining.formatted()
-                    let granted = account.granted.formatted()
-                    Text(account.unlimited ? AppLocalized("No limit on this account") : String(format: AppLocalized("%@ of %@ tokens left"), remaining, granted))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    if spend.low { waysOn }
+                } header: {
+                    Text(AppLocalized("Usage limit"))
                 }
-            } else if let error {
-                Text(error).foregroundStyle(.red).font(.subheadline)
-            } else {
-                HStack { ProgressView(); Text(AppLocalized("Loading…")).foregroundStyle(.secondary) }
             }
-        } header: {
-            Text(AppLocalized("Allowance"))
+        } else {
+            Section {
+                if let error {
+                    Text(error).foregroundStyle(.red).font(.subheadline)
+                } else {
+                    HStack { ProgressView(); Text(AppLocalized("Loading…")).foregroundStyle(.secondary) }
+                }
+            }
         }
     }
 
-    /// When the pool is low or spent: the ways on as the relay lists them for the region
-    /// (`spend.guidance`, contract C11; the bundled catalogue when it sent none) — your own
-    /// key, a plan you already pay for, an invitation — and, once, a star.
-    @ViewBuilder
-    private func waysOn(_ spend: NanoMuseSheet.Spend) -> some View {
+    /// When the limit is nearly or fully used: another model is chosen on the server.
+    private var waysOn: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(spend.exhausted
-                ? AppLocalized("The allowance is used up. Two ways to keep going, and a third if you like the project.")
-                : AppLocalized("Most of the allowance is spent. Good time to set up a way on."))
+            Text(AppLocalized("The operator can raise it. You can also choose a model of your own provider. Sign-in and your devices keep working either way."))
                 .font(.subheadline)
-            // Contract C5: mainland China hears about Alibaba Cloud Bailian first; everyone else about OpenRouter.
-            let ways = NanoMuseWays.resolve(guidance: spend.guidance ?? NanoMuseAllowance.storedGuidance(), catalogue: NanoMuseCatalogue.bundled, mainland: NanoMuseRegion.isMainland, chinese: NanoMuseCatalogue.chinese)
-            NanoMuseWaysList(
-                ways: ways,
-                inviteBonusCny: spend.inviteBonusCny ?? sheet?.invite?.bonusCny ?? 5,
-                inviteeBonusCny: spend.inviteeBonusCny,
-                inviteBelow: sheet?.invite != nil,
-                docs: spend.ownKeyDocs ?? (ways.docs.isEmpty ? NanoMuseLinks.ownKeyDocs : ways.docs),
-                compact: false
-            ) { pick = $0 }
-            // nanoMuse: the policy's gate (NanoMuseStar / contract C1), not a bare "starred" check
-            if spend.exhausted && exhaustedAsk {
-                Label {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(NanoMuseStar.words(for: .exhausted))
-                            .font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
-                            Button(AppLocalized("Star on GitHub")) { NanoMuseStar.open() }
-                                .font(.caption.weight(.medium))
-                            Button(AppLocalized("I already starred")) { NanoMuseStar.markStarred(); exhaustedAsk = false }
-                                .font(.caption.weight(.medium))
-                        }
-                    }
-                } icon: { Image(systemName: "star") }
-            }
+            NavigationLink(AppLocalized("Models")) { NanoMuseModelsView() }
         }
         .padding(.vertical, 4)
-    }
-
-    // MARK: - Invite
-
-    private func inviteSection(_ invite: NanoMuseSheet.Invite) -> some View {
-        Section {
-            HStack {
-                Text(invite.code).font(.body.monospaced())
-                Spacer()
-                Button {
-                    UIPasteboard.general.string = invite.code
-                } label: { Label(AppLocalized("Copy"), systemImage: "doc.on.doc") }
-                .labelStyle(.iconOnly)
-            }
-            if !invite.url.isEmpty {
-                ShareLink(item: URL(string: invite.url) ?? NanoMuseStar.repoURL) {
-                    Label(AppLocalized("Share the link"), systemImage: "square.and.arrow.up")
-                }
-            }
-        } header: {
-            Text(AppLocalized("Invite a friend"))
-        } footer: {
-            let bonus = yuan(invite.bonusCny)
-            let earned = yuan(invite.earnedCny)
-            let invited = invite.invites.formatted()
-            Text(String(format: AppLocalized("When a friend signs up with your code and makes their first request, you both get %@. %@ invited · %@ earned."), bonus, invited, earned))
-        }
     }
 
     // MARK: - Usage
@@ -192,7 +104,6 @@ struct NanoMuseAccountSections: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(yuan(row.costCny)).foregroundStyle(.secondary)
         }
     }
 
@@ -345,52 +256,10 @@ struct NanoMuseAccountSections: View {
             let next = try await NanoMuseCloud.sheet()
             sheet = next
             account = NanoMuseCloud.account
-            // nanoMuse: contract C1 — the policy's gate decides, once per moment
-            if NanoMuseStar.shared.signedIn() { starAsk = true }
-            if next.spend?.exhausted == true, NanoMuseStar.shared.due(.exhausted) {
-                NanoMuseStar.shared.markShown(.exhausted)
-                exhaustedAsk = true
-            }
         } catch {
             self.error = NanoMuseCloud.describe(error)
         }
         sessions = (try? await NanoMuseCloud.sessions()) ?? []
         events = (try? await NanoMuseCloud.events()) ?? []
-    }
-
-    private func yuan(_ n: Double) -> String {
-        let whole = n.rounded() == n
-        return "¥" + n.formatted(.number.precision(.fractionLength(whole ? 0 : 2)))
-    }
-}
-
-/// One card asking for a star: the reason, "Star on GitHub", "Not now", "I already starred".
-struct NanoMuseStarCard: View {
-    var text: String
-    var onDone: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(AppLocalized("A star on GitHub helps")).font(.subheadline.weight(.semibold))
-                    Text(text).font(.caption).foregroundStyle(.secondary)
-                }
-            } icon: {
-                Image(systemName: "star.fill").foregroundStyle(Color.accentColor)
-            }
-            HStack {
-                Button(AppLocalized("Star on GitHub")) { NanoMuseStar.open(); onDone() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                Button(AppLocalized("Not now")) { onDone() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                Button(AppLocalized("I already starred")) { NanoMuseStar.markStarred(); onDone() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            }
-        }
-        .padding(.vertical, 4)
     }
 }

@@ -133,6 +133,23 @@ class SyncEngineTest {
         // the mac's two rows carry its name; the phone's own row carries nothing
         val rows = p.chats.messages("main")
         assertEquals(mapOf(rows[0].id to "Mac", rows[1].id to "Mac"), p.engine.captions())
+        assertEquals("no list, no picture", emptyMap<String, List<String>>(), p.store.pictures)
+    }
+
+    @Test fun `the pictures a pulled answer may load are kept with its row and go with it`() = runTest {
+        val relay = FakeRelay(mapOf("desk-1" to "Mac"))
+        relay.seed("desk-1", "cid-main", "main", null, 1_700_000_000)
+        relay.seedMessage("desk-1", "cid-main", "mid-1", "user", "![a](https://a.example/1)", 1_700_000_001)
+        relay.seedMessage("desk-1", "cid-main", "mid-2", "assistant", "![a](https://a.example/1)", 1_700_000_002)
+        relay.pictures["mid-1"] = listOf("https://a.example/0") // a question has no pictures to name
+        relay.pictures["mid-2"] = listOf("https://a.example/1")
+        val p = phone(relay, "phone-a")
+        p.chats.addSession("main"); p.chats.main = "main"
+        p.engine.pull()
+        val answer = p.store.messageByMid("mid-2")!!.messageId
+        assertEquals(mapOf(answer to listOf("https://a.example/1")), p.store.pictures)
+        p.store.removeMessages(listOf(answer))
+        assertEquals(emptyMap<String, List<String>>(), p.store.pictures)
     }
 
     @Test fun `no main chat yet - the remote one becomes it`() = runTest {
@@ -962,5 +979,60 @@ class SyncEngineTest {
         val restoredMain = freshSameDevice.chats.main!!
         val texts = freshSameDevice.chats.messages(restoredMain).map { Transcript.items(listOf(it)).firstOrNull()?.text }
         assertEquals(listOf("first question", "first answer"), texts)
+    }
+
+    @Test fun `a thumb is on the reply itself, on every phone`() = runTest {
+        val relay = FakeRelay()
+        val a = phone(relay, "phone-a")
+        val b = phone(relay, "phone-b")
+        a.chats.addSession("main"); a.chats.main = "main"
+        a.chats.user("main", "hi")
+        val row = a.chats.assistant("main", "hello")
+        a.clock = a.chats.next()
+        // no network: it stays here and goes up later; the bubble just streamed has no row's id
+        assertEquals(row, a.engine.vote("main", "assistant_1", ReplyVote("down", "slow")))
+        relay.failWith = SyncException(0, "unreachable", "unreachable")
+        assertTrue(runCatching { a.engine.push() }.isFailure)
+        assertEquals(1, a.engine.votes().waiting.size)
+        relay.failWith = null
+        a.engine.push()
+        assertTrue(a.engine.votes().waiting.isEmpty())
+        assertEquals(ReplyVote("down", "slow"), a.engine.votes().known[row])
+
+        b.engine.pull()
+        val there = b.store.msgs.values.single { it.mid == a.store.msgs.getValue(row).mid }.messageId
+        assertEquals(mapOf(there to ReplyVote("down", "slow")), b.engine.votes().known)
+        b.clock = a.clock + 5_000
+        b.engine.vote(b.chats.main!!, there, null)
+        b.engine.push()
+        a.engine.pull()
+        assertTrue(a.engine.votes().known.isEmpty())
+    }
+
+    @Test fun `a relay from before the thumbs is not asked again`() = runTest {
+        val relay = FakeRelay().apply { knowsFeedback = false }
+        val a = phone(relay, "phone-a")
+        a.chats.addSession("main"); a.chats.main = "main"
+        a.chats.user("main", "hi")
+        val row = a.chats.assistant("main", "hello")
+        a.engine.vote("main", row, ReplyVote("up"))
+        a.engine.push()
+        assertTrue(a.engine.votes().waiting.isEmpty())
+        assertEquals("up", a.engine.votes().known[row]?.vote)
+    }
+
+    @Test fun `a thumb on a reply the relay never gets is given up after an hour`() = runTest {
+        val a = phone(FakeRelay(), "phone-a", sideChats = false)
+        a.chats.addSession("main"); a.chats.main = "main"
+        a.chats.addSession("side")
+        a.chats.user("side", "hi")
+        val row = a.chats.assistant("side", "hello")
+        a.engine.vote("side", row, ReplyVote("up"))
+        a.engine.push()
+        assertEquals(1, a.engine.votes().waiting.size)
+        a.clock += 3_600_000
+        a.engine.push()
+        assertTrue(a.engine.votes().waiting.isEmpty())
+        assertEquals("up", a.engine.votes().known[row]?.vote)
     }
 }

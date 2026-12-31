@@ -1,6 +1,6 @@
 # 配置
 
-nanoMuse 从一个 TOML 配置文件读取设置。TOML 是一种用键和值、分组标题表示设置的文本格式。运行 `nanomuse config init`，会把带注释的示例 [`config/config.example.toml`](../../config/config.example.toml) 复制到 `config/config.toml`。`nanomuse config show` 可查看最终生效的设置，其中的密钥等敏感内容会隐藏。
+Puck 从一个 TOML 配置文件读取设置。TOML 是一种用键和值、分组标题表示设置的文本格式。运行 `nanomuse config init`，会把带注释的示例 [`config/config.example.toml`](../../config/config.example.toml) 复制到 `config/config.toml`。`nanomuse config show` 可查看最终生效的设置，其中的密钥等敏感内容会隐藏。
 
 配置文件按以下顺序查找：
 
@@ -20,7 +20,7 @@ Windows 上保存的运行时配置、凭据和日历缓存等私有文件，会
 
 ## 环境变量覆盖 {#environment-overrides}
 
-以下环境变量优先于配置文件，涵盖常用设置和 Docker 所需设置。运行时指执行 nanoMuse 任务的程序，容器则是打包并隔离该程序运行环境的方式。
+以下环境变量优先于配置文件，涵盖常用设置和 Docker 所需设置。运行时指执行 Puck 任务的程序，容器则是打包并隔离该程序运行环境的方式。
 
 | 变量 | 对应设置 |
 |---|---|
@@ -33,12 +33,14 @@ Windows 上保存的运行时配置、凭据和日历缓存等私有文件，会
 | `NANOMUSE_SERVER_HOST`、`NANOMUSE_SERVER_PORT`、`NANOMUSE_SERVER_TOKEN` | `[server]` |
 | `NANOMUSE_BROWSER_ENABLED=1` | 设置 `browser.enabled = true`，只能启用，不能关闭。浏览器 Docker 镜像会设置此项，手机通过 `NANOMUSE_DEVICE` 设置 |
 | `NANOMUSE_BROWSER_BACKEND` | `browser.backend`，可用值为 `auto`、`playwright`、`device` |
+| `NANOMUSE_BROWSER_HEADLESS` | `browser.headless`，可用值为 `1`、`0`；Docker 镜像设为 `0`，即在虚拟屏幕上带窗口运行，见 [browser.md](browser.md#headless-or-with-a-window) |
 | `NANOMUSE_GUI_ENABLED=1`、`NANOMUSE_GUI_PROVIDER`、`NANOMUSE_GUI_MODEL`、`NANOMUSE_GUI_BASE_URL`、`NANOMUSE_GUI_API_KEY` | `[gui]`，控制手机操作及使用的模型 |
 | `NANOMUSE_IMAGE_PROVIDER`、`NANOMUSE_IMAGE_MODEL`、`NANOMUSE_IMAGE_BASE_URL`、`NANOMUSE_IMAGE_API_KEY`；将 `IMAGE` 换为 `VIDEO` 同样适用 | [`[image]` 和 `[video]` 配置](#image-and-video)，指定图片和视频的生成服务 |
 | `NANOMUSE_VAULT_KEY` | 保险库使用的 Fernet 加密密钥，默认保存在 `<data_dir>/vault.key` |
-| `NANOMUSE_CLOUD_BASE_URL`、`NANOMUSE_CLOUD_REQUIRED`、`NANOMUSE_CLOUD_SYNC` | `[cloud]`，分别指定托管运行时登录的中继、是否必须登录 nanoMuse Cloud，以及「在我的设备之间同步对话」的默认状态。中继是负责账号和设备消息转发的服务。`sync` 未设为 `0` 时默认开启，但用户在设置 → 数据控制中选择后，以用户选择为准，见 [every-device.md](every-device.md#the-same-conversations-everywhere)。另见 [cloud.md](cloud.md)，中继自身的变量见 [cloud/README.md](../../cloud/README.md) |
+| `NANOMUSE_CLOUD_BASE_URL`、`NANOMUSE_CLOUD_REQUIRED`、`NANOMUSE_CLOUD_SYNC` | `[cloud]`，分别指定托管运行时登录的中继、是否必须登录 Puck Server，以及「在我的设备之间同步对话」的默认状态。中继是负责账号和设备消息转发的服务。`sync` 未设为 `0` 时默认开启，但用户在设置 → 数据控制中选择后，以用户选择为准，见 [every-device.md](every-device.md#the-same-conversations-everywhere)。另见 [cloud.md](cloud.md)，中继自身的变量见 [cloud/README.md](../../cloud/README.md) |
 | `NANOMUSE_HUB_NAME` | `hub.name`，其他设备看到的本机名称 |
-| `NANOMUSE_CLOUD_KEY`、`NANOMUSE_CLOUD_HINT`、`NANOMUSE_CLOUD_CHANNEL`、`NANOMUSE_ONBOARDED` | 让托管运行时 nanoMuse Web 启动即登录。创建容器的网关传入账号 key、脱敏账号标识、账号渠道及首次引导完成状态。key 与手动输入时一样存入保险库；保险库已有 key 时不再处理 |
+| `NANOMUSE_CLOUD_KEY`、`NANOMUSE_CLOUD_HINT`、`NANOMUSE_CLOUD_CHANNEL`、`NANOMUSE_ONBOARDED` | 让托管运行时 Puck Web 启动即登录。创建容器的网关传入账号 key、脱敏账号标识、账号渠道及首次引导完成状态。key 与手动输入时一样存入保险库；保险库已有 key 时不再处理 |
+| `NANOMUSE_RUN_AS`、`NANOMUSE_COMMANDS_AS` | 用于以 root 启动的容器：Puck 使用的用户（`muse`），以及智能体命令使用的用户（未设置时为 `agent`；留空则与 Puck 相同），见 [sentinel.md](sentinel.md#commands-of-their-own-user) |
 | `NANOMUSE_IN_CONTAINER=1` | 表示运行时位于容器内。镜像会设置，程序也会检查 `/.dockerenv`。此时 `sandbox.mode = auto` 将容器本身视为隔离环境，不再因缺少 bubblewrap 报告问题 |
 | `NANOMUSE_CODING_HOME` | 查找编程 CLI（命令行程序）数据目录的位置，例如 `~/.codex`、`~/.claude`，默认从用户主目录查找，见 [coding-agents.md](coding-agents.md) |
 | `NANOMUSE_LOG_LEVEL` | `log_level` |
@@ -72,16 +74,16 @@ video_model   = ""                 # the same for clips
 video_base_url = ""                # the asynchronous video API when it is not on this host (a relaying gateway)
 ```
 
-`proxy` 只让本组模型请求使用指定代理，`chatgpt` 组还包括登录 token 的刷新。设定后，这些请求不再使用环境中的 `HTTPS_PROXY`；留空时由环境决定。它不影响 nanoMuse Cloud 或 hub（设备互联）连接。手机上的对应设置位于设置 → 网络，见 [own-key.md](own-key.md#when-the-provider-cannot-be-reached)。
+`proxy` 只让本组模型请求使用指定代理，`chatgpt` 组还包括登录 token 的刷新。设定后，这些请求不再使用环境中的 `HTTPS_PROXY`；留空时由环境决定。它不影响 Puck Server 或 hub（设备互联）连接。手机上的对应设置位于设置 → 网络，见 [own-key.md](own-key.md#when-the-provider-cannot-be-reached)。
 
 各服务商的配置示例：
 
-向 `api.openai.com` 发送 Chat Completions 或 Responses 请求时，Python 运行时会为每个对话添加稳定的 `prompt_cache_key`；对话之外的调用则使用当前模型客户端的标识。显式设置的 `extra_body.prompt_cache_key` 优先，其他 API 主机不会自动收到这个字段。它将相关请求分组，供 [OpenAI 提示词缓存](https://developers.openai.com/api/docs/guides/prompt-caching)使用；是否命中缓存、节省多少费用，取决于模型、提示词前缀是否相同以及服务商的缓存状态。
+向 `api.openai.com` 发送 Chat Completions 或 Responses 请求时，Python 运行时会为每个对话添加稳定的 `prompt_cache_key`；对话之外的调用则使用当前模型客户端的标识。设置了 `[server] share_url` 时，调用会经过运行时自己的 `/models/v1`；它只把一个看不出对话名称的标识转给 `api.openai.com` 和 ChatGPT 登录。显式设置的 `extra_body.prompt_cache_key` 优先，其他 API 主机不会自动收到这个字段。设备经 Puck Server 发来的对话如果没有标识，会由账号和第一条消息得出一个。对于 `api.openai.com` 上的 `openai_responses` 和 ChatGPT 登录，系统文本作为对话的第一项（`developer` 消息）发送，不再放进 `instructions`；其他主机仍然收到 `instructions`。它将相关请求分组，供 [OpenAI 提示词缓存](https://developers.openai.com/api/docs/guides/prompt-caching)使用；是否命中缓存、节省多少费用，取决于模型、提示词前缀是否相同以及服务商的缓存状态。
 
 | 服务商 | `model` | `base_url` | 说明 |
 |---|---|---|---|
 | DeepSeek | `deepseek-flash` | `https://api.deepseek.com` | 默认配置 |
-| Kimi（Moonshot） | `kimi-k2.6` | `https://api.moonshot.cn/v1` | |
+| Kimi（Moonshot） | `kimi-k3` | `https://api.moonshot.cn/v1` | |
 | 阿里云百炼（Alibaba Cloud Bailian） | `deepseek-v4.1-flash` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 中国大陆服务；操作屏幕的模型 `qwen3.8-27b` 使用同一接口 |
 | GLM（智谱） | `glm-5.3` | `https://open.bigmodel.cn/api/paas/v4` | |
 | 豆包（火山方舟） | 你的接入点 id | `https://ark.cn-beijing.volces.com/api/v3` | 模型以版本化部署提供，应用会列出你的部署 |
@@ -106,7 +108,7 @@ provider = "chatgpt"     # the sign-in from `nanomuse chatgpt login`; no base_ur
 model    = ""            # empty → gpt-5.6-sol (also gpt-6.1-sol, gpt-6-sol, gpt-6-luna, gpt-6-astra, gpt-5.4, gpt-5.4-mini)
 ```
 
-已有 ChatGPT Plus、Pro 或 Team 套餐时，可以像 OpenAI 的 Codex CLI 一样，登录后供 nanoMuse 对话和操作屏幕使用。运行 `nanomuse chatgpt login` 会在浏览器打开 OpenAI 登录页，采用 PKCE（防止授权码被截取后冒用的校验方式），client id、权限范围和重定向地址与 Codex 相同。运行时在本机 1455 端口等待登录回调，将 token（证明登录身份的访问令牌）保存在 `<data_dir>/chatgpt.json`，文件权限为 0600，并在到期前刷新。
+已有 ChatGPT Plus、Pro 或 Team 套餐时，可以像 OpenAI 的 Codex CLI 一样，登录后供 Puck 对话和操作屏幕使用。运行 `nanomuse chatgpt login` 会在浏览器打开 OpenAI 登录页，采用 PKCE（防止授权码被截取后冒用的校验方式），client id、权限范围和重定向地址与 Codex 相同。运行时在本机 1455 端口等待登录回调，将 token（证明登录身份的访问令牌）保存在 `<data_dir>/chatgpt.json`，文件权限为 0600，并在到期前刷新。
 
 `nanomuse chatgpt status` 显示登录账号和有效期，不显示 token；`nanomuse chatgpt logout` 删除凭据。网页控制台连接页的「或者用 ChatGPT 套餐登录」也提供同样流程，分别调用 `POST /api/chatgpt/login`、`GET /api/chatgpt/status`、`POST /api/chatgpt/logout`，见 [web.md](web.md)。登录完成不会自动切换模型。你还需在本文件设置 `provider = "chatgpt"`，在网页选择用于对话，或调用 `PUT /api/connections/llm {"provider": "chatgpt"}`。为手设置 `[gui] provider = "chatgpt"` 的方式相同。
 
@@ -130,7 +132,7 @@ ChatGPT 套餐可用于对话和图片理解，后者供手读取截图。Codex 
 
 | `tool_mode` | 行为 |
 |---|---|
-| `auto`（默认） | 使用 API 原生函数调用。如果接口拒绝 `tools` 字段，例如 Ollama 模型没有工具模板并返回 "does not support tools"，或 vLLM 未启用工具解析器，nanoMuse 会记录一次警告，本次运行后续改为在提示词中描述工具 |
+| `auto`（默认） | 使用 API 原生函数调用。如果接口拒绝 `tools` 字段，例如 Ollama 模型没有工具模板并返回 "does not support tools"，或 vLLM 未启用工具解析器，Puck 会记录一次警告，本次运行后续改为在提示词中描述工具 |
 | `native` | 始终使用原生函数调用 API，被拒绝时直接报错 |
 | `prompt` | 在系统提示词中描述工具，再从 `<tool_call>` 块解析调用。对于忽略 `tools` 却不报错、模型从不调用工具的接口，这是唯一可用方式；部分智能体应用网关采用这种行为 |
 
@@ -155,7 +157,7 @@ Ollama 在 `http://localhost:11434/v1` 提供 OpenAI 兼容 API。带工具模�
 | `gemma3:4b` | `auto` 失败后使用提示词方式 | 5/5 | Ollama 拒绝它的 `tools`，它输出的 ```` ```tool_call ```` 代码块可由提示词解析器读取 |
 | DeepSeek V4.1 Flash（托管） | 原生 | 5/5 | 每项任务 1–4 秒 |
 
-小模型有时不能严格遵循工具协议，nanoMuse 会处理已知情况：若回复是普通或代码块中的 JSON 对象，指定了现有工具并包含 arguments 对象，所有模式都将其视为工具调用；JSON 字符串也允许实际换行。`files.write` 遇到单行文本且包含至少两个字面量 `\n` 时，会将其转换为多行；本身已有实际换行的代码不会改动。带有其他键、以引用形式出现的 JSON 对象仍视为文字。
+小模型有时不能严格遵循工具协议，Puck 会处理已知情况：若回复是普通或代码块中的 JSON 对象，指定了现有工具并包含 arguments 对象，所有模式都将其视为工具调用；JSON 字符串也允许实际换行。`files.write` 遇到单行文本且包含至少两个字面量 `\n` 时，会将其转换为多行；本身已有实际换行的代码不会改动。带有其他键、以引用形式出现的 JSON 对象仍视为文字。
 
 `max_tokens` 应设置为模型单轮能生成的上限，上述模型使用 4096 即可。`agent.max_context_messages` 不宜过大，本地 8B 模型若只有 8k 上下文窗口，加入工具返回值后很快就会填满。上下文窗口指模型一次请求能够处理的全部历史和内容。
 
@@ -193,7 +195,7 @@ api_key  = "{{vault:VIDEO_API_KEY}}"
 
 ```toml
 [agent]
-name                 = "nanoMuse"      # what the agent calls itself (the app's profile overrides this)
+name                 = "Puck"      # what the agent calls itself (the app's profile overrides this)
 max_steps            = 30              # tool calls per turn before it must wrap up
 # workspace          = "./workspace"   # the only directory the files tool can touch; default ./workspace if present here, else <data_dir>/workspace
 extra_roots          = []              # directories outside the workspace the files tool may read and write, e.g. ["~/Documents/notes"]; writable inside the sandbox too
@@ -207,11 +209,11 @@ instructions         = ""              # extra rules appended to the system prom
 
 在 Windows 上，运行时的 `files` 工具和 hub 文件动作会拒绝系统保留设备名，包括 `NUL.txt`，也会拒绝以点或空格结尾的路径部分。遇到这种情况请改名，不要依赖 Windows 自动处理。其他平台遵循各自的文件命名规则。
 
-`language = "auto"` 时，系统提示词会明确告诉模型应使用哪种语言。有客户端随消息传来的界面语言时优先使用它：网页控制台会在 `POST /api/threads/{id}/send` 的 `language` 中传入，hub 的 `task` 也可携带。否则根据最新用户消息的文字判断。部分模型无法可靠执行笼统的「用用户的语言回答」，明确写出语言后才可靠。固定设置的 `language` 优先于上述两种判断。
+`language = "auto"` 时，系统提示词会明确告诉模型应使用哪种语言。有客户端随消息传来的界面语言时优先使用它：网页控制台会在 `POST /api/threads/{id}/send` 的 `language` 中传入，hub 的 `task` 也可携带。否则根据最新用户消息的文字判断，并写在随消息附带的备注中。部分模型无法可靠执行笼统的「用用户的语言回答」，明确写出语言后才可靠。固定设置的 `language` 优先于上述两种判断。
 
 `max_context_images` 主要限制屏幕操作时的截图数量。每一步都会新增截图，而下一步会重新上传整段对话。0.1.37 时，十几张原尺寸截图曾超出中继请求体限制，返回 413 `too_large`。现在默认只上传最新四张，每张最多两百万像素，旧图替换为一行说明，让模型仍知道该处曾有截图。桌面版 harness 的适配器只接受字节限制，因此将单次请求图片的 base64 总量限制为 2 MiB，约相当于最新四至八张截图，旧图同样以文字说明替代。
 
-`max_context_messages` 尽量在用户消息边界裁去旧历史。如果单轮任务就填满上下文，或者唯一剩下的边界就是最新一条消息（例如长任务之后的下一轮），运行时会保留最新消息，并在截断位置保留完整的一组工具调用和结果。因此，实际条数可能略高于设置，以免拆散这组消息。本轮和上一轮用户的要求即使落到窗口之外，也会一直留在请求里，长任务不会忘记被要求做什么，长任务之后说“接着做”也仍然有上下文；到达 `max_steps` 收尾时，模型也仍能看到这一轮做过的工作。已保存的聊天历史不会改变。
+`max_context_messages` 是一次请求最多带上的历史消息数，不超过它时什么都不会省略。超过后，窗口的起点向前移动四分之一，例如从 80 条减到约 60 条，然后保持不动，直到再次满 80 条，这样服务商可以继续使用已经读过的内容。附近有用户消息时，窗口从那里开始；否则（例如长任务中）从一组完整的工具调用和结果开始，实际条数可能略高于设置。设置了 `max_context_tokens` 时以它为先：先缩短工具结果，再同样大步移动起点。本轮和上一轮用户的要求即使落到窗口之外，也会一直留在请求里，长任务不会忘记被要求做什么，长任务之后说“接着做”也仍然有上下文；到达 `max_steps` 收尾时，模型也仍能看到这一轮做过的工作。已保存的聊天历史不会改变。
 
 达到 `max_steps` 后，智能体会请求模型总结进度，并忽略总结中出现的工具调用。只有请求成功，收尾提示和回复才会一起写入历史。如果你中途停止总结，或请求失败，下一轮仍能看到已完成的工作，也不会收到这次收尾时停用工具的指令。如果模型还没写出内容就用完了输出 token，运行时会提高输出上限再请求一次，仍受任务预算约束。回复没有正文时，会保存为 "(step limit reached)"。总结的用量随消息保存，也会写入审计日志，对应记录带有 `wrap_up` 标记。
 
@@ -228,10 +230,10 @@ side_chats = true   # 设为 false 时只同步主要聊天。
 
 ```toml
 [cloud]
-base_url = "https://cloud.nanomuse.cn"   # 自己架的中继写在这里
+base_url = "https://puck-server.invalid"   # 自己架的中继写在这里
 required = true
 sync = true
-models = true        # 账号的模型是否作为来源；控制台里的「使用 nanoMuse Cloud 模型」
+models = true        # 账号的模型是否作为来源；控制台里的「使用 Puck Server 模型」
 
 [hub]
 enabled = true
@@ -241,7 +243,9 @@ name = ""            # 空：用主机名
 
 `[cloud]` 指定运行时登录的中继，见 [cloud.md](cloud.md)。`base_url` 填写中继的公网地址，自己部署后可按 [self-hosting.md](self-hosting.md) 修改。`required = false` 允许不登录账号就完成首次引导，适合完全不使用中继的运行时。`sync` 是账号级「数据控制 → 同步」的默认值，用户选择过后以用户设置为准。
 
-`models = false` 对应控制台的「使用 nanoMuse Cloud 模型」开关，应用中的值保存在 app-settings。关闭后，中继声明的所有模型都会退出自动选择顺序和服务商列表，但账号保持登录。除非主动选择「这次改用 nanoMuse Cloud」，否则不会消耗账号额度。项目托管中继分别提供对话、屏幕操作、图像和视频模型；自建中继可声明其他能力。账号密钥保存在保险库的 `NANOMUSE_CLOUD_KEY`。
+`models = false` 对应控制台的「使用 Puck Server 模型」开关，应用中的值保存在 app-settings。关闭后，中继声明的所有模型都会退出自动选择顺序和服务商列表，但账号保持登录。除非主动选择「这次改用 Puck Server」，否则不会消耗账号额度。项目托管中继分别提供对话、屏幕操作、图像和视频模型；自建中继可声明其他能力。账号密钥保存在保险库的 `NANOMUSE_CLOUD_KEY`。
+
+`[server] voice_url`（`NANOMUSE_VOICE_URL`）是[通话服务](self-hosting.md#calls)在自己网络中的地址，例如 `http://voice:8791`。默认留空：没有通话功能，应用也不显示按钮。
 
 `[hub]` 将本机作为账号设备加入设备互联，见 [hub.md](hub.md)。`enabled` 开启后，账号一登录就连接 hub；`remote_control = false` 时，对其他设备只应答 `info`，不允许其他动作；`name` 是其他设备看到的名称，留空使用主机名。`device_id` 每次安装各自生成，由应用写入。
 
@@ -251,8 +255,8 @@ name = ""            # 空：用主机名
 
 ```toml
 [sentinel]
-mode               = "ask"           # ask | strict | auto
-always_ask_tools   = ["send_email", "shell"]
+mode               = "ask"           # strict：谨慎 | ask：平衡 | auto：自主
+always_ask_tools   = []              # 发送、购买、永久删除本来就每次都问
 always_allow_tools = []
 deny_tools         = []
 taint_tracking     = true
@@ -282,16 +286,26 @@ Linux 安装 [bubblewrap](https://github.com/containers/bubblewrap) 后，例如
 
 `auto` 会在可用时启用沙箱，不可用时在日志中说明；`bwrap` 要求沙箱必须可用，否则 `nanomuse doctor` 报告失败；`off` 则只清理环境变量，直接执行命令，不进行沙箱隔离。`share_read_only` 列出允许读取的目录，例如 `["~/.nvm"]` 可提供 node 和 lark-cli 的安装目录；`share` 列出工具需要写入的目录，例如登录信息所在的 `["~/.lark-cli", "~/.local/share/lark-cli"]`。共享的主目录下路径在沙箱主目录中保持相同相对位置，所以工具仍能通过 `$HOME` 找到它们。更多细节及沙箱中哨兵的行为见 [sentinel.md → 沙箱](sentinel.md#the-sandbox)。
 
+## `[network]` {#network}
+
+```toml
+[network]
+guard_commands = true                # 阻止命令进入家庭网络；不设置时可以进入
+commands_may_reach = ["192.168.1.20:8123", "192.168.1.0/28", "[fd00::5]:443"]
+```
+
+只在 `server/docker-compose.yml` 的容器中有效，启动时读取。开启 `guard_commands` 后，智能体的命令、编程 CLI 和连接器程序可以访问互联网，但不能访问私有地址、容器的网络和所在主机。IPv6 全部关闭。`commands_may_reach` 放行单个地址或网段，可以是所有端口、一个端口或一段端口（`:8000-8100`），包括 TCP 和 UDP。这里不接受域名，因为域名指向的地址可能改变；`nanomuse doctor` 和 *设置 → 安全* 会列出这类条目。主机自己的公网地址由 `server/install.sh` 查出，写在 `app.env` 的 `NANOMUSE_HOST_ADDRESSES` 中。适用范围和限制见 [sentinel.md](sentinel.md#commands-and-the-home-network)。
+
 ## `[memory]` {#memory}
 
 ```toml
 [memory]
 enabled            = true
-max_inject         = 20        # memories injected into the system prompt per turn
+max_inject         = 20        # 随一条消息附带的记忆条数
 embeddings         = "auto"    # recall by meaning: auto | on | off
 embedding_model    = ""        # empty → the endpoint's default (see below)
-embedding_base_url = ""        # empty → the model's endpoint and key (llm.base_url / llm.api_key)
-embedding_api_key  = ""        # a key of its own, "{{vault:EMBEDDINGS_API_KEY}}" from the app
+embedding_base_url = ""        # empty → the model's endpoint and key; none when the model is a sign-in
+embedding_api_key  = ""        # the key for embedding_base_url, "{{vault:EMBEDDINGS_API_KEY}}" from the app
 ```
 
 记忆默认按关键词检索，少见词权重更高，中文按相邻两个字匹配。如果配置了 embedding 接口，还能按含义查找。Embedding（文本向量化）把文字转换为可比较语义接近程度的数字表示。每条记忆只转换一次，向量和文本哈希保存在 `memory.db`；内容改变后才重新生成，切回曾使用的模型可以复用已有结果。每轮再为当前消息生成向量，将语义接近度与关键词排名合并。例如，即使文字没有相同单词，「写邮件给房东」也能找到「the landlord is Bob Li」。
@@ -302,7 +316,7 @@ embedding_api_key  = ""        # a key of its own, "{{vault:EMBEDDINGS_API_KEY}}
 
 `auto` 在每次启动时尝试一次接口，失败后改用关键词检索并记录原因，不会每轮重复失败；无法连接的接口会在五分钟后重试。`on` 同样允许检索退回关键词，但会将失败记为警告，并使 `nanomuse doctor` 检查失败。`off` 不生成向量。
 
-`embedding_api_key` 为空时，在模型自身接口使用模型的 key；从应用设置时会保存为 `{{vault:EMBEDDINGS_API_KEY}}`。`llm.extra_headers` 只发往对话模型的服务地址，不会发给这里配置的其他地址。应用的连接 → 按含义召回可配置并测试这些选项；`nanomuse memory recall "…"` 会显示能找到哪些记忆及其接近程度。
+key 与地址总是成对使用：未设 `embedding_base_url` 时，用模型自身的地址和模型的 key；设了以后，该服务器只会收到 `embedding_api_key`，只有当它就是模型所在的服务器时才会使用模型的 key。配置文件中只写 key 而不写地址时，这个 key 属于同一文件中 `[llm]` 的服务器。对话模型通过登录使用（`chatgpt`、`gemini_oauth`）时，在设置地址之前不会发送任何请求，只按关键词检索。`[gui]`、`[image]` 和 `[video]` 也遵循同一规则：key 不会发往它不属于的服务器。从应用设置时会保存为 `{{vault:EMBEDDINGS_API_KEY}}`。`llm.extra_headers` 只发往对话模型的服务地址，不会发给这里配置的其他地址。应用的连接 → 按含义召回可配置并测试这些选项；`nanomuse memory recall "…"` 会显示能找到哪些记忆及其接近程度。
 
 ## `[skills]` {#skills}
 
@@ -311,15 +325,16 @@ embedding_api_key  = ""        # a key of its own, "{{vault:EMBEDDINGS_API_KEY}}
 enabled  = true
 dir      = ""                        # your skills; empty → <data_dir>/skills
 disabled = ["inbox-triage"]          # built-in ones to leave out of the model's list
+on       = ["train-tickets"]         # built-in ones that are off until you want them
 ```
 
 技能是包含 `SKILL.md` 的目录，采用 [Agent Skills](https://agentskills.io) 格式。文件开头的 YAML 元数据包含 `name`、`description`，后面用 Markdown 写操作步骤，因此为其他智能体编写的技能也能使用。
 
-nanoMuse 还会读取 `channel`，说明技能使用哪类操作方式，见[工具选择顺序](gui.md#the-ladder)：`api` 表示 MCP 服务器或连接器，`cli` 表示命令行，`web` 表示网页抓取，`browser` 表示浏览器，`gui` 表示手机屏幕，也接受 `app-only`，`mixed` 表示混合使用。`gui` 技能在索引中标注「在手机屏幕上」，让智能体执行前就知道需要手机。要严格保持通用格式的技能可写 `metadata.channel`。
+Puck 还会读取 `channel`，说明技能使用哪类操作方式，见[工具选择顺序](gui.md#the-ladder)：`api` 表示 MCP 服务器或连接器，`cli` 表示命令行，`web` 表示网页抓取，`browser` 表示浏览器，`gui` 表示手机屏幕，也接受 `app-only`，`mixed` 表示混合使用。`gui` 技能在索引中标注「在手机屏幕上」，让智能体执行前就知道需要手机。要严格保持通用格式的技能可写 `metadata.channel`。
 
-内置十二个技能：`skill-creator`、`weekly-review`、`trip-plan`、`inbox-triage`、`compare-options`、`meeting-prep`；操作手机屏幕的 `phone-messages`；以及五个可不使用屏幕的中国服务技能：通过 lark-cli 的 `feishu`、通过 tmeet 的 `tencent-meeting`、通过高德 MCP 的 `amap`、通过快递100 的 `kuaidi100`，以及通过 12306 服务器查询、只有明确要求才在手机订票的 `train-tickets`。实际验证过的服务和环境见 [services.md](services.md)。`dir` 中与内置技能同名的目录会替换内置版本。
+内置十二个技能：`skill-creator`、`weekly-review`、`trip-plan`、`inbox-triage`、`compare-options`、`meeting-prep`；操作手机屏幕的 `phone-messages`；以及五个可不使用屏幕的中国服务技能，默认关闭，需要时再打开：通过 lark-cli 的 `feishu`、通过 tmeet 的 `tencent-meeting`、通过高德 MCP 的 `amap`、通过快递100 的 `kuaidi100`，以及通过 12306 服务器查询、只有明确要求才在手机订票的 `train-tickets`。实际验证过的服务和环境见 [services.md](services.md)。`dir` 中与内置技能同名的目录会替换内置版本。
 
-模型在系统提示中收到所有启用技能的名称和描述。遇到适用请求时，会用 `skills` 工具读取详细步骤；聊天消息以 `/name` 开头则直接调用该技能。从聊天中保存或删除技能属于敏感操作，无论哨兵模式如何，都必须先征求允许。应用中停用的技能保存在 `app-settings.json`，会与此处的停用列表合并。技能目录中的脚本和参考文件在[沙箱](sentinel.md#the-sandbox)内以只读方式提供。另见[应用 → 技能](app.md#skills)和 [CLI](cli.md#skills) 中的 `nanomuse skills`。
+模型在系统提示中收到所有启用技能的名称和描述。遇到适用请求时，会用 `skills` 工具读取详细步骤；聊天消息以 `/name` 开头则直接调用该技能。从聊天中保存或删除技能属于敏感操作，无论哨兵模式如何，都必须先征求允许。应用中打开或停用的技能保存在 `app-settings.json`，会与此处的列表合并。1.1.0 之前的安装会保留已经用过的技能：首次启动时查看一次审计日志、保存的聊天和 `[[mcp.servers]]` 中的服务器。技能目录中的脚本和参考文件在[沙箱](sentinel.md#the-sandbox)内以只读方式提供。另见[应用 → 技能](app.md#skills)和 [CLI](cli.md#skills) 中的 `nanomuse skills`。
 
 ## 连接器 {#connectors}
 
@@ -345,7 +360,7 @@ address   = "{{vault:WORK_ADDRESS}}"
 password  = "{{vault:WORK_PASSWORD}}"
 ```
 
-用 `nanomuse vault set EMAIL_ADDRESS`、`nanomuse vault set EMAIL_PASSWORD` 保存邮箱地址和密码。网页应用可在「连接 → 邮件 → 更多邮箱」中添加其他邮箱。未指定邮箱时，`read_emails` 读取全部邮箱，`send_email` 使用第一个邮箱，审批卡片会显示发件邮箱。调用 `read_emails` 后，对话会标为「已污染」，表示其中已包含私密数据，后续外发操作需要相应检查。`send_email` 默认列在 `always_ask_tools`，每次发送都需要审批。
+用 `nanomuse vault set EMAIL_ADDRESS`、`nanomuse vault set EMAIL_PASSWORD` 保存邮箱地址和密码。网页应用可在「连接 → 邮件 → 更多邮箱」中添加其他邮箱。未指定邮箱时，`read_emails` 读取全部邮箱，`send_email` 使用第一个邮箱，审批卡片会显示发件邮箱。调用 `read_emails` 后，对话会标为「已污染」，表示其中已包含私密数据，后续外发操作需要相应检查。`send_email` 在每个级别都每次询问。
 
 ### 日历 {#calendar}
 
@@ -416,11 +431,11 @@ base_url = ""                    # searxng: your instance, e.g. "http://127.0.0.
 fallback = true                  # false：搜索失败就失败，不再转去 DuckDuckGo
 ```
 
-You.com 不带 key 时访问 `api.you.com`，每个地址每天可免费搜索 100 次，无需账号。超限时会说明原因，再由 DuckDuckGo 补查一次。带 key 时访问额度更高的 `ydc-index.io` Search API，哨兵会显示实际访问的地址。按厂商要求，请求的 User-Agent 为 `youdotcom-integration/nano-muse-nanomuse`，用来识别 nanoMuse 流量，不额外发送其他信息，其他服务商也不会收到这个标识。
+You.com 不带 key 时访问 `api.you.com`，每个地址每天可免费搜索 100 次，无需账号。超限时会说明原因，再由 DuckDuckGo 补查一次。带 key 时访问额度更高的 `ydc-index.io` Search API，哨兵会显示实际访问的地址。按厂商要求，请求的 User-Agent 为 `youdotcom-integration/nano-muse-nanomuse`，用来识别 Puck 流量，不额外发送其他信息，其他服务商也不会收到这个标识。
 
 Parallel 每次搜索调用一次 [Search MCP](https://docs.parallel.ai/integrations/mcp/search-mcp) 的 `web_search`，地址为 `search.parallel.ai`。同一查询同时用作搜索目标和唯一关键词。不带 key 时使用免费 Fast 模式，限流较严格，无需账号；运行时会使用随机会话 id，直到重启都保持相同，供 Parallel 统计免费用量。[platform.parallel.ai](https://platform.parallel.ai/) 提供的 key 以 Bearer token 发送，可提高限额。结果摘要由多段摘录合并为一行。工具错误、限流、key 被拒绝或没有结果时，失败或备用搜索说明会保留相应错误信息。
 
-Keenable 不带 key 时访问 `api.keenable.ai/v1/search/public`，每个地址每小时可搜索 1,000 次，无需账号。超限后会说明原因，由 DuckDuckGo 补查一次。[keenable.ai/console](https://keenable.ai/console) 提供的 key 以 `X-API-Key` 发送到同一主机的 `/v1/search`，解除每小时限制，所以哨兵始终显示 `api.keenable.ai`。每个请求都包含无 key 接口要求的 `X-Keenable-Title: nanoMuse`，用于标识调用应用；除此之外只发送查询和结果数量。摘要取页面正文开头，并整理为一行。
+Keenable 不带 key 时访问 `api.keenable.ai/v1/search/public`，每个地址每小时可搜索 1,000 次，无需账号。超限后会说明原因，由 DuckDuckGo 补查一次。[keenable.ai/console](https://keenable.ai/console) 提供的 key 以 `X-API-Key` 发送到同一主机的 `/v1/search`，解除每小时限制，所以哨兵始终显示 `api.keenable.ai`。每个请求都包含无 key 接口要求的 `X-Keenable-Title: Puck`，用于标识调用应用；除此之外只发送查询和结果数量。摘要取页面正文开头，并整理为一行。
 
 用 `pip install 'nanomuse[webrouter]'` 安装 WebRouter。它不需要 key，也不读取环境变量里的 key。每次搜索依次尝试以下服务，直到有一家返回结果：Nimble（`sdk.nimbleway.com`）、Tavily（`api.tavily.com`）、You.com（`api.you.com`）、Exa（`mcp.exa.ai`）、Parallel（`search.parallel.ai`）、Keenable（`api.keenable.ai`）。每次只发送查询和需要的结果数量，结果上方会注明是哪家服务提供的。
 
@@ -439,6 +454,34 @@ AI/ML API 的成功响应必须明确表示运行已完成，并包含结果列�
 无论直接选择 DuckDuckGo，还是回退到它，查询都只发往 `html.duckduckgo.com`。如果 DuckDuckGo 引擎不可用，搜索就会停止。工具只向支持地区参数的服务传入 `region`（例如 `cn-zh`、`us-en`）。Tavily、Parallel、Keenable 和 WebRouter 不接受地区参数。
 
 哨兵将已配置的搜索服务视为你选定的目的地。如果服务未配置，[污染追踪](sentinel.md#taint-tracking)会按你的允许列表检查回退地址。使用 `web_fetch` 打开搜索结果页面时，哨兵会另行检查；地址与搜索给出的完全一致时直接打开。
+
+### 天气 {#weather}
+
+`weather` 工具提供全球任意城镇的天气预报，并在有免费来源的地方给出官方预警。它不需要 key，也不需要打开 iPhone，所以早上的例程也能用。它只做查询，不会请求批准。
+
+```toml
+[connectors.weather]
+enabled = true
+units = "auto"                   # auto | metric | imperial；界面为美式英语时 auto 使用英制
+forecast_url = "https://api.open-meteo.com"
+geocoding_url = "https://geocoding-api.open-meteo.com"
+warnings_de_url = "https://api.brightsky.dev"      # 设为 "" 则不查询德国预警
+warnings_us_url = "https://api.weather.gov"        # 设为 "" 则不查询美国预警
+```
+
+| 来源 | 用途 | 条款 |
+| --- | --- | --- |
+| [Open-Meteo](https://open-meteo.com/en/terms) | 天气预报和城镇位置（地名来自 [GeoNames](https://www.geonames.org/)） | 数据采用 CC BY 4.0。公共服务仅限非商业用途，每天少于 10,000 次请求。商业用途请填写自己的服务器，Open-Meteo 是开源的 |
+| [Bright Sky](https://brightsky.dev/) | [德国气象局](https://www.dwd.de/EN/service/legal_notice/legal_notice.html)（DWD）的预警 | 可用于任何用途，须注明来源为 DWD；同样开源 |
+| [美国国家气象局](https://www.weather.gov/documentation/services-web-api) | 美国的预警，英文 | 开放数据，可用于任何用途 |
+
+每次回答都注明来源。其他国家会说明没有查询预警；预警服务没有响应时也会如实说明，不会说成「没有预警」。
+
+**会发送什么。** 只发送城镇名称和城镇中心的位置，精度约一公里。街道、门牌号和邮政编码会先去掉。如果街道名称看不出是街道（例如 Unter den Linden），又写在城镇前面，则可能会被发送。单独的坐标会取整到约十公里。与任何请求一样，这些服务能看到你服务器的地址；Open-Meteo 说明其日志保留 90 天。
+
+**不写城镇时**，工具使用 iPhone 最近一次所在的城镇，并说明日期。只有当 Puck 向 iPhone 询问你的位置时才会得知。数据目录中的 `weather-place.json` 只保存城镇、地区和国家，仅 Puck 可读，不保存地址；iPhone 没有给出城镇名时，保存取整后的坐标。删除该文件即可忘记。
+
+语言跟随回复语言，未设置时跟随界面语言：内容有英文、德文和中文，其他语言由 Puck 翻译。
 
 ## `[triggers]` {#triggers}
 
@@ -463,13 +506,13 @@ hook_min_seconds      = 10   # deliveries to one webhook closer together than th
 ```toml
 [browser]
 enabled    = true      # pip install "nanomuse[browser]" && playwright install chromium
-backend    = "auto"    # auto | playwright | device; device: the phone's own WebView when a nanoMuse app is connected, Chromium otherwise
+backend    = "auto"    # auto | playwright | device; device: the phone's own WebView when a Puck app is connected, Chromium otherwise
 profile    = ""        # mobile | desktop | "" (mobile on the phone, desktop on a computer)
-headless   = true      # Playwright only
+headless   = true      # Playwright only; false: with a window, on a virtual screen where there is no desktop
 timeout_ms = 30000
 ```
 
-Chromium 的登录状态保存在 `<workspace>/browser-profile/`，重启后保留。手机则保存在应用 WebView（嵌入应用的浏览器组件）中。两种后端、用户接管、带登录状态的 `fetch`，以及 WebView 不支持的登录方式，见 [browser.md](browser.md)。
+Chromium 的登录状态保存在 `<workspace>/browser-profile/`（用 `server/install.sh` 安装的服务器上位于数据目录），重启后保留。手机则保存在应用 WebView（嵌入应用的浏览器组件）中。两种后端、用户接管、带登录状态的 `fetch`，以及 WebView 不支持的登录方式，见 [browser.md](browser.md)。
 
 ### 操作本机（`[hands]`） {#hands-on-this-computer-hands}
 
@@ -539,9 +582,23 @@ public_source      = true         # only public content: its links may be opened
 [mcp.servers.tools.delete_event]
 risk               = "sensitive"
 reads_private_data = false
+[mcp.servers.tools.read_diary]
+only_when_asked    = true         # 只在你本人于聊天中发起的运行里可用
 ```
 
-`public_source = true` 表示工具返回的是公开内容，例如新闻、搜索或目录。对话读取私密数据后，可以用 `web_fetch` 直接打开其结果中的地址（见[见过的地址](sentinel.md#seen-addresses)）。只应为仅读取公开内容的工具设置，会保存智能体所给内容的工具不能设置。默认关闭，可对整个服务器或单个工具设置；`reads_private_data` 优先。
+`public_source = true` 表示工具返回的是公开内容，例如新闻、搜索或目录。对话读取私密数据后，可以用 `web_fetch` 直接打开其结果中的地址（见[见过的地址](sentinel.md#seen-addresses)）。只应为仅读取公开内容的工具设置，会保存智能体所给内容的工具不能设置。动态[找新内容](app.md#feed-discovery)时会先用这些工具；其他只读工具在那里一律视为私人来源，用过之后本轮不再访问新的网页。`risk = "sensitive"` 的工具不会使用。默认关闭，可对整个服务器或单个工具设置；`reads_private_data` 优先。
+
+<a id="only-when-asked"></a>
+
+`only_when_asked = true` 用于非常私人的内容，Puck 不应自行查看。可对整个服务器或单个工具设置（工具自己的值优先），写在 `config.toml` 中，或在 App 里添加服务器时打开「只在我于聊天中要求时使用」。设置后：
+
+- 工具只存在于你在聊天中发消息发起的运行里。目标、例程、提醒、触发器、动态的查找，以及来自另一台设备的任务都看不到它，直接调用也会被拒绝。
+- 从引出第一次使用的那个问题开始，对话内容留在原处。其中没有任何内容会自动进入记忆、你的兴趣、点子、动态或跟进，在同一聊天里运行的例程也看不到这一部分。这一部分会自行结束：如果 60 分钟内你没有发消息，也没有收到对你的回复，你的下一条消息就开始普通的部分，Puck 又会从聊天中学习。期间运行的例程不会结束它，重启也不会。
+- 这一部分结束后，Puck 就不再拥有其中的内容：模型在原处只看到一条说明，看不到其中任何一句话。你在聊天里仍然能看到。你再次问起时，Puck 会重新使用该工具，新的这类部分随之开始。
+- 智能体想记住该对话中的内容，保存技能、目标、例程、联系人或动态，写入已连接的服务，或把工作交给另一台设备或编程智能体时，每个任务都会先问你，每个级别都如此。
+- 它包含 `reads_private_data`，并关闭 `public_source`。该服务器不会共享给你的其他设备；对整个服务器设置时，它的资源也不会提供给动态的检查。
+
+聊天本身照常保存和同步。智能体写入工作区的文件和运行的命令不在上述询问范围内，对它们适用私密数据的规则（见[污染追踪](sentinel.md#taint-tracking)）。不依赖你的服务器独立工作的手机或桌面 App 不认识这个标记。终端里的 `nanomuse chat` 没有这个停顿：这一部分持续到执行 `/reset` 为止。
 
 不填 `egress` 时，程序根据地址判断是否向外发送数据：`url` 指向其他主机时，每次调用的参数都会发过去，因此算作向该主机外发；如果对话已读取私密数据，污染追踪会要求先审批，除非该主机在 `egress_allowlist` 中。通过 `command` 启动的本地程序或回环地址默认不算外发。你也可以显式设置 `egress` 覆盖判断。审批卡片和审计日志只记录工具名与参数结构，例如字符串长度、列表长度、对象键，不记录参数值。
 
@@ -549,7 +606,7 @@ reads_private_data = false
 
 `url` 服务器可通过 `headers` 设置固定请求头。无论使用 Streamable HTTP 还是回退到 SSE，只有协议、主机和端口都与配置一致时才会发送这些请求头。`Accept`、`Content-Type`、`Last-Event-ID`、`MCP-Protocol-Version` 和 `MCP-Session-Id` 由传输层设置，不能手动指定。本地命令通过 `env` 获取 key，例如 `env = { AMAP_MAPS_API_KEY = "{{vault:AMAP_KEY}}" }`。两种方式都在连接时解析保险库引用。更改请求头可能会切换账号，修改后请在动态里重新选择要关注的资源。
 
-如果当前安装的 Python `mcp` 包无法限制请求头的发送范围，nanoMuse 会跳过该服务器并提示升级 `mcp`。未配置请求头的服务器仍可使用。`nanomuse config show` 会列出请求头名称，除单独的保险库引用外，所有值都会遮住。移除或替换已保存的服务器时，运行时会关闭旧连接，包括启动时自动恢复的连接。
+如果当前安装的 Python `mcp` 包无法限制请求头的发送范围，Puck 会跳过该服务器并提示升级 `mcp`。未配置请求头的服务器仍可使用。`nanomuse config show` 会列出请求头名称，除单独的保险库引用外，所有值都会遮住。移除或替换已保存的服务器时，运行时会关闭旧连接，包括启动时自动恢复的连接。
 
 在「连接」页填写 URL 后，点「添加请求头」。你可以直接填写值，也可以填一个保险库引用，引用前可加 `Bearer`、`Basic` 或 `Token` 和一个空格。应用会把你输入的值存入保险库，请求头存为 `MCP_<SERVER>_HEADER_<KEY>`，环境变量存为 `MCP_<SERVER>_<KEY>`，例如 `MCP_AMAP_AMAP_MAPS_API_KEY`。遇到重名时，应用会在末尾加上编号。`app-settings.json` 只保留引用。移除服务器时，只删除为它创建的条目。你自己填写的引用会原样保留。`config.toml` 中的明文值仍可使用，「连接」页会标出相应名称，提醒你移入保险库。
 
@@ -572,7 +629,7 @@ update_check     = true          # Settings → About says when a newer release 
 start_grace      = 4             # seconds the services may take before the app answers anyway
 ```
 
-`update_check` 每天检查一次最新版本，优先访问下载镜像索引 `nanomuse.cn/dl/index.json`，没有响应时再访问 `api.github.com`。点击「现在检查」可以提前检查；失败时，例如运行时先于网络启动，会在一小时后重试。结果显示在设置 → 关于，包含版本号和发布页链接。检查不会下载安装文件，也不会发送安装信息，请求的 `User-Agent` 只携带运行时版本号。设置 `NANOMUSE_NO_UPDATE_CHECK=1` 也能关闭。通过 `NANOMUSE_CLOUD_KEY` 启动的托管网页会话从不检查，由运营者负责更新。
+`update_check` 每天检查一次最新版本，优先访问下载镜像索引 `releases/latest/download/index.json`，没有响应时再访问 `api.github.com`。点击「现在检查」可以提前检查；失败时，例如运行时先于网络启动，会在一小时后重试。结果显示在设置 → 关于，包含版本号和发布页链接。检查不会下载安装文件，也不会发送安装信息，请求的 `User-Agent` 只携带运行时版本号。设置 `NANOMUSE_NO_UPDATE_CHECK=1` 也能关闭。通过 `NANOMUSE_CLOUD_KEY` 启动的托管网页会话从不检查，由运营者负责更新。
 
 这些设置仅适用于 Python 运行时。Windows 桌面外壳会在启动后及每六小时独立检查。它默认开启自动下载并保存开关状态，但计费或未知网络需要用户主动下载，见[桌面版](desktop.md#updating-on-windows)。
 
@@ -584,6 +641,7 @@ start_grace      = 4             # seconds the services may take before the app 
 | `memory.db`、`goals.db` | SQLite 数据库 |
 | `vault.enc`、`vault.key` | 加密的敏感信息和加密密钥，也可使用 `NANOMUSE_VAULT_KEY` |
 | `audit.jsonl` | 只追加、不覆盖的审计日志 |
+| `usage.jsonl` | 每次模型调用的 token 数和耗时，只有数字，最多 4 MB（`nanomuse usage`） |
 | `approvals.json` | 已授予 24 小时或永久的权限，包含工具、目标、范围、到期时间 |
 | `app-settings.json` | 应用连接页的设置，覆盖 `config.toml`，只有 `{{vault:NAME}}` 引用，没有真实密钥 |
 | `chatgpt.json` | ChatGPT 登录 token，权限 0600，`nanomuse chatgpt logout` 可删除 |

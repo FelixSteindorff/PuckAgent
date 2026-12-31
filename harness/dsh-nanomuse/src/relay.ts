@@ -913,12 +913,13 @@ export class Relay {
     }
   }
 
-  /** Which model answers the chat and which the background work, on every device (`/v1/me/models/roles`); 404 on a relay without it. */
-  async modelRoles(apiKey: string, change?: { role: string; source: string; model: string }): Promise<Record<string, unknown>> {
-    const res = await this.fetchImpl(`${this.origin}/v1/me/models/roles`, {
-      operation: 'Relay.modelRoles',
+  /** The page *Models* of the account's runtime, after one change to it when there is one (`/v1/me/models/page`); 404 on a relay without a runtime. */
+  async modelsPage(apiKey: string, change?: Record<string, unknown>): Promise<Record<string, unknown>> {
+    // `speech`: this page has words for the tasks of speech, `standin`: for the choice of who steps in, `call`: for the model for calls; an older one does not
+    const res = await this.fetchImpl(`${this.origin}/v1/me/models/page${change ? '' : '?speech=1&standin=1&call=1'}`, {
+      operation: 'Relay.modelsPage',
       headers: change ? { ...this.auth(apiKey), ...JSON_HEADERS } : this.auth(apiKey),
-      ...(change ? { method: 'PUT', body: JSON.stringify(change) } : {}),
+      ...(change ? { method: 'POST', body: JSON.stringify({ ...change, speech: true, standin: true, call: true }) } : {}),
       signal: AbortSignal.timeout(25_000),
     })
     if (!res.ok) await fail(res)

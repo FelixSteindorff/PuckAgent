@@ -5,6 +5,7 @@ import { intlLocale, t, useT } from "../i18n";
 import { fileKind } from "../util";
 import { Markdown } from "./Markdown";
 import { useFocusTrap } from "./useFocusTrap";
+import { useEscape } from "./useLayer";
 
 /**
  * In-app viewer for what the agent made: pages, images, documents, code, data.
@@ -17,12 +18,7 @@ export function FileViewer({ path, onClose }: { path: string | null; onClose: ()
   const t = useT();
   const root = useRef<HTMLDivElement>(null);
   useFocusTrap(root, !!path);
-  useEffect(() => {
-    if (!path) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [path, onClose]);
+  useEscape(!!path, onClose);
 
   if (!path) return null;
   const name = path.split("/").pop() ?? path;

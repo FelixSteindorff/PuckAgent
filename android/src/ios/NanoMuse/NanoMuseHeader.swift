@@ -186,16 +186,12 @@ struct NanoMuseLiveScrim: View {
 struct NanoMuseHeaderTitle: View {
     @ObservedObject var vm: AIChatViewModel
     var soulName: String
-    var modelName: String
-    var isReadOnly = false
-    var onTapText: () -> Void
 
     @ObservedObject private var tracker = SessionActivityTracker.shared
     @ObservedObject private var permissions = OffloadPermissionManager.shared
     @ObservedObject private var gate = ConfigConfirmationGate.shared
     @ObservedObject private var studio = NanoMuseAvatarStudioModel.shared
     @ObservedObject private var avatarFlow = NanoMuseAvatarFlow.shared
-    @ObservedObject private var motion = NanoMuseAvatarMotion.shared
     @StateObject private var moods = NanoMuseMoodModel()
     // Dynamic Type, capped as in the big-face header (NanoMuseHeaderMetrics)
     @ScaledMetric(relativeTo: .subheadline) private var nameSize: CGFloat = 14
@@ -224,8 +220,7 @@ struct NanoMuseHeaderTitle: View {
             toolName: info?.toolName ?? "",
             toolTitle: info?.toolStatus ?? "",
             request: lastRequest,
-            studio: showStudio ? (avatarFlow.statusLine ?? studio.headerStatus) : nil,
-            motion: showStudio ? motion.statusLine : nil
+            studio: showStudio ? (avatarFlow.statusLine ?? studio.headerStatus) : nil
         )
     }
 
@@ -243,28 +238,28 @@ struct NanoMuseHeaderTitle: View {
                 NanoMuseFaceView(mood: mood, size: 32)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(AppLocalized("About the agent")))
+            .accessibilityHidden(true) // the name beside it does the same
 
-            Button(action: onTapText) {
+            Button {
+                NotificationCenter.default.post(name: .nanoMuseOpenAgentPage, object: vm.nmSessionKey)
+            } label: {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(soulName)
                         .font(.system(size: NanoMuseHeaderMetrics.capped(nameSize, base: 14), weight: .semibold))
                         .foregroundStyle(ChatColors.primaryText)
                         .lineLimit(1)
-                    Text(statusLine ?? modelName)
-                        .font(.system(size: NanoMuseHeaderMetrics.capped(statusSize, base: 11)))
-                        .foregroundStyle(statusLine == nil ? ChatColors.tertiaryText : NanoMuseTones.action)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .animation(.easeInOut(duration: 0.2), value: statusLine)
+                    if let statusLine {
+                        Text(statusLine)
+                            .font(.system(size: NanoMuseHeaderMetrics.capped(statusSize, base: 11)))
+                            .foregroundStyle(NanoMuseTones.action)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
             .buttonStyle(.plain)
-
-            if !isReadOnly, NanoMuseChatMenuItem.thinking.works {
-                NanoMuseThinkingButton(vm: vm)
-            }
+            .accessibilityHint(AppLocalized("About the agent"))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .nmOnChange(of: vm.isProcessing) { processing in

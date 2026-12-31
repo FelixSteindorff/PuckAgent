@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Puck</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body class="small">
+<main>
+  <h1 data-t="find.title"></h1>
+  <form id="form" novalidate>
+    <label for="text" data-t="find.label"></label>
+    <input id="text" type="text" autocomplete="off" spellcheck="false" aria-describedby="help">
+    <p id="status" role="status"></p>
+    <div class="buttons">
+      <button id="next" class="first" type="submit" data-t="find.next"></button>
+      <button id="previous" type="button" data-t="find.previous"></button>
+      <button id="close" type="button" data-t="find.close"></button>
+    </div>
+    <p id="help" class="muted" data-t="find.help"></p>
+  </form>
+</main>
+<script src="strings.js"></script>
+<script src="find.js"></script>
+</body>
+</html>

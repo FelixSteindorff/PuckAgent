@@ -32,7 +32,6 @@ export function Overview({ days }: PageProps) {
               <Kpi label={T.ov.requestsToday} value={fmt(d.today.requests)} sub={T.ov.requestsSub(d.today.active_accounts, d.today.new_accounts)} />
               <Kpi label={T.ov.costToday} value={money(d.today.cost_cny)} sub={T.ov.costSub(d.week.cost_cny)} />
               <Kpi label={T.ov.liveKeys} value={fmt(d.accounts.live_keys)} sub={`${T.ov.withPassword} ${fmt(d.accounts.with_password)}`} />
-              <Kpi label={T.ov.contrib} value={fmt(d.contributions.accounts)} sub={T.ov.contribSub(d.contributions.accounts, d.contributions.samples)} />
             </Kpis>
             <Panel title={T.ov.signals}>
               <div className="grid grid-cols-3 gap-2 md:grid-cols-6">

@@ -10,14 +10,14 @@
 - id: skill
   disabled: true
 
-# The agent is nanoMuse, not "an AI agent powered by …". The row id is the one
+# The agent is Puck, not "an AI agent powered by …". The row id is the one
 # dsh-base and dsh-web-app use, so this replaces their persona text; the stock
 # identity line is switched off and the persona names the base it runs on.
 - id: system-prompt
   config:
     includeHarnessIdentity: false
     personaPrefix: >-
-      You are nanoMuse, an open-source personal agent that lives on this person's
+      You are Puck, an open-source personal agent that lives on this person's
       own devices, built on DeepSeek Harness. You speak plainly and briefly, in
       the language the person writes in, and you say what you did rather than
       what you are about to do. You never pretend a step succeeded. When
@@ -53,6 +53,12 @@
 - id: ui-settings-general
   disabled: true
 
+# The thumbs under a reply are ours: they belong to the account's conversation and show on
+# every device. The harness's own pair only wrote to the local session log, and a screen
+# reader met four buttons of the same name.
+- id: ui-message-feedback
+  disabled: true
+
 # The stock Windows PowerShell sandbox assumes its host owns a console. Electron's
 # Node-mode Host does not, so the nanoMuse provider below inserts a short-lived
 # console trampoline before the restricted ACL child starts (#526). Both rows
@@ -80,7 +86,7 @@
     - id: nanomuse-cloud
       name: dsh-nanomuse/cloud
       config:
-        baseURL: !!js process.env.NANOMUSE_CLOUD_URL || 'https://cloud.nanomuse.cn'
+        baseURL: !!js process.env.NANOMUSE_CLOUD_URL || 'https://puck-server.invalid'
         deviceName: ''
         statePath: ''
 

@@ -369,15 +369,8 @@ struct ChatMessageRow: View {
 
     // nanoMuse: what the long-press menu offers, for the rotor
     private var spokenActions: [NanoMuseMessageAction] {
-        var all: [NanoMuseMessageAction] = []
-        if message.isQueued, let onWithdraw { all.append(.init(title: AppLocalized("Withdraw message"), run: onWithdraw)) }
-        if message.nmFromDevice == nil {
-            if let onEdit { all.append(.init(title: AppLocalized("Edit"), run: onEdit)) }
-            if let onRetry { all.append(.init(title: AppLocalized("Retry"), run: onRetry)) }
-        }
-        if onDeleteFrom != nil { all.append(.init(title: AppLocalized("Delete From Here"), last: true) { showDeleteFromConfirm = true }) }
-        if let onCompact { all.append(.init(title: AppLocalized("Compact Above"), last: true, run: onCompact)) }
-        return all
+        PuckMessageActions.mine(message, withdraw: onWithdraw, edit: onEdit, retry: onRetry, screenshot: onCopyScreenshot,
+                                delete: onDeleteFrom == nil ? nil : { showDeleteFromConfirm = true })
     }
 
     private var userRow: some View {
@@ -395,6 +388,9 @@ struct ChatMessageRow: View {
 
                 if let wake = message.nmRoutine { // nanoMuse: a routine's prompt is one quiet line, not a bubble in the person's voice
                     NanoMuseRoutineWakeRow(label: wake.label, at: wake.at)
+                } else if let note = message.nmVoice { // nanoMuse: a voice message plays when it is tapped
+                    NanoMuseVoiceBubble(message: message, note: note, actions: spokenActions) // nanoMuse:
+                        .modifier(UserBubbleSurface(isQueued: false)) // nanoMuse:
                 } else if !userDisplayText.isEmpty {
                     HStack(spacing: 6) {
                         Text(userDisplayText)
@@ -418,9 +414,9 @@ struct ChatMessageRow: View {
                             }
                         }
                     }
-                    .modifier(NanoMuseSpokenMessage(speaker: NanoMuseSpeaker.person, markdown: userDisplayText, note: message.isQueued ? AppLocalized("Queued") : "", actions: spokenActions)) // nanoMuse: one element per message with VoiceOver
+                    .modifier(NanoMuseSpokenMessage(speaker: NanoMuseSpeaker.from(message.nmFromDevice, NanoMuseSpeaker.person), markdown: userDisplayText, note: message.isQueued ? AppLocalized("Queued") : message.nmWorkingDevice ?? "", actions: spokenActions)) // nanoMuse: one element per message with VoiceOver
                 }
-                NanoMuseFromDeviceCaption(message.nmFromDevice, working: message.nmWorkingDevice) // nanoMuse: C8 "From Pixel 8" + C9 "{device} is working…"
+                NanoMuseFromDeviceCaption(message.nmFromDevice, working: message.nmWorkingDevice, spoken: message.nmRoutine == nil && (!userDisplayText.isEmpty || message.nmVoice != nil)) // nanoMuse: C8 "From Pixel 8" + C9 "{device} is working…"
             }
             .modifier(MinisOpenURLHandler())
             .contentShape(Rectangle())
@@ -458,6 +454,7 @@ struct ChatMessageRow: View {
                         Label("Retry", systemImage: "arrow.counterclockwise")
                     }
                 }
+                NanoMuseVoiceMenu(message: message) // nanoMuse: try again, delete the recording
                 if onDeleteFrom != nil || onCompact != nil {
                     Divider()
                 }
@@ -478,7 +475,7 @@ struct ChatMessageRow: View {
             } preview: {
                 // [T-ios-longpress-menu-preview-background] Opaque card so the
                 // long-press preview isn't transparent (see MessageContextMenuPreview).
-                MessageContextMenuPreview(text: message.content)
+                MessageContextMenuPreview(text: message.content.isEmpty ? message.nmVoice?.title ?? "" : message.content) // nanoMuse: a voice message without words
             }
         }
         .padding(.horizontal, 16)
@@ -575,7 +572,6 @@ struct ChatMessageRow: View {
                     NanoMuseProviderReachCard(reach: reach, onRetry: onRetry)
                 } else {
                     inlineError(error)
-                    NanoMuseCloudOnceRow(onRetry: onRetry) // nanoMuse: "Use nanoMuse Cloud this time" after a key of one's own failed
                 }
             }
 

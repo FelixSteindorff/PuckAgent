@@ -52,6 +52,7 @@ import httpx
 
 from nanomuse.background import spawn
 from nanomuse.cloud import CLOUD_KEY, CloudError, model_url
+from nanomuse.config import same_server
 from nanomuse.logger import logger
 
 if TYPE_CHECKING:
@@ -293,6 +294,8 @@ class Endpoint:
     # the key for that other host (`[video] api_key`; the account key when the relay makes
     # the clips while an own provider draws the pictures); empty: the picture host's key
     video_api_key: str = ""
+    # the video host is another server than the picture host: it gets its own key or none
+    video_apart: bool = False
     # the clips come from the relay while the pictures do not
     video_cloud: bool = False
 
@@ -322,9 +325,9 @@ class Endpoint:
 
     @property
     def video_key(self) -> str:
-        """The key the video API gets: the video host's own when it has one, else the picture
-        host's."""
-        return self.video_api_key or self.api_key
+        """The key the video API gets: the video host's own, or the picture host's when the
+        two are one server."""
+        return self.video_api_key or ("" if self.video_apart else self.api_key)
 
 
 def _hosted_media(base_url: str) -> bool:
@@ -338,6 +341,10 @@ def _hosted_media(base_url: str) -> bool:
 def _video_root(base_url: str) -> str:
     """The root the asynchronous video API hangs off, from a model base URL."""
     return re.split(r"/compatible-mode|/api/v1|/v1$", base_url, maxsplit=1)[0].rstrip("/")
+
+
+#: stages in which the server is at work; another device looks on instead of starting anew
+BUSY = ("drawing", "posing", "animating")
 
 
 class StudioError(Exception):
@@ -463,7 +470,7 @@ class AvatarStudio:
         hub = getattr(self.svc, "hub", None)
         relay = model_url(hub.cloud.base_url).rstrip("/") if hub is not None else ""
         # the account draws only while its models are on (``[cloud] models``); signed in alone
-        # is not enough, the switch is the person's word on where the allowance goes
+        # is not enough, the switch is the person's word on what runs there
         signed_in = bool(hub is not None and hub.signed_in and relay and s.cloud.models)
         base, key = chat_base, chat_key
         image_model = (llm.image_model or "").strip()
@@ -485,13 +492,16 @@ class AvatarStudio:
             return None
         video_model = (llm.video_model or "").strip()
         video_base_url = (llm.video_base_url or "").strip().rstrip("/")
-        video_key = ""
+        # `[llm] video_base_url` is an address of the chat model's slot: that slot's key
+        video_key = chat_key if video_base_url else ""
         if video.configured:
             video_model = (video.model or "").strip() or video_model
             video_host = (video.endpoint or "").rstrip("/")
             if video_host and video_host != base:
                 video_base_url = _video_root(video_host)
-                video_key = self._key(video.api_key)
+                video_key = self._key(video.api_key) or (
+                    chat_key if same_server(video_host, chat_base) else ""
+                )
         ep = Endpoint(
             base_url=base,
             api_key=key,
@@ -500,6 +510,7 @@ class AvatarStudio:
             video_model=video_model,
             video_base_url=video_base_url,
             video_api_key=video_key,
+            video_apart=bool(video_base_url) and not same_server(video_base_url, base),
         )
         if not ep.image_model:
             if cloud:
@@ -756,6 +767,22 @@ class AvatarStudio:
     async def regenerate(self, session_id: str) -> dict[str, Any]:
         return await self.start(session_id)
 
+    async def fill(self, session_id: str) -> dict[str, Any]:
+        """Draws the candidates that did not come through again; the others stay."""
+        session = self._session(session_id)
+        missing = [i for i, c in enumerate(session.candidates) if not c]
+        if session.stage != "choose" or not missing:
+            return session.view()
+        ep = self.endpoint()
+        if ep is None:
+            raise StudioError("no image model")
+        session.stage = "drawing"
+        session.errors = []
+        self._patch(session)
+        for i in missing:
+            session.tasks.append(asyncio.create_task(self._draw_candidate(session, ep, i)))
+        return session.view()
+
     async def _draw_candidate(self, session: Session, ep: Endpoint, index: int) -> None:
         try:
             prompt = build_prompt(session.description, index, session.style)
@@ -811,13 +838,33 @@ class AvatarStudio:
     async def redraw_moods(self) -> dict[str, Any]:
         """*Redraw the poses* for the face the profile wears, from its idle still — the phone's
         menu item; what to do when a pose came out wrong or the clips were never made."""
+        session, ep = self._again("posing")
+        session.tasks.append(asyncio.create_task(self._pose(session, ep)))
+        return session.view()
+
+    async def redraw_clips(self) -> dict[str, Any]:
+        """New clips for the face the profile wears; its stills stay as they are."""
+        session, ep = self._again("animating")
+        session.tasks.append(asyncio.create_task(self._move(session, ep)))
+        return session.view()
+
+    def worn(self) -> str:
+        """The face the profile wears, when its pictures are here; "" otherwise."""
         face = self.svc.profile.avatar
-        ws = self.svc.workspace()
-        if not face or face == "dragon" or not (ws / "avatar" / face / "idle.webp").is_file():
+        if not face or face == "dragon":
+            return ""
+        return face if (self.svc.workspace() / "avatar" / face / "idle.webp").is_file() else ""
+
+    def _again(self, stage: str) -> tuple[Session, Endpoint]:
+        """A session on the face that is worn already."""
+        face = self.worn()
+        if not face:
             raise StudioError("the profile wears no face from the studio")
         ep = self.endpoint()
         if ep is None:
             raise StudioError("no image model")
+        if stage == "animating" and not ep.clips:
+            raise StudioError("no video model")
         if self.current is not None and self.current.stage not in ("done", "cancelled", "failed"):
             self.cancel(self.current.id, quiet=True)
         info = self.face_info() or {}
@@ -827,15 +874,29 @@ class AvatarStudio:
             event_id="",
             description=str(info.get("description") or ""),
             style=str(info.get("style") or DEFAULT_STYLE),
-            stage="posing",
+            stage=stage,
             candidates=[f"avatar/{face}/idle.webp", None, None, None],
             chosen=0,
             face=face,
         )
         self.current = session
         self._patch(session)
-        session.tasks.append(asyncio.create_task(self._pose(session, ep)))
-        return session.view()
+        return session, ep
+
+    async def _move(self, session: Session, ep: Endpoint) -> None:
+        """The clips alone."""
+        assert session.face
+        await self._animate(session, ep, self.svc.workspace() / "avatar" / session.face)
+        await self._share()
+        session.stage = "done"
+        self._patch(session)
+
+    async def _share(self) -> None:
+        """The look to the account's other devices, before the session says it is on."""
+        try:
+            await self.svc.hub.profile.share_face()
+        except Exception as exc:  # noqa: BLE001 - the look is on here; the next push tells them
+            logger.warning("the new look did not reach the account: {}", exc)
 
     async def _pose(self, session: Session, ep: Endpoint) -> None:
         assert session.face and session.chosen is not None
@@ -884,12 +945,15 @@ class AvatarStudio:
                 "utf-8",
             )
             self.svc.update_profile({"avatar": session.face})
+            await self._share()
             if ep.clips:
                 # the face is on; the clips come after, one by one, and a failed one leaves its still
                 session.stage = "animating"
                 session.message = "The new look is on; the clips are being made."
                 self._patch(session)
                 await self._animate(session, ep, face_dir)
+                if session.clips:
+                    await self._share()
             session.stage = "done"
             session.message = "The new look is on."
             self._patch(session)
@@ -942,6 +1006,91 @@ class AvatarStudio:
         self._patch(session)
         self._clear_session_dir(session)
         return session.view()
+
+    # ------------------------------------------------------------------ the account's phones
+    def remote(self) -> dict[str, Any]:
+        """The studio as a phone shows it (``/v1/me/avatar``): no paths, a candidate is
+        fetched by its number."""
+        ep = self.endpoint()
+        cur = self.current
+        out: dict[str, Any] = {
+            "available": ep is not None,
+            "image_model": ep.image_model if ep else "",
+            "video_model": ep.video_model if ep and ep.clips else "",
+            "worn": bool(self.worn()),
+            "current": None,
+        }
+        if cur is not None:
+            out["current"] = {
+                "session": cur.id,
+                "stage": cur.stage,
+                "description": cur.description,
+                "style": cur.style,
+                "cost": cur.cost,
+                "candidates": [bool(c) for c in cur.candidates],
+                "errors": list(cur.errors),
+                "moods": len([m for m in cur.moods if m != "idle"]),
+                "clips": len(cur.clips),
+                # poses that show the main picture instead, clips that are missing
+                "moods_failed": sum(e.split(": ")[0] in MOODS for e in cur.errors),
+                "clips_failed": sum(e.split(": ")[0].endswith(" clip") for e in cur.errors),
+                "message": cur.message if cur.stage == "failed" else "",
+            }
+        return out
+
+    async def act(self, body: dict[str, Any]) -> dict[str, Any]:
+        """One step from a phone; the answer is :meth:`remote` afterwards, with ``error`` when
+        it was not taken: ``no_model``, ``no_video``, ``no_face``, ``busy`` or ``over``."""
+        op = str(body.get("op") or "")
+        sid = str(body.get("session") or "")
+        cur = self.current
+        ep = self.endpoint()
+        error = ""
+        if op in ("begin", "moods", "clips") and cur is not None and cur.stage in BUSY:
+            error = "busy"
+        elif op != "cancel" and ep is None:
+            error = "no_model"
+        elif op in ("start", "fill", "choose", "cancel") and (cur is None or cur.id != sid):
+            error = "over"
+        elif op in ("moods", "clips") and not self.worn():
+            error = "no_face"
+        elif op == "clips" and ep is not None and not ep.clips:
+            error = "no_video"
+        elif op == "begin":
+            description = str(body.get("description") or "").strip()
+            if not description or len(description) > 200:
+                raise ValueError("description is one to 200 characters")
+            await self.begin("", description, str(body.get("style") or DEFAULT_STYLE))
+        elif op == "start":
+            await self.start(sid)
+        elif op == "fill":
+            await self.fill(sid)
+        elif op == "choose":
+            index = body.get("index")
+            if type(index) is not int:
+                raise ValueError("index is a number")
+            try:
+                await self.choose(sid, index)
+            except StudioError as exc:
+                raise ValueError(str(exc)) from exc
+        elif op == "cancel":
+            self.cancel(sid)
+        elif op == "moods":
+            await self.redraw_moods()
+        elif op == "clips":
+            await self.redraw_clips()
+        else:
+            raise ValueError(f"unknown op {op[:40]!r}")
+        return {**self.remote(), "error": error}
+
+    def candidate(self, session_id: str, index: int) -> Path | None:
+        """The file of one candidate, while its session is the current one."""
+        cur = self.current
+        if cur is None or cur.id != session_id or not 0 <= index < len(cur.candidates):
+            return None
+        rel = cur.candidates[index]
+        path = self.svc.workspace() / rel if rel else None
+        return path if path is not None and path.is_file() else None
 
     # ------------------------------------------------------------------ pictures
     async def _generate(self, ep: Endpoint, prompt: str) -> bytes:
@@ -1157,7 +1306,7 @@ class AvatarStudio:
                 if isinstance(e, dict):
                     code = str(e.get("code") or "")
                     if code == "allowance_exhausted":
-                        return "The free allowance is used up."
+                        return "The usage limit of this account is reached."
                     return str(e.get("message") or code or f"HTTP {r.status_code}")[:200]
                 return str(err.get("message") or f"HTTP {r.status_code}")[:200]
         except ValueError:

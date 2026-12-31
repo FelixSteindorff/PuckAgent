@@ -10,14 +10,9 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
-from nanomuse.schema import RiskLevel, ToolCall, ToolResult
-
-ApprovalScope = Literal["once", "conversation", "session", "24h", "always"]
-UNATTENDED_APPROVAL = "Unattended mode stopped this step because it needs approval."
-
-
-def _once() -> list[ApprovalScope]:
-    return ["once"]
+from nanomuse.permissions import Kind
+from nanomuse.plain_step import Service
+from nanomuse.schema import RiskLevel, ToolCall, ToolResult, Whole
 
 
 class ApprovalRequest(BaseModel):
@@ -30,18 +25,28 @@ class ApprovalRequest(BaseModel):
     egress_target: str | None = None
     # What the user asked for, so the card can say why this action is happening.
     purpose: str = ""
-    # What a standing permission would be bound to (host, recipient, program); None = the tool.
+    # Whom or what it is about: a host, a recipient, a program, another device.
     target: str | None = None
-    grant_key: str = ""
-    # Scopes the Sentinel is willing to grant for this call, in display order.
-    grant_options: list[ApprovalScope] = Field(default_factory=_once)
+    # The kind of step, and what a yes covers: this one step, or this kind for the task.
+    kind: Kind = Kind.CHANGE
+    covers: Literal["once", "task"] = "once"
+    # A yes to it takes Face ID, a passkey or the PIN once one is set up (nanomuse/confirm.py).
+    by_hand: bool = False
+    amount: str = ""
+    # All a yes agrees to, when the tool can say so: what a notification may ask with a "Yes".
+    whole: Whole | None = None
+    # The connected service it goes to, or that has the question itself.
+    service: Service | None = None
+    # How long the question waits, in seconds; None for the front-end's usual time.
+    wait_s: float | None = None
 
 
 class ApprovalDecision(BaseModel):
     approved: bool
-    scope: ApprovalScope = "once"
     reason: str = ""
     remember_reason: bool = False
+    # Given with Face ID, a passkey or the PIN, for exactly the step that was shown.
+    by_hand: bool = False
 
 
 class UI(Protocol):
@@ -104,4 +109,4 @@ class HeadlessUI:
         return self.user_answer
 
 
-__all__ = ["UI", "HeadlessUI", "ApprovalRequest", "ApprovalDecision", "ApprovalScope"]
+__all__ = ["UI", "HeadlessUI", "ApprovalRequest", "ApprovalDecision"]

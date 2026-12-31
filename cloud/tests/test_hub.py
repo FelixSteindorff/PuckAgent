@@ -1425,3 +1425,29 @@ def test_a_pushed_event_reaches_the_devices_that_can_answer_it(client, monkeypat
         assert _skip_devices(phone)["body"] == card
         pc.send_json({"type": "event", "to": "*", "body": card})
         assert _skip_devices(pc)["code"] == "rate_limited"
+
+
+def test_a_computers_key_cannot_answer_as_a_phone(client):
+    """A computer's helper takes answers from phones only (docs/hub.md). The key a server holds,
+    and the ones it can fetch with it, stay a computer's. A new sign-in is another matter: whoever
+    has the password or reads the codes gets a phone's key, as the person would."""
+    ident = "helper-owner@example.com"
+    server = sign_up(client, ident, device_id="server-1", device_kind="computer")
+    bearer = {"Authorization": f"Bearer {server}"}
+    r = client.post("/v1/auth/session-key", headers=bearer, json={"device": "x", "ttl_s": 3600})
+    for key in (server, r.json()["api_key"]):
+        for device in ("server-1", "phone-new"):
+            with connect(client, key) as ws:
+                ws.send_json(hello("phone", device, "Phone", actions=("approve.any",)))
+                assert ws.receive_json()["type"] == "error"
+                with pytest.raises(WebSocketDisconnect):
+                    ws.receive_json()
+    # what is left open, and said so in the docs: an account without a password takes the first
+    # one from any of its devices
+    r = client.post("/v1/auth/password", headers=bearer, json={"password": "a-first-password-1"})
+    assert r.status_code == 204
+    body = {"identifier": ident, "password": "a-first-password-1", "device_id": "phone-new", "device_kind": "phone"}
+    phone = client.post("/v1/auth/login", json=body).json()["api_key"]
+    with connect(client, phone) as ws:
+        ws.send_json(hello("phone", "phone-new", "Phone", actions=("approve.any",)))
+        assert ws.receive_json()["type"] == "welcome"

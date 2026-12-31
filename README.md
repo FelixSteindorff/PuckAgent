@@ -46,11 +46,13 @@ Notifications reach a browser when the web app runs over HTTPS, and the iPhone a
 ## Apps
 
 - **Web:** the link the installer shows.
-- **Linux:** `release/linux-app.sh 1.0.12-1` builds the app and installs it for your user.
+- **Linux:** `release/linux-app.sh` builds the app and installs it for your user.
 - **iPhone:** built with Xcode and your own Apple developer account, see [release/README.md](release/README.md).
 - **Windows, macOS, Android:** the code is here and carries the Puck name, but is only built automatically so far, not tried on real devices.
 
 In every app, enter the server address first, then sign in with your e-mail address and the code.
+
+Every app shows the same line, “Puck 1.1.0, build 18” for example, and *Settings → About* lists your other devices with theirs ([how it is counted](docs/every-device.md#versions)).
 
 ## Not there yet
 
@@ -68,7 +70,7 @@ Issues and pull requests are welcome, in English or German. Please never put key
 
 Tests: `pip install -e ".[dev]"`, then `pytest` here and in `cloud/`, `npm test` in `web/` and `harness/desktop/`.
 
-The other pages in `docs/` come from nanoMuse and describe the parts in depth; some mention its hosted service, which Puck does not use.
+The other pages in `docs/` describe the parts in depth. The guides carry Puck's name; the pages about research, plans and past releases are nanoMuse's own.
 
 ## Licence
 

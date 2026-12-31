@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import re
 import shlex
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,9 +22,11 @@ from pydantic import ConfigDict
 
 from nanomuse.hub import actions
 from nanomuse.hub.client import HubError
+from nanomuse.permissions import Kind
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.tools.base import CallAssessment
 from nanomuse.tools.devices import _DeviceTool, _slug
+from nanomuse.workspace import read_inside, write_inside
 
 if TYPE_CHECKING:
     from nanomuse.hub.service import HubService
@@ -62,6 +65,11 @@ AREAS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "notification": (("pending", "delivered", "settings"), ("schedule",)),
     "device": (("info", "battery", "storage"), ()),
 }
+#: a lock, a gate or an alarm by its name or its characteristic
+_OPENS = re.compile(
+    r"lock|door|gate|garage|alarm|security|schloss|schlösser|tür|tor\b|门|門|锁|鎖|鍵|ドア|警報|警报",
+    re.IGNORECASE,
+)
 # what an area does when it is named without a word
 DEFAULTS = {"location": "current", "weather": "current", "clipboard": "get", "device": "info"}
 
@@ -115,6 +123,8 @@ class PhoneData(_DeviceTool):
     risk: RiskLevel = RiskLevel.SENSITIVE
     reads_private_data: bool = True
     workspace: Path
+    # told what the phone said of where it is; the weather keeps the town of it, nothing finer
+    on_location: Callable[[str], None] | None = None
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         area = str(args.get("area") or "")
@@ -128,8 +138,17 @@ class PhoneData(_DeviceTool):
         else:
             risk = RiskLevel.SENSITIVE
         said = " ".join(words)[:160]
+        kind = {RiskLevel.SAFE: Kind.READ, RiskLevel.MODERATE: Kind.CHANGE}.get(risk)
+        if kind is None and verb.startswith(("delete", "remove")):
+            kind = Kind.DESTROY
+        elif kind is None and area == "homekit":
+            # a lamp is a lamp; what opens the house is asked about every time
+            kind = Kind.DESTROY if _OPENS.search(said) else Kind.REPLACE
         return CallAssessment(
             risk=risk,
+            kind=kind,
+            # one event, reminder or notification less is asked about like before
+            loses=verb.startswith(("delete", "remove")) and area in ("contacts", "photos"),
             reads_private_data=verb != "help" and area not in ("weather", "maps", "device"),
             target=f"{area} {verb}".strip(),
             summary=f"on the iPhone: {area} {said}".strip(),
@@ -172,7 +191,7 @@ class PhoneData(_DeviceTool):
             raise HubError("no_file", f"{path} is not a file in the workspace")
         if local.stat().st_size > actions.FILE_LIMIT:
             raise HubError("too_large", f"{local.name} is over {actions.FILE_LIMIT} bytes")
-        return {"name": local.name, "data": base64.b64encode(local.read_bytes()).decode()}
+        return {"name": local.name, "data": base64.b64encode(read_inside(root, local)).decode()}
 
     async def _run(
         self, area: str = "", command: str = "", file: str = "", device: str = "", **_: Any
@@ -195,6 +214,9 @@ class PhoneData(_DeviceTool):
                 ) from None
             raise
         output = str(r.get("output") or "").strip()
+        if area == "location" and _verb(area, words) == "current" and r.get("ok") is not False:
+            if self.on_location is not None:
+                self.on_location(output)
         if len(output) > MAX_OUTPUT:
             output = output[:MAX_OUTPUT] + "\n… (cut; ask for fewer with --limit)"
         saved, images = self._save(str(phone.get("name") or "phone"), r.get("files"))
@@ -216,10 +238,10 @@ class PhoneData(_DeviceTool):
                 data = base64.b64decode(str(f.get("data") or ""), validate=True)
                 folder.mkdir(parents=True, exist_ok=True)
                 dest, n = folder / plain, 1
-                while dest.exists() and dest.read_bytes() != data:
+                while dest.exists() and read_inside(root, dest) != data:
                     dest = folder / f"{Path(plain).stem}-{n}{Path(plain).suffix}"
                     n += 1
-                dest.write_bytes(data)
+                write_inside(root, dest, data)
             except (ValueError, OSError):
                 continue
             saved.append(dest.relative_to(root).as_posix())

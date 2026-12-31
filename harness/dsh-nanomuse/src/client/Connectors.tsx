@@ -13,7 +13,7 @@
  * goes through the same door.
  */
 import { createElement as h, Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { CATALOGUE, CATEGORY_ORDER, catalogueEntry, type CatalogueEntry, type Category } from '../connectors-catalogue.ts'
+import { CATALOGUE, CATEGORY_ORDER, catalogueEntry, type Access, type CatalogueEntry, type Category } from '../connectors-catalogue.ts'
 import type { ConnectionView, ConnectorsView, FlowView, RegistryHit } from '../connectors.ts'
 import type { Translate } from './api.ts'
 import { composing } from './keys.ts'
@@ -327,11 +327,11 @@ export function makeConnectorsSection(t: Translate) {
       const body = entry.service ? { service: entry.service.id, key, ...(entry.connection ? { reconnect: entry.connection.id } : {}) } : { url: entry.connection?.url ?? entry.sharedUrl, label: entry.title, key, ...(entry.connection ? { reconnect: entry.connection.id } : {}) }
       connectorsCall<ConnectResult>('connect', { ...body, followOffer: entry.followOffer }).then((r) => handle(entry, r)).catch((e: unknown) => fail(null, e))
     }
-    const submitClient = (clientId: string, clientSecret: string) => {
+    const submitClient = (clientId: string, clientSecret: string, access: Access) => {
       if (!pending || pending.kind !== 'client') return
       const entry = pending.entry
       setPending({ ...pending, busy: true, error: '' })
-      const body = { ...(entry.service ? { service: entry.service.id } : { url: entry.connection?.url ?? entry.sharedUrl, label: entry.title }), clientId, ...(clientSecret ? { clientSecret } : {}), ...(entry.connection ? { reconnect: entry.connection.id } : {}) }
+      const body = { ...(entry.service ? { service: entry.service.id } : { url: entry.connection?.url ?? entry.sharedUrl, label: entry.title }), clientId, access, ...(clientSecret ? { clientSecret } : {}), ...(entry.connection ? { reconnect: entry.connection.id } : {}) }
       connectorsCall<ConnectResult>('connect', { ...body, followOffer: entry.followOffer }).then((r) => handle(entry, r)).catch((e: unknown) => fail(null, e))
     }
     const submitCustom = (url: string, label: string, key: string, clientId: string, clientSecret: string, followOffer: string) => {
@@ -534,7 +534,7 @@ function Detail({ t, entry, onBack, onConnect, onReconnect, onDisconnect, onRetr
     h('p', { className: 'nm-fine' }, t('cnDetailFine')))
 }
 
-function PendingSheet({ t, pending, onClose, onKey, onClient, onCustom, onConfirm, onRetry }: { t: Translate; pending: Pending; onConfirm(entry: Entry): void; onClose(): void; onKey(key: string): void; onClient(clientId: string, clientSecret: string): void; onCustom(url: string, label: string, key: string, clientId: string, clientSecret: string, offer: string): void; onRetry(fresh: boolean): void }): ReactNode {
+function PendingSheet({ t, pending, onClose, onKey, onClient, onCustom, onConfirm, onRetry }: { t: Translate; pending: Pending; onConfirm(entry: Entry): void; onClose(): void; onKey(key: string): void; onClient(clientId: string, clientSecret: string, access: Access): void; onCustom(url: string, label: string, key: string, clientId: string, clientSecret: string, offer: string): void; onRetry(fresh: boolean): void }): ReactNode {
   switch (pending.kind) {
     case 'confirm': return h(ConnectWithResource, { t, pending, onClose, onConfirm })
     case 'steps': return h(StepsSheet, { t, entry: pending.entry, onClose })
@@ -595,15 +595,26 @@ function KeySheet({ t, pending, onClose, onKey }: { t: Translate; pending: Extra
     h('p', { className: 'nm-fine' }, t('cnKeyFine')))
 }
 
+/** The vendor's page for a new app, filled in as far as the vendor allows. */
+export function setupLink(template: string, values: { callback: string; origin: string; name: string }): string {
+  return template.replace(/\{(callback|origin|name)\}/g, (_, key: 'callback' | 'origin' | 'name') => encodeURIComponent(values[key]))
+}
+
 /** The service has no dynamic client registration: the person makes an OAuth app at the vendor's developer page with our redirect URI and pastes its client id. */
-function ClientSheet({ t, pending, onClose, onClient }: { t: Translate; pending: Extract<Pending, { kind: 'client' }>; onClose(): void; onClient(clientId: string, clientSecret: string): void }): ReactNode {
+function ClientSheet({ t, pending, onClose, onClient }: { t: Translate; pending: Extract<Pending, { kind: 'client' }>; onClose(): void; onClient(clientId: string, clientSecret: string, access: Access): void }): ReactNode {
   const { entry, redirectUri, developer, error, busy } = pending
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [copied, setCopied] = useState(false)
   const auth = entry.service?.auth
-  const ready = !busy && !!clientId.trim() && (auth?.kind !== 'oauth' || !auth.clientSecretRequired || !!clientSecret.trim())
-  const submit = () => { if (ready) onClient(clientId.trim(), clientSecret.trim()) }
+  const setup = auth?.kind === 'oauth' ? auth.setup : undefined
+  const tag: string = t('langTag')
+  const steps = setup?.steps[tag === 'zh' || tag === 'de' ? tag : 'en']
+  const [access, setAccess] = useState<Access>('read')
+  const [appName] = useState(() => `Puck ${Math.random().toString(36).slice(2, 8)}`)
+  const page = setup ? setupLink(setup.link[access], { callback: redirectUri, origin: new URL(redirectUri).origin, name: appName }) : developer
+  const ready = !setup?.httpsOnly && !busy && !!clientId.trim() && (auth?.kind !== 'oauth' || !auth.clientSecretRequired || !!clientSecret.trim())
+  const submit = () => { if (ready) onClient(clientId.trim(), clientSecret.trim(), access) }
   const copy = () => { void navigator.clipboard?.writeText(redirectUri).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1500) }).catch(() => undefined) }
   const field = (value: string, set: (v: string) => void, placeholder: string, type = 'text') =>
     h('input', { className: 'nm-field nm-cn-field', type, autoComplete: 'off', spellCheck: false, value, placeholder, 'aria-label': placeholder, onChange: (e: { currentTarget: HTMLInputElement }) => set(e.currentTarget.value), onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter' && !composing(e)) submit() } })
@@ -613,8 +624,17 @@ function ClientSheet({ t, pending, onClose, onClient }: { t: Translate; pending:
     h('div', { className: 'nm-cn-consent' },
       h('span', { className: 'nm-cn-hero-mark' }, entry.mark),
       h('p', { className: 'nm-cn-consent-lead' }, entry.about)),
+    setup?.httpsOnly ? h('p', { className: 'nm-cn-warn' }, t('cnHttpsOnly', { name: entry.title })) : null,
     h('p', { className: 'nm-cn-key-where' }, t('cnClientLead', { name: entry.title })),
-    h('ol', { className: 'nm-sheet-steps' },
+    h('fieldset', { className: 'nm-cn-access' },
+      h('legend', null, t('cnAccess')),
+      ...(['read', 'write'] as const).map((value) => h('label', { key: value },
+        h('input', { type: 'radio', name: 'cn-access', checked: access === value, onChange: () => setAccess(value) }), ' ', t(value === 'read' ? 'cnAccessRead' : 'cnAccessWrite')))),
+    steps ? h(Fragment, null,
+      h('p', null, h('span', { className: 'nm-cn-redirect-line' }, t('cnRedirect'), ' ', h('code', { className: 'nm-cn-redirect' }, redirectUri), h('button', { type: 'button', className: 'nm-cn-redirect-copy', 'aria-label': copied ? t('cnCopied') : t('cnCopyRedirect'), onClick: copy }, copied ? t('cnCopied') : t('cnCopy')))),
+      h('ol', { className: 'nm-sheet-steps' }, ...steps.map((step) => h('li', { key: step }, step))),
+      h('p', null, h('a', { href: page, onClick: (e: Event) => { e.preventDefault(); openLink(page) } }, t('cnSetupPage', { name: entry.title }))))
+    : h('ol', { className: 'nm-sheet-steps' },
       h('li', null, t('cnClientStep1'), ' ', developer ? h('a', { href: developer, onClick: (e: Event) => { e.preventDefault(); openLink(developer) } }, t('cnClientDeveloper', { name: entry.title })) : null),
       h('li', null, h('span', { className: 'nm-cn-redirect-line' }, t('cnClientStep2'), h('code', { className: 'nm-cn-redirect' }, redirectUri), h('button', { type: 'button', className: 'nm-cn-redirect-copy', onClick: copy }, copied ? t('cnCopied') : t('cnCopy')))),
       h('li', null, t('cnClientStep3', { name: entry.title }))),

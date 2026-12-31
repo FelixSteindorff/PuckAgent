@@ -1,7 +1,7 @@
 # Run the relay on your own network
 
-The default relay is `cloud.nanomuse.cn`. It terminates TLS, and, unless the switches are
-turned off, it keeps the account record and the synced conversations that
+Puck has no default relay: you run one, or somebody you trust does. The relay terminates TLS, and,
+unless the switches are turned off, it keeps the account record and the synced conversations that
 [privacy.md](privacy.md) describes. Running the relay yourself changes who holds that data.
 Running it on a private network (Tailscale, WireGuard, a home LAN) also keeps the hub traffic
 off the public internet.
@@ -21,7 +21,7 @@ Exposing the address on the phones is a separate change.
 ## 1. Start the relay on the private address
 
 ```sh
-git clone https://github.com/nano-muse/nanoMuse.git && cd nanoMuse
+git clone https://github.com/FelixSteindorff/PuckAgent.git && cd PuckAgent
 sh scripts/self-host.sh --local --bind "$(tailscale ip -4)"
 ```
 
@@ -43,7 +43,7 @@ base_url = "http://100.64.0.5:8787"   # the PUBLIC_BASE the script printed
 NANOMUSE_CLOUD_BASE_URL="http://100.64.0.5:8787" nanomuse serve
 ```
 
-Do this on each computer. A runtime given this address never contacts `cloud.nanomuse.cn`.
+Do this on each computer. A runtime given this address contacts no other relay.
 
 ## 3. Check that devices meet on your relay
 
@@ -64,15 +64,14 @@ A relay you run is still a relay. These are the operator's settings, listed in
 
 | Setting | Effect |
 |---|---|
-| `RECORD_TURNS` | `1` enables the full turn record, including images. `0` disables this record; the files of synced chats still travel. |
+| `RECORD_TURNS` | `0`, the default, keeps no full copy of requests and answers. `1` turns that record on, including images; the files of synced chats still travel. |
 | `RECORD_KEEP_DAYS` | how long a record lives |
-| `IMPROVE_DEFAULT` | whether new accounts start with "help improve nanoMuse's AI models" on |
 | `MEDIA_MAX_GB` | the ceiling for stored pictures and clips |
 
 The people using the relay keep their own switches under *Settings, Data controls*. The
 operator decides the defaults and the ceilings. Setting `RECORD_TURNS=0` does
-not erase existing records or turn off chat sync, media storage or contributions
-to model improvement. Review those settings separately.
+not erase existing records or turn off chat sync or media storage. Nothing is
+collected to train models.
 
 ## 5. What still leaves the device
 

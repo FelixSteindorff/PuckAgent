@@ -16,13 +16,14 @@ import UIKit
 @MainActor
 enum PuckSteps {
     /// What one reply did, in its order: the reply `block` belongs to, or the last one in the message.
+    /// What it thought is among it, where it was kept.
     static func of(_ message: ChatMessage, around block: AssistantBlock? = nil) -> [AssistantBlock] {
-        reply(in: message.blocks, around: block).filter { $0.toolStatus != nil }
+        reply(in: message.blocks, around: block).filter { $0.toolStatus != nil || $0.kind == .thinking && NanoMuseSteps.hasVisibleText($0.content) }
     }
 
     /// After a restart, replies nobody wrote in between (a routine's, after an answer) are one
     /// message. Within a reply there is a step between two texts, so two texts in a row are two.
-    static func reply(in blocks: [AssistantBlock], around block: AssistantBlock?) -> [AssistantBlock] {
+    static func replies(in blocks: [AssistantBlock], keeping block: AssistantBlock? = nil) -> [[AssistantBlock]] {
         var replies: [[AssistantBlock]] = [[]]
         var afterText = false
         for next in blocks {
@@ -35,6 +36,11 @@ enum PuckSteps {
             }
             replies[replies.count - 1].append(next)
         }
+        return replies
+    }
+
+    static func reply(in blocks: [AssistantBlock], around block: AssistantBlock?) -> [AssistantBlock] {
+        let replies = replies(in: blocks, keeping: block)
         guard let block else { return replies.last ?? [] }
         return replies.first { $0.contains { $0 === block } } ?? []
     }
@@ -52,7 +58,11 @@ enum PuckSteps {
     static func failures(in message: ChatMessage, endingWith block: AssistantBlock) -> String {
         let reply = reply(in: message.blocks, around: block)
         guard reply.last(where: { $0.kind == .text }) === block else { return "" }
-        let count = reply.filter { if case .failed = $0.toolStatus { return true } else { return false } }.count
+        return failed(reply)
+    }
+
+    static func failed(_ steps: [AssistantBlock]) -> String {
+        let count = steps.filter { if case .failed = $0.toolStatus { return true } else { return false } }.count
         switch count {
         case 0: return ""
         case 1: return AppLocalized("1 step failed")
@@ -60,9 +70,18 @@ enum PuckSteps {
         }
     }
 
+    /// A finished reply without a word, only steps: the last of them speaks for it, since the
+    /// steps themselves are no stops for VoiceOver.
+    static func standsIn(_ block: AssistantBlock, in message: ChatMessage, active: Bool) -> Bool {
+        guard block.toolStatus != nil, !active, message.error == nil else { return false }
+        let reply = reply(in: message.blocks, around: block)
+        return reply.last { $0.toolStatus != nil } === block
+            && !reply.contains { $0.kind == .text && NanoMuseSteps.hasVisibleText($0.content) }
+    }
+
     static func name(_ block: AssistantBlock) -> String {
         let summary = (block.toolSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = summary.isEmpty ? block.toolDescription : summary
+        let name = !summary.isEmpty ? summary : block.kind == .thinking ? AppLocalized("Thinking") : block.toolDescription
         return name.replacingOccurrences(of: "\n", with: " ")
     }
 
@@ -241,8 +260,47 @@ struct PuckStepsBarSilence: ViewModifier {
     func body(content: Content) -> some View { content.accessibilityHidden(voiceOver.running) }
 }
 
-/// "Show steps" on what is not the reply's text: a step in the chat, the line that says the
-/// agent is on it, an error.
+/// A step in the chat. With VoiceOver it is no stop: the reply has the steps among its actions,
+/// and while the agent works one line says so.
+struct PuckStepSilence: ViewModifier {
+    @ObservedObject var message: ChatMessage
+    let block: AssistantBlock
+    let active: Bool
+    let snapshots: @MainActor () -> [ToolSnapshotItem]
+    @ObservedObject private var voiceOver = NanoMuseVoiceOver.shared
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if voiceOver.running, PuckSteps.standsIn(block, in: message, active: active) {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: NanoMuseSpeaker.from(message.nmFromDevice, NanoMuseSpeaker.agent) + ": " + AppLocalized("No answer in words, only steps")))
+                .accessibilityValue(Text(verbatim: PuckSteps.failed(PuckSteps.of(message, around: block))))
+                .nanoMuseRotorActions([PuckSteps.action(for: message, around: block, snapshots: snapshots)].compactMap { $0 })
+        } else {
+            content.accessibilityHidden(voiceOver.running)
+        }
+    }
+}
+
+extension ChatMessage {
+    /// The line "… is on it". With VoiceOver it stands for as long as the agent works, also
+    /// while a step runs: the steps are no stops there, and a line that comes and goes with
+    /// each of them would take the focus with it.
+    @MainActor var nmShowsWorkingLine: Bool {
+        if shouldShowTypingIndicator { return true }
+        guard NanoMuseVoiceOver.shared.running else { return false }
+        return isAwaitingModelResponse || blocks.contains {
+            switch $0.toolStatus {
+            case .running, .streaming: return true
+            default: return false
+            }
+        }
+    }
+}
+
+/// "Show steps" on what is neither the reply's text nor a step: a card, the line that says the
+/// agent is on it.
 struct PuckStepsAction: ViewModifier {
     @ObservedObject var message: ChatMessage
     var block: AssistantBlock?

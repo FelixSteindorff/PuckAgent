@@ -88,9 +88,8 @@ enum NanoMuseHubTasks {
         guard RootfsManager.shared.isInstalled else {
             return .failure(code: "not_ready", message: "Puck on the iPhone is still starting")
         }
-        let store = ProviderConfigStore.shared
-        guard store.defaultPrimaryGroupId != nil || !store.modelEntries.isEmpty else {
-            return .failure(code: "no_model", message: "this iPhone has no model to think with; sign in to Puck Server there")
+        guard NanoMuseCloud.isSignedIn else {
+            return .failure(code: "no_model", message: "this iPhone is not signed in to its server; sign in there first")
         }
 
         let senderId = (from["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "unknown"

@@ -481,41 +481,33 @@ async def test_me_figures_agree_with_the_ledger():
     assert row["spent_cny"] == sp["total"] and row["grant_cny"] == sp["grant"] and row["left_cny"] == sp["left"]
 
 
-async def test_turning_off_contribute_reverts_unlimited_account_to_standard_allowance():
-    """When ALLOWANCE_CNY=0 (unlimited while 'Help improve Puck' is on), turning it off
-    reverts the account to NON_CONTRIBUTE_ALLOWANCE_CNY; turning it back on restores
-    unlimited, and flagged members remain unlimited either way."""
-    app, client, sender, up, cloud = make(
-        allowance_cny=0,
-        non_contribute_allowance_cny=10,
-        improve_default=True,
-        allowed_identifiers="member@example.com",
-    )
+async def test_no_allowance_is_no_limit_unless_the_operator_set_the_other_one():
+    """ALLOWANCE_CNY=0 is no limit for anybody. NON_CONTRIBUTE_ALLOWANCE_CNY, from the time the apps
+    had "Help improve", still limits who never gave their chats, when the operator sets it; who had
+    the switch on then keeps what they had, whatever an old app asks for now."""
+    app, client, sender, up, cloud = make(allowance_cny=0)
+    user = await sign_up(client, sender, identifier="user@example.com")
+    me = (await client.get("/v1/me", headers={"Authorization": f"Bearer {user['api_key']}"})).json()
+    assert me["spend"]["unlimited"] is True and me["spend"]["left"] is None
+
+    app, client, sender, up, cloud = make(allowance_cny=0, non_contribute_allowance_cny=10, allowed_identifiers="member@example.com")
     user = await sign_up(client, sender, identifier="user@example.com")
     auth = {"Authorization": f"Bearer {user['api_key']}"}
-
-    # Starts with contribute=True -> unlimited
     me = (await client.get("/v1/me", headers=auth)).json()
-    assert me["contribute"]["on"] is True
-    assert me["spend"]["unlimited"] is True
-    assert me["spend"]["left"] is None
-
-    # Turn off contribute -> reverts to standard ¥10 free allowance
+    assert me["spend"]["unlimited"] is False and me["spend"]["grant"] == 10 and me["spend"]["left"] == 10
+    # an old app's switch changes nothing
+    r = await client.post("/v1/me/contribute", headers=auth, json={"on": True})
+    assert r.status_code == 200 and r.json()["on"] is False
+    assert (await client.get("/v1/me", headers=auth)).json()["spend"]["unlimited"] is False
+    # an account that had it on
+    with cloud.db.tx() as c:
+        c.execute("UPDATE accounts SET contribute=1 WHERE id=?", (user["account"]["id"],))
     r = await client.post("/v1/me/contribute", headers=auth, json={"on": False})
     assert r.status_code == 200 and r.json()["on"] is False
     me = (await client.get("/v1/me", headers=auth)).json()
-    assert me["spend"]["unlimited"] is False
-    assert me["spend"]["grant"] == 10
-    assert me["spend"]["left"] == 10
+    assert me["spend"]["unlimited"] is True and me["contribute"]["on"] is False
 
-    # Turn back on -> unlimited again
-    r = await client.post("/v1/me/contribute", headers=auth, json={"on": True})
-    assert r.status_code == 200 and r.json()["on"] is True
-    me = (await client.get("/v1/me", headers=auth)).json()
-    assert me["spend"]["unlimited"] is True
-    assert me["spend"]["left"] is None
-
-    # Member stays unlimited even with contribute=False
+    # a member has no limit either way
     member = await sign_up(client, sender, identifier="member@example.com")
     m_auth = {"Authorization": f"Bearer {member['api_key']}"}
     assert (await client.post("/v1/me/contribute", headers=m_auth, json={"on": False})).status_code == 200

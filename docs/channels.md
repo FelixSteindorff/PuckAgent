@@ -1,7 +1,7 @@
 # Chat apps
 
 Run `nanomuse serve` on one computer that stays on. This Python runtime hosts the bot
-for Feishu (飞书 / Lark), DingTalk (钉钉), WeCom (企业微信) or [Telegram](#telegram).
+for [Telegram](#telegram), Feishu (飞书 / Lark), DingTalk (钉钉) or WeCom (企业微信).
 The Android, iPhone and desktop apps do not host bots. Neither does the relay, even
 when you host it yourself.
 
@@ -12,7 +12,7 @@ uses long polling and needs no extra packages. Other services use optional SDKs:
 pip install 'nanomuse[feishu]'      # lark-oapi
 pip install 'nanomuse[dingtalk]'    # dingtalk-stream
 pip install 'nanomuse[wecom]'       # wecom-aibot-sdk-python
-pip install 'nanomuse[channels]'    # all three; Telegram needs nothing extra
+pip install 'nanomuse[channels]'    # these three; Telegram needs nothing extra
 ```
 
 The Docker image carries all of them. Without an SDK the app shows the line to install
@@ -51,18 +51,36 @@ If a Feishu or DingTalk message fails after reaching the runtime, the runtime lo
 ## Connecting your own client
 
 Use the [runtime API](app.md#api) with `server.auth = true` and the runtime's bearer
-token, not a nanoMuse Cloud key. `POST /api/threads/{id}/send` queues a message.
+token, not a Puck Server key. `POST /api/threads/{id}/send` queues a message.
 Read the reply with `GET /api/threads/{id}/events` or subscribe to [live events](app.md#websocket).
 Send the user's decision to `POST /api/approvals/{id}` in the `approved` field.
 Webhooks acknowledge a trigger, and `nanomuse mcp` exposes tools. Neither returns a chat reply.
 
 For remote access use Tailscale or a TLS reverse proxy that forwards WebSocket
 upgrades on `/ws`. Send the auth frame within ten seconds. Keep tokens out of URLs.
-See the [web client](https://github.com/nano-muse/nanoMuse/blob/main/web/src/api.ts).
+See the [web client](https://github.com/FelixSteindorff/PuckAgent/blob/main/web/src/api.ts).
 
 ## Setting up each app
 
 The console names below are as of 2026; vendors move things around.
+
+### Telegram
+
+1. Send `/newbot` to **@BotFather**. In the runtime's web app, open **Settings → Chat apps → Telegram**,
+   enter the bot token, enable the bot and save.
+2. Message the bot privately. By default, the first message gets a pairing code.
+   Approve it in *Chat apps* or run `nanomuse channels approve <code>`, then send your question.
+   Turn on *Deliver here* if you also want background results.
+3. For a group, add the bot to it; with BotFather's
+   *Group Privacy* on (the default) it only hears @-mentions and replies to its own
+   messages, which matches the *mention* policy.
+4. If `api.telegram.org` is out of reach from the computer, set **Proxy**
+   (`socks5://…` or `http://…`).
+
+Telegram shows “typing…” while Puck prepares a reply, even before the first word.
+The indicator pauses while Puck waits for your answer or approval.
+Replies are sent and then edited in place while they stream (Telegram's 4096-character
+limit splits long ones). Approvals are two inline buttons.
 
 ### Feishu / Lark
 
@@ -123,24 +141,6 @@ socket; proactive messages (delivery) are markdown.
 The runtime keeps reply frames for at most 1,000 WeCom chats. If a chat's frame has
 been evicted, its next pending reply is sent as one complete message instead of a stream.
 A new incoming message supplies a fresh frame.
-
-### Telegram
-
-1. Send `/newbot` to **@BotFather**. In the runtime's web app, open **Settings → Chat apps → Telegram**,
-   enter the bot token, enable the bot and save.
-2. Message the bot privately. By default, the first message gets a pairing code.
-   Approve it in *Chat apps* or run `nanomuse channels approve <code>`, then send your question.
-   Turn on *Deliver here* if you also want background results.
-3. For a group, add the bot to it; with BotFather's
-   *Group Privacy* on (the default) it only hears @-mentions and replies to its own
-   messages, which matches the *mention* policy.
-4. If `api.telegram.org` is out of reach from the computer, set **Proxy**
-   (`socks5://…` or `http://…`).
-
-Telegram shows “typing…” while nanoMuse prepares a reply, even before the first word.
-The indicator pauses while nanoMuse waits for your answer or approval.
-Replies are sent and then edited in place while they stream (Telegram's 4096-character
-limit splits long ones). Approvals are two inline buttons.
 
 ## Pairing: who may talk to the bot
 
@@ -215,7 +215,7 @@ of them, useful from a script or a reminder.
 
 | What you see | What it means |
 |---|---|
-| **Not installed** | the SDK is missing on the machine running nanoMuse: run the line shown (`pip install 'nanomuse[feishu]'`), then switch the channel on again |
+| **Not installed** | the SDK is missing on the machine running Puck: run the line shown (`pip install 'nanomuse[feishu]'`), then switch the channel on again |
 | **Needs settings** | a required field is empty; the card names it |
 | **Error** with the vendor's words | the credentials were refused or the vendor is unreachable; fix and switch off/on, or *Save* again |
 | the bot does not answer in a group | the group policy is *mention* and the bot was not @-mentioned; or the sender is not paired (groups never show codes) |

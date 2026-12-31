@@ -2,6 +2,7 @@ package io.github.nanomuse.ui.feedback
 
 import io.github.nanomuse.cloud.ClientEvents
 import io.github.nanomuse.cloud.Provenance
+import io.github.nanomuse.sync.ReplyVote
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -77,12 +78,12 @@ class TurnFeedbackTest {
 
     @Test fun `the thumbs toggle, a reason rides with a thumb down, and the screen keeps the vote`() {
         TurnFeedback.vote("s5", "m1", "up")
-        assertEquals("up", TurnFeedback.votes.value["m1"])
+        assertEquals("up", TurnFeedback.votes.value["m1"]?.vote)
         TurnFeedback.vote("s5", "m1", "up") // the same thumb again takes it back
         assertNull(TurnFeedback.votes.value["m1"])
         TurnFeedback.vote("s5", "m1", "down")
         TurnFeedback.vote("s5", "m1", "down", reason = "unsafe", keep = true)
-        assertEquals("down", TurnFeedback.votes.value["m1"])
+        assertEquals(ReplyVote("down", "unsafe"), TurnFeedback.votes.value["m1"])
         TurnFeedback.vote("s5", "m1", "up", reason = "unsafe") // a reason never rides with a thumb up
         val e = events().map { it.second }
         assertEquals(listOf("up", "none", "down", "down", "up"), e.map { it.getString("vote") })

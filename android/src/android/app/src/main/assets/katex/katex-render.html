@@ -73,7 +73,8 @@ function renderMath(latex, displayMode, fontSize, isDark) {
       displayMode: displayMode,
       throwOnError: true,
       strict: false,
-      trust: true,
+      // Puck: a formula could name a picture on another site (\includegraphics), and it loaded.
+      trust: false,
       output: 'html'
     });
     // [T-android-latex-tag-overlap] Flag rows that carry an equation number so

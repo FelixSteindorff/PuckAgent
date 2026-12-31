@@ -375,7 +375,6 @@ struct AIChatView: View {
     @AppStorage(NanoMuseVoicePrefs.showVoiceInputKey) private var nmShowVoiceInput: Bool = NanoMuseVoicePrefs.defaultShowVoiceInput // nanoMuse:
     @State private var isForcePulling = false
     @State private var forcePullToast: String?
-    @State private var compactConfirmMessageId: UUID?
     /// True while unsent share-extension content is in the input bar.
     @State private var hasInjectedShareContent = false
     @State private var showModelPicker = false
@@ -385,14 +384,7 @@ struct AIChatView: View {
     @State private var showSessionMemory = false
     @State private var showEnhancedCacheAlert = false
     @State private var showTokenUsage = false
-    // [T-ios-json-open-provider-import-prompt] A shared/opened JSON file that
-    // looks like a Provider export (providerType + credentialType + models)
-    // prompts the user to choose: import as a provider, or add as a chat
-    // attachment. Captured here while the confirmationDialog is up — the JSON
-    // string for import + a temp-copied file URL for the attachment path
-    // (the original shared file is cleaned up right after ingestion).
-    @State private var pendingProviderImport: PendingProviderImport?
-    @State private var providerImportResult: String?
+    @State private var providerFileShared = false // nanoMuse: a shared provider file is not taken over
     @State private var screenshotPreview: ChatScreenshotPreview?
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var attachmentGridHeight: CGFloat = 0
@@ -718,15 +710,7 @@ struct AIChatView: View {
         } message: {
             Text(AppLocalized("This will delete all local messages for this chat and re-download them from iCloud. Local changes that haven't synced yet will be lost. Continue?"))
         }
-        // [T-ios-json-open-provider-import-prompt] Shared/opened Provider-export
-        // JSON: let the user choose import-as-provider vs add-as-attachment.
-        // Extracted into a single modifier so the body's type-check stays cheap.
-        .modifier(ProviderImportPromptModifier(
-            pending: $pendingProviderImport,
-            result: $providerImportResult,
-            onImport: { json in configStore.importInstanceJSON(json) },
-            onAttach: { url in vm.addFileAttachment(from: url) }
-        ))
+        .modifier(NanoMuseProviderFileNotice(shown: $providerFileShared)) // nanoMuse: instead of upstream's import
         .overlay(alignment: .top) {
             if let msg = forcePullToast {
                 Text(msg)
@@ -830,19 +814,6 @@ struct AIChatView: View {
                 showClearChatConfirm = true
                 vm.clearChatConfirmRequested = false
             }
-        }
-        .alert(AppLocalized("Compact Above"), isPresented: Binding(
-            get: { compactConfirmMessageId != nil },
-            set: { if !$0 { compactConfirmMessageId = nil } }
-        )) {
-            Button(AppLocalized("Compact"), role: .destructive) {
-                if let id = compactConfirmMessageId {
-                    Task { await vm.compactBefore(id) }
-                }
-            }
-            Button(AppLocalized("Cancel"), role: .cancel) {}
-        } message: {
-            Text(AppLocalized("Messages above this point will be compacted into a summary. This cannot be undone."))
         }
         .offloadPermissionDialog()
         .environment(\.openMinisURL, OpenMinisURLAction { url in
@@ -975,21 +946,7 @@ struct AIChatView: View {
                 vm.browserTakeoverActive = true
             })
         }
-        .sheet(isPresented: $showModelPicker) {
-            NavigationStack {
-                SessionModelPicker(
-                    sessionId: vm.sessionId,
-                    currentThinkingLevel: vm.currentThinkingLevel,
-                    availableThinkingLevels: vm.availableThinkingLevels,
-                    onSelectThinkingLevel: { level in
-                        vm.setThinkingLevel(level)
-                    }
-                ) {
-                    await vm.ensureSessionReturningId()
-                }
-            }
-            .presentationDetents([.large])
-        }
+        .sheet(isPresented: $showModelPicker) { NavigationStack { NanoMuseModelsView() } } // nanoMuse: the models are the server's
         .sheet(isPresented: $showTokenUsage) {
             TokenUsageSheet(vm: cached.vm)
                 .presentationDetents([.fraction(0.8), .large])
@@ -1554,7 +1511,7 @@ struct AIChatView: View {
                 // Existing length-based skip is still applied so very long
                 // replies still don't trigger the auto-focus.
                 let autoFocusEnabled = (UserDefaults.standard.object(forKey: "chat.autoFocusAfterReply") as? Bool) ?? true
-                guard autoFocusEnabled else { return }
+                guard PuckKeyboard.comesAfterReply(wanted: autoFocusEnabled) else { return } // nanoMuse: not with VoiceOver
                 // [T-ios-retry-keyboard] Don't treat the end of a RETRIED turn
                 // as "a reply arrived".
                 //
@@ -1681,35 +1638,6 @@ struct AIChatView: View {
 
     // MARK: - Share Injection
 
-    /// A shared/opened JSON file detected as a Provider export, pending the
-    /// user's import-vs-attach choice. [T-ios-json-open-provider-import-prompt]
-    struct PendingProviderImport: Identifiable {
-        let id = UUID()
-        /// The raw JSON string, fed directly to `importInstanceJSON`.
-        let json: String
-        /// A temp copy of the file for the "add as attachment" branch (the
-        /// shared original is cleaned up right after ingestion).
-        let fileURL: URL
-    }
-
-    /// Returns the file's JSON string iff it is a Provider export — i.e. its
-    /// top-level object carries `providerType` (a valid `ProviderType`),
-    /// `credentialType` (String), and `models` (array). Same required fields
-    /// `ProviderConfigStore.importInstanceJSON` keys on, so a hit reliably
-    /// imports. Returns nil for non-JSON or ordinary JSON. [T-ios-json-open-provider-import-prompt]
-    static func providerExportJSON(at url: URL) -> String? {
-        guard url.pathExtension.lowercased() == "json",
-              let data = try? Data(contentsOf: url),
-              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let providerTypeRaw = dict["providerType"] as? String,
-              ProviderType(rawValue: providerTypeRaw) != nil,
-              dict["credentialType"] is String,
-              dict["models"] is [Any] else {
-            return nil
-        }
-        return String(data: data, encoding: .utf8)
-    }
-
     private func injectPendingShareIfNeeded() {
         // [T-share-routes-to-background-session] Only the session the share was
         // ROUTED TO may consume it. Both entry points (onAppear and the
@@ -1736,6 +1664,11 @@ struct AIChatView: View {
         for (i, item) in pending.items.enumerated() {
             switch item.kind {
             case .inlineText:
+                // nanoMuse: the same as text
+                if NanoMuseProviderFile.holds(Data(item.value.utf8)) {
+                    providerFileShared = true
+                    continue
+                }
                 minisLogger.info("[Share] item[\(i)] inlineText: \(String(item.value.prefix(100)))")
                 if !vm.inputText.isEmpty { vm.inputText += "\n" }
                 let text = item.value
@@ -1754,19 +1687,10 @@ struct AIChatView: View {
                 let exists = FileManager.default.fileExists(atPath: fileURL.path)
                 minisLogger.info("[Share] item[\(i)] attachment: \(item.value) exists=\(exists) path=\(fileURL.path)")
                 guard exists else { continue }
-                // [T-ios-json-open-provider-import-prompt] If this is a JSON
-                // Provider export, don't silently attach it — ask the user
-                // whether to import it as a provider or add it as an attachment.
-                // We only intercept the FIRST such file (the prompt is modal);
-                // capture the JSON string (for import) + a temp copy of the file
-                // (for the attachment path, since cleanSharedFiles() below will
-                // delete the shared original) and defer to the dialog.
-                if pendingProviderImport == nil, let json = Self.providerExportJSON(at: fileURL) {
-                    let tempURL = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("provider-share-\(UUID().uuidString).json")
-                    try? FileManager.default.copyItem(at: fileURL, to: tempURL)
-                    pendingProviderImport = PendingProviderImport(json: json, fileURL: tempURL)
-                    minisLogger.info("[Share] item[\(i)] detected Provider export JSON — prompting import vs attachment")
+                // nanoMuse: a provider's settings can hold a key; the file goes nowhere, and the
+                // shared copy is deleted below
+                if NanoMuseProviderFile.holds(fileURL) {
+                    providerFileShared = true
                     continue
                 }
                 vm.addFileAttachment(from: fileURL)
@@ -1872,9 +1796,6 @@ struct AIChatView: View {
             showFastModeToggle: activeModelSupportsFastMode,
             fastModeEnabled: codexFastModeEnabled,
             onNewChat: { requestNewChatFromMenu() },
-            // [T-chat-menu-compact-entry] Same effect as the /compact slash
-            // command (AIChatViewModel+SlashCommands case "compact").
-            onCompact: { vm.compactAll() },
             onClearChat: { showClearChatConfirm = true },
             onForceSync: { runForceSync() },
             onForcePull: { showForcePullConfirm = true },
@@ -1936,14 +1857,10 @@ struct AIChatView: View {
     private func nmPerform(_ action: NanoMuseChatAction) { // nanoMuse:
         switch action { // nanoMuse:
         case .newChat: requestNewChatFromMenu() // nanoMuse:
-        case .model: showModelPicker = true // nanoMuse:
-        case .thinking: break // nanoMuse: NanoMuseChatHooks presents the session picker
-        case .compactNow: vm.compactAll() // nanoMuse:
         case .clearChat: showClearChatConfirm = true // nanoMuse:
         case .terminal: vm.ensureKernelBooted(); showTerminal = true // nanoMuse: the Linux system starts here, not with the chat
         case .browser: nmPresentBrowserForHandOver() // nanoMuse:
         case .files: showFileBrowser = true // nanoMuse:
-        case .tokenUsage: showTokenUsage = true // nanoMuse:
         } // nanoMuse:
     } // nanoMuse:
 
@@ -2063,10 +1980,8 @@ struct AIChatView: View {
         let cap = max(120, NanoMuseWindow.bounds.width - 140)
         if NanoMuseShellPrefs.museHeader { // nanoMuse: face · name · status line instead of the title stack
             NanoMuseHeaderTitle( // nanoMuse:
-                vm: vm, soulName: soulName, // nanoMuse:
-                modelName: SessionModelDisplay(store: configStore, draftGroupId: vm.initialGroupId).displayName(for: vm.sessionId), // nanoMuse:
-                isReadOnly: isReadOnly // nanoMuse: remote transcripts cannot change inference settings
-            ) { showModelPicker = true } // nanoMuse: the text column keeps the model picker reachable
+                vm: vm, soulName: soulName // nanoMuse:
+            ) // nanoMuse: which model answers is the server's (Settings, Models)
             .frame(maxWidth: cap) // nanoMuse:
         } else if #available(iOS 19, *) { // nanoMuse: upstream title unchanged below
             titleView
@@ -2269,6 +2184,7 @@ struct AIChatView: View {
             .buttonStyle(.plain)
             .disabled(!canEditTitle)
 
+            if NanoMuseShellPrefs.picksModels { // nanoMuse: which model answers is the server's
             // [T-navbar-group-provider-gap 2026-07-25] Legacy row gap 1 → -1:
             // on iOS 16-18 the provider·model line (row 2) sat flush against
             // the navbar band's bottom edge (field screenshot: group name and
@@ -2437,6 +2353,7 @@ struct AIChatView: View {
                     withAnimation(.easeInOut(duration: 0.35)) { fallbackPulseOpacity = 0 }
                 }
             }
+            } // nanoMuse:
         }
         // [T-navbar-title-clip 2026-05-21] Nudge the whole legacy title
         // stack down so the first row clears the status-bar / Dynamic
@@ -2697,17 +2614,9 @@ struct AIChatView: View {
                 onWithdraw: { vm.withdrawQueuedMessage($0) },
                 onResume: { vm.resume(); vm.forceScrollToBottom.send() },
                 onStop: { vm.stopCurrentCommand() },
-                onCompact: { msgId in compactConfirmMessageId = msgId },
+                onCompact: nil, // nanoMuse: the server keeps its own context
                 onRevertCompact: { Task { await vm.revertCompact() } },
-                onForceSync: { [self] in
-                    guard let sid = vm.sessionId else { return }
-                    Task {
-                        let count = await ChatStore.shared.forceSyncSession(sid)
-                        if #available(iOS 17.0, *), count > 0 {
-                            SyncCore.shared.scheduleSend(delay: 1)
-                        }
-                    }
-                },
+                onForceSync: nil, // nanoMuse: about the whole chat, and there is no iCloud (AppIdentity.usesICloud)
                 onScreenshotImage: { image in
                     screenshotPreview = ChatScreenshotPreview(image: image)
                 },
@@ -2773,6 +2682,7 @@ struct AIChatView: View {
                             // and iOS 26 floors).
                             scrollFloatingButtonLabel("arrow.up.to.line")
                         }
+                        .accessibilityLabel(Text(AppLocalized("My previous message"))) // nanoMuse:
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
                     }
                     // Scroll to bottom — ORIGINAL behavior: shown whenever not
@@ -2780,9 +2690,11 @@ struct AIChatView: View {
                     // it appears as soon as you leave the bottom.
                     Button {
                         vm.forceScrollToBottom.send()
+                        PuckReaderView.goesToLatest(in: vm) // nanoMuse: the button goes away, VoiceOver goes along
                     } label: {
                         scrollFloatingButtonLabel("chevron.down", ink: NanoMuseShellPrefs.shell) // nanoMuse: in the shell the scroll-to-latest disc is the chat's ink, as the send disc (Android #331)
                     }
+                    .accessibilityLabel(Text(AppLocalized("Latest message"))) // nanoMuse:
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 }
                 .padding(.trailing, 4)
@@ -3008,6 +2920,7 @@ struct AIChatView: View {
                     let alt = content.substring(with: match.range(at: 1))
                     let ext = (URL(string: src)?.pathExtension ?? (src as NSString).pathExtension).lowercased()
                     if minisVideoExtensions.contains(ext) || minisAudioExtensions.contains(ext) { return }
+                    if PuckPictures.shared.offer(src, name: alt, in: message.id) != nil { return } // nanoMuse: what is not loaded in the chat is not loaded here
                     let title = alt.isEmpty ? ((src as NSString).lastPathComponent) : alt
                     refs.append(MarkdownImageRef(messageId: message.id, source: src, title: title))
                 }
@@ -3494,7 +3407,6 @@ struct AIChatView: View {
                     inputText: inputTextBinding,
                     onPasteImage: { image in vm.addImageAttachment(image) },
                     onPasteFile: { url in vm.addFileAttachment(from: url) },
-                    conversationContext: { voiceCorrectionContext(from: vm.messages) },
                     onBackToTyping: { nmBackToTyping() } // nanoMuse: the panel's keyboard button
                 )
             )
@@ -3649,7 +3561,8 @@ struct AIChatView: View {
                 onStop: { vm.cancel() }, // nanoMuse:
                 showMicButton: nmShowVoiceInput, // nanoMuse:
                 showExpand: NanoMuseComposerField.overflows(vm.inputText, lines: 2), // nanoMuse:
-                onExpand: { nmShowFullscreenComposer = true } // nanoMuse:
+                onExpand: { nmShowFullscreenComposer = true }, // nanoMuse:
+                voice: vm.editingMessageIndex == nil ? vm : nil // nanoMuse: voice messages
             ) { // nanoMuse:
                 nmPillField // nanoMuse:
             } // nanoMuse:
@@ -3884,12 +3797,14 @@ struct AIChatView: View {
                     .frame(height: min(attachmentGridHeight, 160))
                     .onPreferenceChange(AttachmentGridHeightKey.self) { attachmentGridHeight = $0 }
                     .padding(.top, 8)
+                    .modifier(PuckReadingGroup(priority: PuckReading.attached)) // nanoMuse: VoiceOver, after the field
                 }
 
                 if nmPill { // nanoMuse: Muse's pill in the shell — one row, bare glyphs (Android: nmPill)
                     nmPillRows // nanoMuse:
                 } else { // nanoMuse: the OpenMinis composer when the shell is off
                 inputFieldOrWaveform
+                    .accessibilitySortPriority(PuckReading.field) // nanoMuse:
 
                 inputBottomRow
                     .padding(.horizontal, 12)
@@ -3929,6 +3844,7 @@ struct AIChatView: View {
                     .padding(.trailing, 10)
                 }
             }
+            .modifier(PuckReadingGroup()) // nanoMuse: the field, what is attached, the buttons
             .modifier(ComposerSurface(pill: nmPill)) // nanoMuse: the flat grey capsule in the shell
             .frame(maxWidth: nmPill ? NanoMuseColumn.pillWidth(for: hSizeClass, otherwise: nil) : maxContentWidth) // nanoMuse: in the shell the pill is the column less its margins on an iPad, so its edges meet the bubbles' and the bottom bar is its width
             .padding(.horizontal, nmPill ? 16 : 12) // nanoMuse: Muse's 16 pt margins
@@ -4906,125 +4822,6 @@ private struct ComposerSurface: ViewModifier {
     }
 }
 
-// MARK: - Provider Import Prompt
-
-/// Presents the import-vs-attach choice for a shared/opened Provider-export
-/// JSON, plus a result alert. Extracted from AIChatView.body so the (already
-/// large) body's type-checker stays cheap. [T-ios-json-open-provider-import-prompt]
-private struct ProviderImportPromptModifier: ViewModifier {
-    @Binding var pending: AIChatView.PendingProviderImport?
-    @Binding var result: String?
-    /// Import the provider from JSON; returns the new instance label on success.
-    let onImport: (String) -> String?
-    /// Add the (temp-copied) file to the chat as an attachment.
-    let onAttach: (URL) -> Void
-
-    func body(content: Content) -> some View {
-        content
-            // [T-ios-provider-import-prompt-bottom-sheet] Use a real bottom
-            // sheet, not .confirmationDialog. On iPad / regular width SwiftUI
-            // renders .confirmationDialog (and a UIAlertController .actionSheet)
-            // as a SOURCE-ANCHORED POPOVER; with no anchor it floats a centered
-            // rounded card over the messages — the "not a system dialog" look
-            // the user reported. A `.sheet` with detents is a genuine
-            // bottom-pinned sheet on BOTH iPhone and iPad.
-            .sheet(item: $pending) { item in
-                ProviderImportSheet(
-                    onImport: {
-                        pending = nil
-                        if let label = onImport(item.json) {
-                            result = AppLocalized("Imported provider \"\(label)\".")
-                        } else {
-                            result = AppLocalized("Could not import this provider configuration.")
-                        }
-                        try? FileManager.default.removeItem(at: item.fileURL)
-                    },
-                    onAttach: {
-                        pending = nil
-                        onAttach(item.fileURL)
-                    },
-                    onCancel: {
-                        try? FileManager.default.removeItem(at: item.fileURL)
-                        pending = nil
-                    }
-                )
-            }
-            .alert(
-                AppLocalized("Provider Import"),
-                isPresented: Binding(
-                    get: { result != nil },
-                    set: { if !$0 { result = nil } }
-                )
-            ) {
-                Button(AppLocalized("OK"), role: .cancel) { result = nil }
-            } message: {
-                Text(result ?? "")
-            }
-    }
-}
-
-// MARK: - Provider Import Bottom Sheet
-
-/// Bottom sheet offering "Import as Provider" vs "Add as Chat Attachment" for a
-/// shared/opened Provider-export JSON. A real sheet (not .confirmationDialog)
-/// so it pins to the bottom on iPad too, instead of floating a centered popover
-/// card. [T-ios-provider-import-prompt-bottom-sheet]
-private struct ProviderImportSheet: View {
-    let onImport: () -> Void
-    let onAttach: () -> Void
-    let onCancel: () -> Void
-
-    /// Set once the user taps any explicit button, so the `.onDisappear`
-    /// safety-cleanup only fires for a genuine swipe-to-dismiss (no choice).
-    @State private var chose = false
-
-    var body: some View {
-        VStack(spacing: 20) {
-            VStack(spacing: 8) {
-                Image(systemName: "doc.badge.gearshape")
-                    .font(.system(size: 40))
-                    .foregroundStyle(.tint)
-                    .padding(.top, 8)
-                Text(AppLocalized("Provider Configuration Detected"))
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
-                Text(AppLocalized("This JSON file looks like an exported provider configuration. Import it as a new provider, or add it to the chat as a file attachment?"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            VStack(spacing: 10) {
-                Button(action: { chose = true; onImport() }) {
-                    Text(AppLocalized("Import as Provider"))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-
-                Button(action: { chose = true; onAttach() }) {
-                    Text(AppLocalized("Add as Chat Attachment"))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-
-                Button(role: .cancel, action: { chose = true; onCancel() }) {
-                    Text(AppLocalized("Cancel"))
-                        .frame(maxWidth: .infinity)
-                }
-                .controlSize(.large)
-            }
-        }
-        .padding(24)
-        .presentationDetents([.height(360), .medium])
-        .presentationDragIndicator(.visible)
-        // Swipe-to-dismiss without tapping a button still needs cleanup.
-        .onDisappear { if !chose { onCancel() } }
-    }
-}
-
 // MARK: - Swipe-to-Send Hint
 
 /// Floating "send arrow + Release to send" hint shown while the user is
@@ -5352,7 +5149,6 @@ private struct ChatTrailingMenu: View, Equatable {
     let fastModeEnabled: Bool
 
     let onNewChat: () -> Void
-    let onCompact: () -> Void
     let onClearChat: () -> Void
     let onForceSync: () -> Void
     let onForcePull: () -> Void
@@ -5396,12 +5192,6 @@ private struct ChatTrailingMenu: View, Equatable {
 
             Divider()
 
-            // [T-chat-menu-compact-entry] Compact above Clear Chat.
-            Button { onCompact() } label: {
-                Label(AppLocalized("Compact Messages"), systemImage: "arrow.down.right.and.arrow.up.left")
-            }
-            .disabled(messagesEmpty)
-
             Button(role: .destructive) { onClearChat() } label: {
                 Label(AppLocalized("Clear Chat"), systemImage: "trash")
             }
@@ -5411,7 +5201,7 @@ private struct ChatTrailingMenu: View, Equatable {
 
             // iCloud sync actions: iOS 17+ (v2 sync engine) AND the user's
             // iCloud Sync toggle on.
-            if #available(iOS 17.0, *), iCloudSyncEnabled {
+            if #available(iOS 17.0, *), iCloudSyncEnabled, AppIdentity.usesICloud { // nanoMuse: a switch left on does nothing without iCloud
                 Button { onForceSync() } label: {
                     Label(AppLocalized("Force iCloud Sync"), systemImage: "icloud.and.arrow.up")
                 }
@@ -5535,7 +5325,6 @@ private struct ChatTrailingMenuButton: UIViewRepresentable {
     let fastModeEnabled: Bool
 
     let onNewChat: () -> Void
-    let onCompact: () -> Void
     let onClearChat: () -> Void
     let onForceSync: () -> Void
     let onForcePull: () -> Void
@@ -5631,9 +5420,6 @@ private struct ChatTrailingMenuButton: UIViewRepresentable {
         // separate inline group so a divider lands between Clear Chat and the
         // sync rows (user-requested layout).
         groups.append(UIMenu(options: .displayInline, children: [
-            UIAction(title: AppLocalized("Compact Messages"),
-                     image: UIImage(systemName: "arrow.down.right.and.arrow.up.left"),
-                     attributes: key.messagesEmpty ? [.disabled] : []) { _ in coordinator.parent.onCompact() },
             UIAction(title: AppLocalized("Clear Chat"),
                      image: UIImage(systemName: "trash"),
                      attributes: key.messagesEmpty ? [.destructive, .disabled] : [.destructive]) { _ in coordinator.parent.onClearChat() },
@@ -5641,7 +5427,7 @@ private struct ChatTrailingMenuButton: UIViewRepresentable {
 
         // Same gate as before: iOS 17+ (v2 sync engine) AND the user's
         // iCloud Sync toggle on.
-        if #available(iOS 17.0, *), key.iCloudSyncEnabled {
+        if #available(iOS 17.0, *), key.iCloudSyncEnabled, AppIdentity.usesICloud { // nanoMuse: as above
             let disabled: UIMenuElement.Attributes = (!key.hasSession || key.isForcePulling) ? [.disabled] : []
             groups.append(UIMenu(options: .displayInline, children: [
                 UIAction(title: AppLocalized("Force iCloud Sync"),

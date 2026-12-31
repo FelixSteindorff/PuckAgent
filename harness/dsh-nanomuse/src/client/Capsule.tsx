@@ -12,6 +12,7 @@ import { call } from './api.ts'
 import { useLive, type LiveAsk, type LiveCall, type LiveNotice } from './live.ts'
 import type { Words } from './locales.ts'
 import { bridge } from './bridge.ts'
+import { InstalledNotice } from './PuckVersion.tsx'
 import { BlackScreenNotice, type BlackScreenPerms } from './HandsCheck.tsx'
 
 /** What a call is, in the person's words. */
@@ -67,6 +68,7 @@ export function makeCapsule({ t }: CapsuleProps) {
   return function Capsule(): ReactNode {
     const live = useLive()
     return h('div', { style: { position: 'fixed', top: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 60, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, pointerEvents: 'none' } },
+      h(InstalledNotice, { t }),
       h(BlackScreenCard, { t }),
       live.hub.asks.map((ask) => h(AskCard, { key: ask.id, t, ask })),
       h(Notices, { t, notices: live.notices }))

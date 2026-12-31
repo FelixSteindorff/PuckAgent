@@ -146,27 +146,16 @@ class ConsoleUI:
         self.console.print(
             Panel(body, title="🛡  Sentinel approval required", border_style="yellow")
         )
-        what = request.grant_key
-        labels = {
-            "once": "[y]es, once",
-            "conversation": "this conversa[t]ion",
-            "session": "this [s]ession",
-            "24h": "24 hours ([d])",
-            "always": f"[a]lways for {what}",
-        }
-        keys = {"once": "y", "conversation": "t", "session": "s", "24h": "d", "always": "a"}
-        offered = [s for s in request.grant_options if s in labels]
-        prompt = "[bold]Allow?[/bold] " + " / ".join(labels[s] for s in offered) + " / [n]o"
+        covers = " (for this task)" if request.covers == "task" else " (this once)"
         answer = await asyncio.to_thread(
             Prompt.ask,
-            prompt,
-            choices=[keys[s] for s in offered] + ["n"],
+            f"[bold]Allow?[/bold] [y]es{covers} / [n]o",
+            choices=["y", "n"],
             default="n",
             console=self.console,
         )
-        for scope, key in keys.items():
-            if answer == key and scope in offered:
-                return ApprovalDecision(approved=True, scope=scope)  # type: ignore[arg-type]
+        if answer == "y":
+            return ApprovalDecision(approved=True)
         reason = await asyncio.to_thread(
             Prompt.ask, "Reason for the agent (optional)", default="", console=self.console
         )

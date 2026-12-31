@@ -4,6 +4,11 @@ The agent's runtime asks the relay to notify (`POST /v1/me/push/send`); the rela
 with the operator's own key (APNS_KEY_FILE, APNS_KEY_ID, APNS_TEAM_ID, APNS_TOPIC). A relay for an
 app somebody else built has no such key: with PUSH_GATEWAY it asks that person's relay to wake the
 phone instead. A wake carries the kind of the notification and nothing of what it says.
+
+A question can be answered on the notification (docs/notifications-approvals.md). The runtime says
+which form it may have, the phone which forms it can show: `ask` has No and Yes, `open` only No. A
+Yes stands under the whole question or not at all: one that had to be cut, or a phone that shows no
+words, gets `open`.
 """
 
 from __future__ import annotations
@@ -31,7 +36,11 @@ log = logging.getLogger("nanomuse_cloud.push")
 HOSTS = {"production": "https://api.push.apple.com", "sandbox": "https://api.sandbox.push.apple.com"}
 TOKEN = re.compile(r"[0-9a-f]{64,200}")
 KINDS = ("approval", "question", "background", "test")
+FORMS = ("ask", "open")
 MAX_PHONES = 10
+#: What Apple takes for one notification, in bytes.
+MAX_PAYLOAD = 4096
+MAX_IDS = 50
 JWT_TTL = 50 * 60
 WAKES_PER_HOUR = 30
 #: What a phone shows without the words themselves; the app holds the translations.
@@ -45,6 +54,15 @@ PLAIN = {
 
 def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _shown(text: str) -> bool:
+    """iOS shows 256 units (UTF-16) of a text and no more, also when the notification is opened."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2 <= 256
+
+
+def _wire(payload: dict[str, Any]) -> bytes:
+    return json.dumps(payload, ensure_ascii=False).encode()
 
 
 class PhonePush:
@@ -83,13 +101,17 @@ class PhonePush:
 
     def register(self, account_id: str, body: dict[str, Any]) -> dict[str, Any]:
         token, environment = self._address(body)
-        self.db.put_phone(account_id, token, environment, bool(body.get("preview", True)), str(body.get("device") or "")[:80])
+        given = body.get("forms")
+        forms = ",".join(f for f in FORMS if f in given) if isinstance(given, list) else ""
+        device = str(body.get("device") or "")[:80]
+        self.db.put_phone(account_id, token, environment, bool(body.get("preview", True)), device, forms)
         self.db.trim_phones(account_id, MAX_PHONES)
         return self.view(account_id)
 
     def view(self, account_id: str) -> dict[str, Any]:
         return {
             "available": self.available,
+            "settled": True,  # `send` takes a notification back; a runtime asks before it tries
             "phones": [
                 {"device": p["device"], "preview": bool(p["preview"]), "updated_at": p["updated_at"], "end": p["token"][-6:]}
                 for p in self.db.phones(account_id)
@@ -112,6 +134,8 @@ class PhonePush:
             return {"sent": 0, "phones": 0}
         if not self.available:
             return {"sent": 0, "phones": len(phones), "error": "this relay has no key for notifications"}
+        if body.get("kind") == "settled":
+            return await self._take_back(phones, body)
         kind = str(body.get("kind") or "background")
         kind = kind if kind in KINDS else "background"
         sent, error = 0, ""
@@ -119,7 +143,9 @@ class PhonePush:
             if self.key is None:
                 ok, why = await self._ask_gateway(phone, kind)
             else:
-                ok, why = await self._apple(phone["token"], phone["environment"], self._payload(body, kind, bool(phone["preview"])))
+                ok, why = await self._apple(
+                    phone["token"], phone["environment"], self._payload(body, kind, bool(phone["preview"]), phone["forms"])
+                )
             if ok:
                 sent += 1
             elif why == "gone":
@@ -127,6 +153,25 @@ class PhonePush:
             else:
                 error = why
         return {"sent": sent, "phones": len(phones)} | ({"error": error} if error else {})
+
+    async def _take_back(self, phones: list[Any], body: dict[str, Any]) -> dict[str, Any]:
+        """Questions that were answered or ran out: a silent push, for the app to remove their
+        notifications. Apple delivers few of these and promises none, so nothing depends on it."""
+        given = body.get("ids")
+        ids = [str(i)[:80] for i in given[:MAX_IDS]] if isinstance(given, list) else []
+        out: dict[str, Any] = {"kind": "settled", "ids": ids}
+        if isinstance(body.get("badge"), int):
+            out["badge"] = max(0, min(999, body["badge"]))
+        sent = 0
+        for phone in phones if ids and self.key is not None else []:
+            if not phone["forms"]:
+                continue  # an app from before this does not know what to do with it
+            payload = {"aps": {"content-available": 1}, "puck": out}
+            ok, why = await self._apple(phone["token"], phone["environment"], payload, silent=True)
+            sent += ok
+            if why == "gone":
+                self.db.drop_phone(phone["token"])
+        return {"sent": sent, "phones": len(phones)}
 
     async def wake(self, body: dict[str, Any]) -> dict[str, Any]:
         """For another person's relay: the phone's own token is the permission to wake it."""
@@ -150,15 +195,33 @@ class PhonePush:
         return {"sent": 1}
 
     @staticmethod
-    def _payload(body: dict[str, Any], kind: str, preview: bool) -> dict[str, Any]:
-        title, text = str(body.get("title") or "")[:120], str(body.get("body") or "")[:600]
+    def _payload(body: dict[str, Any], kind: str, preview: bool, forms: str = "") -> dict[str, Any]:
+        said = (str(body.get("title") or ""), str(body.get("body") or ""))
+        title, text = said[0][:120], said[1][:600]
         alert: dict[str, Any] = {"title": title, "body": text} if preview and (title or text) else {"loc-key": PLAIN[kind]}
         aps: dict[str, Any] = {"alert": alert, "sound": "default", "thread-id": kind}
         if isinstance(body.get("badge"), int):
             aps["badge"] = max(0, min(999, body["badge"]))
         if kind in ("approval", "question"):
             aps["interruption-level"] = "time-sensitive"
-        out = {"aps": aps, "puck": {"kind": kind, "url": str(body.get("url") or "/")[:300]}}
+        puck: dict[str, Any] = {"kind": kind, "url": str(body.get("url") or "/")[:300]}
+        out: dict[str, Any] = {"aps": aps, "puck": puck}
+        card, takes = str(body.get("id") or "")[:80], forms.split(",")
+        if card and forms:
+            puck["id"] = card
+            if body.get("form") in FORMS and "open" in takes:
+                aps["category"] = "puck.open"
+                if body["form"] == "ask" and "ask" in takes and preview and (title, text) == said and _shown(text):
+                    aps["category"] = "puck.ask"
+                    # stands for the whole step, also what the words leave out; the answer names it
+                    if re.fullmatch("[0-9a-f]{64}", str(body.get("mark") or "")):
+                        puck["mark"] = body["mark"]
+                    if len(_wire(out)) > MAX_PAYLOAD:
+                        aps["category"] = "puck.open"
+        while len(_wire(out)) > MAX_PAYLOAD and alert.get("body"):
+            alert["body"] = alert["body"][:-50]
+        if type(body.get("until")) is int and body["until"] > 0:
+            out["until"] = body["until"]
         tag = str(body.get("tag") or "")[:60]
         return out | ({"tag": tag} if tag else {})
 
@@ -172,21 +235,21 @@ class PhonePush:
             return False, type(e).__name__
         return r.status_code == 200, "gone" if r.status_code == 410 else f"the gateway answered {r.status_code}"
 
-    async def _apple(self, token: str, environment: str, payload: dict[str, Any]) -> tuple[bool, str]:
+    async def _apple(self, token: str, environment: str, payload: dict[str, Any], *, silent: bool = False) -> tuple[bool, str]:
+        t = int(time.time())
         headers = {
             "authorization": f"bearer {self._bearer()}",
             "apns-topic": self.s.apns_topic,
-            "apns-push-type": "alert",
-            "apns-priority": "10",
-            "apns-expiration": str(int(time.time()) + 6 * 3600),
+            "apns-push-type": "background" if silent else "alert",
+            "apns-priority": "5" if silent else "10",
+            # a question is worth delivering for as long as it waits
+            "apns-expiration": str(max(t + 60, min(t + 2 * 86_400, payload.pop("until", t + 6 * 3600)))),
         }
         tag = payload.pop("tag", "")
         if tag:
             headers["apns-collapse-id"] = tag
         try:
-            r = await self._client().post(
-                f"{HOSTS[environment]}/3/device/{token}", headers=headers, content=json.dumps(payload, ensure_ascii=False).encode()
-            )
+            r = await self._client().post(f"{HOSTS[environment]}/3/device/{token}", headers=headers, content=_wire(payload))
         except httpx.HTTPError as e:
             log.warning("push: %s", type(e).__name__)
             return False, type(e).__name__

@@ -34,7 +34,7 @@ seven days use relative times. Tap a time for the date, seconds and time zone.
 You can drag the read-aloud button up or down between the chat header and the
 bottom controls. A saved position in the way of the menu moves back into reach.
 
-Scheduled tasks can start with the screen off. When the alarm fires, nanoMuse
+Scheduled tasks can start with the screen off. When the alarm fires, Puck
 requests a foreground service and continues loading settings and waiting for
 connectivity after the alarm receiver returns. Android still controls background
 execution and network access. If a run starts late, compare the alarm time with
@@ -69,11 +69,11 @@ The model sees every skill enabled for the current conversation, including its n
 
 Fields already discarded by an older import need the original file or URL to restore them. Updating from that source keeps the existing skill's enablement and conversation overrides.
 
-`android/` is nanoMuse for the phone: [OpenMinis](https://github.com/OpenMinis/OpenMinis)
+`android/` is Puck for the phone: [OpenMinis](https://github.com/OpenMinis/OpenMinis)
 1.13 (GPL-3.0): a native app whose agent runs **on the phone**, with a Linux shell, a
-browser, MCP servers, skills and scheduled tasks inside the APK, with nanoMuse's own
-identity, design and features on top. Everything of nanoMuse's lives in
-`io.github.nanomuse.*`; edits inside OpenMinis files are marked `// nanoMuse:`. The
+browser, MCP servers, skills and scheduled tasks inside the APK, with Puck's own
+identity, design and features on top. Everything of Puck's lives in
+`io.github.nanomuse.*`; edits inside OpenMinis files are marked `// Puck:`. The
 application id is `io.github.nanomuse.app` and the URL scheme the system knows the app by is
 `nanomuse://`, so a phone that also has OpenMinis installed never has two apps claiming one
 scheme; inside the app, links stay `minis://…` (upstream's vocabulary, shared with the sandbox,
@@ -91,10 +91,10 @@ around a Python server, two APK flavours) is kept as a design record in
 [archive/android-python-line.md](archive/android-python-line.md) and is not what you
 download today.
 
-One APK, one architecture: `nanoMuse-<version>-arm64.apk` (arm64-v8a, Android 8.0 / API 26
+One APK, one architecture: `Puck-<version>-arm64.apk` (arm64-v8a, Android 8.0 / API 26
 or newer, `targetSdk` 35). Every release is signed with the same key, so a newer APK
 installs over the old one and keeps its data. No Play Store listing: *Settings → Version* shows
-the installed build next to the newest release (`nanomuse.cn/dl/index.json` first, this
+the installed build next to the newest release (`releases/latest/download/index.json` first, this
 repository's GitHub Releases second: *Latest 0.1.x, you have it* / *0.1.x is out, tap to
 update*) and offers the download.
 
@@ -108,28 +108,27 @@ check again. If Android asks for permission to install apps, return and tap
 **Install** again. The app checks the file again before installation. To test
 a new build with the same version name, open the signed APK manually.
 
-When you retry a long chat with nanoMuse Cloud for one turn, the summary uses
+When you retry a long chat with Puck Server for one turn, the summary uses
 that turn's model. The saved model stays the same. On the background screen,
 Hands checks the destination window for payment steps even when the foreground
 app has not changed.
 
 ## Install
 
-1. Download `nanoMuse-<version>-arm64.apk` from the
-   [latest release](https://github.com/nano-muse/nanoMuse/releases/latest). Verify with
-   `sha256sum -c nanoMuse-<version>-arm64.apk.sha256` if you like.
+1. Download `Puck-<version>-arm64.apk` from the
+   [latest release](https://github.com/FelixSteindorff/PuckAgent/releases/latest). Verify with
+   `sha256sum -c Puck-<version>-arm64.apk.sha256` if you like.
 2. Open it. Android asks once to allow installs from your browser or file manager.
 3. **Sign in.** The first screen is the account: a phone number or an e-mail address,
    a code, or a password once you have set one. It is what lets your devices work as one
-   ([hub.md](hub.md)) and brings a model to start with ([cloud.md](cloud.md): a free pool per
-   account (¥10 at the time of writing) and more for each friend invited, and for them,
-   once the friend makes a first request; the app prints the relay's current figures; then [your own key](own-key.md)). Then choose which model answers: the account's
+   ([hub.md](hub.md)); a server can also bring a model to start with ([cloud.md](cloud.md)), otherwise
+   you use [your own key](own-key.md). Then choose which model answers: the account's
    own, or a key of your own (any OpenAI-compatible endpoint, or the OAuth sign-ins the
    app ships with). Four models are set, not one, and they live on one page, **Settings →
    Models** (the card at the top of Settings opens it): **Chat**, the model that talks with
    you; **Operating the screen**, the one that looks at the screen; **Making pictures** and
    **Making clips**. The hosted chat model is `deepseek-v4.1-flash-1017` and the hands use `qwen3.5-397b-a17b`. Version 1.0.10 uses the [Cloud web tools](cloud.md) for hosted pictures and character video.
-   Each row shows `<provider> · <model>` and opens a picker: the *nanoMuse Cloud* group first
+   Each row shows `<provider> · <model>` and opens a picker: the *Puck Server* group first
    when signed in only on rows its live menu covers, then one group per provider of your own
    with only the models that fit the row. A group shows eight models until you tap *Show N more* (the catalogue's default
    for the row first, then the one in use, then the rest as the provider lists them); past
@@ -139,18 +138,18 @@ app has not changed.
    chat's own `•••` menu, is the default for new chats and moves the main chat
    (*Applies to the main chat and to new chats; a side chat keeps its model.*); a side
    chat already open keeps its model. The other three pickers
-   open with *Automatic* (*Currently nanoMuse Cloud · qwen3.5-397b-a17b* for screen
+   open with *Automatic* (*Currently Puck Server · qwen3.5-397b-a17b* for screen
    operation, for example), which forgets a choice
    made there and lets the row follow the order below again. Signed in, the page opens with
-   one switch, *Use nanoMuse Cloud models*: off, the account leaves every picker and the
+   one switch, *Use Puck Server models*: off, the account leaves every picker and the
    automatic order, no side call (titles, memory or screen operation) runs on it, and only the
-   *Use nanoMuse Cloud this time* button on a refused turn does; the sign-in stays for sync and
+   *Use Puck Server this time* button on a refused turn does; the sign-in stays for sync and
    your devices. If the chat model is still the account's at that moment, the Chat row moves
    to your first own chat model (the catalogue's default for that provider), as every client
    does, and the page says *Applies to the main chat and to new chats*. Switching off is
    refused with one sentence while the chat model is still the account's and you have no
    chat model of your own, since nothing else could answer: the switch stays on and *Add a
-   provider of your own first; with nanoMuse Cloud off, nothing else could answer.* appears
+   provider of your own first; with Puck Server off, nothing else could answer.* appears
    under it. The Cloud provider's own page (Settings → *Manage Providers*) follows the same
    rule; a provider of your own switched off there while the chat ran on it hands the chat
    to the next source, and when none is left a send says *No model can answer right now.
@@ -176,12 +175,12 @@ first provider of your own. The screen, pictures and clips follow the chat provi
 a provider of your own with that capability (its catalogue default); else the relay's model
 when signed in and its live menu offers that job; else the first provider of your own that
 can. Version 1.0.10 uses the [Cloud web tools](cloud.md) for hosted pictures and character video. A choice
-always wins, and nanoMuse Cloud never steps in front of a provider you chose. When a model of your own fails,
-nothing falls back on its own: the error card gets *Use nanoMuse Cloud this time* (signed in
+always wins, and Puck Server never steps in front of a provider you chose. When a model of your own fails,
+nothing falls back on its own: the error card gets *Use Puck Server this time* (signed in
 only) for a chat or screen turn, which runs that one turn on the relay's chat model and
 changes no row. Failed media has no Cloud retry; choose or fix a provider of your own.
 
-**Your own relay.** The sign-in screen talks to nanoMuse Cloud unless you tell it
+**Your own relay.** The sign-in screen talks to Puck Server unless you tell it
 otherwise: *Use a different server* under the sign-in form takes the address of a relay
 you run yourself ([cloud.md](cloud.md), `cloud/docker-compose.yml`), *Check* asks its
 `/healthz` and shows the version it answers with, *Use this server* keeps the address
@@ -202,7 +201,7 @@ The daily Feed can also prepare a draft, checklist, brief or question. An active
 
 *Use recent chats for Feed* is on by default in Feed settings. An earlier saved choice to turn it off stays off after an update. It starts with new messages you send in chats where memory is enabled; protected chats are excluded. For example, mention that you promised to send the museum a visit request on Friday and save a separate preference about step-free access. The Feed can use both to prepare an inquiry. If you change the date, cancel, or say you already sent it, it checks the updated chat before showing the card. A dated commitment can still surface in the week it is due when you mentioned it the previous week. You can turn the setting off at any time.
 
-Chat check-ins are on by default. They work locally with new commitments you type in unlocked, memory-enabled chats. Turning them off in Feed settings saves that choice for this account, including across updates. Using those chats for model-assisted Feed preparation is a separate choice. On the day it is due, nanoMuse can ask how it is going and offer help in the chat where you made the commitment. You can answer there. It checks locally, after at least an hour since the commitment or its latest change. It can send one message per account on this phone per day between 09:00 and 20:00. If Android notifications are enabled, tapping the notification opens that chat. If you are busy, return to the home screen and answer in the same chat later. Battery restrictions can delay the background check.
+Chat check-ins are on by default. They work locally with new commitments you type in unlocked, memory-enabled chats. Turning them off in Feed settings saves that choice for this account, including across updates. Using those chats for model-assisted Feed preparation is a separate choice. On the day it is due, Puck can ask how it is going and offer help in the chat where you made the commitment. You can answer there. It checks locally, after at least an hour since the commitment or its latest change. It can send one message per account on this phone per day between 09:00 and 20:00. If Android notifications are enabled, tapping the notification opens that chat. If you are busy, return to the home screen and answer in the same chat later. Battery restrictions can delay the background check.
 
 With *Message me when busy times in my visible phone calendars change or overlap* enabled in Feed settings, Android can follow your calendar even when you have never mentioned an event in chat. Allow calendar read access. On this phone it first records the busy times in the next 48 hours without sending a message. If a new overlap appears or a previously observed one-off event moves, it can ask you about the actual times in your main chat. It uses visible calendars, skips all-day, free, cancelled and declined events, and does not read titles, notes or guests. Calendar and chat check-ins share the same daily limit. The main chat must already exist, have chat lock turned off and have been idle for at least 15 minutes. Android schedules the next check about 30 minutes later during delivery hours and can delay it to save power. Turning the calendar option off clears the saved times.
 
@@ -299,7 +298,7 @@ A timeout still does not identify whether the delay was in the network or at the
 
 While a turn has no first token yet, a small line sits under the typing dots (`NmWaitLine`):
 nothing for ten seconds, then *Waiting for the model, 15 s so far* with *Cancel*; and when
-nanoMuse Cloud has said the request is waiting for one of its provider slots (relay 0.31
+Puck Server has said the request is waiting for one of its provider slots (relay 0.31
 sends a chunk with no `choices` and a `nanomuse: {phase, ahead}` field every five seconds,
 [cloud.md](cloud.md#protocol)), *3 ahead of you* or *You are next* instead, as soon as that
 is known (`NmStreamStatus`, one marked line in `OpenAIProvider`). Each step of a tool-using
@@ -308,14 +307,14 @@ turn counts its own wait.
 | | |
 | --- | --- |
 | **The agent, on the phone** | A sandboxed Alpine Linux, a real shell, files, a browser, MCP servers, skills in the Agent Skills format, memory, scheduled tasks; approvals before deleting, sending or paying. The model is the account's or your own; with your own key the chat itself goes from the phone to that provider and never through the project's relay, and from 1.0.7 the finished turn is added to your account's record afterwards (the model's id and the turn, never the key) so your other devices have it ([cloud.md](cloud.md#the-record)). |
-| **Hands** (`hands/`) | With *Hands* on and the accessibility service enabled, the agent looks at the phone's screen and taps, types and swipes in its apps: the last rung after APIs, fetches and the browser. In the default foreground mode, a stage over the app shows where it is about to tap and a capsule with the step and **Stop**; a glow breathes along the screen's edges (blue working, amber waiting; 2.4 s in, 2.4 s out, like every working light on every client since round 9: nothing runs round the rim or slides down the screen, and the capsule's ring and bars breathe at the same pace; everything holds still under the system's reduce-motion setting); when a tap would send, post or delete, the capsule itself asks (**Allow** / **Deny**, the same request the chat card and the notification show), so you are not pulled back into nanoMuse (money is confirmed with the screen lock in the chat card; the capsule offers *Open* for that one); the capsule only ever answers its own request, never a shell or browser card of another conversation, and **Stop** while a card is waiting denies it and ends the run at once. Passwords and codes are always yours to type. `HandsLoopWatch` checks screenshot progress and short navigation cycles before input. Repeated proposals are blocked and persistent loops end as *infeasible*, as described in [Screen progress checks](#hands-progress). Every step's screenshot is written next to the run's trace under the session's `attachments/hands/<run>/`; the ten newest runs keep all of theirs, an older run keeps its trace and the last screen (the one the chat shows), and past 200 runs the oldest is removed (`HandsTraces`). [gui.md](gui.md) is the design record; the app's own hands are in `io.github.nanomuse.hands`. |
-| **Reach** (`reach/`) | Your computers, from the phone: "say it on the phone, it gets done there" (a shell command, a file, the computer's screen, or a whole task for the nanoMuse running there). The way in is the hub (next row): install nanoMuse Desktop on the computer and sign in with the same account, and it is under *Account → Devices* within seconds, on any network, the only way since 0.1.24 (the local-network host script is gone). *Settings → Computers* lists the account's computers and says which account the phone uses, since a missing computer has nearly always signed in with another one. Approvals are decided on the phone before anything is sent. [every-device.md](every-device.md). |
+| **Hands** (`hands/`) | With *Hands* on and the accessibility service enabled, the agent looks at the phone's screen and taps, types and swipes in its apps: the last rung after APIs, fetches and the browser. In the default foreground mode, a stage over the app shows where it is about to tap and a capsule with the step and **Stop**; a glow breathes along the screen's edges (blue working, amber waiting; 2.4 s in, 2.4 s out, like every working light on every client since round 9: nothing runs round the rim or slides down the screen, and the capsule's ring and bars breathe at the same pace; everything holds still under the system's reduce-motion setting); when a tap would send, post or delete, the capsule itself asks (**Allow** / **Deny**, the same request the chat card and the notification show), so you are not pulled back into Puck (money is confirmed with the screen lock in the chat card; the capsule offers *Open* for that one); the capsule only ever answers its own request, never a shell or browser card of another conversation, and **Stop** while a card is waiting denies it and ends the run at once. Passwords and codes are always yours to type. `HandsLoopWatch` checks screenshot progress and short navigation cycles before input. Repeated proposals are blocked and persistent loops end as *infeasible*, as described in [Screen progress checks](#hands-progress). Every step's screenshot is written next to the run's trace under the session's `attachments/hands/<run>/`; the ten newest runs keep all of theirs, an older run keeps its trace and the last screen (the one the chat shows), and past 200 runs the oldest is removed (`HandsTraces`). [gui.md](gui.md) is the design record; the app's own hands are in `io.github.nanomuse.hands`. |
+| **Reach** (`reach/`) | Your computers, from the phone: "say it on the phone, it gets done there" (a shell command, a file, the computer's screen, or a whole task for the Puck running there). The way in is the hub (next row): install Puck Desktop on the computer and sign in with the same account, and it is under *Account → Devices* within seconds, on any network, the only way since 0.1.24 (the local-network host script is gone). *Settings → Computers* lists the account's computers and says which account the phone uses, since a missing computer has nearly always signed in with another one. Approvals are decided on the phone before anything is sent. [every-device.md](every-device.md). |
 | **The hub** (`hub/`) | Every signed-in device of the account meets on the relay's hub: the phone sees your computers, asks them to do things, gets their approvals as cards, and can be asked by them. A foreground service keeps it reachable in the background (Android 13+ asks for the notification permission for that). [hub.md](hub.md). |
 | **Coding agents** (`ui/coding/`) | The Cursor, Codex and Claude Code sessions on your computers, seen and steered from the phone. [coding-agents.md](coding-agents.md). |
 | **Account** (`ui/cloud/`) | Who is signed in, the password, every device holding a key, usage by kind and by model, the ways out. When the free pool is spent or past 80 %, the account page and the refused turn show the ways on: your own key, that is, the providers of the catalogue, the region's first (Alibaba Cloud Bailian for people in mainland China: the UI in simplified Chinese, a phone-number sign-in, or the relay saying so; OpenRouter and OpenAI everywhere else), each saying what it covers; a subscription you already pay for (ChatGPT, Claude, Kimi, OpenRouter sign in instead of a key); and an invitation. See [Your own key](#your-own-key) below. A phone shows and syncs the signed-in account's conversations only: since 0.1.40 every chat has an owner, synced or not, and a sign-out asks *Keep this account's chats on this device* (off by default: the account's chats, memory, feed, goals, routines and face leave the phone; on: put aside until it returns); deleting the account removes all of it; a key the relay refuses (`401 bad_key`) puts the account's data aside as *Keep* would and the sign-in page says so until the next sign-in; only `401 account_deleted` removes it; signed out, only the chats made while signed out show ([sync.md](sync.md)). |
 | **The browser handed over** (`browser/`) | A page that needs you (a login, a verification code, a payment, a CAPTCHA) is handed over instead of described: `browser_use`'s `hand_over` action opens the agent's own tab (same WebView, same session) in the browser sheet with the agent's hold released, a **Your turn** card above the composer says what the page asks of you with *Open the page* and *Done, continue*, the sheet carries the same line and button, and the tool call waits for *Done* (fifteen minutes at most) before the agent goes on from the page as it is. `io.github.nanomuse.browser.BrowserHandOver`. |
 | **Connectors** (`connectors/`, `ui/connectors/`) | The services the agent can be let into: the desktop's catalogue of 78 remote MCP servers (Notion, Linear, GitHub, GitLab, Slack, Stripe, Miro, …), shipped as `assets/nanomuse/connectors.json`. The only Settings row for all of this is *Connectors*; the upstream MCP editor (by address, by command, imported JSON) is *Your own servers* at the end of the page. Open servers add with a tap; a key service takes the key; an OAuth service runs the MCP authorization flow (discovery, dynamic client registration, PKCE in a Custom Tab) and the token goes into the entry's `Authorization` header for the in-guest MCP client, refreshed at app start; a service whose authorization server registers no clients (`clientIdRequired`: GitHub, Slack, Discord, Asana, HubSpot, Render, Bitrise, PagerDuty, Box) asks for an OAuth client ID and any client secret required by the provider, registered on the vendor's developer page with the app's callback address, which the sheet shows and copies. A connected service is an MCP server entry under the same id; *Your own servers* manages it too. What is connected is shared with the account's other devices through the relay profile, the entries (id, label, address, kind of auth, which device, when), never a token, so the page also lists *On your other devices*: a service connected on the desktop shows as *Connected on <device>. Sign in here to use it on this phone*, one tap into the same sheet. |
-| **The chat, plain** | While the agent works, the line under its avatar names the step under way (*nanoMuse is using Shell*, *Writing the reply*, *On it: book the table*), never a state of mind. The tool pills, the Computer sheet and the floating step bar are **on by default** since 0.1.37; *Settings → Appearance → Show the agent's steps* turns them off. With them on, a finished step reads *nanoMuse used Shell · Done*, and its sheet closes on ×, swipe or Back. |
+| **The chat, plain** | While the agent works, the line under its avatar names the step under way (*Puck is using Shell*, *Writing the reply*, *On it: book the table*), never a state of mind. The tool pills, the Computer sheet and the floating step bar are **on by default** since 0.1.37; *Settings → Appearance → Show the agent's steps* turns them off. With them on, a finished step reads *Puck used Shell · Done*, and its sheet closes on ×, swipe or Back. |
 
 By default, the chat sits on the same canvas as the pill bar, the menus and the drawer: pure black in the
 dark theme, pure white in the light one. Your messages are white pills with black text (black
@@ -382,7 +381,7 @@ gateway**. The default is off. Chat Completions and Responses requests for a sav
 carry an opaque `X-Session-Id` for that provider on this phone. It stays the same across restarts
 and does not include the chat title or local ID. Turning the switch off or changing the endpoint
 clears the setting. The label does not follow redirects to a different URL. This option is not
-available for nanoMuse Cloud, OAuth or Azure.
+available for Puck Server, OAuth or Azure.
 
 The vendors the app knows are one file, `assets/nanomuse/providers.json`, a copy of the
 runtime's `nanomuse/llm/providers.json` written by `node scripts/providers-json.mjs`, the same
@@ -430,7 +429,7 @@ If a local message cannot be saved, chat shows a setup error and restores the un
 [cloud.md](cloud.md)): the providers for the person's region in the relay's order, each with
 what it covers, the plans one can sign in with and which clients they are for, the local
 servers, the docs link and the honest line about the ChatGPT sign-in. `cloud/Guidance.kt`
-parses it, `Ways.resolve` prefers it, and the card and Settings → nanoMuse Cloud read the
+parses it, `Ways.resolve` prefers it, and the card and Settings → Puck Server read the
 bundled catalogue only when the relay sent none (an older relay), so a vendor added on the
 relay shows before the app is updated, and a provider the relay no longer lists is gone the same
 day. A `429 allowance_exhausted` carries the same block beside the figures.
@@ -441,12 +440,12 @@ provider only among those whose vendor has `image`; clips among those with `vide
 app can drive (Bailian's video API); the screen's model and its picker list only models of
 vendors with `vision`. A ChatGPT plan signed in through Codex is chat and vision (the Codex
 backend has no image or video endpoints), so it is never offered for pictures. A vendor the
-catalogue does not know (a gateway, a relay of your own, nanoMuse Cloud) is taken at its
+catalogue does not know (a gateway, a relay of your own, Puck Server) is taken at its
 models' word, as before. When no configured provider has a capability, the page says so in one
 sentence (*Pictures need a provider with image models: Bailian, OpenAI, Gemini or
 OpenRouter.*) instead of failing.
 
-nanoMuse Cloud's WizShot character video is made in its web form, which takes HTTPS links
+Puck Server's WizShot character video is made in its web form, which takes HTTPS links
 for a portrait, an optional shot and a WAV voice sample. `nanomuse-media video` returns
 that form and its requirements instead of accepting a local path and ending in a generic
 `video_failed`.
@@ -471,7 +470,7 @@ A failed turn whose error is the transport's (OkHttp's *failed to connect to cha
 shown as a card instead of the red banner: what happened, what helps (a VPN on this phone, the
 proxy under *Settings → Network*, another provider with a key of your own), *Try again*, and the
 raw line behind *Details*. The 401/403/429 whose bodies upstream's `mapHttpError` drops are
-kept for a few seconds by `ReachSignal` (one `// nanoMuse:` spot in `OpenAIProvider`) and
+kept for a few seconds by `ReachSignal` (one `// Puck:` spot in `OpenAIProvider`) and
 written into the message as a canonical `nm_reach:` line, so an expired ChatGPT sign-in reads
 *Sign in again* and a spent plan window reads *The ChatGPT plan has nothing left for now* with
 OpenAI's own sentence and the reset time; a plain *Invalid API key* on a key provider stays
@@ -481,10 +480,10 @@ of your own (Ollama, LM Studio, vLLM on a computer you own) and, for a signed-in
 computer: *@* and its name in the chat runs the turn there.
 
 **When the relay refuses a turn** (`cloud/RelayRefusal.kt`, `ui/chat/RelayRefusalCard.kt`).
-Every refusal nanoMuse Cloud sends is one plain sentence in the phone's language and the button
+Every refusal Puck Server sends is one plain sentence in the phone's language and the button
 that fits, never a status code, the relay's JSON or upstream's *Rate limited*. The reply is
 read where the body is still whole (`AllowanceSignal.noteHttpError`, through the same
-`// nanoMuse:` spot in `OpenAIProvider`), stored in the message as a canonical `nm_relay:` line
+`// Puck:` spot in `OpenAIProvider`), stored in the message as a canonical `nm_relay:` line
 and drawn by the card: `413 too_large` (also a proxy's plain 413 from the relay's host) → *That
 message is too large for the model. Shorten it, leave out some attachments, or start a new
 chat.* with *New chat*; `400 content_rejected` (the provider's content check declined the
@@ -532,12 +531,12 @@ System playback needs an Android text-to-speech engine. If none is visible,
 *text-to-speech* in device settings to enable or install an engine, or choose a provider voice.
 `android-speak --status` distinguishes a missing engine (`no_engine`), a failed check (`probe_failed`)
 and an engine that is not ready (`engine_not_ready`). If a newly installed engine stays
-unavailable, restart nanoMuse and check again.
+unavailable, restart Puck and check again.
 
 You can choose voice input and voice output separately from the chat model, including
 models from different providers, using the voice groups and the voice picker.
 
-For ElevenLabs, save a voice in **My Voices**, refresh the provider's models in nanoMuse
+For ElevenLabs, save a voice in **My Voices**, refresh the provider's models in Puck
 and select it for **Voice Output**. If you used an old preset, select a new voice.
 Listing requires **Voices (read)** and skips default voices and voices with custom rates.
 You can also enter a voice ID under **Add Custom Model**. Refresh keeps these IDs.
@@ -603,8 +602,8 @@ The relay keeps an account id, a masked identifier, usage counts and the agent's
 look (so your devices match); of your chats, the record (every turn with the relay's models
 in full, and from 1.0.7 the turns on your own key too, readable by your devices and by
 whoever runs the relay, deleted from *Data controls* with one tap), conversation sync (on by
-default when signed in, switched off under *Data controls*), and the training set only
-while *Help improve* is on ([privacy.md](privacy.md), [cloud.md](cloud.md#the-record),
+default when signed in, switched off under *Data controls*); nothing is collected to train
+models ([privacy.md](privacy.md), [cloud.md](cloud.md#the-record),
 [sync.md](sync.md)); the first conversation says so in its fourth line. *Data controls* shows
 what the record holds of your account (turns, those on your own keys, pictures) and how long
 this relay keeps a turn. On the phone, API keys and the account key
@@ -630,12 +629,12 @@ IPv6 ULA, `localhost`, a name without a dot, and the suffixes `.local`, `.lan`, 
 and refuses it at the provider URL field for anything else (`io.github.nanomuse.net.LanOnly`).
 The address is parsed before it is judged, so a public name such as `10.foo.example.com` is
 not taken for a private address. The same rule decides whether a relay of your own may be
-`http://`; nanoMuse Cloud and the hub to it are TLS only. The in-app web view is not exported
+`http://`; Puck Server and the hub to it are TLS only. The in-app web view is not exported
 to other apps. Voice input through a provider's speech model keeps the microphone open only
 while a recording is on: stopping or cancelling the recording closes the recorder at once, and a
 cancelled recording's audio is dropped, never sent to the provider.
 
-**What the record is told beyond the turn itself** (relay 0.31). A chat request to nanoMuse
+**What the record is told beyond the turn itself** (relay 0.31). A chat request to Puck
 Cloud carries, next to the device and the conversation, where the call sits: who started the
 turn (`X-NanoMuse-Run`: you, a scheduled task, the feed's routine, a goal's check, a task
 another device asked for through the hub), the turn's number in the conversation as the chat
@@ -651,7 +650,28 @@ an error, and the two thumbs under the newest reply and the one question after a
 (*Why did you stop it?*, five one-word answers and *Skip*; a routine's or another device's turn
 is not asked about). Codes and numbers only — the tool's kind, the risk's tier, who answered,
 how long — never the command, the page, the screen or any words of the conversation
-([cloud.md](cloud.md#client-events)); *Data controls*' delete removes them with the turns.
+([cloud.md](cloud.md#client-events)); *Data controls*' delete removes them with the turns. A thumb
+also goes to the reply itself through conversation sync (`sync/ReplyVotes.kt`), so every device
+shows it.
+
+### Pictures and pages from elsewhere {#pictures-and-pages}
+
+A picture from another site loads by itself only when your server names its address as one
+the conversation has seen ([sentinel.md](sentinel.md#seen-addresses)). Otherwise its
+description stands there with the site, and a press on it loads the picture. TalkBack reads
+both as one button, says when the picture is there, and stays on it. While an answer is
+still being written there is only the description. Answers and posts the phone makes itself,
+and the pages of skills, have no such list: a picture from another site always waits there.
+The full-screen gallery leaves out what is not loaded. A formula cannot name a picture.
+
+A web page among the files of a chat, most often one Puck wrote, reaches no other computer
+while you preview or print it: no picture, style, script, form or connection. What lies in
+its folder and below loads as before. A link that leads out opens after a question that shows the whole
+address. The app tries out once per version of *Android System WebView* whether it keeps
+such a page in. Where it does not, or where that is not clear, the page runs without its
+scripts, frames and style files, and the app says so when it has scripts; version 152 is the first that can. What a page had stored on
+the phone before this version starts anew. A page put on the home screen is an app of its
+own and may load from elsewhere, because sign-ins and feeds belong to it.
 
 ## Building it yourself
 
@@ -675,8 +695,10 @@ load. The upstream tree carries lint findings of its own; read the report for `i
 (`https://proxy.golang.org,direct`); on a mainland-China network set
 `export GOPROXY=https://goproxy.cn,direct` first, and `env.sh` keeps whatever you exported.
 
-`scripts/rebrand.py` carries the version (`VERSION_NAME`, `VERSION_CODE`) and applies
-nanoMuse's naming to the OpenMinis tree; `android/BUILDING.md` covers the native pieces.
+The version comes from `nanomuse/version.json`; the `versionCode` is 1000 plus the build number,
+because nanoMuse stopped at 59 in the tree Puck started from and Android refuses to install a lower
+code over a higher one. `scripts/rebrand.py` applies
+Puck's naming to the OpenMinis tree; `android/BUILDING.md` covers the native pieces.
 Without a signing key the release build is signed with the debug key, which installs but
 cannot update a properly signed build. To sign, create a key once and keep it outside the
 repository:
@@ -700,7 +722,7 @@ or rclone artifacts that fail this check. The legacy ARM32 PRoot loader is outsi
 alignment checks does not replace installation and runtime testing on a 16 KiB device.
 
 If Android only says *App not installed*, the message does not identify the cause. With
-an already-authorized ADB connection, `adb install -r nanoMuse-<version>-arm64.apk` reports
+an already-authorized ADB connection, `adb install -r Puck-<version>-arm64.apk` reports
 the package manager's failure code, and `adb shell getconf PAGE_SIZE` reports the device's
 page size. Share those results and whether this is a first install or an update. Do not
 uninstall an existing copy to diagnose an update failure, as that can remove local data.
@@ -725,13 +747,13 @@ filesystem, rather than under `/mnt/c`, and keep shell scripts as LF text:
 sudo apt update
 sudo apt install -y git curl unzip zip build-essential pkg-config openjdk-21-jdk-headless
 mkdir -p ~/src
-git clone --config core.autocrlf=false https://github.com/nano-muse/nanoMuse.git ~/src/nanoMuse
-cd ~/src/nanoMuse
+git clone --config core.autocrlf=false https://github.com/FelixSteindorff/PuckAgent.git ~/src/PuckAgent
+cd ~/src/PuckAgent
 git submodule update --init android/deps/proot
 ```
 
 Install [Go for Linux](https://go.dev/doc/install) and put its `go` command on
-Ubuntu's `PATH`; the [Android workflow](https://github.com/nano-muse/nanoMuse/blob/main/.github/workflows/android.yml)
+Ubuntu's `PATH`; the [Android workflow](https://github.com/FelixSteindorff/PuckAgent/blob/main/.github/workflows/android.yml)
 uses Go 1.26. Download the **Linux** Android SDK Command-Line Tools and follow the
 [sdkmanager setup](https://developer.android.com/tools/sdkmanager), using
 `$HOME/Android/Sdk` as the SDK directory. The executable must end up at
@@ -789,7 +811,7 @@ the memory available to WSL and leave room for the other processes.
 (the "debug APK · arm64-v8a" check). A release is made from a tag by
 `scripts/release-apk.sh <version>`: it checks the version against `rebrand.py` and
 Gradle, builds `:app:assembleRelease` with the release key, writes
-`dist/nanoMuse-<version>-arm64.apk` and its `.sha256`, and with `--publish` tags
+`dist/Puck-<version>-arm64.apk` and its `.sha256`, and with `--publish` tags
 `v<version>` and attaches both to the GitHub release with the notes from
 `docs/releases/v<version>.md`. Publishing refuses a working tree with uncommitted changes
 and a commit that is not on `main`. A debug-signed APK never goes on a release, because it
@@ -808,17 +830,19 @@ like the Python package's version does.
 | `reach/` | `Computers` (the account's devices as the hub lists them, and the calls to them; no pairing and no tokens of its own since 0.1.24), the offload handler that sends work to a computer |
 | `models/` | Settings → Models behind the screens: `ModelSlots` (the four slots, what each is set to and where that is kept, the groups a picker shows, `followPick` for the chat default, `applyProvider` for the *Use it for* card), `SlotOrder` (the resolution order and the catalogue default, pure Kotlin, unit-tested), `PickerList` (the picker's eight-row groups, their order and the search filter, pure Kotlin, unit-tested) |
 | `ui/models/` | The Models page, the picker behind each row, the *Use it for* card (`minis://settings/models`) |
-| `chat/CloudRetry.kt` | *Use nanoMuse Cloud this time*: whether the card offers it and the one-turn provider `ChatViewModel.retryLast` uses |
+| `chat/CloudRetry.kt` | *Use Puck Server this time*: whether the card offers it and the one-turn provider `ChatViewModel.retryLast` uses |
 | `chat/RoutineWakes.kt`, `ui/chat/NmRoutineWakeRow.kt` | `ChatViewModel` marks the saved prompt of an accepted task with its routine name and time. The chat shows *Routine · 〈label〉 · 08:00*. Only this turn tells the model to open with the result of the routine. |
 | `feed/` | The Feed: `FeedFlow` keeps the daily scheduled task and the conversation it writes in, which is the agent's working room and stays out of the drawer, the chat list and the main-chat fallback (`FeedFlow.hidden`, read by `ChatRepository.observeSessions()`, `MainChat` and the move-to sheet); `FeedStore` holds the posts, newest day first and, inside a day, the newest batch first with each batch in the model's order (a batch shares its `created` time; `FeedStore.DAY_ORDER`, unit-tested). The agent reads the posts, with `liked: true` on the ones you tapped, at `/var/minis/feed/YYYY-MM-DD/NN.md`: a read-only copy (`FeedSandboxScope`, refreshed before each shell command and on every like) rather than the app's own directory, since PRoot cannot bind a folder read-only and a like is the person's, not the agent's to change; a post without `liked` is one not reacted to, which the prompt says is not a dislike. When the task has written posts while the app is in the background, one notification names them and opens the Feed tab (`minis://feed`), in place of the generic "task done" notice with the model's text that up to 1.0.4 opened the conversation |
 | `chat/TurnReply` | Which assistant message a finished turn produced: the last assistant row only when it follows the last user row and carries no error. The feed, the goals and the first conversation read the reply through it, so a turn that failed before its own reply existed hands them nothing rather than the previous reply (#637) |
+| `page/` | A web page of the phone's own: `OwnPage` (the made-up host, which file answers, the rules, what a tap may do), `OwnPageView` (keeps a web view to them), `OwnPageProbe` (whether this web view really keeps a page in) |
+| `pictures/` | Pictures from other sites: `PictureAddress` (one spelling per address, as `canonical` in `nanomuse/links.py`), `KnownPictures` (which may load, from `pictures` of an answer), `ForeignPicture` (description and button, then the picture) |
 | `net/ModelBlip` | The retry around the sandbox's `model_use` call: a network error, a transient error or a 5xx is tried again after one and two seconds, as the chat and iOS's bridge do; anything else is thrown at once. Also names a gateway's `HTTP 0` (its upstream gave nothing) as transient (#640) |
 | `hands/` | The accessibility service as the hand, the stage and the capsule, the screen reader; `Hands.screenModel` picks the screen's model (chosen → the chat provider's own default when it sees → the model Cloud recommends for `gui` → the own-key fallback → a chat model that sees → the Vision Group) |
 | `ui/coding/` | The coding agents of your computers |
-| `backup/` | What nanoMuse adds to the upstream backup (*Settings → Backup and restore*, `minis://settings/backup`): under *Chats*, *Files in the chats* (on by default) can be turned off so the chats travel as messages only, each session's files listed in the package as tombstones and the other categories unchanged, which keeps a 1.5 GB package down to a few MB for a server that refuses large uploads ([#561](https://github.com/nano-muse/nanoMuse/issues/561)); a `413` from a destination names the server's upload limit (`BackupHints`); and `nanomuse-backup run` in the sandbox makes one backup with the page's saved choices and every enabled destination, recorded in the page's history (`BackupRun`; `status`, `history`, `choices` read it), so a scheduled task can keep the phone backed up. It refuses when encryption is on, since the passphrase is typed on the page and never reaches the shell, and when no destination is enabled ([#560](https://github.com/nano-muse/nanoMuse/issues/560)) |
+| `backup/` | What Puck adds to the upstream backup (*Settings → Backup and restore*, `minis://settings/backup`): under *Chats*, *Files in the chats* (on by default) can be turned off so the chats travel as messages only, each session's files listed in the package as tombstones and the other categories unchanged, which keeps a 1.5 GB package down to a few MB for a server that refuses large uploads ([#561](https://github.com/nano-muse/nanoMuse/issues/561)); a `413` from a destination names the server's upload limit (`BackupHints`); and `nanomuse-backup run` in the sandbox makes one backup with the page's saved choices and every enabled destination, recorded in the page's history (`BackupRun`; `status`, `history`, `choices` read it), so a scheduled task can keep the phone backed up. It refuses when encryption is on, since the passphrase is typed on the page and never reaches the shell, and when no destination is enabled ([#560](https://github.com/nano-muse/nanoMuse/issues/560)) |
 | `connectors/`, `ui/connectors/` | The connectors catalogue (`ConnectorsCatalogue` reads the asset), MCP authorization discovery + registration (`McpAuthDiscovery`), connecting and token refresh (`Connectors`), what this phone connected as published to the profile and what the other devices did (`SharedConnectors`), the Settings → Connectors page |
 | `ui/cloud/` | Sign-in, the Account screen, the Devices section |
-| `res/values*/nm_strings.xml` | Every nanoMuse string in the seventeen languages the app has (English, 简体中文, 繁體中文, German, Spanish, Filipino, French, Indonesian, Japanese, Korean, Malay, Polish, Brazilian Portuguese, Romanian, Russian, Thai, Turkish); every file carries the same keys, apart from the two the English file marks `translatable="false"` (the relay address example and the product name `nanoMuse Cloud`), and a missing one falls back to English |
+| `res/values*/nm_strings.xml` | Every Puck string in the seventeen languages the app has (English, 简体中文, 繁體中文, German, Spanish, Filipino, French, Indonesian, Japanese, Korean, Malay, Polish, Brazilian Portuguese, Romanian, Russian, Thai, Turkish); every file carries the same keys, apart from the two the English file marks `translatable="false"` (the relay address example and the product name `Puck Server`), and a missing one falls back to English |
 
 ## Clean up chat files {#chat-files}
 
@@ -846,10 +870,10 @@ Recovered environment-variable metadata also refreshes the running app when the 
 
 **Online** means the device is connected to the relay now. Signing in and syncing chat
 history do not require a permanent connection. Old installations may still appear in the list.
-On startup, nanoMuse waits for the saved account before connecting and running the first
-foreground sync. If a phone is offline, open nanoMuse on it and check **Devices →
+On startup, Puck waits for the saved account before connecting and running the first
+foreground sync. If a phone is offline, open Puck on it and check **Devices →
 Reachable from your devices**. Only an explicit switch-off shows **Off**. After a
-network interruption, nanoMuse retries automatically and offers a retry button.
+network interruption, Puck retries automatically and offers a retry button.
 Returning to the app retries a dropped connection and can restart the background service.
 A refused sign-in needs attention. Neither reconnecting nor syncing enables remote control.
 
@@ -910,7 +934,7 @@ Drawn faces and personal clips retain their existing priority. Renaming the agen
 
 ## App lock
 
-Open **Settings → App and chat locks** and turn on **App lock** to require the device screen lock when opening nanoMuse. Once enabled, you can choose how long nanoMuse can stay in the background before you need to unlock it again. Confirm changes with your device screen lock.
+Open **Settings → App and chat locks** and turn on **App lock** to require the device screen lock when opening Puck. Once enabled, you can choose how long Puck can stay in the background before you need to unlock it again. Confirm changes with your device screen lock.
 
 Unlocks last only in this process. Both layouts, incoming shares and safe-mode diagnostics use the same gate. Native diagnostic windows close if the app re-locks, and returning from the export file picker requires access again before any diagnostic data is written. This protects access in the app, not encryption of stored data. Background tasks continue.
 
@@ -936,22 +960,22 @@ For `incorrect_client_credentials` or `invalid_client`, check the OAuth app clie
 
 ## Background screen {#hands-background-screen}
 
-In **Settings → Hands**, turn on **Let the agent use the screen** and select **Background screen**. This optional mode runs one compatible app on a separate Android display while you use another app on the phone. It requires Android 14 or later, support for apps on secondary displays, the accessibility service, permission to display the floating controls and a vision model. Keep the phone awake and unlocked. Before opening the app, nanoMuse checks that Android gave the display its own input focus, kept ordinary keyboard input on the main screen and disabled the background keyboard. If the phone cannot provide these settings, the run ends.
+In **Settings → Hands**, turn on **Let the agent use the screen** and select **Background screen**. This optional mode runs one compatible app on a separate Android display while you use another app on the phone. It requires Android 14 or later, support for apps on secondary displays, the accessibility service, permission to display the floating controls and a vision model. Keep the phone awake and unlocked. Before opening the app, Puck checks that Android gave the display its own input focus, kept ordinary keyboard input on the main screen and disabled the background keyboard. If the phone cannot provide these settings, the run ends.
 
 A connected helper and a visible background app do not prove that Android permits input. Background taps, swipes and Back events are bound to the selected display and app UID, and each event must be accepted by Android. Rejected input ends the attempt and offers manual takeover instead of reporting a successful click or repeating it. The app log records `REJECTED`, `PERMISSION`, `UNSUPPORTED` or `TARGET_CHANGED` without screen content. Some phones have a separate debugging input permission, such as **USB debugging (Security settings)**; check the device settings if that option exists, or use foreground screen operation. An accepted event still does not prove that the page changed.
 
-To connect the built-in helper without installing Shizuku, follow the six-step wireless setup in **Settings → Hands → Background screen setup**: turn on Developer options, USB debugging, the accessibility service (optional for pairing, required for screen tasks) and Wireless debugging over Wi-Fi. When you reach the pairing step and open **Pair device with pairing code** in Android Settings, nanoMuse watches for the pairing dialog in the background for ten minutes. With the accessibility service on, nanoMuse reads the six-digit code and port directly from the system pairing dialog and finishes pairing and connecting automatically without leaving Settings, without logging the code. If accessibility is off or blocked on the settings screen, a high-priority notification with an inline reply lets you type the six digits over the dialog; manual entry in the setup page remains available as a collapsed fallback. After pairing, nanoMuse connects automatically by trying the cached port, the `service.adb.tls.port` property, local mDNS results and a loopback port scan before asking for a manual connection port. The code is temporary and the private key stays in Android Keystore.
+To connect the built-in helper without installing Shizuku, follow the six-step wireless setup in **Settings → Hands → Background screen setup**: turn on Developer options, USB debugging, the accessibility service (optional for pairing, required for screen tasks) and Wireless debugging over Wi-Fi. When you reach the pairing step and open **Pair device with pairing code** in Android Settings, Puck watches for the pairing dialog in the background for ten minutes. With the accessibility service on, Puck reads the six-digit code and port directly from the system pairing dialog and finishes pairing and connecting automatically without leaving Settings, without logging the code. If accessibility is off or blocked on the settings screen, a high-priority notification with an inline reply lets you type the six digits over the dialog; manual entry in the setup page remains available as a collapsed fallback. After pairing, Puck connects automatically by trying the cached port, the `service.adb.tls.port` property, local mDNS results and a loopback port scan before asking for a manual connection port. The code is temporary and the private key stays in Android Keystore.
 
-After an app restart, a new task in the named app reconnects using your saved pairing across the same local port sources. If Android cannot find the port, reopen Wireless debugging and enter its connection port in **Background screen setup**. If you removed nanoMuse from Android's paired devices, select **Pair again** in **Background screen setup**. **Pair again** and **Forget this pairing** stay available while nanoMuse is connecting, and a timeout or network error never deletes the saved pairing. To revoke access, forget nanoMuse in Android's Wireless debugging settings and clear the pairing in Hands. A stopped task needs a new request. See [Android's wireless debugging guide](https://developer.android.com/tools/adb#wireless).
+After an app restart, a new task in the named app reconnects using your saved pairing across the same local port sources. If Android cannot find the port, reopen Wireless debugging and enter its connection port in **Background screen setup**. If you removed Puck from Android's paired devices, select **Pair again** in **Background screen setup**. **Pair again** and **Forget this pairing** stay available while Puck is connecting, and a timeout or network error never deletes the saved pairing. To revoke access, forget Puck in Android's Wireless debugging settings and clear the pairing in Hands. A stopped task needs a new request. See [Android's wireless debugging guide](https://developer.android.com/tools/adb#wireless).
 
-If several screen commands fail before an app opens, ask nanoMuse to run `nanomuse-hands status` and expand its tool result in the chat. A JSON response means the shell reached the screen operator and can report which permissions are ready. On startup, an existing Alpine sandbox can restore missing files for its bundled shell from the APK while preserving installed packages and workspace files.
+If several screen commands fail before an app opens, ask Puck to run `nanomuse-hands status` and expand its tool result in the chat. A JSON response means the shell reached the screen operator and can report which permissions are ready. On startup, an existing Alpine sandbox can restore missing files for its bundled shell from the APK while preserving installed packages and workspace files.
 
 `android-a11y-cli status` and `android-a11y-cli service status` check the same
 service as `service ping`. If `running` is true but `draw_over_apps` is false,
 check **Settings → Hands → Display over other apps**. You do not need to restart
 the accessibility service.
 
-Choose the target by its exact package name or unique installed label with `nanomuse-hands run --app "<app>" --task "<task>"`. Use `nanomuse-hands apps` to list the choices. nanoMuse declines to open a target already visible on another display, including the main screen. Apps that require a shared task or decline to open on the separate display cannot run in this mode. The installed app shares its account and data with normal use, so changes you approve can appear on your phone.
+Choose the target by its exact package name or unique installed label with `nanomuse-hands run --app "<app>" --task "<task>"`. Use `nanomuse-hands apps` to list the choices. Puck declines to open a target already visible on another display, including the main screen. Apps that require a shared task or decline to open on the separate display cannot run in this mode. The installed app shares its account and data with normal use, so changes you approve can appear on your phone.
 
 The operator stays in the named app. Home and switching to another app are unavailable. Background mode does not show the foreground mode's top capsule or tap animation. Under **Settings → Hands → Background window**, you can choose how the run appears over other apps: **Compact pill** (a small draggable pill with **Expand** and **Stop**), **Live preview** (starting expanded with the secure, read-only view of the separate screen), or **Chat only** (the default on a new install, with no floating window while working; progress and **Stop** stay in chat, and the overlay pops up only when approval or manual handover is needed). Drag the pill or its preview picture to move it; release to snap it to the nearest corner. When expanded, the window keeps **Stop**, **Pause** and **Take over on phone** within reach, while taps in its picture do not control the app. Notifications, audio and links that open other apps still follow the target app's and Android's settings. If the task reaches a protected screen or a password, the assistant stops taking steps. When Android can identify the original app task, **Take over on phone** remains available for one minute. Tapping it brings the same open page to your phone and ends the run. Stop or let the offer expire to keep your current app in front.
 
@@ -976,3 +1000,7 @@ A single backtrack, forward scrolling through changed pages and menu visits sepa
 When another explicit Hands task names the same resolved app in the same conversation, Android supplies a short note from the preceding run: its task, outcome, result and last eight steps. Notes are kept in memory for at most 30 minutes, with at most 32 conversation/app pairs. They are historical observations, not permission to repeat actions or resume a stopped task; the current task and fresh screenshot take precedence. Runs without a conversation or a resolved app do not reuse notes, and a run that explicitly switches to another app does not save a shared note. Clearing, editing or deleting the conversation, syncing a replacement history, signing out or restarting discards the corresponding notes.
 
 The screen model can add `"distance":"large"` to a `scroll` action for a vertical sweep of about 65% of the screen. Omitting it preserves the existing approximately 45% vertical gesture; horizontal gestures are unchanged. The main agent is told to preserve the complete `nanomuse-hands run` JSON, including its outcome and final answer, rather than cut it with `head` or `tail`.
+
+## First conversation: what is still open {#first-conversation-open}
+
+On Android the first conversation still asks for names that are already known, and it ends only when a reply carries the naming block. The server and the desktop app no longer do that ([web.md](web.md#the-first-run-and-the-chat-s-opening)). `onboarding/FirstConversation.kt` gets the same rules when the Android app is rebuilt to work with a server.

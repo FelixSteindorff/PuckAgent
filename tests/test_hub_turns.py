@@ -14,6 +14,7 @@ from nanomuse.cloud import CloudClient
 from nanomuse.hub.client import HubClient, IncomingCall
 from nanomuse.hub.turns import LiveTurn
 from nanomuse.schema import LLMResponse
+from tests.noted import words
 
 hub_server = hub_server_fixture
 relay = relay_fixture
@@ -212,7 +213,7 @@ def test_restored_history_and_local_followup_remain_available(persistent_server)
     args.update(turn_id=str(uuid.uuid4()), new_conversation=False, text="remote followup")
     wire.call_runtime("task", args)
     assert wire.next_frame("result")["body"]["text"] == "followup answer"
-    texts = [m.content for m in llm.calls[-1]["messages"]]
+    texts = [words(m) for m in llm.calls[-1]["messages"]]
     assert "remote answer" in texts and "local note" in texts and "local answer" in texts
     assert client.post(f"/api/threads/{thread.id}/clear").status_code == 200
     llm.script.append(LLMResponse(content="new local context"))

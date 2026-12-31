@@ -107,6 +107,7 @@ export function MuseRoundButton({
   className,
   disabled = false,
   expanded,
+  shortcut,
 }: {
   onClick: () => void;
   label: string;
@@ -119,6 +120,7 @@ export function MuseRoundButton({
   disabled?: boolean;
   /** for a button that opens a menu */
   expanded?: boolean;
+  shortcut?: string;
 }) {
   return (
     <button
@@ -127,6 +129,8 @@ export function MuseRoundButton({
       aria-label={label}
       aria-haspopup={expanded === undefined ? undefined : "menu"}
       aria-expanded={expanded}
+      aria-keyshortcuts={shortcut}
+      title={shortcut && `${label} (${shortcut})`}
       disabled={disabled}
       className={cx(
         "relative flex items-center justify-center rounded-full bg-surface text-fg shadow-[0_1px_4px_rgba(0,0,0,0.14)] hover:bg-surface-2 disabled:opacity-50 dark:border dark:border-border dark:shadow-none",
@@ -142,5 +146,5 @@ export function MuseRoundButton({
 
 /** Muse's big left-aligned page title ("Goals", "Ideas"). */
 export function MusePageTitle({ children, className }: { children: ReactNode; className?: string }) {
-  return <h1 className={cx("px-5 pt-1.5 pb-1.5 text-[26px] font-bold leading-8 tracking-tight", className)}>{children}</h1>;
+  return <h1 className={cx("outline-none px-5 pt-1.5 pb-1.5 text-[26px] font-bold leading-8 tracking-tight", className)}>{children}</h1>;
 }

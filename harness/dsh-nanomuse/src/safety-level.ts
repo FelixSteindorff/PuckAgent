@@ -1,3 +1,22 @@
+/** How often Puck asks, as the account's server keeps it for every device (docs/sentinel.md). */
+export const ASK_LEVELS = ['cautious', 'balanced', 'independent'] as const
+
+export type AskLevel = typeof ASK_LEVELS[number]
+
+export function isAskLevel(value: unknown): value is AskLevel {
+  return ASK_LEVELS.some((level) => level === value)
+}
+
+/**
+ * What this computer's own engine goes by. It knows no independent level, so that one asks here
+ * as balanced does. `unattended` can no longer be chosen, and one saved earlier is balanced.
+ */
+export const LOCAL_LEVELS = ['cautious', 'balanced'] as const
+
+export function localLevel(value: unknown): typeof LOCAL_LEVELS[number] {
+  return value === 'cautious' ? 'cautious' : 'balanced'
+}
+
 export const SAFETY_LEVELS = ['cautious', 'balanced', 'unattended'] as const
 
 export type SafetyLevel = typeof SAFETY_LEVELS[number]

@@ -368,12 +368,13 @@ object ProfileSync {
     /**
      * A clip drawn here goes to the account for its other devices (relay 0.29): the file by its
      * hash, then the profile's `clips` with this mood added to what the account already lists.
-     * Signed out, or on a relay that keeps no files, nothing is sent; the clip stays here.
+     * It travels whether or not the relay keeps a record of the turns. Signed out, or on a relay
+     * that knows no files, nothing is sent; the clip stays here.
      */
     fun shareClip(context: Context, mood: AgentMood, bytes: ByteArray) {
         val ctx = context.applicationContext
         if (!NanoMuseCloud.isSignedIn(ctx) || AvatarStore.current.value == null) return
-        if (NanoMuseCloud.account(ctx)?.record?.on != true) return
+        if (NanoMuseCloud.account(ctx)?.record == null) return
         val key = moods.entries.firstOrNull { it.value == mood }?.key ?: return
         val account = account(ctx)
         val stamp = faceStamp()

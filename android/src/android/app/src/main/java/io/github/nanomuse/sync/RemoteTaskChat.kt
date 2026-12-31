@@ -24,6 +24,7 @@ class RemoteTaskChat(private val context: Context, private val device: Device, t
         private set
 
     override val text: String get() = context.getString(R.string.nm_sync_from, device.name) + "\n\n" + reply.text
+    override val pictures: Collection<String> get() = reply.pictures
     override val blocks: List<AssistantBlock> get() = listOf(AssistantBlock(
         id = "$callId:origin", kind = "text", content = context.getString(if (ended) R.string.nm_sync_from else R.string.nm_sync_working, device.name),
     )) + reply.blocks
@@ -69,6 +70,7 @@ class RemoteTaskChat(private val context: Context, private val device: Device, t
                     Hub.call(device.id, "stop", JSONObject().put("call", id), io.github.nanomuse.hub.HubClient.TASK_STOP_TIMEOUT_MS)
                 }; Unit },
             )
+            reply.result(result)
             val answer = RemoteTaskReply.answer(result)
             failed = answer == null
             val final = answer ?: context.getString(R.string.nm_remote_no_answer, device.name)

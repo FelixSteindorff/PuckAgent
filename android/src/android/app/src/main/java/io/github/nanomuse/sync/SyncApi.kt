@@ -37,6 +37,10 @@ interface SyncApi {
     @Throws(SyncException::class)
     fun push(device: String, conversations: List<OutConversation>, messages: List<OutMessage>): PushResult
 
+    /** The person's thumbs on replies (relay 0.36, at most [ReplyVotes.BATCH]); returns the mids the relay does not know. */
+    @Throws(SyncException::class)
+    fun pushFeedback(device: String, votes: List<WireVote>): Set<String> = emptySet()
+
     /**
      * Presence (C9): this device started ([working] true) or finished a turn on [cid]. Best
      * effort — the caller never retries and never blocks on it.
@@ -100,10 +104,30 @@ object SyncJson {
                     createdAt = it.optLong("created_at"),
                     deleted = it.optBoolean("deleted", false),
                     deviceName = it.optString("device_name"),
+                    pictures = pictures(it),
                 )
             }.filter { it.mid.isNotBlank() },
+            feedback = votes(o.optJSONArray("feedback")),
         )
     }
+
+    /** `pictures` of a reply: whole addresses, everything else in the list is ignored. */
+    fun pictures(body: JSONObject): List<String> {
+        val list = body.optJSONArray("pictures") ?: return emptyList()
+        return (0 until list.length()).mapNotNull { list.opt(it) as? String }
+    }
+
+    private fun votes(arr: JSONArray?): List<WireVote> =
+        (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }.map {
+            WireVote(it.optString("mid"), it.optString("vote"), it.optString("reason"), it.optLong("at"))
+        }.filter { it.mid.isNotBlank() }
+
+    fun feedbackBody(device: String, votes: List<WireVote>): JSONObject = JSONObject().put("device", device).put(
+        "feedback",
+        JSONArray().also { arr ->
+            for (v in votes) arr.put(JSONObject().put("mid", v.mid).put("vote", v.vote).put("reason", v.reason).put("at", v.at))
+        },
+    )
 
     fun attachments(arr: JSONArray?): List<Attachment> =
         (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }.map {
@@ -266,6 +290,10 @@ class RelaySyncApi(
 
     override fun push(device: String, conversations: List<OutConversation>, messages: List<OutMessage>): PushResult =
         SyncJson.pushResult(call("POST", "/v1/sync/changes", SyncJson.pushBody(device, conversations, messages)))
+
+    override fun pushFeedback(device: String, votes: List<WireVote>): Set<String> =
+        SyncJson.pushResult(call("POST", "/v1/sync/feedback", SyncJson.feedbackBody(device, votes)))
+            .rejected.filter { it.reason == "unknown_mid" }.mapNotNull { it.mid }.toSet()
 
     override fun working(device: String, cid: String, state: String, detail: String) {
         val body = JSONObject().put("cid", cid).put("working", true).put("device", device)

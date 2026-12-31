@@ -24,7 +24,7 @@ async def test_public_config_needs_no_auth_and_follows_the_settings():
     r = await client.get("/v1/config")
     assert r.status_code == 200 and "max-age" in r.headers.get("cache-control", "")
     cfg = r.json()
-    assert cfg["allowance_cny"] == 25 and cfg["invite_bonus_cny"] == 5 and cfg["invitee_bonus_cny"] == 5
+    assert cfg["allowance_cny"] == 25 and cfg["invite_bonus_cny"] == 0 and cfg["invitee_bonus_cny"] == 0 and cfg["invite_url"] == ""
     assert cfg["signup_open"] is True and cfg["repo_url"].startswith("https://github.com/")
     assert cfg["privacy_url"] and cfg["own_key_docs"] and cfg["version"]
     assert "upstream" not in r.text and "secret" not in r.text
@@ -32,7 +32,7 @@ async def test_public_config_needs_no_auth_and_follows_the_settings():
     r = await client.post("/v1/admin/settings", headers=ADMIN, json={"allowance_cny": 8, "invite_bonus_cny": 3})
     assert r.status_code == 200, r.text
     cfg = (await client.get("/v1/config")).json()
-    assert cfg["allowance_cny"] == 8 and cfg["invite_bonus_cny"] == 3
+    assert cfg["allowance_cny"] == 8 and cfg["invite_bonus_cny"] == 0
 
 
 async def test_settings_change_at_once_and_reach_older_accounts_only_when_asked():

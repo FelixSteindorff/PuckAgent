@@ -4,11 +4,13 @@ import { api } from "../api";
 import { PageBar } from "../components/BackBar";
 import { CloudCard } from "../components/CloudCard";
 import { MuseCaption, MuseCard, MuseDivider, MuseRow, MuseSwitchRow } from "../components/MuseList";
+import { deviceVersion, outdatedText } from "../components/PuckVersion";
 import { useMenuKeys } from "../components/useMenuKeys";
 import { useT, type t as T } from "../i18n";
 import { useStore } from "../store";
 import type { HandsStatus, HubDevice, HubView } from "../types";
 import { cx, relativeTime } from "../util";
+import type { Builds } from "../versions";
 
 /**
  * Devices — the account's devices as a settings page (docs/every-device.md): a line on what
@@ -96,7 +98,7 @@ export function DevicesScreen() {
 
         {hub && (
           <div className="px-4">
-            <SectionLabel>{t("This device")}</SectionLabel>
+            <SectionLabel>{t("Your server")}</SectionLabel>
             <ThisDeviceCard hub={hub} hands={hands ?? undefined} onChange={() => void reload()} />
           </div>
         )}
@@ -109,7 +111,7 @@ export function DevicesScreen() {
           ) : (
             <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
               {others.map((d) => (
-                <DeviceCard key={d.id} device={d} onAsk={() => void ask(d)} onForget={() => forget(d)} />
+                <DeviceCard key={d.id} device={d} builds={state.builds} onAsk={() => void ask(d)} onForget={() => forget(d)} />
               ))}
             </div>
           )}
@@ -199,8 +201,8 @@ function Chips({ items }: { items: string[] }) {
 }
 
 /** The device line under the name: OS · version. */
-function osLine(d: { os?: string; version?: string }): string {
-  return [d.os || "", d.version || ""].filter(Boolean).join(" · ");
+function osLine(d: { os?: string; version?: string }, t: typeof T): string {
+  return [d.os || "", deviceVersion(d, t)].filter(Boolean).join(" · ");
 }
 
 function ThisDeviceCard({ hub, hands, onChange }: { hub: HubView; hands?: HandsStatus; onChange: () => void }) {
@@ -257,7 +259,7 @@ function ThisDeviceCard({ hub, hands, onChange }: { hub: HubView; hands?: HandsS
                 onChange={(e) => setDraft(e.target.value)}
                 maxLength={60}
                 autoFocus
-                aria-label={t("This device's name")}
+                aria-label={t("Your server's name")}
                 placeholder={t("A name your other devices will see")}
                 className="h-9 min-w-0 flex-1 rounded-xl bg-surface-2 px-3 text-[15px] outline-none focus:ring-2 focus:ring-accent/40"
               />
@@ -277,8 +279,8 @@ function ThisDeviceCard({ hub, hands, onChange }: { hub: HubView; hands?: HandsS
                   setDraft(hub.device.name);
                   setEditing(true);
                 }}
-                aria-label={t("Rename this device")}
-                title={t("Rename this device")}
+                aria-label={t("Rename your server")}
+                title={t("Rename your server")}
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
               >
                 <Pencil size={13} />
@@ -287,7 +289,7 @@ function ThisDeviceCard({ hub, hands, onChange }: { hub: HubView; hands?: HandsS
           )}
           <p className="mt-0.5 flex items-center gap-1.5 text-[13px] leading-[18px] text-muted">
             <OnlineDot online={connected} />
-            <span className="truncate">{[status, osLine(self ?? {})].filter(Boolean).join(" · ")}</span>
+            <span className="truncate">{[status, osLine(self ?? {}, t)].filter(Boolean).join(" · ")}</span>
           </p>
           {can.length > 0 && (
             <div className="mt-3">
@@ -312,9 +314,10 @@ function ThisDeviceCard({ hub, hands, onChange }: { hub: HubView; hands?: HandsS
 }
 
 /** One of the other devices: the same anatomy, *Ask* when it is online, *Forget* behind the dots. */
-function DeviceCard({ device: d, onAsk, onForget }: { device: HubDevice; onAsk: () => void; onForget: () => void }) {
+function DeviceCard({ device: d, builds, onAsk, onForget }: { device: HubDevice; builds?: Builds; onAsk: () => void; onForget: () => void }) {
   const t = useT();
   const can = capabilities(d.actions, t);
+  const old = outdatedText(d, builds, t);
   const takesTasks = d.online && (d.actions ?? []).includes("task");
   return (
     <DeviceShell className="flex flex-col gap-3">
@@ -324,11 +327,12 @@ function DeviceCard({ device: d, onAsk, onForget }: { device: HubDevice; onAsk: 
           <p className="truncate text-[16px] font-semibold leading-[22px]">{d.name}</p>
           <p className="mt-0.5 flex items-center gap-1.5 text-[13px] leading-[18px] text-muted">
             <OnlineDot online={d.online} />
-            <span className="truncate">{[presence(d, t), osLine(d)].filter(Boolean).join(" · ")}</span>
+            <span className="truncate">{[presence(d, t), osLine(d, t)].filter(Boolean).join(" · ")}</span>
           </p>
         </div>
         <OverflowMenu label={t("More about {name}", { name: d.name })} items={[{ label: t("Forget this device"), onClick: onForget, danger: true }]} />
       </div>
+      {old && <p className="text-[13px] leading-[18px]">{old}</p>}
       <Chips items={can} />
       {takesTasks && <p className="text-[12.5px] leading-[18px] text-muted">{t("Type @{name} in the chat to hand it work.", { name: d.name })}</p>}
       {d.online && (
@@ -429,7 +433,7 @@ function HandsCard({ hands, onChange }: { hands: HandsStatus; onChange: () => vo
   return (
     <>
       <MuseCard className="border border-border/70">
-        <MuseSwitchRow icon={<Hand size={22} />} label={t("Hands on this computer")} value={status} checked={hands.enabled} disabled={busy} onChange={(v) => void set({ enabled: v })} />
+        <MuseSwitchRow icon={<Hand size={22} />} label={t("Hands on your server")} value={status} checked={hands.enabled} disabled={busy} onChange={(v) => void set({ enabled: v })} />
         <MuseCaption className="pb-3 pt-0">
           {hands.task_active
             ? hands.task_text || t("On the screen now")
@@ -515,12 +519,12 @@ export function hubStateLabel(state: string, t: (s: string) => string): string {
     case "disconnected":
       return t("Connecting to the hub…");
     case "refused":
-      return t("The hub refused this device. Sign in again.");
+      return t("The hub refused your server. Sign in again.");
     case "signed_out":
       return t("Not signed in.");
     case "off":
     case "stopped":
-      return t("The hub is off on this device.");
+      return t("The hub is off on your server.");
     default:
       return state;
   }

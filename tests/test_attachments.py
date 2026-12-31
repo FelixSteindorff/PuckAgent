@@ -38,6 +38,7 @@ from nanomuse.server.api import create_app
 from nanomuse.server.service import MuseService
 from nanomuse.tools import Files, Terminate, ToolCollection
 from nanomuse.ui import HeadlessUI
+from tests.noted import words
 
 
 def make_pdf(text: str) -> bytes:
@@ -425,7 +426,7 @@ async def test_agent_message_with_attachments(settings: Settings):
     )
     await agent.run("file these", files=files)
     sent = llm.calls[0]["messages"][-1]
-    assert sent.content.startswith(
+    assert words(sent).startswith(
         "file these\n\n[Attached files]\n- attachments/2026-09-23/receipt.jpg (image, 1 KB)"
     )
     assert "lease.pdf (PDF, 2 B)" in sent.content and "`files` action=read" in sent.content
@@ -561,7 +562,7 @@ def test_upload_and_send_with_attachments(settings: Settings):
         assert event["files"][0]["mime"] == "image/png"
         wait_for(lambda: events_of(client, kind="assistant"))
         sent = llm.calls[0]["messages"][-1]
-        assert sent.content.startswith("[Attached files]") and "租房合同.pdf (PDF" in sent.content
+        assert words(sent).startswith("[Attached files]") and "租房合同.pdf (PDF" in sent.content
         assert sent.images == [str(settings.agent.workspace.resolve() / pic["path"])]
         # the timeline keeps the attachments for the bubble
         user = events_of(client, kind="user")[0]

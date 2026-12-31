@@ -293,8 +293,8 @@ async def run_case(
             "sensitive_words": GUISettings().sensitive_words,
         }
     )
-    # A fixture owns its approval decisions, regardless of a live config's unattended mode.
-    policy = SentinelSettings(always_ask_tools=[])
+    # A fixture owns its approval decisions, whatever level a live config has.
+    policy = SentinelSettings(mode="auto")
     sentinel = Sentinel(policy, AuditLog(work / "audit.jsonl"), ui)
     model = RecordedLLM(llm if llm is not None else reference_llm(case))
     operator = PhoneOperator(

@@ -264,6 +264,9 @@ actor BackupImporter {
         progress?("Reloading stores…")
         await reloadStores(for: wanted)
 
+        // nanoMuse: the server keeps the providers; it gets the restored ones it does not have
+        if wanted.contains(.providers) { await MainActor.run { NanoMuseProviderSync.shared.restored() } }
+
         report.duration = Date().timeIntervalSince(started)
         logger.info("[Restore] done id=\(manifest.backupId) imported=\(report.totalImported) updated=\(report.totalUpdated) skipped=\(report.totalSkipped)")
         return report

@@ -307,3 +307,38 @@ describe("Entries from another device", () => {
     expect(screen.root.findAll((n) => n.props.text === "Completed work").length).toBeGreaterThan(0);
   });
 });
+
+describe("The Feed's own look around", () => {
+  const discovery: FeedPostsData["discovery"] = {
+    enabled: true, running: false, paused_by: "", every_minutes: 180, next_at: "2099-10-14T08:00:00Z",
+    last_at: null, last_result: "", last_posts: 0,
+  };
+
+  it("shows the next look, the button and which post is the day's", async () => {
+    const day = { ...posts.posts[0], id: "day", title: "Before the review", area: "day" };
+    vi.mocked(api.feedPosts).mockResolvedValue({ ...posts, discover: true, discovery, posts: [day, ...posts.posts] });
+    await mount();
+    const page = JSON.stringify(screen.toJSON());
+    expect(page).toContain("Next look for new finds");
+    expect(page).toContain("Look now");
+    const names = screen.root.findAllByType("article").map((a) => a.props["aria-label"]);
+    expect(names).toEqual(["Your day: Before the review", "Retained post"]);
+  });
+
+  it("switches the look around in the settings, apart from the day's post", async () => {
+    vi.mocked(api.feedPosts).mockResolvedValue({ ...posts, discover: false, discovery: { ...discovery, paused_by: "switched_off", next_at: null } });
+    const set = vi.spyOn(api, "setFeedInstructions").mockResolvedValue({ ...posts, discover: true, discovery });
+    await mount();
+    await act(async () => { screen.root.findByProps({ "aria-label": "Feed settings" }).props.onClick(); });
+    const row = screen.root.findAll((n) => n.props.label === "Look for new finds by itself")[0];
+    expect(row.props.checked).toBe(false);
+    expect(row.props.hint).toContain("every three hours");
+    await act(async () => { row.props.onChange(true); });
+    expect(set).toHaveBeenCalledWith({ discover: true, revision: undefined });
+  });
+
+  it("stands without it on an older server", async () => {
+    await mount();
+    expect(JSON.stringify(screen.toJSON())).not.toContain("Look now");
+  });
+});

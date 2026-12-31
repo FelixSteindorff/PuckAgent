@@ -2,14 +2,10 @@
 //  NanoMuseAllowance.swift
 //  nanoMuse
 //
-//  The free allowance as the chat sees it (docs/parity.md, item 33). Two things, kept here
-//  so the shell and the composer can show them without a link of their own on
-//  `AIChatView.body`: the card pinned under the header when a turn was refused for the
-//  allowance — spent, paused by the operator, or today's share — with the ways on and
-//  *Try again*; and the one-line heads-up above the composer when the relay says `warn`
-//  (80 % spent), once per pool size. The relay's guidance for the region (`spend.guidance`,
-//  contract C11) is kept between runs so the ways on read the relay's list first, the
-//  bundled catalogue only when it sent none. Android: AllowanceSignal + AllowanceWaysCard.
+//  The operator's limit as the chat sees it: the one-line heads-up above the composer when the
+//  relay says `warn` (80 % used), once per limit. A refused turn has its card with the other
+//  refusals (NanoMuseRelayRefusal.swift). The relay's guidance for the region (`spend.guidance`,
+//  contract C11) is kept between runs; it names providers the bundled catalogue does not know.
 //
 
 import Combine
@@ -19,56 +15,21 @@ import Foundation
 final class NanoMuseAllowance: ObservableObject {
     static let shared = NanoMuseAllowance()
 
-    /// A turn refused for the allowance, with what the relay said beside the code.
-    struct Refused: Equatable, Identifiable {
-        var kind: NanoMuseRelayRefusal.Kind
-        var facts: NanoMuseRelayRefusal.AllowanceFacts
-        var at: Date
-        var id: Double { at.timeIntervalSince1970 }
-
-        var paused: Bool { kind == .allowancePaused }
-        var dailyCap: Bool { kind == .dailyCap }
-    }
-
     private enum Keys {
         static let guidance = "nanomuse.cloud.guidance"
         static let warnedGrant = "nanomuse.cloud.warned_grant"
         static let warnHidden = "nanomuse.cloud.warn_hidden"
     }
 
-    /// The card the shell should pin now; nil when there is none.
-    @Published private(set) var pending: Refused?
     /// The 80 % line above the composer; nil when there is none or it was waved away.
     @Published private(set) var headsUp: String?
 
     private init() {}
 
-    // MARK: The refused turn
-
-    /// A model call came back with an allowance refusal (from `NanoMuseRelaySignal`, through
-    /// `lineForError`); the card goes up under the header, over the chat that was open.
-    func refused(_ refusal: NanoMuseRelayRefusal.Refusal, facts: NanoMuseRelayRefusal.AllowanceFacts?) {
-        guard refusal.isAllowance else { return }
-        var f = facts ?? NanoMuseRelayRefusal.AllowanceFacts()
-        if f.guidance == nil { f.guidance = Self.storedGuidance() } else { Self.store(guidance: f.guidance) }
-        pending = Refused(kind: refusal.kind, facts: f, at: Date())
-        headsUp = nil // the card says more than the line
-    }
-
-    func dismiss() { pending = nil }
-
-    /// *Try again* on the card: the open chat's last turn once more (the shell names it), and the card goes.
-    func retry(session: String?) {
-        pending = nil
-        guard let session, let vm = ViewModelCache.shared.get(for: session) else { return }
-        vm.retry()
-    }
-
     // MARK: /v1/me
 
-    /// Every `/v1/me`: the guidance is kept for the ways on, and the 80 % heads-up is raised
-    /// once per pool size (`spend.warn`; the grant is the size). A pool that is spent or
-    /// paused has the card instead, when a turn is refused.
+    /// Every `/v1/me`: the guidance is kept, and the 80 % heads-up is raised once per limit
+    /// (`spend.warn`; the grant is the limit).
     func absorb(me: [String: Any]) {
         guard let spend = me["spend"] as? [String: Any] else { return }
         if let g = NanoMuseGuidance.parse(spend["guidance"] as? [String: Any]) { Self.store(guidance: g) }
@@ -89,12 +50,12 @@ final class NanoMuseAllowance: ObservableObject {
         }
         let warned = d.double(forKey: Keys.warnedGrant)
         if abs(warned - grant) > 0.005 {
-            // a new pool size (an invitation landed, the relay's grant changed): say it once more
+            // the operator changed the limit: say it once more
             d.set(grant, forKey: Keys.warnedGrant)
             d.removeObject(forKey: Keys.warnHidden)
         }
         guard !d.bool(forKey: Keys.warnHidden) else { headsUp = nil; return }
-        headsUp = String(format: AppLocalized("Nearly used up: ¥%@ of ¥%@ of the free allowance left. A key of your own or a plan you already pay for keeps you going, under Settings → Puck Server."), Self.money(left), Self.money(grant))
+        headsUp = String(format: AppLocalized("%d%% of your usage limit is used. The operator of this server can raise it; a model of your own can be chosen under Settings, Models."), Int(min(max(1 - left / grant, 0), 1) * 100 + 0.5))
     }
 
     /// The heads-up was waved away: not again for this pool size.
@@ -105,7 +66,6 @@ final class NanoMuseAllowance: ObservableObject {
 
     /// Signed out: nothing of the account's stays.
     func forget() {
-        pending = nil
         headsUp = nil
         let d = UserDefaults.standard
         d.removeObject(forKey: Keys.guidance)
@@ -152,7 +112,4 @@ final class NanoMuseAllowance: ObservableObject {
         if !v.authCapabilities.isEmpty { o["auth_capabilities"] = v.authCapabilities.mapValues { Array($0).sorted() } }
         return o
     }
-
-    /// "5.00" / "0.37": yuan to two places.
-    static func money(_ n: Double) -> String { String(format: "%.2f", n) }
 }

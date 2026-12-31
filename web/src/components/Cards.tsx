@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CloudSun,
   Code2,
   ExternalLink,
   FileText,
@@ -30,7 +31,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, fileUrl, frameUrl } from "../api";
-import { AllowanceWays } from "./AllowanceWays";
+import { AllowanceWays, limitText } from "./AllowanceWays";
 import { localLabel, localReason, t, useT } from "../i18n";
 import { useStore } from "../store";
 import type {
@@ -45,6 +46,7 @@ import type {
   ToolEvent,
 } from "../types";
 import { cx, fileKind, timeShort } from "../util";
+import { useCardFocus } from "./useCardFocus";
 
 // ------------------------------------------------------------------ helpers
 export function toolIcon(tool: string, size = 15): ReactNode {
@@ -54,6 +56,8 @@ export function toolIcon(tool: string, size = 15): ReactNode {
     case "web_fetch":
     case "browser":
       return <Globe size={size} />;
+    case "weather":
+      return <CloudSun size={size} />;
     case "files":
       return <FileText size={size} />;
     case "shell":
@@ -130,15 +134,40 @@ export function RiskBadge({ risk }: { risk: RiskLevel }) {
   );
 }
 
+/** A mail with every word of it and everything else the call has, in place of the arguments, which are cut. */
+function MailDetails({ mail }: { mail: NonNullable<ApprovalEvent["mail"]> }) {
+  const t = useT();
+  const all = (names: string[]) => names.join(", ");
+  const rows: [string, string][] = [
+    [t("Recipients"), all(mail.to) || t("Puck cannot tell who gets it.")],
+    [t("Copy to"), all(mail.cc)],
+    [t("Hidden copy to"), all(mail.bcc)],
+    [t("Before this"), mail.before ? t("An answer to an earlier mail.") : ""],
+    [t("From"), mail.sender],
+    [t("Account"), mail.account],
+    [t("Answers go to"), mail.answers],
+    [t("Subject line"), mail.subject],
+    [t("Attachments"), mail.attached.join("\n")],
+    [t("Added by the service"), mail.adds ? t("Something of its own, such as the mail it forwards.") : ""],
+    ...Object.entries(mail.rest).map(([name, value]): [string, string] => [t("Further detail: {name}", { name }), value]),
+    [t("Text of the mail"), mail.text || t("The mail has no text.")],
+  ];
+  return <Details rows={rows.filter(([, value]) => value)} />;
+}
+
 function ArgsList({ args }: { args: Record<string, unknown> }) {
   const entries = Object.entries(args ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== "");
-  if (!entries.length) return null;
+  return <Details rows={entries.map(([k, v]) => [k, String(v)])} />;
+}
+
+function Details({ rows }: { rows: [string, string][] }) {
+  if (!rows.length) return null;
   return (
     <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
-      {entries.map(([k, v]) => (
-        <div key={k} className="contents">
-          <dt className="text-muted">{k}</dt>
-          <dd className="break-words whitespace-pre-wrap font-mono text-[12.5px] leading-snug">{String(v)}</dd>
+      {rows.map(([name, value], i) => (
+        <div key={i} className="contents">
+          <dt className="max-w-[9rem] break-words text-muted">{name}</dt>
+          <dd className="min-w-0 break-words whitespace-pre-wrap font-mono text-[12.5px] leading-snug">{value}</dd>
         </div>
       ))}
     </dl>
@@ -146,8 +175,11 @@ function ArgsList({ args }: { args: Record<string, unknown> }) {
 }
 
 // ------------------------------------------------------------------ tool activity chip
+const STEP_STATE: Record<ToolEvent["status"], string> = { running: "Running now", ok: "Done", blocked: "Refused", error: "Did not work" };
+
 export function ToolChip({ event }: { event: ToolEvent }) {
   const [open, setOpen] = useState(false);
+  const t = useT();
   const icon =
     event.status === "running" ? (
       <Loader2 size={14} className="animate-spin text-accent" />
@@ -160,21 +192,18 @@ export function ToolChip({ event }: { event: ToolEvent }) {
     );
   return (
     <div className="rise flex justify-start pr-8">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={event.output ? open : undefined}
-        className="max-w-full text-left rounded-2xl bg-surface-2/80 border border-border/60 px-3 py-1.5 text-[13px] text-muted hover:text-fg transition"
-      >
-        <span className="flex items-center gap-2">
+      <div className="max-w-full rounded-2xl bg-surface-2/80 border border-border/60 text-[13px] text-muted hover:text-fg transition">
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-2 px-3 py-1.5 text-left">
           <span className="text-muted">{toolIcon(event.tool)}</span>
           <span className="truncate flex-1">{event.title || event.summary || event.tool}</span>
           {event.device && <DevicePill device={event.device} />}
           {icon}
+          <span className="sr-only">{t(STEP_STATE[event.status])}</span>
           {event.output ? open ? <ChevronDown size={13} /> : <ChevronRight size={13} /> : null}
-        </span>
+        </button>
+        {/* beside the button, not in it: inside, all of this would be the button's name */}
         {open && (
-          <div className="mt-2 text-fg">
+          <div className="px-3 pb-1.5 text-fg">
             <ArgsList args={event.args} />
             {event.output && (
               <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-bg p-2 text-[12px] leading-snug">
@@ -183,7 +212,7 @@ export function ToolChip({ event }: { event: ToolEvent }) {
             )}
           </div>
         )}
-      </button>
+      </div>
     </div>
   );
 }
@@ -210,23 +239,6 @@ export function grantSubject(tool: string, target?: string | null, args?: Record
   }
 }
 
-export function scopeLabel(scope: string, tool: string, target?: string | null, args?: Record<string, unknown>): string {
-  switch (scope) {
-    case "once":
-      return t("Once");
-    case "conversation":
-      return t("For this conversation");
-    case "session":
-      return t("Until restart");
-    case "24h":
-      return t("For 24 hours");
-    case "always":
-      return t("Always for {subject}", { subject: grantSubject(tool, target, args) });
-    default:
-      return scope;
-  }
-}
-
 export function ApprovalCard({
   event,
   name = "Puck",
@@ -234,40 +246,39 @@ export function ApprovalCard({
 }: {
   event: ApprovalEvent;
   name?: string;
-  onDecide: (approved: boolean, scope: string, reason?: string) => void | Promise<void>;
+  onDecide: (approved: boolean, reason?: string) => void | Promise<void>;
 }) {
   const [showArgs, setShowArgs] = useState(false);
-  const [more, setMore] = useState(false);
   const [overflows, setOverflows] = useState(false);
   // one decision at a time: the buttons go quiet until the runtime has answered (or the call failed),
   // so a second tap while the first is in flight cannot approve twice or approve and then deny
   const [deciding, setDeciding] = useState(false);
   const [reasonOpen, setReasonOpen] = useState(false);
   const [reason, setReason] = useState("");
-  const decide = (approved: boolean, scope: string) => {
+  const decide = (approved: boolean) => {
     if (deciding) return;
     setDeciding(true);
-    void Promise.resolve(onDecide(approved, scope, approved ? undefined : reason.trim())).finally(() => setDeciding(false));
+    void Promise.resolve(onDecide(approved, approved ? undefined : reason.trim())).finally(() => setDeciding(false));
   };
   const cardRef = useRef<HTMLDivElement>(null);
+  const settledRef = useCardFocus(cardRef, event.status === "pending", deciding, reasonOpen);
   const previewRef = useRef<HTMLDivElement>(null);
   const t = useT();
   const pending = event.status === "pending";
   const sensitive = event.risk === "sensitive";
-  const standing = (event.grant_options ?? ["once"]).filter((s) => s !== "once");
   // "at example.com" for the web, "to alice@…" for mail; a program name (shell) is in the summary already
   const host = event.egress_target || (["web_fetch", "browser", "web_search"].includes(event.tool) ? event.target : null);
   const recipient = event.tool === "send_email" ? event.target : null;
-  const hasArgs = Object.values(event.args ?? {}).some((v) => v !== undefined && v !== null && v !== "");
+  const hasArgs = !!event.mail || Object.values(event.args ?? {}).some((v) => v !== undefined && v !== null && v !== "");
   // The preview shows the first lines, as on the phone; the rest unfolds on request.
   useEffect(() => {
     const el = previewRef.current;
     if (el && !showArgs) setOverflows(el.scrollHeight > el.clientHeight + 2);
-  }, [event.args, showArgs]);
+  }, [event.args, event.mail, showArgs]);
   // Expanding the card near the bottom of the chat must not hide the new buttons under the tab bar.
   useEffect(() => {
-    if (showArgs || more || reasonOpen) cardRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [showArgs, more, reasonOpen]);
+    if (showArgs || reasonOpen) cardRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [showArgs, reasonOpen]);
   return (
     <div className="rise flex justify-start" ref={cardRef}>
       <div
@@ -307,7 +318,7 @@ export function ApprovalCard({
           <div className="space-y-1 px-4 pb-2">
             {event.warnings.map((w) => (
               <div key={w} className="flex items-start gap-1.5 text-[12.5px] text-rose-600 dark:text-rose-300">
-                <AlertTriangle size={13} className="mt-0.5 shrink-0" /> <span>{t(w)}</span>
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" /> <span>{localReason(w)}</span>
               </div>
             ))}
           </div>
@@ -318,7 +329,7 @@ export function ApprovalCard({
             <div className="rounded-xl bg-surface-2 px-3 py-2.5">
               <div className="text-[11px] font-medium text-muted">{t("Exactly what will run")}</div>
               <div ref={previewRef} className={cx("-mt-1", !showArgs && "max-h-40 overflow-hidden")}>
-                <ArgsList args={event.args} />
+                {event.mail ? <MailDetails mail={event.mail} /> : <ArgsList args={event.args} />}
                 {event.reasons?.length > 0 && (
                   <div className="mt-1.5 text-[12px] text-muted">{t("Why it asks: {reasons}", { reasons: event.reasons.map(localReason).join(" · ") })}</div>
                 )}
@@ -332,31 +343,18 @@ export function ApprovalCard({
           </div>
         )}
         {pending ? (
-          <div className="flex flex-col gap-2 px-4 pb-4 pt-2">
+          <div data-answers tabIndex={-1} className="outline-none flex flex-col gap-2 px-4 pb-4 pt-2">
             <button
               type="button"
-              onClick={() => decide(true, "once")}
+              onClick={() => decide(true)}
               disabled={deciding}
               className="h-[46px] w-full rounded-full bg-accent text-[15px] font-semibold text-accent-fg transition active:scale-[0.98] disabled:opacity-60"
             >
-              {t("Allow once")}
+              {t("Yes")}
             </button>
-            {/* the phone's two grey pills — this conversation, always — the other scopes behind "more" */}
-            {standing
-              .filter((scope) => more || scope === "conversation" || scope === "always")
-              .map((scope) => (
-                <button
-                  key={scope}
-                  type="button"
-                  onClick={() => decide(true, scope)}
-                  disabled={deciding}
-                  className="min-h-11 w-full wrap-anywhere rounded-[22px] bg-surface-2 px-4 py-2 text-[15px] font-medium transition active:scale-[0.98] disabled:opacity-60"
-                >
-                  {scopeLabel(scope, event.tool, event.target, event.args)}
-                </button>
-              ))}
             {reasonOpen && (
               <textarea
+                autoFocus
                 aria-label={t("Reason for declining (optional)")}
                 placeholder={t("Reason for declining (optional)")}
                 value={reason}
@@ -369,37 +367,33 @@ export function ApprovalCard({
             )}
             <button
               type="button"
-              onClick={() => decide(false, "once")}
+              onClick={() => decide(false)}
               disabled={deciding}
               className="h-11 w-full rounded-full bg-surface-2 text-[15px] font-medium transition active:scale-[0.98] disabled:opacity-60"
             >
-              {t("Deny")}
+              {t("No")}
             </button>
             {!reasonOpen && (
               <button type="button" className="self-center text-[12.5px] text-muted" onClick={() => setReasonOpen(true)}>
                 {t("Add a reason for declining")}
               </button>
             )}
-            {standing.length === 0 ? (
-              <div className="text-center text-[12px] text-muted">{t("This kind of action is approved one at a time.")}</div>
-            ) : (
-              !more && standing.some((scope) => scope !== "conversation" && scope !== "always") && (
-                <button type="button" className="self-center text-[12.5px] text-muted" onClick={() => setMore(true)}>
-                  {t("Allow {subject} for longer…", { subject: grantSubject(event.tool, event.target, event.args) })}
-                </button>
-              )
-            )}
+            <p className="text-center text-[12px] text-muted">
+              {event.covers === "task" ? t("A yes holds for this task and this kind of step.") : t("A yes counts for this one step.")}
+            </p>
           </div>
         ) : (
           <div
+            ref={settledRef}
+            tabIndex={-1}
             className={cx(
-              "flex items-center gap-1.5 border-t border-border px-4 py-2.5 text-[13px] font-medium",
+              "outline-none flex items-center gap-1.5 border-t border-border px-4 py-2.5 text-[13px] font-medium",
               event.status === "approved" ? "text-emerald-600 dark:text-emerald-300" : "text-muted",
             )}
           >
             {event.status === "approved" ? <Check size={15} /> : <X size={15} />}
             {event.status === "approved"
-              ? `${t("Approved")}${event.scope && event.scope !== "once" ? ` · ${scopeLabel(event.scope, event.tool, event.target).toLowerCase()}` : ""}`
+              ? `${t("Approved")}${event.confirmed ? ` · ${t("with a passkey, PIN or Face ID")}` : ""}${event.covers === "task" ? ` · ${t("for this task")}` : ""}`
               : event.status === "denied"
                 ? t("Denied")
                 : t("Expired without an answer")}
@@ -420,7 +414,8 @@ export function QuestionCard({ event, name }: { event: QuestionEvent; name: stri
   return (
     <div className="rise flex justify-start pr-8">
       <div className="max-w-full rounded-[20px] rounded-bl-md border border-accent/30 bg-surface px-4 py-3">
-        <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-accent">
+        {/* while it waits, the heading over the card says this */}
+        <div aria-hidden={event.status === "pending"} className="flex items-center gap-1.5 text-[12.5px] font-medium text-accent">
           <MessageCircleQuestion size={14} /> {t("{name} asks", { name })}
         </div>
         <div className="mt-1 text-[15px] leading-snug whitespace-pre-wrap break-words">{event.text}</div>
@@ -444,6 +439,7 @@ export function QuestionCard({ event, name }: { event: QuestionEvent; name: stri
  * fixed part is translated and the words stay as written.
  */
 function noticeText(event: NoticeEvent): string {
+  if (event.code === "allowance") return t(limitText(event.text));
   if (event.source === "reminder" || event.source === "memory") return localLabel(event.text);
   return event.vars ? t(event.text, event.vars) : localLabel(t(event.text));
 }
@@ -469,11 +465,24 @@ export function Notice({ event, onCloudRetry }: { event: NoticeEvent; onCloudRet
       .catch((e: Error) => setCloudError(t(e.message || "Could not send")))
       .finally(() => setBusy(false));
   };
+  // Puck asks for a saved login: which website and why is in the dialog, not in the chat
+  if (event.code === "tresor") {
+    return (
+      <div className="rise flex flex-col items-center gap-2 px-6">
+        <div className="max-w-full rounded-2xl bg-amber-500/12 px-3 py-1.5 text-center text-[12.5px] leading-snug text-amber-700 dark:text-amber-300">
+          {t("Puck asked whether it may use a saved login.")}{" "}
+          <button type="button" onClick={() => window.dispatchEvent(new Event("puck:tresor"))} className="font-semibold underline underline-offset-2">
+            {t("See the request")}
+          </button>
+        </div>
+      </div>
+    );
+  }
   // the relay refused the turn for a spent allowance: the sentence, then the three ways on
   if (event.code === "allowance" && event.allowance) {
     return (
       <div className="rise flex flex-col items-center gap-2 px-6">
-        <div className="max-w-full rounded-2xl bg-amber-500/12 px-3 py-1.5 text-center text-[12.5px] leading-snug text-amber-700 dark:text-amber-300">{t(event.text)}</div>
+        <div className="max-w-full rounded-2xl bg-amber-500/12 px-3 py-1.5 text-center text-[12.5px] leading-snug text-amber-700 dark:text-amber-300">{noticeText(event)}</div>
         <div className="w-full max-w-[520px]">
           <AllowanceWays info={event.allowance} exhausted compact />
         </div>
@@ -624,7 +633,7 @@ export function HandsCard({ event, name = "Puck" }: { event: HandsEvent; name?: 
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-[12.5px] font-medium text-muted">
-              <span>{live ? t("{name} is using this computer", { name }) : event.status === "stopped" ? t("Hands stopped") : t("Hands done")}</span>
+              <span>{live ? t("{name} is using your server's screen", { name }) : event.status === "stopped" ? t("Hands stopped") : t("Hands done")}</span>
               {live && (
                 <span className="flex items-center gap-1 rounded-full bg-accent/12 px-2 py-0.5 text-[10.5px] font-semibold text-accent">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" /> {t("LIVE")}
@@ -707,7 +716,7 @@ export function HoldStrip({ hold, compact }: { hold: HoldEvent; compact?: boolea
 }
 
 function holdThing(tool: string, t: (s: string) => string): string {
-  return tool === "browser" ? t("the browser") : tool === "phone" ? t("the phone") : t("this computer");
+  return tool === "browser" ? t("the browser") : tool === "phone" ? t("the phone") : t("your server's screen");
 }
 
 /** The one line of a hold: "Your turn — sign in to Gmail" or "You took over the browser". */
@@ -721,7 +730,7 @@ export function holdLine(hold: HoldEvent, t: (s: string, v?: Record<string, stri
  * phone — "Your turn — <reason>" when the agent asked, "You took over …" when they did —
  * with Done. Off: greyed, with how it ended.
  */
-export function HoldCard({ event, name = "Puck" }: { event: HoldEvent; name?: string }) {
+export function HoldCard({ event, name = "Puck", onOpenPage }: { event: HoldEvent; name?: string; onOpenPage?: () => void }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const on = event.status === "on";
@@ -746,8 +755,12 @@ export function HoldCard({ event, name = "Puck" }: { event: HoldEvent; name?: st
   return (
     <div className="rise flex justify-start pr-8">
       <div
+        id={`hold-${event.id}`}
+        tabIndex={-1}
+        role="group"
+        aria-label={event.tool === "browser" ? t("The browser") : event.tool === "phone" ? t("The phone") : t("Your server's screen")}
         className={cx(
-          "w-full max-w-[360px] overflow-hidden rounded-3xl rounded-tl-lg border bg-surface shadow-sm",
+          "w-full max-w-[360px] overflow-hidden rounded-3xl rounded-tl-lg border bg-surface shadow-sm outline-none",
           on ? "border-amber-500/50" : "border-border/70 opacity-70",
         )}
       >
@@ -757,7 +770,7 @@ export function HoldCard({ event, name = "Puck" }: { event: HoldEvent; name?: st
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-[12.5px] font-medium text-muted">
-              {event.tool === "browser" ? t("The browser") : event.tool === "phone" ? t("The phone") : t("This computer")}
+              {event.tool === "browser" ? t("The browser") : event.tool === "phone" ? t("The phone") : t("Your server's screen")}
             </div>
             <div className="mt-0.5 break-words text-[15px] font-semibold leading-snug">{event.by === "agent" ? t("Your turn") : t("You took over {thing}", { thing })}</div>
             {event.by === "agent" && event.reason && <div className="mt-1 break-words text-[13.5px] leading-snug text-fg/90">{event.reason}</div>}
@@ -771,13 +784,18 @@ export function HoldCard({ event, name = "Puck" }: { event: HoldEvent; name?: st
           </div>
         </div>
         <div className="flex items-center gap-2 border-t border-border/70 px-4 py-2 text-[12px] text-muted">
-          <span>{timeShort(event.ts)}</span>
+          <span className="mr-auto">{timeShort(event.ts)}</span>
+          {on && event.tool === "browser" && onOpenPage && (
+            <button type="button" onClick={onOpenPage} className="rounded-full bg-surface-2 px-3.5 py-1 text-[12.5px] font-semibold text-fg transition active:scale-95">
+              {t("Open the page")}
+            </button>
+          )}
           {on && (
             <button
               type="button"
               onClick={() => void done()}
               disabled={busy}
-              className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-fg px-3.5 py-1 text-[12.5px] font-semibold text-bg transition active:scale-95 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-full bg-fg px-3.5 py-1 text-[12.5px] font-semibold text-bg transition active:scale-95 disabled:opacity-60"
             >
               {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={12} />} {t("Done")}
             </button>

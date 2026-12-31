@@ -1,315 +1,207 @@
-import Combine
+//
+//  NanoMusePublicWatches.swift
+//  nanoMuse
+//
+//  The public sources the account's server follows (nanomuse/server/public_watches.py, through
+//  `/v1/me/watches`): shown and changed here, read and judged there. What an earlier version of
+//  this app followed by itself is handed over once; an entry leaves the phone only when the
+//  server has said that it has it.
+//
+
 import Foundation
-import JavaScriptCore
-import UIKit
+import SwiftUI
 
-/// Only the bundled engine is executable. External data enters it as JSON strings.
-final class NanoMuseWatchScript {
-    private let context: JSContext?
-    init() {
-        guard let url = Bundle.main.url(forResource: "public-watches", withExtension: "js"),
-              let source = try? String(contentsOf: url, encoding: .utf8), let context = JSContext() else {
-            self.context = nil
-            return
-        }
-        context.evaluateScript(source)
-        self.context = context.exception == nil ? context : nil
-    }
-    func call(_ function: String, _ input: [String: Any]) -> [String: Any]? {
-        guard let context, JSONSerialization.isValidJSONObject(input),
-              let bytes = try? JSONSerialization.data(withJSONObject: input),
-              let json = String(data: bytes, encoding: .utf8),
-              let fn = context.objectForKeyedSubscript(function), !fn.isUndefined else { return nil }
-        context.exception = nil
-        guard let out = fn.call(withArguments: [json])?.toString(), context.exception == nil,
-              let parsed = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any] else { return nil }
-        return parsed
-    }
-}
-
-struct NanoMuseWatchRow: Decodable, Identifiable {
+struct NanoMuseWatchRow: Identifiable, Equatable {
     let id, kind, target, label, status: String
     let origin: String?
-    let lastChecked: Double?
+    let lastChecked: Date?
     let unavailable: Bool
-}
-private struct NanoMuseWatchDue: Decodable { let id, kind, target: String }
-private struct NanoMuseWatchView: Decodable {
-    let enabled: Bool
-    let revision: Int
-    let watches: [NanoMuseWatchRow]
-    let due: [NanoMuseWatchDue]
-    let pending: [NanoMuseWatchItem]
+
+    init?(_ json: [String: Any]) {
+        guard let kind = json["kind"] as? String, let target = json["target"] as? String, let status = json["status"] as? String else { return nil }
+        self.kind = kind
+        self.target = target
+        self.status = status
+        id = json["id"] as? String ?? kind + " " + target
+        label = json["label"] as? String ?? target
+        origin = json["origin"] as? String
+        lastChecked = NanoMuseFeedLook.date(json["last_checked"] as? String)
+        unavailable = json["unavailable"] as? Bool ?? false
+    }
 }
 
-private actor NanoMuseWatchReader {
-    static let shared = NanoMuseWatchReader()
-    private let script = NanoMuseWatchScript()
-    struct Sample: Decodable {
-        let items: [[String: String]]
-        let source: String?
+/// The list an earlier version kept in the preferences (`{enabled, rows}`), and what is left of
+/// it once the server has answered.
+enum NanoMuseWatchHandover {
+    static func rows(_ state: [String: Any]) -> [[String: Any]] {
+        (state["rows"] as? [[String: Any]] ?? []).filter { row in
+            ["active", "paused", "suggested"].contains(row["status"] as? String ?? "") && NanoMuseWatchRow(row) != nil
+        }
     }
-    /// One bounded native request at a time. The host validates ownership between every request.
-    func step(kind: String, target: String, now: Date, responses: [[String: String]]) -> (url: String?, sample: Sample?) {
-        let input: [String: Any] = ["kind": kind, "target": target, "now": Int(now.timeIntervalSince1970 * 1000), "responses": responses]
-        guard let result = script.call("NanoMusePublicRead", input), result["error"] == nil else { return (nil, nil) }
-        if let request = result["request"] as? [String: String] { return (request["url"], nil) }
-        guard let data = try? JSONSerialization.data(withJSONObject: result) else { return (nil, nil) }
-        return (nil, try? JSONDecoder().decode(Sample.self, from: data))
+
+    /// A list that was switched off here does not start looking there.
+    static func given(_ state: [String: Any]) -> [[String: Any]] {
+        let off = state["enabled"] as? Bool == false
+        return rows(state).map { row in
+            var out = row.filter { ["kind", "target", "status", "origin"].contains($0.key) }
+            if off, out["status"] as? String == "active" { out["status"] = "paused" }
+            return out
+        }
     }
-    func get(kind: String, target: String, url: String) -> [String: String]? {
-        let k = strdup(kind), t = strdup(target), u = strdup(url)
-        defer { free(k); free(t); free(u) }
-        guard let k, let t, let u, !Task.isCancelled, let result = NanoMusePublicGET(k, t, u) else { return nil }
-        defer { MinisRcloneFreeString(result) }
-        guard let value = try? JSONDecoder().decode([String: String].self, from: Data(String(cString: result).utf8)),
-              let body = value["body"], let finalURL = value["finalUrl"] else { return nil }
-        return ["body": body, "url": url, "finalUrl": finalURL]
+
+    /// The rows the server did not take, one word for each that was sent; nil when the answer
+    /// does not fit the question, and then everything stays.
+    static func left(_ state: [String: Any], results: [String]) -> [[String: Any]]? {
+        let sent = rows(state)
+        guard sent.count == results.count else { return nil }
+        return zip(sent, results).filter { !["taken", "known"].contains($0.1) }.map(\.0)
     }
 }
 
 @MainActor
 final class NanoMusePublicWatches: ObservableObject {
     static let shared = NanoMusePublicWatches()
+
+    typealias Ask = @MainActor ([String: Any]?) async throws -> [String: Any]
+
+    enum Obstacle: Equatable {
+        case signedOut, tooOld, unreachable
+
+        var words: String {
+            switch self {
+            case .signedOut: return AppLocalized("Sign in to your Puck Server first. It follows the sources.")
+            case .tooOld: return AppLocalized("Your server is too old for this. Update it, then come back.")
+            case .unreachable: return AppLocalized("Your server cannot be reached right now.")
+            }
+        }
+    }
+
     // The account lifecycle puts aside and restores nanomuse.feed.* preferences.
-    private let storage = "nanomuse.feed.publicWatches"
-    private let reviewAfter = "nanomuse.feed.publicWatches.reviewAfter"
-    private lazy var script = NanoMuseWatchScript()
-    private var view: NanoMuseWatchView?
-    private var switching = false
-    private var generation = UUID()
-    private var running: Task<Void, Never>?
-    private var nextCheck = Date.distantPast
+    static let storage = "nanomuse.feed.publicWatches"
+    private static let pause: TimeInterval = 10 * 60
+
     @Published private(set) var rows: [NanoMuseWatchRow] = []
     @Published private(set) var enabled = true
-    @Published private(set) var available = false
-    private(set) var revision = 0
-    private init() {}
+    @Published private(set) var loaded = false
+    @Published private(set) var busy = false
+    @Published private(set) var obstacle: Obstacle?
+    /// What the server did not take over. It is not looked after here any more.
+    @Published private(set) var kept: [NanoMuseWatchRow] = []
 
-    func accountChanged(_ leaving: Bool) {
+    private var revision = ""
+    private var generation = UUID()
+    private var handing = false
+    private var nextTry = Date.distantPast
+    private let ask: Ask
+    private let defaults: UserDefaults
+    private let owner: @MainActor () -> String
+
+    init(ask: @escaping Ask = { try await NanoMuseCloud.publicWatches($0) },
+         defaults: UserDefaults = .standard,
+         owner: @escaping @MainActor () -> String = { NanoMuseAccountData.shared.current }) {
+        self.ask = ask
+        self.defaults = defaults
+        self.owner = owner
+        kept = Self.local(defaults).compactMap(NanoMuseWatchRow.init)
+    }
+
+    func accountChanged() {
         generation = UUID()
-        running?.cancel()
-        switching = leaving
-        nextCheck = .distantPast
-        view = nil
+        nextTry = .distantPast
         rows = []
-        available = false
-        if !leaving { reload() }
+        loaded = false
+        obstacle = nil
+        kept = Self.local(defaults).compactMap(NanoMuseWatchRow.init)
     }
 
-    private var canAccess: Bool {
-        !switching && UIApplication.shared.isProtectedDataAvailable && !SessionLockStore.shared.appIsLocked
-            && !(UserDefaults.standard.string(forKey: NanoMuseMainChat.key).map { SessionLockStore.shared.isLocked($0) } ?? false)
+    private static func state(_ defaults: UserDefaults) -> [String: Any]? {
+        guard let data = defaults.data(forKey: storage) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
+    private static func local(_ defaults: UserDefaults) -> [[String: Any]] {
+        state(defaults).map(NanoMuseWatchHandover.rows) ?? []
+    }
+
+    // MARK: The server's list
+
+    func load() async {
+        await handOver(now: true)
+        _ = await say(nil)
+    }
+
+    /// One change to a row, a new source or the switch. False when it was not taken: the list is
+    /// then the server's of this moment.
     @discardableResult
-    private func apply(_ op: String, _ arguments: [String: Any] = [:]) -> Bool {
-        guard canAccess else { return false }
-        let defaults = UserDefaults.standard
-        var input = arguments
-        if let data = defaults.data(forKey: storage) {
-            guard let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-            input["state"] = saved
-        } else { input["state"] = [String: Any]() }
-        input["op"] = op
-        input["now"] = Int(Date().timeIntervalSince1970 * 1000)
-        guard let out = script.call("NanoMuseWatch", input), out["error"] == nil, let state = out["state"] as? [String: Any],
-              let bytes = try? JSONSerialization.data(withJSONObject: out),
-              let latest = try? JSONDecoder().decode(NanoMuseWatchView.self, from: bytes) else { return false }
-        if op != "view" {
-            guard let encoded = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
-                  encoded.count <= 2_000_000 else { return false }
-            if defaults.data(forKey: storage) != encoded { defaults.set(encoded, forKey: storage) }
-        }
-        view = latest
-        enabled = latest.enabled
-        rows = latest.watches
-        revision = latest.revision
-        available = true
-        return true
+    func edit(_ fields: [String: Any]) async -> Bool {
+        guard loaded, !busy else { return false }
+        busy = true
+        defer { busy = false }
+        var change = fields
+        change["op"] = "edit"
+        change["revision"] = revision
+        guard let answer = await say(change) else { return false }
+        return (answer["error"] as? String ?? "").isEmpty
     }
 
-    func reload() {
-        if !apply("view") { available = false; view = nil; rows = [] }
-    }
-    /// Every click carries the account and choices revision that the person actually saw.
-    func edit(_ fields: [String: Any], owner: String, revision: Int) -> Bool {
-        guard canAccess, owner == NanoMuseAccountData.shared.current else { return false }
-        var args = fields
-        args["revision"] = revision
-        guard apply("edit", args) else { reload(); return false }
-        generation = UUID()
-        NanoMuseChatOutreach.shared.revokePublicWork()
-        running?.cancel()
-        nextCheck = .distantPast
-        if enabled {
-            NanoMuseScheduler.shared.scheduleBackgroundRefresh()
-            if fields["kind"] != nil || fields["action"] as? String == "confirm" {
-                NanoMuseScheduler.shared.requestNotificationPermission()
+    private func say(_ change: [String: Any]?) async -> [String: Any]? {
+        let mine = generation
+        do {
+            let answer = try await ask(change)
+            guard mine == generation else { return nil }
+            take(answer)
+            return answer
+        } catch {
+            guard mine == generation else { return nil }
+            switch (error as? NanoMuseCloudError)?.status {
+            case 401: obstacle = .signedOut
+            case 404: obstacle = .tooOld
+            // a change that cannot be read (an address that is none) is no trouble with the server
+            case 400: break
+            default: obstacle = .unreachable
             }
-            Task { await check(background: false) }
-        }
-        return true
-    }
-
-    struct CaptureTicket {
-        let token: UUID
-        let source: NanoMuseFeedChatIndex.Ticket
-    }
-
-    func captureTicket(session: String?, memory: Bool) -> CaptureTicket? {
-        guard canAccess, enabled, NanoMuseFeedChatIndex.allowsChatCheckIn(), let source = NanoMuseFeedChatIndex.ticket(session: session, memory: memory),
-              session == nil || session == UserDefaults.standard.string(forKey: NanoMuseMainChat.key) else { return nil }
-        return CaptureTicket(token: generation, source: source)
-    }
-
-    func observe(_ ticket: CaptureTicket, session: String, id: String, text: String, memory: Bool) {
-        guard ticket.token == generation, !text.contains("{{vault:"), !text.contains("<system"), !text.contains("```"),
-              ticket.source.owner == NanoMuseAccountData.shared.current, ticket.source.generation == NanoMuseFeedChatIndex.epoch,
-              UserDefaults.standard.string(forKey: NanoMuseMainChat.key) == session,
-              captureTicket(session: session, memory: memory) != nil else { return }
-        let before = revision
-        let turn: [String: Any] = ["id": id, "at": Int(Date().timeIntervalSince1970 * 1000), "text": text, "personal": true]
-        if apply("observe", ["turns": [turn]]), revision != before {
-            nextCheck = .distantPast
-            NanoMuseScheduler.shared.scheduleBackgroundRefresh()
+            return nil
         }
     }
 
-    func nextRefresh(after now: Date) -> Date? {
-        guard canAccess, UserDefaults.standard.object(forKey: "nanomuse.shell.enabled") as? Bool ?? true else { return nil }
-        if view == nil { reload() }
-        guard enabled, rows.contains(where: { $0.status == "active" }) else { return nil }
-        let backlog = !(view?.due.isEmpty ?? true)
-        return now.addingTimeInterval(backlog ? 15 * 60 : 60 * 60)
+    private func take(_ view: [String: Any]) {
+        obstacle = nil
+        loaded = true
+        enabled = view["enabled"] as? Bool ?? true
+        revision = view["revision"] as? String ?? ""
+        rows = (view["watches"] as? [[String: Any]] ?? []).compactMap(NanoMuseWatchRow.init)
     }
 
-    func check(background: Bool) async {
-        guard running == nil, canAccess, !Task.isCancelled, Date() >= nextCheck,
-              let session = UserDefaults.standard.string(forKey: NanoMuseMainChat.key),
-              !session.hasPrefix(NanoMuseMainChat.draftPrefix) else { return }
-        let outreach = NanoMuseChatOutreach.shared
-        let owner = NanoMuseAccountData.shared.current
-        guard let ticket = outreach.publicTicket(owner: owner, session: session),
-              apply("view"), enabled else { return }
-        nextCheck = Date().addingTimeInterval(5 * 60)
-        let token = generation
-        let work = Task { await scan(owner: owner, session: session, token: token, ticket: ticket, background: background) }
-        running = work
-        let timeout = Task {
-            try? await Task.sleep(nanoseconds: background ? 21_000_000_000 : 55_000_000_000)
-            if !Task.isCancelled { work.cancel() }
-        }
-        await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-        timeout.cancel()
-        running = nil
+    // MARK: What this phone followed itself
+
+    /// Gives the server what an earlier version followed here. Without one, or with one that is
+    /// too old, everything stays and is tried again later. Asked twice, the server says that it
+    /// knows them already.
+    func handOver(now: Bool = false) async {
+        guard !handing, now || Date() >= nextTry, let state = Self.state(defaults) else { return }
+        let given = NanoMuseWatchHandover.given(state)
+        guard !given.isEmpty else { return keep([]) }
+        handing = true
+        defer { handing = false }
+        nextTry = Date().addingTimeInterval(Self.pause)
+        let mine = generation, account = owner()
+        guard let answer = await say(["op": "take_over", "watches": given]), mine == generation, account == owner(),
+              let left = NanoMuseWatchHandover.left(state, results: answer["results"] as? [String] ?? []) else { return }
+        keep(left)
     }
 
-    private func valid(_ owner: String, _ session: String, _ token: UUID, _ ticket: UInt) -> Bool {
-        !Task.isCancelled && token == generation && enabled && canAccess
-            && NanoMuseChatOutreach.shared.publicTicket(owner: owner, session: session) == ticket
+    /// The person does not want one that stayed.
+    func forget(_ row: NanoMuseWatchRow) {
+        keep(Self.local(defaults).filter { NanoMuseWatchRow($0)?.id != row.id })
     }
 
-    private func scan(owner: String, session: String, token: UUID, ticket: UInt, background: Bool) async {
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        func valid() -> Bool { self.valid(owner, session, token, ticket) }
-        guard valid() else { return }
-        let refs = NanoMuseFeedChatIndex.references(now: Date(), forMainChat: session)
-        if !refs.isEmpty {
-            let turns = await ChatStore.shared.nmFeedTurns(refs)
-            guard valid(), refs == NanoMuseFeedChatIndex.references(now: Date(), forMainChat: session) else { return }
-            let input: [[String: Any]] = turns.map {
-                ["id": $0.ref.message, "text": $0.text, "at": Int($0.ref.at.timeIntervalSince1970 * 1000), "personal": true]
-            }
-            guard apply("observe", ["turns": input]) else { return }
+    private func keep(_ left: [[String: Any]]) {
+        if left.isEmpty {
+            defaults.removeObject(forKey: Self.storage)
+        } else if var state = Self.state(defaults) {
+            state["rows"] = left
+            if let data = try? JSONSerialization.data(withJSONObject: state) { defaults.set(data, forKey: Self.storage) }
         }
-        let choiceRevision = revision
-        for due in view?.due.prefix(3) ?? [] {
-            // Leave time for delivery and BGTask completion. Reschedule a remaining backlog
-            // at the next available 15-minute window instead of waiting another hour.
-            if ProcessInfo.processInfo.systemUptime - startedAt > (background ? 5 : 25) { break }
-            if background, !(view?.pending.isEmpty ?? true),
-               NanoMuseChatOutreach.shared.canReviewPublic(owner: owner, now: Date()),
-               UserDefaults.standard.double(forKey: reviewAfter) <= Date().timeIntervalSince1970 { break }
-            let reader = NanoMuseWatchReader.shared
-            let started = Date()
-            var replies = [[String: String]]()
-            var sample: NanoMuseWatchReader.Sample?
-            while replies.count <= 6 {
-                let step = await reader.step(kind: due.kind, target: due.target, now: started, responses: replies)
-                guard valid() else { return }
-                if let complete = step.sample { sample = complete; break }
-                guard let url = step.url, replies.count < 6, !replies.contains(where: { $0["url"] == url }),
-                      let received = await reader.get(kind: due.kind, target: due.target, url: url) else { break }
-                guard valid() else { return }
-                replies.append(received)
-            }
-            guard valid(), choiceRevision == revision else { return }
-            var args: [String: Any] = ["id": due.id]
-            if let sample { args["items"] = sample.items; args["source"] = sample.source }
-            else { args["failed"] = true }
-            guard apply("sample", args) else { return }
-        }
-        let outreach = NanoMuseChatOutreach.shared
-        guard valid(), choiceRevision == revision, outreach.canReviewPublic(owner: owner, now: Date()), let pending = view?.pending, !pending.isEmpty else { return }
-        var offered = [NanoMuseWatchItem]()
-        var known = [String]()
-        for item in pending.prefix(5) {
-            let matches = await ChatStore.shared.nmMatchingPublicNotices(session: session, item: item)
-            guard valid() else { return }
-            if matches.contains(where: { NanoMuseSync.shared.fromDevice(mid: $0) != nil }) { known.append(item.key) }
-            else { offered.append(item) }
-        }
-        if !known.isEmpty { guard apply("consume", ["keys": known]) else { return } }
-        guard !offered.isEmpty else { return }
-        // No dialogue, credentials, subscriber identity or private context goes into the review.
-        let defaults = UserDefaults.standard
-        guard defaults.double(forKey: reviewAfter) <= Date().timeIntervalSince1970,
-              await ChatStore.shared.nmPublicReviewReady(owner: NanoMuseAccountData.dirName(owner), day: NanoMuseGoalDeadline.key(Date()), session: session),
-              valid(), let storedModel = await ChatStore.shared.getSession(session)?.modelId,
-              valid(), let entry = reviewModel(session: session, model: storedModel) else { return }
-        let modelRevision = ProviderConfigStore.shared.configRevision
-        let authRevision = ProviderConfigStore.shared.authRevision
-        func reviewAllowed() -> Bool {
-            valid() && choiceRevision == revision && modelRevision == ProviderConfigStore.shared.configRevision
-                && authRevision == ProviderConfigStore.shared.authRevision && reviewModel(session: session, model: storedModel)?.id == entry.id
-        }
-        let provider = await AIChatViewModel.makeBareAgentProvider(for: entry)
-        guard reviewAllowed(), let prompt = NanoMusePublicReview.prompt(offered) else { return }
-        defaults.set(Date().addingTimeInterval(60 * 60).timeIntervalSince1970, forKey: reviewAfter)
-        guard let text = try? await NanoMuseFeedWriter.complete(prompt: prompt, provider: provider, session: session,
-                                                                instructions: NanoMusePublicReview.instructions),
-              reviewAllowed(), (await ChatStore.shared.getSession(session))?.modelId == storedModel,
-              reviewAllowed(), outreach.canReviewPublic(owner: owner, now: Date()),
-              let choice = NanoMusePublicReview.choice(text, count: offered.count) else { return }
-        if choice == 0 { apply("consume", ["keys": offered.map(\.key)]); return }
-        let item = offered[choice - 1]
-        guard let message = NanoMusePublicReview.message(item) else { return }
-        guard await outreach.deliverPublic(.init(text: message, goalID: nil, publicReceipt: item.key), owner: owner, session: session, ticket: ticket),
-              valid() else { return }
-        apply("consume", ["keys": [item.key]])
+        kept = left.compactMap(NanoMuseWatchRow.init)
     }
-    /// Select a credentialed model without opening/restoring the conversation or consuming a one-turn override.
-    private func reviewModel(session: String, model: String) -> ModelEntry? {
-        let store = ProviderConfigStore.shared
-        func usable(_ entry: ModelEntry) -> Bool {
-            guard !entry.isHidden, let instance = store.instance(for: entry.providerInstanceId),
-                  instance.isEnabled, instance.hasAnyCredential else { return false }
-            return AIChatViewModel.isTextOutputModel(entry.model)
-        }
-        if let binding = store.binding(for: session) {
-            let selected: String
-            switch binding.primarySource {
-            case .directEntry(let id, _): selected = id
-            case .group(_, let id): selected = id
-            }
-            if let entry = store.entry(for: selected), usable(entry) { return entry }
-        }
-        if let match = store.modelEntries.first(where: { $0.model.id == model && usable($0) }) { return match }
-        guard let group = store.defaultPrimaryGroupId.flatMap({ store.group(for: $0) }),
-              let id = ModelGroupRouter.resolve(group: group, sessionId: session, store: store) else { return nil }
-        guard let entry = store.entry(for: id), usable(entry) else { return nil }
-        return entry
-    }
-
 }

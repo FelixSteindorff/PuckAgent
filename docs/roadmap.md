@@ -22,7 +22,7 @@ The agent keeps `SOUL.md`, `USER.md`, `MEMORY.md` and `HEARTBEAT.md` and a `reme
 
 Goals are checked on a schedule, routines run with the app closed, the feed is written each morning. Five triggers exist (`nanomuse/triggers/`: a mail that arrived, a calendar entry coming up, any new mail or changed event as it happens, a webhook, a device of the account coming online). What is missing: the agent noticing things in other sources between schedules and deciding whether what it noticed is worth a word.
 
-- Module: `nanomuse/goals/`, `nanomuse/triggers/`, `nanomuse/nudges.py`; the phone's `io.github.nanomuse.feed` and `goals`.
+- Module: `nanomuse/goals/`, `nanomuse/triggers/`; the phone's `io.github.nanomuse.feed` and `goals`.
 - Read: [every-device.md](every-device.md) for how a nudge reaches the device you are holding.
 - Done first task: the fourth trigger kind, `device`, next to the three in `nanomuse/triggers/store.py` (a device of the account coming online, from the hub's `devices` frame, with the same interface): `arrivals()` seeds the first frame and fires only on a real offline to online transition, `MuseService.device_came_online` runs each matching trigger with the `Device online: …` feed entry, and the kind is gated on the hub (`tests/test_triggers.py`, `tests/test_server.py`). Next task: the agent noticing other things between schedules, and deciding whether what it noticed is worth a word.
 
@@ -61,7 +61,7 @@ The apps are in English and Chinese; the Android app carries fifteen more locale
 ## Next
 
 - **An open evaluation suite.** The hands' failures above, turned into a fixed set of phone and computer tasks anyone can run, with the simulated phone from the showcase ([showcase.md](showcase.md), `demo/mobilegym/`) as the harness. A number per release, not an impression.
-- **A hands model of our own, on open data.** The traces people choose to contribute (*Data controls*, [privacy.md](privacy.md)) are the training set; the evaluation suite is the yardstick. Small, open weights, good at Chinese apps.
+- **A hands model of our own, on open data.** Traces from open data sets are the training set; Puck collects none from its users ([privacy.md](privacy.md)); the evaluation suite is the yardstick. Small, open weights, good at Chinese apps.
 - **Provenance on every line of memory.** Each fact the agent keeps should say which model wrote it, when, and how sure it was, so that a wrong memory can be traced and a doubtful one shown as doubtful.
 - **Shareable skills.** A skill is a folder today (`nanomuse/skills/`); it should be something you can hand to a friend, install from a link, and trust because its risk is declared.
 - **More devices as hands.** A browser extension so the agent can act in your signed-in browser; a watch for the shortest front door; the car and the home as places the agent can see and act. Each is a new client of the hub ([hub.md](hub.md)), not a new agent.

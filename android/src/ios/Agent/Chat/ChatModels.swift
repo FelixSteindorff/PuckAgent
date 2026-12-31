@@ -87,6 +87,7 @@ final class ChatMessage: Identifiable, ObservableObject {
     /// nanoMuse: C9 — the device at work on this conversation, shown as "{device} is working…"
     /// under this row while it is the last one and a remote user line (NanoMusePresence).
     @Published var nmWorkingDevice: String? // nanoMuse:
+    @Published var nmVoice: NanoMuseVoiceNote? // nanoMuse: a voice message of the person's; its words are `content`
     let timestamp = Date()
 
     init(role: ChatMessageRole, content: String, blocks: [AssistantBlock] = [], isQueued: Bool = false) {
@@ -319,6 +320,8 @@ final class AssistantBlock: Identifiable, ObservableObject {
     @Published var cachedAttributedString: NSAttributedString?
     /// The tool_use ID from the provider, used to match with snapshots.
     var toolUseId: String?
+    /// nanoMuse: the id of the answer this text belongs to, the same on every device; nil for what was said between steps.
+    @Published var nmMid: String? // nanoMuse:
     /// Serialized JSON of the tool input arguments (for introspection in SessionMemoryView, etc.).
     var toolInputArgs: String?
     /// Streaming file content for file_write tool (live content as it arrives).

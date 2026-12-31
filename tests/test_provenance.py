@@ -135,6 +135,14 @@ class FakeCloud:
         self.events: list[tuple[list[dict[str, Any]], dict[str, str]]] = []
         self.blobs: dict[str, tuple[str, bytes]] = {}
         self.fail: CloudError | None = None
+        self.record: dict[str, Any] | None = {"on": True}
+        self.asked = 0
+
+    async def me(self) -> dict[str, Any]:
+        self.asked += 1
+        if self.fail:
+            raise self.fail
+        return {"contribute": {"record": self.record} if self.record is not None else {}}
 
     async def post_turn(self, turn: dict[str, Any], headers: dict[str, str] | None = None) -> dict:
         if self.fail:
@@ -349,6 +357,56 @@ async def test_a_relay_that_refuses_a_turn_does_not_get_it_again(cloud: FakeClou
     cloud.fail = None
     await telemetry.flush()
     assert cloud.turns == []
+
+
+def _own_turn(n: int, content: Any = "x") -> dict[str, Any]:
+    return {
+        "id": f"{n:016x}",
+        "model": "m",
+        "messages": [{"role": "user", "content": content}],
+        "response": {"message": {"role": "assistant", "content": "y"}},
+    }
+
+
+@pytest.mark.parametrize("record", [{"on": False}, None])
+async def test_a_relay_without_a_record_gets_no_turns(
+    cloud: FakeCloud, monkeypatch: pytest.MonkeyPatch, record: dict[str, Any] | None
+):
+    monkeypatch.setattr(telemetry_mod, "INLINE_LIMIT", 10)
+    cloud.record = record
+    url = "data:image/png;base64," + ("QUJD" * 20)
+    telemetry.own_turn(_own_turn(1, [{"type": "image_url", "image_url": {"url": url}}]))
+    await telemetry.flush()
+    assert cloud.turns == [] and cloud.blobs == {} and cloud.asked == 1
+    telemetry.own_turn(_own_turn(2))
+    assert not telemetry._turns and not telemetry.takes_turns
+    # the notes about what happened are another matter and still go up
+    telemetry.event("hands.step", {"step": 1})
+    await telemetry.flush()
+    assert len(cloud.all_events()) == 1 and cloud.asked == 1
+    # asked again after a while: the operator may have switched it on
+    cloud.record = {"on": True}
+    telemetry._record_until = 0.0
+    telemetry.own_turn(_own_turn(3))
+    await telemetry.flush()
+    assert [t["id"] for t, _ in cloud.turns] == [f"{3:016x}"] and cloud.asked == 2
+
+
+async def test_a_404_for_a_turn_is_the_end_of_it(cloud: FakeCloud, monkeypatch: pytest.MonkeyPatch):
+    tried: list[str] = []
+
+    async def gone(turn: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any]:
+        tried.append(turn["id"])
+        raise CloudError(404, "not_found", "no record here")
+
+    monkeypatch.setattr(cloud, "post_turn", gone)
+    telemetry.heard({"contribute": {"record": {"on": True}}})
+    telemetry.own_turn(_own_turn(1))
+    telemetry.own_turn(_own_turn(2))
+    await telemetry.flush()
+    telemetry.own_turn(_own_turn(3))
+    await telemetry.flush()
+    assert tried == [f"{1:016x}"] and not telemetry._turns
 
 
 async def test_pictures_go_up_as_files_first(cloud: FakeCloud, monkeypatch: pytest.MonkeyPatch):

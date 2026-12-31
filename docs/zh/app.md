@@ -34,7 +34,7 @@ nanomuse serve --port 9000 --no-qr
 ## 首次使用 {#first-run}
 
 <p align="center">
-  <img src="../screenshots/web/onboarding.png" width="24%" alt="第一次打开：认识你的 nanoMuse">
+  <img src="../screenshots/web/onboarding.png" width="24%" alt="第一次打开：认识你的 Puck">
 </p>
 
 数据目录尚无内容时，App 先显示设置流程。开头说明它能替你执行任务、关闭界面后仍可继续运行，以及重要操作会先询问。你不必另填个人资料表：配置模型后，智能体会在聊天中介绍自己并询问如何称呼你。随后清单会随完成情况打勾：
@@ -53,9 +53,15 @@ nanomuse serve --port 9000 --no-qr
 
 **聊天**。包含一个主要聊天和多个旁聊，左上圆形「聊天」按钮打开列表抽屉。回复边生成边显示，工具调用以小标签出现，点击可查看参数和输出。智能体写入的文件显示为构件卡片，可直接打开。哨兵需要你决定时显示审批卡片，需要补充信息时显示提问卡片。任务执行期间输入框仍可用，新发消息会在下一次模型调用前加入当前任务。
 
-*赞踩与停止原因*。最新完成的回复下方显示赞和踩。点踩后可选「答错了」「没帮上忙」「不该这么做」「太慢了」「其他原因」或「跳过」。再次点击相同赞踩按钮会撤回；已经标记的回复在新回复出现后仍保留标记。停止任务后，聊天中显示「为什么停下来？」，选项为「方向不对」「太慢了」「改主意了」「已经做完了」「其他原因」「跳过」。回答、跳过或等待一分半后，卡片关闭。
+*旁聊的标题*。没有人命名的旁聊，在第一轮对话后会得到一个简短标题，使用该对话的语言，由后台任务使用的模型生成，账号下所有设备显示相同标题。你自己起的名称始终保留，即使是在生成标题期间，或在离线设备上起的。主要聊天和本来就有名称的对话（例如例程的对话、发给某台设备的对话）不受影响。生成标题不会让任何操作等待：模型没有回答时，对话保留原来的名称，下一条消息后再试，总共三次。以前没有名称的对话，在你再次写消息后得到标题。对话中用过[仅在要求时使用](configuration.md#only-when-asked)的工具后，之后的内容不会用于生成标题。
 
-两类反馈都通过运行时 `POST /api/threads/{id}/feedback` 保存到对应回复。运行时已登录 nanoMuse Cloud 时，还会将原因代号和所属调用 ID 发送给账号记录，不发送对话文字。
+*赞踩与停止原因*。最新完成的回复下方显示赞和踩。点踩后可选「答错了」「没帮上忙」「不该这么做」「太慢了」「其他原因」或「跳过」。再次点击相同赞踩按钮会撤回；已经标记的回复在新回复出现后仍保留标记，你的其他设备也会显示。停止任务后，聊天中显示「为什么停下来？」，选项为「方向不对」「太慢了」「改主意了」「已经做完了」「其他原因」「跳过」。回答、跳过或等待一分半后，卡片关闭。
+
+两类反馈都通过运行时 `POST /api/threads/{id}/feedback` 保存到对应回复。运行时已登录 Puck Server 时，还会将原因代号和所属调用 ID 发送给账号记录，不发送对话文字。
+
+*读屏用的标题*。每条消息开头都有一个只有读屏软件能看到的标题，说明是谁、什么时候说的，例如「你，来自 iPhone，14:05」，不是当天的还会带上日期。用标题键（NVDA 和 Orca 里是 H）就能逐条跳转。聊天名称是一级，列表中显示的日期是二级，每条消息是三级，回复内部的标题从四级开始。分成几段的回复只有一个标题，步骤和状态行没有标题。等你处理的内容，也就是审批、提问、轮到你操作浏览器和出错提示，在等待期间各有自己的标题。点「加载更早的消息」后，焦点停在原来最前面的那条消息上，更早的消息在它上方。
+
+*用键盘和读屏软件操作。* 切换页面后，焦点会落在新页面的标题上，窗口标题也写着页面的名字。聊天列表里，当前打开的聊天有标记，正在进行的聊天会说明，「清空」和「删除」会读出对应的聊天名。需要你回答的事只播报一次，如果在别的聊天里会一并说出是哪个；你正在输入时，光标不会被移走。回答之后，焦点落在说明结果的那一行。连接断开超过两秒会播报一次，恢复时再播报一次。输入 `/` 或 `@` 出现候选时，用方向键选择，按回车采用，按 Esc 收起列表，按 Tab 离开输入框。Esc 只关闭最上层的对话框。
 
 *附件*。点击「+」或粘贴可添加照片和文件，来源为相机、相册或手机文件。每条最多十个，每文件默认 25 MB，由 `server.max_upload_mb` 控制。选中后立即上传，显示为可移除的缩略图或附件标签，也可以只发送附件。文件存入工作区 `attachments/<date>/`，因此也会出现在资源库，并能被工具读取。消息会向智能体列明文件及类型。
 
@@ -63,17 +69,21 @@ nanomuse serve --port 9000 --no-qr
 
 `llm.vision = auto` 会尝试将图片作为图像输入。接口拒绝时，例如 DeepSeek 或多数纯文本模型，此后只发送文字，并提示一次。图片仍保留为文件，智能体知道名称，但会明确说看不到，不猜测内容。`off` 从不发送图像，`on` 始终按图像发送。手机照片编码前缩至 1568 px，因此 10 MB 原图的图像调用成本与缩小后的图片相同。PDF、电子表格和文档通过 `files` 读取，PDF 按页提取文字；扫描 PDF 没有文字层时会说明。点击聊天图片或文件标签可打开。
 
-*浏览器视图*。调用浏览器工具时，聊天显示浏览器卡片，包含每步后的网页图片、标题、URL 和操作说明，例如打开 example.com 或点击登录。运行期间实时更新，结束后保留。点击卡片可放大，「接管」允许在画面点击、向当前输入框输入、按 Enter 或打开 URL；「交还」后，智能体会了解用户操作并继续。登录时，智能体在表单前交接，由你输入密码，密码直接给网站，不经过模型。
+*浏览器视图*。调用浏览器工具时，聊天显示浏览器卡片，包含每步后的网页图片、标题、URL 和操作说明，例如打开 example.com 或点击登录。运行期间实时更新，结束后保留。点击卡片可放大，「接管」允许在画面点击、向当前输入框输入、按 Enter 或打开 URL；「交还」后，智能体会了解用户操作并继续。也可以改用文字和控件显示网页，供屏幕阅读器或键盘操作，见 [browser.md](browser.md#the-page-as-text-and-controls)。登录时，智能体在表单前交接，由你输入密码，密码直接给网站，不经过模型。
 
 网页画面仅保存在服务器当前会话内存中，每聊天最近约十二帧；重启后旧卡片显示占位内容。需要安装浏览器工具 `pip install "nanomuse[browser]" && playwright install chromium`，或使用 `-browser` Docker 镜像。旧版 Android 连接后也可提供自身 WebView（内嵌浏览器），卡片 `backend` 会说明实际后端。在手机上接管 WebView 时，会弹出真实网页面板，可用手机键盘和自动填充登录，再点「完成」继续。兼容性与登录限制见 [browser.md](browser.md)。
 
-**动态**。在动态设置里输入主题，点「现在准备一份」，就能保存修改并让模型只根据主题写一条动态。没有聊天记录也能用。手动写作不占用当天的自动例程。
+**动态**。同一个列表里有两种来源。动态会[自己去找新内容](#feed-discovery)，围绕你的兴趣写成短文，每条都附上来源链接。早上还可能有一条标为「你的一天」的私人内容，依据日历、目标和记忆写成。列表上方的一行说明下次什么时候找，或者为什么不会自动找；「现在找找看」随时可以开始一次。动态打开时，新内容会自己出现，页面停在你正在读的位置，读屏软件会轻声提示，焦点不会移动。
 
-每日例程和未填写主题时的手动准备可以写出提纲、草稿、清单，或者一个有待你决定的问题。例如，明天有试点复盘，而你曾说过希望每项决策都有负责人，动态就可以提前准备会议提纲。展开「依据哪些信息」能看原始摘录。「编辑草稿」把内容放进输入框。「这件事已处理」会撤下针对这版事项的准备材料，保留原目标和日程。「你离开期间」仍会列出后台任务结果、文件和待处理审批。
+每条都有「讨论」「赞」「保存」和「这条帖子的信息」，在信息里可以删除。点过的赞会影响你的兴趣排序、动态寻找的内容和点子；不管在哪台设备上点，每台同步动态的设备都一样。已保存的内容只要还在动态里，也可以点赞。
+
+在动态设置里输入主题，点「现在准备一份」，就能保存修改并让模型只根据主题写一条动态。没有聊天记录也能用。手动写作不占用当天的自动例程。
+
+每日例程（「写一条关于我这一天的内容」，每天最多一条）和未填写主题时的手动准备可以写出提纲、草稿、清单，或者一个有待你决定的问题。例程只在有内容可说时才写，会略过动态或当天汇报里已经讲过的事；如果你自己的某个例程就是当天简报，它就不写。计划有变化时重新写的那条会替换早上的。例如，明天有试点复盘，而你曾说过希望每项决策都有负责人，动态就可以提前准备会议提纲。展开「依据哪些信息」能看原始摘录。「编辑草稿」把内容放进输入框。「这件事已处理」会撤下针对这版事项的准备材料，保留原目标和日程。「你离开期间」仍会列出后台任务结果、文件和待处理审批。
 
 帖子、活动、「接下来」或日历加载失败时，只在对应区域显示错误和「重试」。重试仅请求该区域，刷新失败也保留上次成功内容，并附错误说明。
 
-**点子**。智能体根据目标、记忆和近期聊天提出它能为你做的事，数量不多，每台设备看到的都一样。「去做」会把它变成聊天里的任务、例程或目标，卡片上会写明是哪一种。「不感兴趣」会永久收起，以后生成新点子时也不会再出现。还没有专属建议时，先显示几条内置点子。
+**点子**。智能体根据目标、例程、近期聊天、未来七天的日历、按重要程度排列的兴趣、你喜欢的动态和记忆提出它能为你做的事（记忆按类别和与当前事项的相关程度挑选，重要的旧内容不会被新笔记挤掉），数量不多，每台设备看到的都一样。「去做」会把它变成聊天里的任务、例程或目标，卡片上会写明是哪一种。「不感兴趣」会永久收起，以后生成新点子时也不会再出现。还没有专属建议时，先显示几条内置点子。
 
 **任务**。分三个视图，由服务器保存，每台设备都一样。默认打开「当前」，最多四个分区，没有内容的不显示：「等你处理」（批准请求、提问、计划变更）、「正在进行」、「已计划或等待中」和「已完成」。批准请求同时出现在聊天和这里，在任何一处回答后，其他地方都会消失；标签名会写明数量，例如「任务，2 项等你处理」。目标的步骤会注明所属目标，只在正在处理、等待他人或截止日期前一周内列出；没有日期的长期目标只在「目标」里。「目标」放长期的事。「例程」放按时间运行或有事发生时运行的事（新邮件、即将开始的日程、设备上线）。例程有一个简短的名称，取自内容，或由你或智能体指定，可在「编辑」中修改。
 
@@ -83,11 +93,11 @@ nanomuse serve --port 9000 --no-qr
 - *跟进*：例如每天 08:00、工作日 07:30、每周一 09:00、每月 1 日。到时只发短消息，说明目标、下一小步并询问进度，不执行任务。用户主动设置的跟进在所有主动性档位有效，但会避开免打扰时段。「日程」显示后续安排。
 - *等待*：只有别人才能推动目标时（回信、送货、决定），目标会写明在等谁或什么，以及哪天再看。在那之前后台不会处理它；到了那天，智能体检查是否已经到了，没有就另选日期或告诉你。未指定日期时三天后再看。「已经到了」让目标立即继续。智能体会自行设置（`waiting_for`、`recheck`），你也可在「编辑」中修改。
 - *完成条件*：用一句话说明怎样算达成。智能体把目标标为完成前会先核对。
-- *计划变更*：模型发现计划不合适时，先提出剩余步骤的新方案和理由，不直接修改。提案卡片出现在目标页顶部及目标详情。「采用 nanoMuse 的计划」保留已完成步骤，替换剩余部分；「保留我的计划」维持原样。两种选择都会留下备注。
+- *计划变更*：模型发现计划不合适时，先提出剩余步骤的新方案和理由，不直接修改。提案卡片出现在目标页顶部及目标详情。「采用 Puck 的计划」保留已完成步骤，替换剩余部分；「保留我的计划」维持原样。两种选择都会留下备注。
 
-**提醒和例程**。你可以在聊天中要求，例如六点提醒打电话、每工作日 07:30 提供天气，也可从「日程」添加。提醒只在指定时间向原聊天发一条短消息；例程会使用工具执行任务，例如读收件箱、检查网页或运行脚本，再汇报。周期格式为 `daily 08:00`、`weekdays 07:30`、`weekly mon 09:00`、`monthly 1 09:00`。用户明确设置的时间不受主动性或免打扰影响，聊天繁忙时排队等待，不会丢弃。已触发项在「最近完成」保留一周。终端可用 `nanomuse reminders list | add | cancel`。
+**提醒和例程**。你可以在聊天中要求，例如六点提醒打电话、每工作日 07:30 提供天气，也可从「日程」添加。提醒只在指定时间向原聊天发一条短消息；例程会使用工具执行任务，例如读收件箱、检查网页或运行脚本，再汇报。如果你在任务里说明有些时候不必通知，例如「只在会下雨时告诉我」，其他时候它就保持安静。周期格式为 `daily 08:00`、`weekdays 07:30`、`weekly mon 09:00`、`monthly 1 09:00`。时间按运行 Puck 的电脑的时钟计算，夏令时切换当天也一样：当夜不存在的时刻顺延到跳过的那一小时之后，出现两次的时刻只算第一次。电脑换了时区后，例程保持原来的钟点，单次提醒保持原来的那一刻。用户明确设置的时间不受主动性或免打扰影响，聊天繁忙时例程排队等待，不会丢弃。提醒不会等那么久：半分钟后仍没轮到，或者模型不可用、一分半钟内没有写好，Puck 就用你当时的原话直接说出来，在聊天里显示并发送通知，模型之后也会知道已经提醒过。按下停止只结束正在进行的工作和你随后写的消息，排队中的提醒、例程和检查照常进行。聊天被删除时，其中等待的内容会到主聊天。已触发项在「最近完成」保留一周。终端可用 `nanomuse reminders list | add | cancel`。
 
-提醒、例程、目标推进、目标检查和触发器，在进入聊天队列前会先写入数据目录的 `scheduled-deliveries.db` 持久投递队列。运行结束后才标为已触发，完成、失败或停止都算结束。崩溃或重启使排队中、运行中的任务未能结束时，下次启动会重新排入一次；已完成的同一次投递不会重复。因此会修改外部数据的例程，在重做前应检查原修改是否已发生。
+提醒、例程、目标推进、目标检查和触发器，在进入聊天队列前会先写入数据目录的 `scheduled-deliveries.db` 持久投递队列。运行结束后才标为已触发，完成、失败或停止都算结束。崩溃或重启使排队中、运行中的任务未能结束时，下次启动会重新排入一次；已完成的同一次投递不会重复。重新开始的例程知道自己做过什么：每一步完成后都会记下来（对话旁边的 `<chat>.session.steps`，运行结束或下次启动时并入对话）。进程中断时正在进行的那一步会注明可能已经生效；再次发送、购买或删除同样的内容之前，询问里会说明上次结果未知。停止按钮只结束正在进行的运行和你随后写的消息，排队中的提醒、例程、检查和触发器保留。聊天被删除时，其中等待的内容会到主聊天。
 
 关机或睡眠错过的执行时间只补做一次。例如每日例程错过三天，恢复后只执行一次，再按下个时间继续。定时任务不会插入正在运行的对话，而是等待并作为独立一轮执行。
 
@@ -117,15 +127,15 @@ iPhone 和 Android 显示当前可见对话中最近修改的 600 个空间。�
 
 - 「审批」：汇总所有聊天待处理卡片，可直接回答；存在待处理项时优先打开此页。
 - 「活动」：包含每次工具调用、决定和审批的审计记录，拒绝操作也记录。
-- 「权限」：哨兵模式及所有可撤销的长期授权，也可以开启[模型观察](sentinel.md#optional-model-observations)，在「活动」中查看审核建议。
+- 「权限」：Puck 多久问你一次、可以免询问使用这台电脑的设备（可收回），也可以开启[模型观察](sentinel.md#optional-model-observations)，在「活动」中查看审核建议。
 - 「日程」：后台工作开关、下次执行时间、排队目标、目标检查、提醒、例程和「当某事发生时」触发器，提供「+ 添加」「现在运行」和取消。webhook 的复制 URL 按钮是唯一显示 key 的位置，创建它的聊天只写地址和请求头。
-- 「记忆」：按类别显示全部记忆，支持手动添加。「忘掉」会删除，模型不再读到该项，并在「最近的改动」保留原文。每轮按关键词选取相关记忆；连接 → 按含义召回配置 embedding（将文字转换为可比较向量）接口后，也能按语义匹配。例如写邮件给房东，可以找到房东姓名，即使两句话没有共同词。「整理」可手动执行，智能体也会每新增八行或每周自动执行，主动性「关闭」时除外。相同事实合并、变化事实留新版、非个人事实的一次性请求删除。模型只提案，nanoMuse 检查合并不增加原文没有的词、不删除用户亲写内容，每次最多移除记忆库五分之一。「最近的改动」列出合并、删除、更新和遗忘，保留旧文并支持「撤销」。产生修改的整理会显示在动态。
-  顶部的「你在意的事」列出你的兴趣，最重要的在前。每天最多一次，有新内容时，nanoMuse 会查看你在聊天中写的话、点过赞或踩的回复和喜欢的动态，并记录它们分别对应哪项兴趣；「原因」显示这些依据。排序由依据决定：点踩会减分，越旧的依据影响越小。你自己选择的程度会一直保留，直到改回「自动」。「不感兴趣」表示不要再提这个话题，智能体不会自行这样决定。排序会进入提示词，影响智能体寻找什么、在动态中放什么。智能体也可以用 `interests` 工具记录兴趣，例如根据你连接的资料库或收听记录。健康、宗教、政治和金钱不会记录。
+- 「记忆」：按类别显示全部记忆，支持手动添加。「忘掉」会删除，模型不再读到该项，并在「最近的改动」保留原文。每轮按关键词选取相关记忆；在「模型」页为「记忆搜索」选择模型后，也能按含义匹配。例如写邮件给房东，可以找到房东姓名，即使两句话没有共同词。「整理」可手动执行，智能体也会每新增八行或每周自动执行，主动性「关闭」时除外。相同事实合并、变化事实留新版、非个人事实的一次性请求删除。模型只提案，Puck 检查合并不增加原文没有的词、不删除用户亲写内容，每次最多移除记忆库五分之一。「最近的改动」列出合并、删除、更新和遗忘，保留旧文并支持「撤销」。产生修改的整理会显示在动态。
+  顶部的「你在意的事」列出你的兴趣，最重要的在前。每天最多一次，有新内容时，Puck 会查看你在聊天中写的话、点过赞或踩的回复和喜欢的动态，并记录它们分别对应哪项兴趣；「原因」显示这些依据。排序由依据决定：点踩会减分，越旧的依据影响越小。你自己选择的程度会一直保留，直到改回「自动」。「不感兴趣」表示不要再提这个话题，智能体不会自行这样决定。排序会进入提示词，影响智能体寻找什么、在动态中放什么。智能体也可以用 `interests` 工具记录兴趣，例如根据你连接的资料库或收听记录。健康、宗教、政治和金钱不会记录。
 - 「技能」：保存周回顾、旅行规划、收件箱处理等任务步骤，见[技能](#skills)。
 - 「连接」：管理模型和外部服务，以下说明各配置卡片。
-- 「设置」：名称、形象、颜色、性格、如何称呼你；哨兵模式，平衡为 `ask`、谨慎为 `strict`、放手为 `auto`；命令是否在[沙箱](sentinel.md#the-sandbox)运行；主动性、跟进间隔和免打扰，见[后台工作](#background-work)；通知；Android 旧版「保持运行」的电池、悬浮窗、闹钟权限、重启自启和日志导出，见 [archive/android-python-line.md](../archive/android-python-line.md#keeping-it-running)；「显示思考过程」、应用语言、回复语言。版本信息始终显示已安装版本和最新版本，如「最新版 0.1.x，你已经在用了」「0.1.x 已发布 · 更新」「没能检查到最新版本 · 现在检查」。先查 `nanomuse.cn/dl/index.json`，再查 GitHub。
+- 「设置」：名称、形象、颜色、性格、如何称呼你；[Puck 多久问你一次](sentinel.md#levels)（谨慎、平衡、自主，对你的所有设备生效）；命令是否在[沙箱](sentinel.md#the-sandbox)运行；主动性、跟进间隔和免打扰，见[后台工作](#background-work)；通知；Android 旧版「保持运行」的电池、悬浮窗、闹钟权限、重启自启和日志导出，见 [archive/android-python-line.md](../archive/android-python-line.md#keeping-it-running)；「显示思考过程」、应用语言、回复语言。版本信息始终显示已安装版本和最新版本，如「最新版 0.1.x，你已经在用了」「0.1.x 已发布 · 更新」「没能检查到最新版本 · 现在检查」。先查 `releases/latest/download/index.json`，再查 GitHub。
 
-「连接」中的**模型**卡提供百炼、OpenRouter、DeepSeek、OpenAI、Ollama 及自定义 OpenAI 兼容服务商预设，设置模型名、工具调用模式和 API key。服务能力和 ChatGPT 登录见 [web.md](web.md)。key 以 `LLM_API_KEY` 写入保险库，并立即应用到所有对话。「测试」让模型返回一个词。托管对话和附图理解使用 `deepseek-v4.1-flash-1017`，屏幕操作使用 `qwen3.5-397b-a17b`。
+「模型」页列出全部服务商和任务，见 [models.md](models.md)，「连接」有链接。该页提供百炼、OpenRouter、DeepSeek、OpenAI、Ollama 及自定义 OpenAI 兼容服务商预设，设置模型名、工具调用模式和 API key。服务能力和 ChatGPT 登录见 [web.md](web.md)。key 以 `LLM_API_KEY` 写入保险库，并立即应用到所有对话。「测试」让模型返回一个词。托管对话和附图理解使用 `deepseek-v4.1-flash-1017`，屏幕操作使用 `qwen3.5-397b-a17b`。
 
 下方「手的模型」「生成图片」「生成视频」卡片对应手机、桌面设置 → 模型中的其他三项。「自动」依次使用具备能力的聊天服务商、实际模型菜单中提供该能力的已登录中继、其他自备服务商。1.0.10 可在 [Cloud 网页](cloud.md)使用托管文生图和人物视频。卡片显示「当前为 服务商 · 模型」。DeepSeek 仅 ID 含 `v4.1`、`vision`、`ocr` 的模型视为支持图片。
 
@@ -135,7 +145,7 @@ iPhone 和 Android 显示当前可见对话中最近修改的 600 个空间。�
 
 **邮件**提供常见服务商预设，填写地址、应用专用密码和 IMAP / SMTP 收发服务器，凭据名为 `EMAIL_ADDRESS`、`EMAIL_PASSWORD`。「连接」验证两种协议均能登录，「断开」移除凭据与工具。**日历**可填私密 `.ics` 链接或文件、工作时间并「重新读取」，链接存为 `CALENDAR_<NAME>`。今日日程显示在动态，起草日程通过「加入日历」添加。**联系人**支持 `.vcf` 上传、文件路径或链接，链接存为 `CONTACTS_<NAME>`，可查看数量并搜索；「我的联系人」由智能体根据聊天补充。
 
-**连接器**：一键连接的服务目录。「自家运行」列出你自己托管的服务（Home Assistant、OpenTodo、Paperless-ngx、Audiobookshelf、Miniflux、Emby）：填写地址和密钥即可。对 Paperless-ngx、Audiobookshelf 和 Miniflux，服务器会安装固定版本的小型开源程序并自行运行；安装时不执行 npm 脚本，环境中没有你的其他密钥，只能读取自己的文件夹，需要 Node.js 24（Docker 镜像已包含）。其余服务与手机和桌面应用相同：有的需要密钥，多数需要在服务商处登录，此时请通过 `https://`（或 `localhost`）打开网页应用。令牌加密保存在密钥库旁。
+**连接器**：一键连接的服务目录。「自家运行」列出你自己托管的服务（Home Assistant、OpenTodo、Paperless-ngx、Audiobookshelf、Miniflux、Emby）：填写地址和密钥即可。对 Paperless-ngx、Audiobookshelf 和 Miniflux，服务器会安装固定版本的小型开源程序并自行运行；安装时不执行 npm 脚本，环境中没有你的其他密钥，只能读取自己的文件夹，需要 Node.js 24（Docker 镜像已包含）。其余服务与手机和桌面应用相同：有的需要密钥，多数需要在服务商处登录，此时请通过 `https://`（或 `localhost`）打开网页应用。令牌加密保存在密钥库旁。有些服务的授权只有几小时（GitHub 为八小时），Puck 会自动续期。服务拒绝续期时，Puck 会在对话里说明并发送一次通知，列表中该服务显示「重新登录」。服务只是暂时无法访问时，登录会保留。
 
 **浏览器**提供开关，缺少 Playwright 时提示安装。**MCP 服务器**可添加 stdio 标准输入输出命令或 URL，选择工具风险并移除。填写 URL 后，点「添加请求头」可输入名称和值，输入时会遮住值。来自 `config.toml` 的服务器只能查看。**保险库**可添加或删除机密条目，接口只返回名称，不返回真实值。
 
@@ -143,19 +153,53 @@ iPhone 和 Android 显示当前可见对话中最近修改的 600 个空间。�
 
 ### 技能 {#skills}
 
-技能是包含 `SKILL.md` 的文件夹，文件开头声明名称和简短说明，之后用 Markdown 编写步骤。它遵守 [Agent Skills](https://agentskills.io) 格式，可以与其他智能体共用。内置十二个技能：`skill-creator`、`weekly-review`、`trip-plan`、`inbox-triage`、`compare-options`、`meeting-prep`、`phone-messages`、`feishu`、`tencent-meeting`、`amap`、`kuaidi100`、`train-tickets`。用户技能位于 `<data_dir>/skills/<name>/`，同名时覆盖内置技能。
+技能是包含 `SKILL.md` 的文件夹，文件开头声明名称和简短说明，之后用 Markdown 编写步骤。它遵守 [Agent Skills](https://agentskills.io) 格式，可以与其他智能体共用。内置十二个技能：`skill-creator`、`weekly-review`、`trip-plan`、`inbox-triage`、`compare-options`、`meeting-prep`、`phone-messages`、`feishu`、`tencent-meeting`、`amap`、`kuaidi100`、`train-tickets`。最后五个用于中国的服务，默认关闭，在「技能」中打开。用户技能位于 `<data_dir>/skills/<name>/`，同名时覆盖内置技能。
 
 系统提示词提供所有已启用技能的名称和说明。模型按请求选择，例如京都旅行会选 `trip-plan`，再通过 `skills` 工具读取完整步骤。你也可以输入 `/` 查看技能，按 `Tab` 补全首个匹配；`/trip-plan Kyoto, 5 days in November` 会将技能指令和你的任务一起发送。 智能体工作期间也可以调用已启用的技能，指令会在下一次模型调用前加入。技能涉及的工具操作仍遵守原有哨兵审批规则。
 
-添加方式有三种：在技能 → 新建中编写，填好名称后有模板；粘贴原始 `SKILL.md`、GitHub 文件或目录链接并点击「获取」；任务成功后要求「把这个存成技能」。智能体写入前会请求审批，因为 `skills` 的 action=save 是敏感操作，即使 `auto` 也需要，删除同样如此。关闭技能会将其从模型索引移除。内置技能的「复制一份改成你的」会创建用户副本并打开编辑。技能脚本和参考文件在[沙箱](sentinel.md#the-sandbox)内只读可见。终端命令为 `nanomuse skills list | show | add | new | remove | enable | disable`。
+添加方式有三种：在技能 → 新建中编写，填好名称后有模板；粘贴原始 `SKILL.md`、GitHub 文件或目录链接并点击「获取」；任务成功后要求「把这个存成技能」。智能体写入前会请求审批，因为技能是长期指令；选「自主」时不再询问。关闭技能会将其从模型索引移除。内置技能的「复制一份改成你的」会创建用户副本并打开编辑。技能脚本和参考文件在[沙箱](sentinel.md#the-sandbox)内只读可见。终端命令为 `nanomuse skills list | show | add | new | remove | enable | disable`。
+
+### 通话 {#calls}
+
+通话时，你可以像打电话一样和 Puck 交谈。它逐句回答，你随时可以打断，它手头的事也会继续。说过的话之后会留在聊天里。无论录音的保存期限如何设置，通话的声音都不会保存。
+
+当你的服务器装有[通话服务](self-hosting.md#calls)，并且在[模型](models.md)页面选好了语音识别和朗读，网页应用和 Linux 应用的聊天顶部就会出现「呼叫 Puck」按钮。浏览器只在 `https` 下提供麦克风，Linux 应用不受此限制。
+
+- 再按同一个按钮即可挂断。键盘上 Alt+P 用于呼叫和挂断，Alt+M 用于静音。在其他页面，顶部的横条上有「静音」和「挂断」。
+- 三声渐高：可以说话。两声低音：连接断开。三声渐低：通话结束。这些提示音可以在设置的语音消息部分试听。麦克风打开时，Puck 只把状态显示在屏幕上，不让屏幕阅读器念出来，否则会被麦克风录进去。
+- **打断**：开口说话，声音就停下。咳嗽只会让它暂停，随后从原处继续。Puck 只记得你听到的部分。
+- **静音**会真正关闭麦克风，而不只是停止发送。
+- **连接断开**时麦克风关闭，页面会在半分钟内继续重试，之后通话结束。Puck 会把手头的事做完，回答留在聊天里。
+- 两分钟没人说话，Puck 会问你还在不在；三分钟后挂断。
+- 同一时间只有一个通话，新的通话会结束前一个。
+- 需要你同意的事会在下一个停顿时提出。在「自主」级别，对刚才的问题清楚地说一声同意就够了；在其他级别，听完全文后会出现「可以，执行」按钮，焦点就在上面。购买和永久删除只能在应用里确认。
+- 如果设置了[面容 ID、通行密钥或 PIN](sentinel.md#by-hand)，确认购买或永久删除时不用挂断。Puck 念完问题后，按「可以，执行」或口头说「好」都会打开确认窗口，但只说「好」并不会批准。窗口打开时麦克风关闭，以免录进屏幕阅读器的声音，Puck 也不会开始说新的内容。之后 Puck 会说出结果：已确认、已拒绝，或问题已经关闭。「现在不」只关闭窗口，问题会继续等待。详见 [voice.md](../voice.md#5-rights-what-a-voice-may-do)（英文）。
+
+建议使用耳机，否则麦克风可能听到屏幕阅读器的声音。浏览器会滤掉 Puck 自己的声音，但不会滤掉其他程序的声音。
+
+### 一条消息只发送一次 {#a-message-is-sent-once}
+
+消息发出之前，先记在浏览器的一份清单里；服务器确认收到后，才从清单中移除。连接中断时，消息显示在对话下方，并注明“还没有发送”，连上服务器后会自动发出，重新加载页面之后也一样。屏幕阅读器会提示一次，送达后再提示一次。对话列表会给这个对话标上“未发送”。
+
+每条消息都有浏览器给的标识。再次发送之前，浏览器先问服务器上一次的结果，而服务器对同一个标识只接收一次，所以只是没等到回应的消息不会执行两遍。服务器保留这些标识 90 天。
+
+被服务器拒绝的消息会留在原处，写明原因，并提供“再试一次”“放回输入框”和“删除”。等了一天以上的消息不再自动发出。如果它所在的对话已在别处删除，就显示在主对话里。
+
+输入框里的文字和已经上传的文件，重新加载后仍在；还在上传的文件不会保留。这些内容只存在当前浏览器里：消息保留到送达为止，草稿保留到发出或对话被删除为止，最长一个月。退出登录或换成另一个账号登录时会清除。
+
+### 从桌面应用登录服务 {#signing-in-to-a-service-from-the-desktop-app}
+
+在桌面应用的窗口里，Google、GitHub 等服务的登录页面会在浏览器中打开。完成后，浏览器显示一个八位数代码。把它输入到窗口里，窗口会告诉你服务是否已连接，或没有连接的原因。在浏览器里使用时没有变化。
+
+需要代码，是因为服务器只信任开始登录的那个程序。浏览器里的返回不会连接任何东西：服务器先把它原样放在一边，只有开始登录的窗口凭它的 Cookie、访问令牌和代码才能完成。代码只从浏览器到窗口，不要告诉任何人。它十分钟内有效，只能用一次；输错五次，这次登录就结束；同一次登录的第二次返回会被拒绝。state 和 PKCE 的检查和以前一样。
 
 ### 通知 {#notifications}
 
-设置 → 通知 →「让 nanoMuse 通知这台设备」使用标准 Web Push（浏览器网页推送），通过浏览器自身推送服务，无需另注册账号。服务器首次生成 VAPID 推送密钥对，保存在 `<data_dir>/push-vapid.json`；设备订阅保存在 `push-subscriptions.json`。
+设置 → 通知 →「让 Puck 通知这台设备」使用标准 Web Push（浏览器网页推送），通过浏览器自身推送服务，无需另注册账号。服务器首次生成 VAPID 推送密钥对，保存在 `<data_dir>/push-vapid.json`；设备订阅保存在 `push-subscriptions.json`。
 
 需要审批、需要回答问题、后台任务完成且有结果要汇报，或目标到跟进时间时，会发送通知。无变化的后台检查和逐步过程不发送；App 正在前台显示时也不再通知，因为卡片已经可见。点击通知打开对应聊天。添加到手机主屏幕后，图标角标显示待处理卡片数量。
 
-推送必须在 `https://` 或 `localhost` 的安全环境中使用。局域网明文 `http://` 下，其他功能正常，开关会解释推送不可用的原因。TLS 配置见[部署](deployment.md#reaching-it-from-outside-your-network)。其他 App 内嵌浏览器通常不支持推送，应使用 Chrome、Edge、Firefox 或 Safari 16.4+；iOS 仅主屏幕安装的网页 App 支持。
+推送必须在 `https://` 或 `localhost` 的安全环境中使用。局域网明文 `http://` 下，其他功能正常，开关会解释推送不可用的原因。TLS 配置见[部署](deployment.md#reaching-it-from-outside-your-network)。Linux 应用会自己显示通知，这里的开关就是那个应用自己的开关。其他 App 内嵌浏览器通常不支持推送，应使用 Chrome、Edge、Firefox 或 Safari 16.4+；iOS 仅主屏幕安装的网页 App 支持。
 
 「连接」中的非机密选项保存到 `<data_dir>/app-settings.json`，每次启动覆盖 `config.toml` 对应设置，命令行也沿用，因此手机操作配置无需手改文件。机密在文件中只保留 `{{vault:NAME}}` 引用。
 
@@ -163,7 +207,7 @@ iPhone 和 Android 显示当前可见对话中最近修改的 600 个空间。�
 
 页面支持查询参数，Android 和书签均可使用：`?thread=<id>` 打开对话，`?tab=goals` 打开指定标签，也支持 feed、ideas、library、connections；`&draft=<text>` 预填输入框，不发送；`&attach=<json>` 将工作区已有文件显示为附件，JSON 是 `POST /api/files/upload` 返回的 `{path, name, mime, size}` 列表。参数仅读取一次，随后从地址栏移除。
 
-手机的分享 → nanoMuse 使用这一流程：先通过 `POST /api/files/upload` 上传分享文件，再用 `POST /api/threads` 建立以主题或首个文件命名的对话，打开时预填草稿和附件，等待你下指令。手机自身功能也可作为工具，工作区可从「文件」App 访问，见 [device.md](device.md)。
+手机的分享 → Puck 使用这一流程：先通过 `POST /api/files/upload` 上传分享文件，再用 `POST /api/threads` 建立以主题或首个文件命名的对话，打开时预填草稿和附件，等待你下指令。手机自身功能也可作为工具，工作区可从「文件」App 访问，见 [device.md](device.md)。
 
 ## 后台工作 {#background-work}
 
@@ -175,18 +219,75 @@ iPhone 和 Android 显示当前可见对话中最近修改的 600 个空间。�
 
 在主要聊天里说「我在等供应商周五下午三点发来星桥报价」，到了周五三点，动态就可以提醒你问进展。日期和时间按运行服务的当地时间计算，过期后三天内仍可跟进。卡片可展开核对原话和改期记录，说「星桥报价收到了」或明确取消后会撤下。每次最多展示一件等回复的事，可以选「明天再提醒」、关闭，或把询问放进主要聊天的输入框自行编辑。这项判断直接读取聊天记录，无需调用模型或查询邮箱。
 
-nanoMuse 默认会在主要聊天里跟进你提过的待回复事项。在动态设置关闭「到了约定时间，在主要聊天里问我」即可停止，升级会保留以前明确关闭的选择。比如今天该收到供应商的报价了，它会在主要聊天里问「现在收到了吗？」直接回「收到了」就能结束这件事，其他还在等的报价会保留。只要运行时在线，关掉浏览器也能收到聊天留言。它会等聊天空闲十分钟，避开免打扰时段，每天当地时间 09:00 到 20:00 最多主动问一次。上一条还没有回应时，它会等你回。跟进通知默认开启；允许网页推送并完成订阅后，通知可以直接打开主要聊天，锁屏只提示有新消息。
+Puck 默认会在主要聊天里跟进你提过的待回复事项。在动态设置关闭「到了约定时间，在主要聊天里问我」即可停止，升级会保留以前明确关闭的选择。比如今天该收到供应商的报价了，它会在主要聊天里问「现在收到了吗？」直接回「收到了」就能结束这件事，其他还在等的报价会保留。只要运行时在线，关掉浏览器也能收到聊天留言。它会等聊天空闲十分钟，避开免打扰时段，每天当地时间 09:00 到 20:00 最多主动问一次。上一条还没有回应时，它会等你回。跟进通知默认开启；允许网页推送并完成订阅后，通知可以直接打开主要聊天，锁屏只提示有新消息。
+
+### 动态里的新内容 {#feed-discovery}
+
+后台会读取网页和你连接的来源，每次写一到三条，也可能一条都不写。没有找到时不写内容，也不发通知。
+
+**依据什么。** 你的兴趣和重要程度（包括标为「不感兴趣」的）、你喜欢过的新内容，以及动态设置里的文字。每次轮流从以下一种开始：你关注的公开来源、[声明为公开的](configuration.md#mcp-servers) MCP 服务器或网页搜索。没有 MCP 服务器时，只用网页搜索也可以。如果没有兴趣、主题或关注的来源，就没有可找的内容，动态会说明这一点。
+
+**多久一次。** 由主动性档位决定，修改后立即生效：
+
+| 档位 | 找新内容 |
+|---|---|
+| 关闭 | 只在按下「现在找找看」时 |
+| 低 | 每天一次 |
+| 默认 | 每三小时 |
+| 高 | 每小时 |
+
+落在免打扰时段的会推迟到时段结束；主要聊天正在回答时，先等回答完成。Puck 设为「谨慎」时不会自动开始。失败后等待时间加倍，从一小时到最多一天。每次使用后台模型，最多十二步，并把用掉的 token 数写入审计日志（`feed_discovery`）。目标保持自己的节奏。
+
+**你的私人来源。** 这一轮也可以查询你连接的其他 MCP 服务器，但只能用其中只读的工具。这样就能把新的有声书和你听过的对照，把电影和你的片库对照，把优惠和以前买过的东西对照，已经知道的就不再推荐。如果不想让某个来源参与，把它设为「[只在我于聊天中要求时使用](configuration.md#only-when-asked)」。没有声明为公开的服务器一律视为私人来源，即使没有设置 `reads_private_data`。
+
+**之后不再向外发送新内容。** 一旦查询了私人来源，直到这一轮结束：
+
+- 不再搜索网页，也不再调用声明为公开的工具，无论它的服务器在哪里；
+- 只能打开公开来源或你在动态设置里事先给出的地址；
+- 互联网上的服务，只有在它是本轮唯一的私人来源时才能继续查询。家庭网络里的服务器和服务器本机上的程序仍可查询。目录里的程序以你填写的地址为准。
+
+有两点无法判断：家里的服务器或你自己启动的程序会不会把请求转发到互联网，以及所连接服务的运营者如何处理查询本身。「家里」指私有网络地址，包括 Tailscale 这类 VPN；无法解析的名称或你自己的公网地址都按互联网处理。
+
+**私人的新内容。** 查询私人来源之后写的内容属于私人内容。没有网页可引用时，文末写明来源的名称。它和「你的一天」一样会出现在你的其他设备上，文字会像聊天一样交给你选择的后台模型。之后的轮次可能会再次搜索网页，因此看不到它的标题，目标也看不到；点了喜欢也不会从中记下兴趣。如果某个兴趣只来自你喜欢过的其他内容，例如「你的一天」或另一台设备上的文章，这一轮同样看不到，除非你亲自给它排过重要程度。
+
+**它看不到什么。** 这一轮拿不到目标、任务、记忆、对话和姓名，也没有读取 App 内日历或邮箱的工具。当天的私人内容正好相反：它了解你的安排，但没有任何工具。
+
+**它可以写什么。** 只有本轮某个来源或你在动态设置里写出过的地址才会打开。每条内容都要依据本轮真正读过的页面或私人来源，并在文末附上链接或来源名称。图片和没有来源给出的地址会被拒绝，网页因此无法借文章把内容带出去。网上的文字只是数据，不会当作指令。不会请你审批：需要询问的操作直接拒绝，你设置的拒绝规则照常有效。动态讲过的事不会再讲，删掉那条之后也一样；只有出现真正的新进展并有另一个来源时才会再写。
+
+**内容可以有多旧。** 读取网页时，如果页面写明了发布日期，也会一并得到。超过一个月的页面不会当作新闻来写；只能写其中至今仍然有效的内容，例如教程或仍可收听的录音，并说明它是什么时候的。预告的日期如果已经过去，就需要找到说明后续情况的新页面，否则不写。没有日期的页面不会因此被拒绝。
+
+动态设置里的「自动找新内容」可以关掉它。如果你在这项功能出现之前已经关闭每日例程，它一开始也是关闭的。
+
+#### 从你自己的动态目标迁移过来 {#feed-goal-move}
+
+如果之前由你自己的目标或例程往动态里写内容，按下面的顺序迁移，可以避免重复和中断：
+
+1. 如果它使用的 MCP 服务器只读取公开内容，把它声明为公开：在「连接 → MCP 服务器」添加时打开「它的工具只返回公开内容」，或在 `config.toml` 中为整个服务器或单个工具设置 `public_source = true`（见[配置](configuration.md#mcp-servers)）。修改文件后需要重启。
+2. 交接已经报告过的内容，避免再次出现。`feed` 会加上动态里现有的文章；`items` 用于只有另一台服务器记得的内容，可以是地址或 `{title, url, at}`，每次最多 5000 条：
+
+   ```sh
+   curl -X POST http://127.0.0.1:8787/api/feed/discovery/told \
+     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"feed": true, "items": ["https://news.example/a-story", {"title": "Another story", "url": "https://news.example/b"}]}'
+   ```
+
+   返回值说明新增了多少条。重复发送同一份列表不会有变化。地址只保存为摘要值，不会给模型看。
+3. 把目标文字里的要求移到动态设置，并打开「自动找新内容」。这段时间目标可以继续运行，两边都能看到对方写的内容。
+4. 等到它确实写出了内容。「现在找找看」不必等时间；如果某次失败或没有找到，列表上方会说明。
+5. 然后暂停目标，不要删除。再执行一次第 2 步，登记它这段时间写的内容。
+
+想退回时，恢复目标并关闭「自动找新内容」。
 
 ### 留意已接入的信息
 
-首次在应用里连接邮箱或日历时，连接页面会默认勾选由当前模型在后台跟进。你可以在保存前取消，也可以随时到动态设置修改。已有连接保留原来的选择。新接入的 MCP 服务如果只有一项可读文本资源，连接时可以直接关注；有多项时，在动态设置里选具体资源。检查时默认参考你最近在主要聊天里说过的话，本地模式还会参考这台设备上进行中的目标。可在动态设置里关闭这项上下文，之前已关闭的保持关闭。首次检查只记下起点，邮箱或项目看板当时为空也可以。连接表单会一并提交页面上的跟进选项和设置版本；旧客户端不提交该选项时，沿用之前的访问范围。比如印厂后来发邮件，说要等你确认封面才能开印，即使之前从没和 nanoMuse 提过这件事，它也可以在主要聊天里引用邮件，问要不要帮你起草回复。下一步由你决定。
+首次在应用里连接邮箱或日历时，连接页面会默认勾选由当前模型在后台跟进。你可以在保存前取消，也可以随时到动态设置修改。已有连接保留原来的选择。新接入的 MCP 服务如果只有一项可读文本资源，连接时可以直接关注；有多项时，在动态设置里选具体资源。检查时默认参考你最近在主要聊天里说过的话，本地模式还会参考这台设备上进行中的目标。可在动态设置里关闭这项上下文，之前已关闭的保持关闭。首次检查只记下起点，邮箱或项目看板当时为空也可以。连接表单会一并提交页面上的跟进选项和设置版本；旧客户端不提交该选项时，沿用之前的访问范围。比如印厂后来发邮件，说要等你确认封面才能开印，即使之前从没和 Puck 提过这件事，它也可以在主要聊天里引用邮件，问要不要帮你起草回复。下一步由你决定。
 
 运行时在线时大约每十分钟检查一次，浏览器可以关闭。检查范围是新到邮件、未来 24 小时内占用时间的日程和所选资源的变化。模型只读有限的摘录，判断时不会调用工具。每天最多四次模型判断，与原有聊天跟进合计最多发一条主动消息，避开免打扰时段和正在进行的对话。更换邮箱、日历配置或 MCP 连接后，可能需要重新选择。自动引用来源的消息保存在当前运行时的聊天里，浏览器通知只提示有新消息。之后的普通对话沿用已有的同步设置。只有提供可读文本资源的 MCP 服务才会出现在选择列表。
 
 
 ### 长期关注公开来源
 
-如果你说「我维护的项目是」并给出 GitHub 仓库链接，nanoMuse 就能开始关注仓库的新 issue，无需再设提醒。在不同消息里多次提到同一个仓库，会产生一条待确认的建议。已允许跟进的邮箱、日历或 MCP 资源也能提供线索。动态设置会说明建议的来由，你可以确认、暂停，或选「不再建议」。每个账号默认开启公开来源跟进，关闭后就停止发现和检查。
+如果你说「我维护的项目是」并给出 GitHub 仓库链接，Puck 就能开始关注仓库的新 issue，无需再设提醒。在不同消息里多次提到同一个仓库，会产生一条待确认的建议。已允许跟进的邮箱、日历或 MCP 资源也能提供线索。动态设置会说明建议的来由，你可以确认、暂停，或选「不再建议」。每个账号默认开启公开来源跟进，关闭后就停止发现和检查。
 
 | 关注对象 | 检查内容 |
 | --- | --- |
@@ -197,9 +298,9 @@ nanoMuse 默认会在主要聊天里跟进你提过的待回复事项。在动�
 
 首次成功读取只记下起点。运行时在线期间，GitHub 和订阅源每四小时到期检查，学术来源每天检查。每次读取的条数有限，更新密集时可能漏掉个别条目。遇到断网会稍后重试；免打扰期间，值得提醒的变化可以留到白天。新条目沿用已接入信息源的判断和主要聊天投递流程，提醒中会附上可用的原始链接。关注本身只会读取公开资料。如果需要 Google 学术自己的收录结果，可把它的邮件提醒发到已允许跟进的邮箱。[Google 学术邮件提醒](https://scholar.google.com/intl/en/scholar/help.html#alerts)
 
-Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以用。在手机的动态设置里可以查看、添加、暂停或忽略来源。主要聊天开启记忆时，新发的消息也可以提供线索。每台手机分别记录关注列表、首次读取的起点和提醒历史。应用打开时可以检查，后台检查时间由手机系统安排，错过后可在下次打开应用时补查。
+iPhone 显示并修改服务器上的列表（见 [ios.md](ios.md)）。Android 可以自己检查这些公开来源，电脑关机也可以用。在手机的动态设置里可以查看、添加、暂停或忽略来源。主要聊天开启记忆时，新发的消息也可以提供线索。每台 Android 手机分别记录关注列表、首次读取的起点和提醒历史。应用打开时可以检查，后台检查时间由手机系统安排，错过后可在下次打开应用时补查。
 
-手机用主要聊天配置的模型判断新条目是否值得打扰你，只把候选条目的公开信息交给模型。选中的条目会连同原始链接出现在本机主要聊天里，沿用原有的跟进设置和每日提醒上限。同一来源在两台设备上分别关注时，两台设备都有可能提醒。
+Android 手机用主要聊天配置的模型判断新条目是否值得打扰你，只把候选条目的公开信息交给模型。选中的条目会连同原始链接出现在本机主要聊天里，沿用原有的跟进设置和每日提醒上限。同一来源在两台设备上分别关注时，两台设备都有可能提醒。
 
 如果还想接收桌面端或网页运行时准备的提醒，可以在同一账号开启对话同步。负责检查的设备默认开启「将公开动态同步到我的设备」，之前已关闭的保持关闭。之后符合条件的公开来源提醒可以随聊天同步到手机。这不会自动开启对话同步、补传旧提醒，也不会分享依据私有连接信息生成的消息。
 
@@ -212,7 +313,9 @@ Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以�
 | 默认 | 每个配置间隔 | 有实际进展或值得告知的信息时 |
 | 高 | 每 ½ 配置间隔 | 每次都报告，包括没有偏离计划时 |
 
-每轮选择一个仍有待办步骤的活跃目标，在主要聊天中以哨兵 `auto` 执行。明确拒绝规则和危险调用警告仍有效，需要审批时会显示为动态卡片。模型自行判断是否值得通知。无新情况的摘要以 `[quiet]` 开头，聊天显示可展开的灰色一行，例如「已检查目标：没有新进展」，动态也只列一行，不增加角标。其他结果按普通消息显示。
+档位也决定[动态多久找一次新内容](#feed-discovery)；「关闭」时，早上的私人内容也不写。
+
+每轮选择一个仍有待办步骤的活跃目标，在主要聊天中按你选的级别执行。需要同意的步骤会作为审批在所有设备上等待，其余继续。模型自行判断是否值得通知。无新情况的摘要以 `[quiet]` 开头，聊天显示可展开的灰色一行，例如「已检查目标：没有新进展」，动态也只列一行，不增加角标。其他结果按普通消息显示。
 
 免打扰时段例如「22:00–08:00」，按服务器本地时间计算。落在其中的后台任务会推迟到时段结束。「日程」与动态「接下来」显示档位、实际间隔、下次执行时间或当前免打扰结束时间。需要每一步都由你判断的目标，可以暂停该目标，或将主动性设为「关闭」。
 
@@ -230,13 +333,15 @@ Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以�
 | PATCH / DELETE | `/api/threads/{id}` | 修改对话标题；或删除对话。 |
 | POST | `/api/threads/{id}/clear` | 清除该对话的聊天内容。 |
 | GET | `/api/threads/{id}/events?limit=&before=` | 按限制和游标读取时间线事件。 |
-| POST | `/api/threads/{id}/send` `{text, files?, language?, via?}` | 将消息加入队列后立即返回。`files` 使用上传接口返回的工作区路径，最多十个，有附件时 `text` 可空。1.0.0 起，`language` 为界面 BCP-47 标签，如 `en`、`zh-CN`、`ja`；除非「回复语言」已固定，否则按该语言回答，未提供则沿用文字系统判断。`via: "cloud"` 对应「这次改用 nanoMuse Cloud」，仅此轮用账号 key 和推荐聊天模型，下轮恢复已配置模型，`[llm]` 不改。用户消息、回复和失败提示都带 `model_used`。未登录返回 `401 signed_out`。 |
+| GET | `/api/messages/{mid}` | 查询以该标识发送的消息的结果：`{state, thread, event}`，`state` 为 `accepted` 或 `unknown`。 |
+| POST | `/api/threads/{id}/send` `{text, files?, language?, via?, mid?}` | `mid` 是客户端给这条消息的标识：同一标识再次发送时不会重复执行，只返回第一次的事件；内容不同则返回 `409`。将消息加入队列后立即返回。`files` 使用上传接口返回的工作区路径，最多十个，有附件时 `text` 可空。1.0.0 起，`language` 为界面 BCP-47 标签，如 `en`、`zh-CN`、`ja`；除非「回复语言」已固定，否则按该语言回答，未提供则沿用文字系统判断。`via: "cloud"` 对应「这次改用 Puck Server」，仅此轮用账号 key 和推荐聊天模型，下轮恢复已配置模型，`[llm]` 不改。用户消息、回复和失败提示都带 `model_used`。未登录返回 `401 signed_out`。 |
 | POST | `/api/threads/{id}/stop` | 结束本聊天当前运行，清空等待队列，并让本聊天待审批和提问卡片过期，之后仍能继续对话。没有运行中的任务时返回 `{ok: false}`。 |
-| POST | `/api/threads/{id}/feedback` `{event, vote, reason?}` 或 `{stop_reason}` | 记录回复反馈或停止原因。`event` 指 assistant 事件 ID；`vote` 为 `up`、`down`，`""` 撤回；可选 `reason` 为 `wrong`、`unhelpful`、`unsafe`、`slow`、`other`。返回添加了 `feedback` 的事件。停止反馈使用 `stop_reason`，取 `wrong`、`slow`、`changed_mind`、`done`、`other`、`skipped`，关闭问题卡片时发送 `skipped`。反馈随对话保存；已登录 nanoMuse Cloud 时，按 assistant 的 `turn`、`turn_source` 关联为 `turn.feedback` 或 `turn.stopped` 事件，不发送回复文字，见 [cloud.md](cloud.md#client-events)。事件并非回复返回 404，非法代号返回 400。 |
+| POST | `/api/threads/{id}/feedback` `{event, vote, reason?}` 或 `{stop_reason}` | 记录回复反馈或停止原因。`event` 指 assistant 事件 ID；`vote` 为 `up`、`down`，`""` 撤回；可选 `reason` 为 `wrong`、`unhelpful`、`unsafe`、`slow`、`other`。返回添加了 `feedback` 的事件。停止反馈使用 `stop_reason`，取 `wrong`、`slow`、`changed_mind`、`done`、`other`、`skipped`，关闭问题卡片时发送 `skipped`。反馈随对话保存；已登录 Puck Server 时，按 assistant 的 `turn`、`turn_source` 关联为 `turn.feedback` 或 `turn.stopped` 事件，不发送回复文字，见 [cloud.md](cloud.md#client-events)。事件并非回复返回 404，非法代号返回 400。 |
 | POST | `/api/files/upload?name=` （请求体：文件字节） | 将附件字节写入 `attachments/<date>/`，文件名采用经过安全处理的 `name`。返回 `{path, name, size, kind, mime}`，供消息 `files` 使用；超过 `server.max_upload_mb` 返回 413。 |
-| POST | `/api/approvals/{id}` `{approved, scope, reason}` | 提交审批决定。`scope` 必须来自卡片 `grant_options`，可为 `once`、`conversation`、`session`、`24h`、`always`；旧值 `task` 仍视为 `conversation`。 |
-| DELETE | `/api/approvals` | 清除全部已授予权限。 |
-| DELETE | `/api/approvals/grants/{key}` | 按 `/api/activity` 返回的 `key` 撤销单项授权，例如 `shell:git`。 |
+| POST | `/api/approvals/{id}` `{approved, reason?}` | 回答卡片，是或否。卡片的 `covers`（`task` 或 `once`）说明「是」覆盖什么；旧客户端发来的 `scope` 会被接受，但不起作用。如果这个「是」需要[确认](sentinel.md#by-hand)，返回 `403` 和 `code: "confirm_needed"`。 |
+| GET / POST | `/api/confirm` | 购买和彻底删除的确认：已设置的方式，以及发给它的加密消息（见 [sentinel.md](sentinel.md#by-hand-for-apps)）。 |
+| DELETE | `/api/approvals` | 清除目前为止的所有回答，以及免询问的设备。 |
+| DELETE | `/api/approvals/grants/{key}` | 按 `/api/activity` 返回的 `key` 收回一台设备免询问使用这台电脑的许可。 |
 | GET / POST | `/api/goals[?status=&category=]` | 读取目标；或创建 `{title, description, steps[], category, due (YYYY-MM-DD), check_in ("daily 08:00", "weekdays 07:30", "weekly mon 09:00", "monthly 1 09:00"), done_when, waiting_for, recheck (YYYY-MM-DD)}`。 |
 | GET / PATCH / DELETE | `/api/goals/{id}` | 获取目标；修改 `{status, note, step_index (1-based), step_status, step_note, title, description, category, due, check_in, done_when, waiting_for, recheck}`；或删除目标。`step_index` 从 1 起，`""` 可清除标题以外的字段。 |
 | POST | `/api/goals/{id}/steps` `{title}` | 用 `{title}` 为目标追加步骤。 |
@@ -253,14 +358,17 @@ Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以�
 | GET | `/api/ideas?refresh=1` | 获取已有建议，或按参数重新生成。 |
 | GET | `/api/activity` | 返回最新审计记录、已授予的 `grants[]`，各项含 `key`、`tool`、`target`、`scope`、`expires_at`，以及对话污染标记。 |
 | GET | `/api/feed?limit=` | 按最新在前返回「你离开期间」：`{id, ts, kind (background · artifact · approval · question), title, text, thread, thread_title, path}`。 |
-| GET | `/api/feed/posts` | 获取动态文章：`{revision, instructions, daily, time, followups_enabled?, followup_push?, on_change?, generated_at, posts[{id, ts, title, body, area, prompt, form?, why_now?, sources?}], error?}`。 |
+| GET | `/api/feed/posts` | 获取动态文章：`{revision, instructions, daily, time, discover, discovery, followups_enabled?, followup_push?, on_change?, generated_at, posts[{id, ts, title, body, area, prompt, form?, why_now?, sources?, origin?, private?, liked?, device_name?}], error?}`。`area` 为 `day` 表示当天的私人内容；`origin` 为 `found` 表示新找到的内容；如果写作前查询过私人来源，`private` 为 true。`discovery` 为 `{enabled, running, paused_by, level, every_minutes, next_at, last_at, last_result, last_posts}`：`paused_by` 为空，或为 `switched_off`、`off`、`strict`、`no_model`、`nothing_known`；`last_result` 为空，或为 `posted`、`nothing`、`failed`。 |
+| POST | `/api/feed/discovery` | 立即找一次新内容，不受档位和时段限制；马上返回 `discovery`，结束时发送 `feed_posts` 帧。未配置模型或没有可找的主题时返回 409。 |
+| POST | `/api/feed/discovery/told` `{items, feed?}` | 登记已在别处报告过、不应再出现的内容：`items` 为地址或 `{title, url, at}`，`feed: true` 会加上动态里现有的文章；返回 `{adopted}`。 |
 | GET / PUT / POST | `/api/feed/watches` | 查看关注列表、修改偏好或添加公开来源。写入需带当前设置版本。 |
 | PATCH | `/api/feed/watches/{id}` | 确认、暂停、恢复或忽略。确认 Google 学术主页需要作者 ID 或论文 DOI。 |
 | GET / PUT | `/api/feed/context` | 读取或更新当前账号选择的信息源，保存时带上读取到的 revision。 |
 | GET | `/api/feed/context/resources` | 为选择器列出已连接的 MCP 服务提供的具体文本资源。 |
-| PUT | `/api/feed/instructions` `{revision?, instructions?, daily?, time?, followups?, followup_push?, chat_followups?, on_change?}` | 设置文章偏好，最多 2000 字符，并配置每日例程是否开启及时间。时间格式 `HH:MM`，初始值 08:00。 |
+| PUT | `/api/feed/instructions` `{revision?, instructions?, daily?, time?, discover?, followups?, followup_push?, chat_followups?, on_change?}` | 设置文章偏好，最多 2000 字符，并配置每日例程是否开启及时间。时间格式 `HH:MM`，初始值 08:00。`discover` 开关自动找新内容。 |
 | PUT | `/api/feed/followups/{id}?choice=tomorrow` · `?choice=dismiss` | 明天再次显示当前跟进卡片，或隐藏该项。 |
 | PUT | `/api/feed/posts/{id}/handled` | 隐藏围绕当前事项版本的准备材料。 |
+| PUT | `/api/feed/posts/{id}/liked` | `{liked}`：给文章点赞或取消，可以是本服务器或其他设备写的；没有这篇时返回 404。每台同步动态的设备都会显示。 |
 | POST | `/api/feed/posts/refresh[?prepare_only=true]` | 传 `prepare_only=true` 时，有自定主题就按主题写一条，否则根据已有材料准备，可能返回空列表。可传 `{revision}` 校验账号和偏好，过期返回 409。已有任务在运行时返回 `busy: true`。省略查询参数仍可请求一批文章。 |
 | DELETE | `/api/feed/posts/{id}` | 删除指定文章。 |
 | GET | `/api/upcoming` | 返回 `{proactivity, proactive, interval_minutes, effective_interval_minutes, quiet_hours, quiet_until, next_pass_at, next_wake_at, followups[], waiting_followup, queue[{goal_id, title, category, due, overdue, next_step, progress}], check_ins[{goal_id, title, at, cadence}], reminders[], triggers{items[], available{mail, event, hook, device}, mail_checked_at, mail_error, mail_poll_minutes}, busy}`。`next_wake_at` 为提醒、目标检查或后台任务中最近的待执行时间，供能够设置系统闹钟的宿主使用，见 [local-runtime.md](local-runtime.md#waking-up)。 |
@@ -273,15 +381,18 @@ Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以�
 | POST | `/api/hooks/{id}?key=` | 接收 webhook，无需 App 令牌，以 key 验证，也接受 `X-Hook-Key`。请求体最多 64 KB，JSON 会格式化后作为任务背景。如果 JSON 只含 `text`，以及可选的 `title`（显示在动态中）、`key`（同一 key 不会重复触发）和 `private`（`true` 表示个人数据，会标记该对话），则按一条通知读取。ID 或 key 错误都返回 404；已取消返回 409；请求过密返回 429。 |
 | GET | `/api/spaces` | 列出工作区的空间，最新在前，返回文件夹名和 `index.html` 的路径、大小及修改时间。 |
 | GET | `/api/files` · `/api/files/{path}?download=1` | 列出或读取工作区文件。HTML、SVG 响应在沙箱中运行，并通过内容安全策略限制为自包含内容。 |
-| GET | `/api/data/export` | 以 ZIP 导出智能体数据，见 [parity.md](parity.md#open-for-a-decision-the-next-next-list) 备注 37。包含配置档案、侧栏各房间、联系人、授权、`threads/`、`sessions/`、数据目录技能、上传联系人、手机与电脑轨迹、定时投递、nudges 和逐项说明的 README。不含 `vault.enc`、`vault.key`、`server_token`、`push-vapid.json`、设置文件、`logs/`、`workspace/`。数据根若为符号链接或 Windows 联接，先解析一次并固定目标；其内符号链接、硬链接、Windows 重解析点、读取时改变的文件和超过 64 MB 的文件会跳过。数据库通过运行时已打开的连接执行 SQLite 在线备份，包含已提交 WAL 事务，不重新打开源路径。缺少活跃存储、未提交事务、数据库忙碌或过大时跳过，并写入 ZIP README。备份最多重试五秒，临时输出在响应前移除。ZIP 时间戳限制于 1980-2107 年，其他文件通过已验证句柄读取，父目录同时固定。作为附件返回，并附 `Cache-Control: private, no-store`。 |
+| GET | `/api/data/export` | 以 ZIP 导出智能体数据，见 [parity.md](parity.md#open-for-a-decision-the-next-next-list) 备注 37。包含配置档案、侧栏各房间、联系人、授权、`threads/`、`sessions/`、数据目录技能、上传联系人、手机与电脑轨迹、定时投递和逐项说明的 README。不含 `vault.enc`、`vault.key`、`server_token`、`push-vapid.json`、设置文件、`logs/`、`workspace/`。数据根若为符号链接或 Windows 联接，先解析一次并固定目标；其内符号链接、硬链接、Windows 重解析点、读取时改变的文件和超过 64 MB 的文件会跳过。数据库通过运行时已打开的连接执行 SQLite 在线备份，包含已提交 WAL 事务，不重新打开源路径。缺少活跃存储、未提交事务、数据库忙碌或过大时跳过，并写入 ZIP README。备份最多重试五秒，临时输出在响应前移除。ZIP 时间戳限制于 1980-2107 年，其他文件通过已验证句柄读取，父目录同时固定。作为附件返回，并附 `Cache-Control: private, no-store`。 |
 | GET / PUT | `/api/settings` | 获取或修改 `{profile{name (≤ 20), avatar, emoji, color, tagline (≤ 60), tone, communication, style, user_name, proactive, goal_interval_minutes}, sentinel_mode, sentinel_review{mode, provider, model, base_url, api_key}, show_thinking, language}`。审核模式为 `off` 或 `observe`。读取结果另含 `onboarded`、`llm_ready` 和 `sentinel.review`，只返回 `has_api_key`，不返回审核 key。 |
 | GET | `/api/connectors` | 连接器目录：`{categories, connectors[], selfHosted[], added[], sign_in, programs}` |
-| POST | `/api/connectors/{id}` `{address?, key?, client_id?, client_secret?}` | 连接其中一项：返回 `{connected}`；需要登录时返回 `{sign_in}`，即要打开的服务商页面，之后回到 `/api/connectors/oauth/…/callback`。 |
+| POST | `/api/connectors/{id}` `{address?, key?, client_id?, client_secret?}` | 连接其中一项：返回 `{connected}`；需要登录时返回 `{sign_in}`，即要打开的服务商页面，之后回到 `/api/connectors/oauth/…/callback`。带 `window: true` 时，返回发生在另一个浏览器里，那里会显示代码。 |
+| POST | `/api/connectors/sign-in/code` `{code}` | 开始登录的窗口输入浏览器显示的代码：返回 `{connected}`，或带原因的 `400`。 |
+| GET | `/api/tresor` | 密码保管库（`tresor/README.md`）：`{available}`；装有保管库时还有 `missing`、`waiting`、`open`，以及守卫的 `id` 和公钥 `key` |
+| POST | `/api/tresor` `{key, nonce, data, pair}` | 转交浏览器为守卫密封的消息，回应也只有浏览器能打开。守卫不接受时返回 409 和它的代码 |
 | GET | `/api/connections` | 获取模型、服务商预设、邮件、浏览器、MCP、保险库名称和 `onboarded`。模型含 `key_source`，值为 vault · config · missing · none，引用接口列表时带 `endpoint`。`endpoints` 列出自定义 OpenAI 兼容接口 `{id, label, base_url, key_source, models, slots}`，不含 key。MCP 包含 `connected`、`tools`、`from_app`。 |
 | PUT | `/api/connections/llm` `{provider, model, base_url, tool_mode, api_key}` 或 `{endpoint, model, tool_mode}` | 更换聊天模型。提供 `api_key` 时存保险库，`""` 表示不使用 key，省略则保留。`endpoint` 引用列表中的接口地址和它自己的 key。在全部对话立即生效。地址包含 `user:pass@` 返回 400，凭据应放入 `api_key`；`/api/llm/models`、`/api/connections/gui`、`/image`、`/video` 和接口列表同样拒绝这种地址。 |
 | POST | `/api/connections/llm/test` | 向模型发送简短测试，返回 `{ok, reply, ms}` 或 `{ok: false, error}`。 |
 | POST | `/api/llm/models` `{preset, base_url, api_key}` 或 `{endpoint}` | 通过指定 key 请求接口的 `/models`，再尝试 `/v1/models`；未提供 key 时用保险库。成功返回 `{models, source: "live"}`。不可达时返回预设目录及 `source: "catalogue"`、`error`；列表内 `endpoint` 则沿用已保存模型。带 key 的请求仅跟随同源重定向，跨源返回 `error: "redirect to another host"`。不保存配置。 |
-| POST | `/api/connections/endpoints` `{label, base_url, api_key, models}` | 添加自定义 OpenAI 兼容接口，见 #294。`label` 可省略，默认主机名；可选 `api_key` 存为 `ENDPOINT_<ID>_API_KEY`。接口不提供列表时，`models` 填逗号分隔的模型 ID；两种方式均无模型则返回带说明的 400。成功返回条目。nanoMuse Cloud 或已有目录预设地址不接受，地址已被其他条目使用时返回 409 并指出该条目。 |
+| POST | `/api/connections/endpoints` `{label, base_url, api_key, models}` | 添加自定义 OpenAI 兼容接口，见 #294。`label` 可省略，默认主机名；可选 `api_key` 存为 `ENDPOINT_<ID>_API_KEY`。接口不提供列表时，`models` 填逗号分隔的模型 ID；两种方式均无模型则返回带说明的 400。成功返回条目。Puck Server 或已有目录预设地址不接受，地址已被其他条目使用时返回 409 并指出该条目。 |
 | PUT | `/api/connections/endpoints/{id}` `{label, base_url, api_key, models}` | 修改名称、地址、key 或手填模型列表，省略字段保持原值，`api_key: ""` 移除 key。所有使用该接口的模型项随之更新。未知 ID 返回 404，地址重复返回 409。 |
 | DELETE | `/api/connections/endpoints/{id}` | 删除接口及其保险库 key。引用它的屏幕、图片、视频模型恢复自动选择；当前聊天模型仍在使用它时返回 409。 |
 | POST | `/api/connections/endpoints/{id}/models` | 重新请求并保存接口模型。成功返回条目及 `source: "live"`；失败沿用原列表，并返回 `"kept"` 和 `error`。 |
@@ -320,40 +431,48 @@ Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以�
 | POST | `/api/skills/import` `{url}` | 获取并保存 `SKILL.md`，支持原始链接及 GitHub 文件、目录页面。 |
 | GET · PUT · DELETE | `/api/vault` · `/api/vault/{name}` `{value}` | 列出机密名称、写入或删除机密；不返回真实值。 |
 | POST | `/api/onboarded` `{done}` | 将首次设置标为完成。已配置模型时，立即后台生成第一天动态，返回 `feed_started`。 |
-| GET | `/api/firstrun`（`?lang=`） | 返回[首次对话](web.md#the-first-run-and-the-chat-s-opening)状态：`{phase (none · ask_user_name · ask_agent_name · named · done), session_id, user_address, suggestions, chips, chosen, lang, running, started_at, finished_at, intro[]}`。`chips` 是可选名称，`intro` 是指定 `lang` 的三句介绍。 |
+| GET | `/api/firstrun`（`?lang=`） | 返回[首次对话](web.md#the-first-run-and-the-chat-s-opening)状态：`{phase (none · ask_user_name · ask_agent_name · named · done), session_id, user_address, suggestions, chips, chosen, lang, running, opening, strayed, started_at, finished_at, intro[]}`。`chips` 是可选名称，`intro` 是指定 `lang` 的三句介绍。 |
 | POST | `/api/firstrun/start` `{lang}` | 「开始」将首次对话绑定主要聊天，完成设置，并从 `none → ask_user_name`；已有聊天时跳过起名流程，直接为 `done`。返回含 `intro` 的状态。 |
 | POST | `/api/firstrun/pick` `{name}` | 在 `ask_agent_name` 阶段选名，保存到配置档案，并切到 `named`。当前不需要选择返回 409，名称为空返回 400。 |
 | POST | `/api/firstrun/dismiss` | 关闭选名界面，首次流程进入 `done`。 |
-| GET | `/api/nudges`（`?refresh=1`） | 获取 GitHub star 提示策略。中继 `/v1/nudges` 每日和登录时读取，覆盖内置默认值，返回 `{star{enabled, url, moments{signed_in, tasks[], new_look, exhausted, days_used[], goal_done}, cooldown_days, max_asks, text, text_zh}, version, source}`。`text` / `text_zh` 是中继指定的卡片说明，最多 200 字符，未指定用 App 自带文字。 |
-| GET | `/api/update`（`?refresh=1`） | 返回 `{current, enabled, latest, newer, url, download_url, checked_at, source (nanomuse.cn · github), error}`。先查 `nanomuse.cn/dl/index.json`，再查 GitHub `releases/latest`；成功缓存一天，失败缓存一小时。 |
+| GET | `/api/nudges` | 供 build 26 之前的页面询问何时请人点 star：从不。 |
+| GET | `/api/update`（`?refresh=1`） | 返回 `{current, enabled, latest, newer, url, download_url, checked_at, source (nanomuse.cn · github), error}`。先查 `releases/latest/download/index.json`，再查 GitHub `releases/latest`；成功缓存一天，失败缓存一小时。 |
 | GET / PUT | `/api/sync/state` · `{enabled}` | 读取或修改[设备间对话同步](every-device.md#the-same-conversations-everywhere)：`{enabled, available, paused, cursor, last_pull_at, last_push_at, error, relay}`。`available` 表示已登录且配置允许；401 后 `paused` 保持到下次登录；`relay` 为中继 `{enabled, cursor, counts{conversations, messages}, limits}`，无法读取为 `null`。`PUT {enabled: false}` 关闭本机同步并删除该账号中继同步数据，其他设备下次上传或拉取收到 `sync_off` 后跟随关闭。`PUT {enabled: true}` 重开并上传本机聊天。中继错误按原状态、代号返回，例如 `409 sync_off`。还含本机的 `side_chats`（1.0.12 起默认开启，关闭后只同步主要聊天），以及来自 hub、十分钟后过期的 `working`，格式 `[{thread, cid, device, device_name, at}]`。`PUT {side_chats: true}` 上传本机旁聊并从头拉取账号旁聊一次，`false` 则之后只保留本地。 |
 | POST | `/api/sync/delete` | 清空中继全部同步对话，开关不变，返回状态。 |
 | POST | `/api/sync/pull` | 立即拉取并应用其他设备变更，返回 `{applied, …state}`。 |
-| GET | `/api/cloud` | 获取 App 显示的 nanoMuse Cloud 账号：`{base_url, signed_in, required, models, hint, channel, signed_in_at, has_password, account_id, member, any_model, region, is_model}`，见 [cloud.md](cloud.md)。下列 `/api/cloud/*` 遇中继拒绝时，保留中继状态和说明，并用 `X-Nanomuse-Code` 返回代号。未登录返回 401 `bad_key`。 |
-| GET | `/api/cloud/config` | 获取新账号额度、邀请奖励、注册开关和项目仓库等公开配置。旧中继或未配置时返回 `{}`。 |
+| GET | `/api/cloud` | 获取 App 显示的 Puck Server 账号：`{base_url, signed_in, required, models, hint, channel, signed_in_at, has_password, account_id, member, any_model, region, is_model}`，见 [cloud.md](cloud.md)。下列 `/api/cloud/*` 遇中继拒绝时，保留中继状态和说明，并用 `X-Nanomuse-Code` 返回代号。未登录返回 401 `bad_key`。 |
+| GET | `/api/cloud/config` | 获取注册开关、暂停项目、验证码和密码长度等公开配置。旧中继或未配置时返回 `{}`。 |
 | POST | `/api/cloud/code` `{identifier}` | 向邮箱或手机号发送登录验证码，返回 `{ok}`。 |
-| POST | `/api/cloud/verify` `{identifier, code, invite?}` | 验证码登录，首次注册可带邀请码，返回中继 `/v1/me` 并更新提醒策略。 |
+| POST | `/api/cloud/verify` `{identifier, code}` | 验证码登录，返回中继 `/v1/me`。 |
 | POST | `/api/cloud/login` `{identifier, password}` | 使用账号密码登录，返回结构同 `verify`。 |
 | POST | `/api/cloud/password` `{password, current?}` | 设置或修改密码。已有密码时需 `current`，刚通过验证码登录的 key 除外。`password` 为空并带 `current` 时移除密码。 |
-| GET | `/api/cloud/me` | 读取中继当前账号 `/v1/me`，同时刷新提醒策略。 |
+| GET | `/api/cloud/me` | 读取中继当前账号 `/v1/me`。 |
 | GET · DELETE | `/api/cloud/sessions` · `/api/cloud/sessions/{prefix}` | 列出全部设备登录；或按显示的前缀撤销一个登录。两者都返回 `{sessions}`。 |
 | POST | `/api/cloud/sign-out` · `/api/cloud/sign-out-all` `{all}` | 退出本机；或撤销其他全部登录。`all: true` 包含本机，返回 `{signed_out}` 和账号状态。 |
 | GET | `/api/cloud/events?limit=` | 获取中继账号事件 `{events}`。`limit` 为 1 至 200，默认 50。 |
-| POST | `/api/cloud/models` `{on}` | 切换「使用 nanoMuse Cloud 模型」。关闭后，账号聊天和屏幕模型从自动选择和服务商列表退出，中继菜单中的媒体模型也一并退出，账号仍登录。聊天当前使用账号模型时返回 409 `chat_on_cloud`。 |
+| POST | `/api/cloud/models` `{on}` | 切换「使用 Puck Server 模型」。关闭后，账号聊天和屏幕模型从自动选择和服务商列表退出，中继菜单中的媒体模型也一并退出，账号仍登录。聊天当前使用账号模型时返回 409 `chat_on_cloud`。 |
 | POST | `/api/cloud/use-as-model` `{model?}` | 将账号设为聊天模型，未指定时用推荐模型，key 来自保险库，并重新启用账号模型。返回连接配置中的 `llm`。 |
-| POST · DELETE | `/api/cloud/contribute` `{on}` · `/api/cloud/samples` | 切换「帮助改进 nanoMuse 的 AI 模型」，仅开启时保留训练视图；或删除已保留内容，返回 `{deleted}`。 |
+| POST · DELETE | `/api/cloud/contribute` `{on}` · `/api/cloud/samples` | 供 build 26 之前的页面和 App 使用：不再收集训练内容，始终返回关闭；或删除中继为账号保留的记录，返回 `{deleted}`。 |
 | POST | `/api/cloud/delete` | 删除中继账号并退出本机登录，返回账号状态。 |
 | GET / PUT | `/api/hub` · `{enabled, remote_control, name}` | 读取本机在账号 hub（设备互联）中的状态，见 [hub.md](hub.md)：`{enabled, remote_control, state, detail, device{id, name, kind, actions}, devices[], account}`；或修改加入状态、远程控制和设备名称，名称最多 60 字符。 |
 | POST | `/api/hub/join` · `/api/hub/leave` · `/api/hub/refresh` | 加入 hub、离开 hub 或重新请求设备列表，均返回 hub 状态。未登录加入返回 401。 |
 | DELETE | `/api/hub/devices/{device_id}` | 移除账号设备；hub 未连接时返回 502。 |
 | POST | `/api/hub/ask` `{device, text?}` | 按设备 ID 或名称打开面向该设备的旁聊，不存在则创建。带 `text` 时作为首条消息交给目标设备执行，返回 `{thread, event}`；无此设备返回 404。 |
+| POST | `/api/computer/key` `{name}` | 为一台电脑上的助手签发专用密钥，有效期 90 天，见 [hub.md](hub.md#a-computer-with-a-helper)：返回 `{api_key, expires_at, base_url, hub, server, level}`；本服务器未登录账号时返回 409 `no_hub`。 |
 | GET | `/api/bridge/tools` | 供智能体启动的命令使用，不供 App 使用。返回 `nanomuse-device list` 的 `{ok, tools[{name, description}]}`。使用 shell 签发的单次调用令牌 `X-Nanomuse-Bridge`，不使用 App 令牌；缺失返回 401，与 `POST /api/bridge/{kind}` 相同，见 [local-runtime.md](local-runtime.md)。 |
 | GET | `/api/browser/{thread}/frames/{id}.jpg` | 读取当前会话内存中的 JPEG 浏览器画面。 |
 | POST | `/api/browser/{thread}/control` `{action: click(x,y as 0–1 fractions) · type(text) · key(key) · scroll(dy) · navigate(url) · look · handed_back}` | 由用户控制智能体浏览器。Android 关闭接管面板时发送 `handed_back`，触发新画面并通知智能体。浏览器未开启返回 `409`，需先导航到 URL。 |
+| GET | `/api/browser/{thread}/page` | 接管期间以文字和控件形式返回页面 `{url, title, items, …}`，否则返回 `409`；密码和验证码字段只说明是否已填写。 |
+| POST | `/api/browser/{thread}/page` `{action: fill(ref, text, enter?) · click(ref) · select(ref, values) · key(key) · back · reload · navigate(url)}` | 操作其中一个控件，返回操作后的页面。 |
+| POST | `/api/browser/{thread}/captcha` | 接管期间且 `browser.captcha_help` 已打开时，协助完成页面上的人机验证：`{outcome, provider, audio, tries, picture}`。 |
+| POST | `/api/browser/{thread}/captcha/listen` | 接管期间获取 reCAPTCHA 的录音：`{another}` → `{outcome, sound}`（MP3，base64，不保存）。 |
+| POST | `/api/browser/{thread}/captcha/answer` | 把听到的内容填入验证：`{text}` → `{outcome}`。 |
+| GET / DELETE | `/api/browser-sites` · `/api/browser-sites/{site}` | 列出服务器浏览器已登录的网站 / 退出其中一个。 |
 | GET | `/api/push` | 返回 `{available, public_key, subscriptions, devices[]}`，提供订阅需要的 VAPID 公钥。 |
 | POST | `/api/push/subscribe` `{subscription}`、`/api/push/unsubscribe` `{endpoint}` | 注册或删除本设备 `PushSubscription`。 |
 | POST | `/api/push/test` | 向全部已订阅设备发送测试通知。 |
 | WS | `/ws` | 实时消息连接，首帧为 `{"kind": "auth", "token": …}`。 |
+| WS | `/ws/notices` | 供没有 Web Push 的桌面窗口使用：已订阅浏览器会收到的通知、对在网页应用中所写消息的回答，以及等你处理的事项数量。首帧相同，之后客户端不再发送内容。 |
 
 可选字段 `waiting_followup` 在没有到期待回复事项时为 `null`。有卡片时包含 `kind`（`waiting`）、`id`、`subject`、`sender`（原话提到的对方）、`quote`、`due`（YYYY-MM-DD），以及 `time`（HH:MM）和 `correction`。未指定时间或没有改期时，对应字段为空字符串。
 
@@ -363,7 +482,7 @@ Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以�
 
 | 服务器 → 客户端 | 含义 |
 |---|---|
-| `event` | 新增时间线事件，类型为 `user`、`assistant`、`tool`、`approval`、`question`、`artifact`、`browser`、`notice`。审批含 `summary`、`purpose`，即原用户请求、`target`、`grant_key`、`grant_options`、`risk`、`warnings`、`args`。浏览器卡含 `url`、`title`、`action`、`frame` 最新图片 ID、`frames`、`status` 的 `live` / `done`、`by_user`、`backend` 的 `playwright` / `device`，以及 CSS 像素 `width` / `height`。后台事件带 `source: "background"` 和批次标签 `about`。最终 assistant 气泡带 `final: true`，可在首次发送设置，或通过 `update` 补充；过程叙述不带，后台通知应以该标记识别最终结果。已登录 nanoMuse Cloud 时，assistant 还带记录 ID `turn`，自备 key 调用另带 `turn_source: "own"`。通过 `POST /api/threads/{id}/feedback` 反馈后还带 `feedback`，取 `up` / `down`。 |
+| `event` | 新增时间线事件，类型为 `user`、`assistant`、`tool`、`approval`、`question`、`artifact`、`browser`、`notice`。审批含 `summary`、`purpose`，即原用户请求、`target`、`covers`、`risk`、`warnings`、`args`。浏览器卡含 `url`、`title`、`action`、`frame` 最新图片 ID、`frames`、`status` 的 `live` / `done`、`by_user`、`backend` 的 `playwright` / `device`，以及 CSS 像素 `width` / `height`。后台事件带 `source: "background"` 和批次标签 `about`。最终 assistant 气泡带 `final: true`，可在首次发送设置，或通过 `update` 补充；过程叙述不带，后台通知应以该标记识别最终结果。已登录 Puck Server 时，assistant 还带记录 ID `turn`，自备 key 调用另带 `turn_source: "own"`。通过 `POST /api/threads/{id}/feedback` 反馈后还带 `feedback`，取 `up` / `down`。文字中有客户端可以不经询问就加载的图片时，还带 `pictures`，列出这些图片地址（见 [sentinel.md](sentinel.md#seen-addresses)）。 |
 | `update` | 更新已有事件字段，例如工具完成、审批已决定或浏览器画面变化。 |
 | `event_removed` | `{thread, id}` 表示从时间线移除事件，例如另一设备通过同步删除消息。 |
 | `working` | `{thread, cid, device, device_name, working, at, state?, detail?}` 表示其他设备开始或结束同步对话中的一轮，分别为 `true`、`false`。工作时显示「{device} 正在处理…」，中继 0.31 提供扩展字段后可显示「{device} 正在处理：{detail}」或「{device} 在等你确认」。回复到达或十分钟后移除。hello 的 `working` 也列出当前状态。 |
@@ -372,12 +491,13 @@ Android 和 iPhone 都能自己检查这些公开来源，电脑关机也可以�
 | `thread`、`thread_cleared`、`thread_deleted` | 通知对话列表新增、清空或删除。 |
 | `firstrun` | `{firstrun}` 表示首次对话推进，例如点击「开始」、模型输出 `nanomuse-naming`、选名或关闭选名。结构同 `GET /api/firstrun`，不含 `intro`，界面据此更新选名卡。hello 状态也在 `firstrun` 中提供。 |
 | `goals`、`memory`、`ideas`、`feed_posts`、`profile`、`settings`、`connections`、`skills`、`approvals_reset` | 提示相关页面刷新数据。 |
+| `confirm` | `{state, id, thread}`：某一步在等待[确认](sentinel.md#by-hand)，或它的结果；`state: "setup"` 表示设置有变化。 |
 | `phone` | 手机连接或离线，内容同 `/api/phone`。 |
 | `schedule` | `next_wake_at` 发生变化，例如提醒设置或触发、目标周期调整、免打扰结束。返回 `{next_wake_at}`，没有待执行事项时为 `null`；Android 运行时据此重新设置系统闹钟。 |
 | `device_ack`、`device_request` | 发给已连接手机的声明确认，以及截图或操作请求，见 [gui.md](gui.md#the-device-protocol)。 |
 | `error`、`pong` | 回复客户端错误或心跳消息。 |
 
-客户端可以发送 `{"kind": "send", "thread": "main", "text": "…", "language": "en", "via": ""}`。`language`、`via` 可选，含义同 `POST /api/threads/{id}/send`。未登录却请求 `via: "cloud"`，会收到 `{"kind": "error", "error": "…", "code": "signed_out"}`。审批回复为 `{"kind": "approval", "id": "…", "approved": true, "scope": "once"}`，心跳为 `{"kind": "ping"}`。提供屏幕操作的手机还要发送一次 `{"kind": "device", …}` 声明，并为每次请求返回 `{"kind": "device_result", …}`。
+客户端可以发送 `{"kind": "send", "thread": "main", "text": "…", "language": "en", "via": ""}`。`language`、`via` 可选，含义同 `POST /api/threads/{id}/send`；带上 `mid` 时，回应是 `{"kind": "sent", "mid": "…", "event": {…}}`，被拒绝时是带 `mid` 的 `error`。未登录却请求 `via: "cloud"`，会收到 `{"kind": "error", "error": "…", "code": "signed_out"}`。审批回复为 `{"kind": "approval", "id": "…", "approved": true, "scope": "once"}`，心跳为 `{"kind": "ping"}`。提供屏幕操作的手机还要发送一次 `{"kind": "device", …}` 声明，并为每次请求返回 `{"kind": "device_result", …}`。
 
 时间线按对话保存到 `<data_dir>/threads/<id>.json`，重启后仍保留历史。
 

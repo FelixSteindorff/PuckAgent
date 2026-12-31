@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Puck</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body class="small">
+<main role="alertdialog" aria-labelledby="title" aria-describedby="text note scope">
+  <h1 id="title"></h1>
+  <p id="text" class="lines exact" tabindex="0"></p>
+  <p id="note"></p>
+  <p id="scope" class="muted"></p>
+  <div class="buttons">
+    <button id="deny" type="button" class="first" aria-describedby="text note scope" data-t="allow.deny"></button>
+    <button id="allow" type="button" aria-describedby="text note scope" data-t="allow.allow"></button>
+  </div>
+</main>
+<script src="strings.js"></script>
+<script src="allow.js"></script>
+</body>
+</html>

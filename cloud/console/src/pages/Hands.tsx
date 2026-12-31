@@ -6,7 +6,7 @@ import { fmt, pct, siteDay } from "../lib/format";
 import { useData } from "../lib/hooks";
 import { nameOf, useT } from "../lib/i18n";
 import type { Hands as HandsT, Overview } from "../lib/types";
-import { Bars, Legend, Ranks, platformColor } from "../ui/charts";
+import { Bars, Legend, platformColor } from "../ui/charts";
 import { DataTable, Grid, Kpi, Kpis, Note, Panel, Pill } from "../ui/primitives";
 import { Ago, PlatformPill, Who } from "../ui/who";
 import { Loaded, dayLabels } from "./common";
@@ -29,7 +29,6 @@ export function Hands({ days }: PageProps) {
               <Kpi label={T.ha.share} value={pct(s.hands_share, 1)} />
               <Kpi label={T.ha.accounts} value={fmt(s.hands_accounts)} />
               <Kpi label={T.ha.operable} value={fmt(s.accounts_with_operable_device)} />
-              <Kpi label={T.ha.samples} value={fmt(d.samples.hands)} sub={T.ha.samplesSub(d.samples.hands, d.samples.turns)} />
               <Kpi label={T.ha.tools} value={d.tools.filter((t) => t.hands).length} sub={d.tools.filter((t) => t.hands).slice(0, 3).map((t) => t.tool).join(", ")} small />
             </Kpis>
             <Panel title={T.ha.series}>
@@ -71,10 +70,6 @@ export function Hands({ days }: PageProps) {
                     { key: "screen_seen_30d", label: T.ha.screen30, num: true, render: (g) => fmt(g.screen_seen_30d) },
                   ]}
                 />
-                <div className="px-4 py-3">
-                  <div className="hint mb-1">{T.ha.samples}</div>
-                  <Ranks rows={d.samples.by_platform.map((p) => ({ name: nameOf(T.platforms, p.platform), value: p.hands, sub: `${fmt(p.turns)} ${T.g.turns} · ${fmt(p.accounts)} ${T.g.accounts}`, color: platformColor(p.platform) }))} />
-                </div>
               </Panel>
             </Grid>
             <Grid cols={2}>

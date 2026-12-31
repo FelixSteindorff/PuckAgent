@@ -28,7 +28,7 @@ export function Card({
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
           <span className="text-[15px] font-semibold">{title}</span>
-          <span
+          {status.text && <span
             className={cx(
               "rounded-full px-2 py-0.5 text-[11px] font-medium",
               status.tone === "ok" &&
@@ -39,7 +39,7 @@ export function Card({
             )}
           >
             {status.text}
-          </span>
+          </span>}
         </span>
         <span className="block text-[12.5px] text-muted truncate">
           {summary}
@@ -60,6 +60,7 @@ export function Card({
       {onToggle ? (
         <button
           type="button"
+          aria-expanded={open}
           onClick={onToggle}
           className="flex w-full items-start gap-3 px-4 py-3.5 text-left"
         >

@@ -246,3 +246,32 @@ def test_smtp_failures_are_logged_without_the_address():
     text = senders.smtp_error_text(sender_refused)
     assert "relay@example.com" not in text and "553" in text and "relay denied" in text
     assert senders.smtp_error_text(OSError("connection refused")).startswith("OSError: connection refused")
+
+
+def test_the_public_settings_say_where_a_code_can_go(monkeypatch):
+    """`sign_in` in /v1/config: a page offers a phone number only where an SMS goes out, and
+    the relay's own words name nothing else."""
+    import asyncio
+
+    from nanomuse_cloud.api import create_app
+    from nanomuse_cloud.db import Database
+    from nanomuse_cloud.service import Cloud
+
+    mail = {"smtp_host": "smtp.test", "smtp_from": "Puck <no-reply@test>"}
+
+    async def ask(sender: str):
+        s = aliyun_settings(sender=sender, public_base="http://cloud.test", **mail)
+        app = create_app(s, Cloud(s, Database(":memory:"), make_sender(s)))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://cloud.test", headers=APP_UA) as c:
+            ways = (await c.get("/v1/config")).json()["sign_in"]
+            bad = (await c.post("/v1/auth/code", json={"identifier": "nobody"})).json()["error"]
+            number = await c.post("/v1/auth/code", json={"identifier": "+14155550100"})
+            return ways, bad["message"], number.status_code, (number.json()["error"]["code"] if number.content else "")
+
+    ways, words, status, code = asyncio.run(ask("smtp"))
+    assert ways == ["email"] and words == "Enter an e-mail address" and (status, code) == (400, "channel_unsupported")
+    ways, words, status, code = asyncio.run(ask("both"))
+    assert ways == ["email", "phone"] and "phone number" in words and (status, code) == (400, "phone_region")
+    assert asyncio.run(ask("aliyun"))[:2] == (["phone"], "Enter a mainland China phone number")
+    # the log takes a number for tests, but no page offers one
+    assert asyncio.run(ask("log"))[0] == ["email"]

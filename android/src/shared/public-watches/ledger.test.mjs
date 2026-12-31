@@ -3,13 +3,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-const assets = ["android/app/src/main/assets/nanomuse", "ios/NanoMuse/Resources"];
-const copies = assets.map((dir) =>
-  readFileSync(new URL("../../" + dir + "/public-watches.js", import.meta.url), "utf8"),
+const bundle = readFileSync(
+  new URL("../../android/app/src/main/assets/nanomuse/public-watches.js", import.meta.url),
+  "utf8",
 );
-assert.equal(copies[0], copies[1]);
 const engine = vm.createContext({});
-vm.runInContext(copies[0], engine);
+vm.runInContext(bundle, engine);
 const HOUR = 3600000;
 
 function phone() {

@@ -70,8 +70,8 @@ resumable turns out unknown to the CLI.
 
 dsh is [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): the
 chats of `dsh web` and of DeepSeek's own desktop app, kept under `~/.dsh`. The
-runtime and the nanoMuse desktop app both read and drive them; the runtime reads
-the store with `zstandard`, one of its dependencies. nanoMuse's own desktop chats
+runtime and the Puck desktop app both read and drive them; the runtime reads
+the store with `zstandard`, one of its dependencies. Puck's own desktop chats
 are kept under `~/.nanomuse/desktop/sessions` by default and are not among them.
 `NANOMUSE_DESKTOP_HOME` changes the desktop app's home, independently of the coding
 readers' `NANOMUSE_CODING_HOME`; see [Desktop data](desktop.md#config-and-data).
@@ -131,7 +131,7 @@ with *Remote control* off, a device that is not yet trusted raises a card on the
 screen, and the answer (once, always, no, or none in time) decides; the
 read-only actions are answered without asking.
 
-The agents' own API keys and sign-ins are theirs; nanoMuse never sees them. The
+The agents' own API keys and sign-ins are theirs; Puck never sees them. The
 transcripts are read from disk and shown to you; they are not sent anywhere but
 to the device that asked.
 
@@ -172,13 +172,13 @@ The `limit`, `cursor` and `tail` parameters select how much history a request re
 they do not restrict what the token holder can access. The desktop loopback routes
 serve its own window and do not provide this kind of third-party authorization.
 
-For a one-off handoff of a nanoMuse Desktop conversation, use **Settings → Data
+For a one-off handoff of a Puck Desktop conversation, use **Settings → Data
 controls → Download your agent data**. The archive includes the desktop's DSH session
 logs under `sessions/`, preserving the workspace and session-ID directories. It also
 contains other agent data. Select the intended conversation from the archive locally
 and share only that copy. Export limits and skipped files are described in
 [Desktop data](desktop.md#config-and-data); an export is not a live access grant and a
-shared copy cannot be revoked through nanoMuse.
+shared copy cannot be revoked through Puck.
 
 Sending a `session_id` to `coding.send` does not require the runner to fail when that
 session cannot be resumed. An unknown-session error before observed tool activity can
@@ -236,7 +236,7 @@ first page; pages from changed content are never combined.
 
 The iOS coding screen separates **Projects** and **Chats**, groups project sessions
 by folder, and starts a new conversation with an installed agent in that folder.
-It uses nanoMuse's existing colours and Markdown renderer. Tool rows expand into
+It uses Puck's existing colours and Markdown renderer. Tool rows expand into
 recorded output and file counts; **Execution details** opens the inputs and paged
 output; selecting a file opens its recorded patch directly. Missing patches or counts stay
 unavailable, rather than being reconstructed from today's workspace.
@@ -291,7 +291,7 @@ loads 100 sessions at a time and supports search and further pages. Chats reques
 `~/Documents/nanoMuse/Chats/`; known Codex rootless directories are also classified
 as Chats. Other workspaces are Projects. Sending and stopping still use the
 existing remote-control/Sentinel gate. Read-only item/diff requests only resolve
-references in the specified session or an associated nanoMuse-owned run, never
+references in the specified session or an associated Puck-owned run, never
 an arbitrary path. Validation does not bypass the send gate.
 
 `request_id` deduplicates an identical send, including concurrent requests.
@@ -314,7 +314,7 @@ before sending. Agent terminal failures end the run even if a helper retains its
 output pipe or the process exits with code zero.
 
 The compatibility adapters browse Codex, Claude Code, Cursor and dsh records,
-and control CLI runs started by nanoMuse. **External-run control and native
+and control CLI runs started by Puck. **External-run control and native
 agent approvals are not implemented by these adapters**:
 `control_external_run`, `approve`, and arbitrary `file` capabilities are false.
 The separate Codex app-server control adapter is not part of this stage.

@@ -103,6 +103,17 @@ def test_a_provider_from_another_device_can_answer_here(pair: Any) -> None:
     assert _sync(svc) and relay.writes == []
 
 
+def test_the_page_names_the_record_of_a_provider(pair: Any) -> None:
+    svc, relay = pair
+    relay.put("custom-abc", label="Gate", base_url=GATEWAY, api_key="sk-9", models=["m1"])
+    relay.put("anthropic", label="A", base_url="https://api.anthropic.com", protocol="anthropic")
+    relay.put("custom-az", label="Z", base_url="https://z.example", azure_mode=True)
+    assert _sync(svc)
+    records = {p["label"]: p["record"] for p in svc.models_page.view()["providers"]}
+    assert records["Gate"] == "custom-abc" and records["A"] == "anthropic"
+    assert "custom-az" not in records.values()  # kept for others, of no use here
+
+
 def test_added_renamed_and_removed_here_reaches_the_others(pair: Any) -> None:
     svc, relay = pair
     rid = _add(svc)
@@ -205,7 +216,7 @@ def test_the_chatgpt_sign_in_is_offered_with_a_key_of_its_own(
     async def models() -> list[str]:
         return ["gpt-x"]
 
-    monkeypatch.setattr(svc.chatgpt.shared()[2], "ids", models)
+    monkeypatch.setattr(svc.chatgpt.shared()[2], "listed", models)
     _sync(svc)
     assert relay.rows == {}  # no address, no sharing
     svc.settings.server.share_url = "http://192.0.2.7:8787/"

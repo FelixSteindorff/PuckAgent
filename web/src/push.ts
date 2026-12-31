@@ -7,6 +7,11 @@ export function pushSupported(): boolean {
   return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
 
+/** A phone or a tablet, for words about this device. An iPad calls itself a Mac. */
+export function isPhone(nav: Pick<Navigator, "userAgent" | "maxTouchPoints"> = navigator): boolean {
+  return /Android|iPhone|iPad|Mobile/.test(nav.userAgent) || (/Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1);
+}
+
 export async function registerWorker(): Promise<ServiceWorkerRegistration | null> {
   if (!("serviceWorker" in navigator) || !window.isSecureContext) return null;
   try {
@@ -60,6 +65,24 @@ export async function disablePush(): Promise<PushState> {
     }
   }
   return "off";
+}
+
+/** The notifications of approvals that this browser shows right now. */
+export async function approvalNotes(): Promise<Notification[]> {
+  if (!pushSupported()) return [];
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    return ((await reg?.getNotifications()) ?? []).filter((note) => note.tag.startsWith("approval-"));
+  } catch {
+    return [];
+  }
+}
+
+/** Take away those whose question waits no longer. Safari gets no push for it
+ * (nanomuse/server/push.py), so the open app looks for itself. */
+export function closeAnswered(notes: Notification[], waiting: string[]): void {
+  const open = new Set(waiting.map((id) => `approval-${id}`));
+  for (const note of notes) if (!open.has(note.tag)) note.close();
 }
 
 /** The number on the app icon: cards waiting for you. */

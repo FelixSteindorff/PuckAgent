@@ -17,6 +17,7 @@ from nanomuse.schema import AgentState, Function, LLMResponse, Message, Role, To
 from nanomuse.sentinel import AuditLog, Sentinel
 from nanomuse.tools.base import BaseTool, ToolCollection
 from nanomuse.ui import HeadlessUI
+from tests.noted import words
 
 
 class Counter(BaseTool):
@@ -249,7 +250,7 @@ async def test_current_user_request_survives_message_count_trimming(settings: Se
     assert await agent.run(instruction) == "done"
     assert len(llm.calls) == 4
     for request in llm.calls:
-        assert sum(m.content == instruction for m in request["messages"]) == 1
+        assert sum(words(m) == instruction for m in request["messages"]) == 1
         assert budgets.estimate_tokens(request["messages"], request["tools"]) <= 20000
 
 

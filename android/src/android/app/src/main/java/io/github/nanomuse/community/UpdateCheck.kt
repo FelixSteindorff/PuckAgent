@@ -433,8 +433,9 @@ object UpdateCheck {
      */
     fun compare(a: String, b: String): Int {
         fun split(v: String): Pair<List<Int>, String> {
-            val core = v.substringBefore('-')
-            val label = v.substringAfter('-', "")
+            val plain = v.substringBefore('+') // "1.1.0+18": the build number says nothing about the order
+            val core = plain.substringBefore('-')
+            val label = plain.substringAfter('-', "")
             return core.split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 } to label
         }
         val (an, al) = split(normalize(a))

@@ -3,11 +3,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { DRAGON } from "../avatars";
 import { Avatar } from "../components/Avatar";
-import { NOTICE_URL } from "../components/CommunityNotice";
 import { AVATAR_COLORS } from "../components/AvatarPicker";
 import { SignIn } from "../components/SignIn";
 import { identityOf } from "../components/IdentityForm";
 import { getLocale, useT } from "../i18n";
+import { useServerOffersModels } from "../cloud-config";
 import { useStore } from "../store";
 import { ownKeyLine } from "../region";
 import type { ConnectionsData } from "../types";
@@ -30,6 +30,8 @@ export function Onboarding() {
   const [conn, setConn] = useState<ConnectionsData | null>(null);
   const [starting, setStarting] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const signedIn = !!state.hub?.account.signed_in;
+  const cloudOffer = useServerOffersModels(signedIn) && signedIn;
   const t = useT();
 
   const pickCloudModel = async () => {
@@ -146,12 +148,6 @@ export function Onboarding() {
               <Point n={3} title={t("It asks you first where it matters.")} body={t("A separate Sentinel reviews every action. Sending, paying, deleting: it stops and asks; your keys stay in a vault the model cannot read.")} />
             </ul>
             <p className="mt-5 max-w-sm text-[13px] text-muted">{t("There is no form to fill in: once it has a model, it introduces itself in the chat and asks what to call you.")}</p>
-            {/* the community line the sign-in gate says, for a runtime that does not ask for an account */}
-            <p className="mt-2 max-w-sm text-[13px] text-muted">
-              <a href={NOTICE_URL} target="_blank" rel="noreferrer" className="underline decoration-dotted underline-offset-2 hover:text-accent">
-                {t("Puck is a non-profit open-source community project, free forever.")}
-              </a>
-            </p>
           </div>
         )}
 
@@ -173,7 +169,7 @@ export function Onboarding() {
                     ? conn?.llm.cloud
                       ? `Puck Server · ${conn.llm.model}`
                       : `${conn?.llm.model} · ${hostOf(conn?.llm.base_url ?? "")}`
-                    : state.hub?.account.signed_in
+                    : cloudOffer
                       ? t("Your account's model, or a key of your own.")
                       : t("Pick a provider and paste a key. Yours, stored in the vault.")
                 }
@@ -192,14 +188,16 @@ export function Onboarding() {
               <p className="mt-1 text-[14px] text-muted">
                 {modelReady
                   ? conn?.llm.cloud
-                    ? t("Your account's model, with its free allowance. Keep it, or switch to a key of your own here.")
+                    ? t("A model this server offers. Keep it, or switch to a key of your own here.")
                     : t("A model is already set up on the server. Keep it, or switch here.")
-                  : t("Your account brings a model with a free allowance, nothing to set up. Or paste a key of your own; it is stored encrypted in the vault on the server, never shown to the model, and nothing you say passes through the relay.")}
+                  : cloudOffer
+                    ? t("This server offers models of its own, nothing to set up. Or paste a key of your own; it is stored encrypted in the vault on the server and never shown to the model.")
+                    : t("Paste a key of your own; it is stored encrypted in the vault on the server and never shown to the model.")}
               </p>
             </div>
             {conn ? (
               <>
-                {!modelReady && state.hub?.account.signed_in && (
+                {!modelReady && cloudOffer && (
                   <button
                     type="button"
                     disabled={cloudBusy}
@@ -211,7 +209,7 @@ export function Onboarding() {
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[15px] font-medium">{t("Use the Puck Server model")}</span>
-                      <span className="block text-[12.5px] text-muted">{t("Signed in as {hint}. A free allowance, nothing to paste. Recommended to start.", { hint: state.hub.account.hint })}</span>
+                      <span className="block text-[12.5px] text-muted">{t("Signed in as {hint}. The models the operator of this server has set up; nothing to paste.", { hint: state.hub?.account.hint ?? "" })}</span>
                     </span>
                     <ChevronRight size={16} className="shrink-0 text-muted" />
                   </button>
@@ -226,7 +224,7 @@ export function Onboarding() {
                     <span className="font-medium">{t("Or bring your own key")}</span> · {ownKeyLine(t, state.hub?.account)}
                   </p>
                 )}
-                <ModelCard data={conn} onChange={() => void loadConn()} compact />
+                <ModelCard data={conn} onChange={() => void loadConn()} />
               </>
             ) : connError ? (
               <div className="rounded-3xl border border-border/70 bg-surface p-4 text-center">

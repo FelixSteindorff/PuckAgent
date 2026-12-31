@@ -26,7 +26,7 @@ import openai
 from loguru import logger
 from openai import AsyncOpenAI
 
-from nanomuse.config import LLMSettings, MemorySettings
+from nanomuse.config import LLMSettings, MemorySettings, same_server
 from nanomuse.memory.store import MemoryItem, MemoryStore, content_hash
 
 OPENAI_DEFAULT = "text-embedding-3-small"
@@ -90,30 +90,51 @@ def standouts(scored: list[tuple[float, MemoryItem]], limit: int) -> list[Memory
     return [item for _, item in kept[:limit]]
 
 
+def embedding_target(memory: MemorySettings, llm: LLMSettings) -> tuple[str, str]:
+    """Where the texts go, and the key as written in the settings: always a pair. An address
+    of its own comes with its own key; the model's key only when it is the model's server.
+    Without one it is the model's address and the model's key. ``("", "")`` when the model is
+    a sign-in: it has no embeddings, and nobody chose another service."""
+    if memory.embedding_base_url:
+        own = memory.embedding_api_key
+        if not own and same_server(memory.embedding_base_url, llm.address):
+            own = llm.api_key
+        return memory.embedding_base_url, own
+    return (llm.address, llm.api_key) if llm.address else ("", "")
+
+
 class Embedder:
     """The embedding endpoint: one client, with the failure bookkeeping ``auto`` needs."""
 
     def __init__(self, memory: MemorySettings, llm: LLMSettings, api_key: str | None = None):
         self.mode = memory.embeddings
         own_endpoint = bool(memory.embedding_base_url)
-        self.base_url = memory.embedding_base_url or llm.base_url or "https://api.openai.com/v1"
+        self.base_url, key = embedding_target(memory, llm)
         self.model = memory.embedding_model or default_model(self.base_url)
-        key = api_key if api_key is not None else (memory.embedding_api_key or llm.api_key)
+        key = api_key if api_key is not None else key
         # the chat endpoint's headers (a gateway's end-user id) belong to that endpoint only
         headers = None if own_endpoint else (llm.extra_headers or None)
-        self.client = AsyncOpenAI(
-            api_key=key or "EMPTY",
-            base_url=self.base_url,
-            timeout=30.0,
-            max_retries=1,
-            default_headers=headers,
-        )
+        self.client: AsyncOpenAI | None = None
+        if self.base_url:
+            self.client = AsyncOpenAI(
+                api_key=key or "EMPTY",
+                base_url=self.base_url,
+                timeout=30.0,
+                max_retries=1,
+                default_headers=headers,
+            )
         self.available: bool | None = None  # None: not tried yet
         self.reason = ""
         self.dims = 0
         self._given_up = False
         self._retry_at = 0.0
-        if not own_endpoint and any(host in self.base_url for host in KNOWN_WITHOUT):
+        if self.client is None:
+            self.available, self._given_up = False, True
+            self.reason = (
+                "the chat model's sign-in has no embeddings; set memory.embedding_base_url to a "
+                f"service that has (OpenAI, or Ollama with {OLLAMA_DEFAULT}); recall is by keyword"
+            )
+        elif not own_endpoint and any(host in self.base_url for host in KNOWN_WITHOUT):
             self.available, self._given_up = False, True
             self.reason = (
                 f"{self.base_url} has no embeddings endpoint; set memory.embedding_base_url "
@@ -146,12 +167,14 @@ class Embedder:
 
     def reset(self) -> None:
         """Forget past failures so the next call tries again (a test button, a `doctor`)."""
+        if self.client is None:
+            return
         if self.available is False and not any(host in self.base_url for host in KNOWN_WITHOUT):
             self.available, self._given_up, self._retry_at = None, False, 0.0
 
     async def embed(self, texts: list[str]) -> list[list[float]] | None:
         """Vectors for ``texts`` in order, or None when the endpoint cannot be used now."""
-        if not texts or not self.usable:
+        if not texts or not self.usable or self.client is None:
             return None
         try:
             out: list[list[float]] = []
@@ -171,7 +194,8 @@ class Embedder:
         return out
 
     async def close(self) -> None:
-        await self.client.close()
+        if self.client is not None:
+            await self.client.close()
 
     def _fail(self, exc: Exception) -> None:
         permanent, reason = self._explain(exc)
@@ -251,6 +275,28 @@ class MemoryIndex:
                 )
             return self.embedder.usable
 
+    async def renew(self, ids: list[str]) -> bool:
+        """These memories embedded once more, whatever is stored: a model of the same name on
+        another server may place them elsewhere. As they are now, so nothing forgotten
+        meanwhile is sent. False when the endpoint did not do it."""
+        async with self._lock:
+            wanted = set(ids)
+            items = [it for it in self.store.all(limit=None) if it.id in wanted]
+            if not items:
+                return True
+            embedded = await self.embedder.embed([it.content for it in items])
+            if embedded is None:
+                return False
+            self.store.put_vectors(
+                self.embedder.model,
+                {
+                    it.id: (content_hash(it.content), vec)
+                    for it, vec in zip(items, embedded, strict=True)
+                },
+                contents={it.id: it.content for it in items},
+            )
+            return True
+
     async def _score(self, query: str) -> list[tuple[float, MemoryItem]]:
         if not self.embedder.usable or not query.strip():
             return []
@@ -309,6 +355,7 @@ __all__ = [
     "MemoryIndex",
     "cosine",
     "default_model",
+    "embedding_target",
     "fuse",
     "is_ollama",
     "standouts",

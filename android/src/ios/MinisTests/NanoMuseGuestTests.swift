@@ -55,9 +55,15 @@ final class NanoMuseGuestTests: XCTestCase {
         let early = manager.dataPath.appendingPathComponent("var/minis/mcp-servers/servers.json")
         try FileManager.default.createDirectory(at: early.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("{}".utf8).write(to: early)
-        DispatchQueue.concurrentPerform(iterations: 4) { _ in
-            do { try RootfsManager.shared.installIfNeeded() } catch { XCTFail(error.localizedDescription) }
+        // Off the main thread, as in the app: views that follow the setting need it meanwhile.
+        let done = expectation(description: "installed")
+        DispatchQueue.global().async {
+            DispatchQueue.concurrentPerform(iterations: 4) { _ in
+                do { try RootfsManager.shared.installIfNeeded() } catch { XCTFail(error.localizedDescription) }
+            }
+            done.fulfill()
         }
+        wait(for: [done], timeout: 120)
         XCTAssertTrue(manager.isInstalled)
         XCTAssertTrue(FileManager.default.fileExists(atPath: early.path))
         XCTAssertGreaterThan(sql("SELECT count(*) FROM paths"), 500)

@@ -14,6 +14,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import io.github.nanomuse.pictures.PictureAddress
+import kotlinx.coroutines.flow.Flow
 
 /*
  * What this phone remembers about sync, apart from the chats themselves: which local chat is
@@ -57,6 +59,14 @@ data class SyncMessage(
     @ColumnInfo(defaultValue = "") val deviceName: String = "",
 )
 
+/**
+ * The pictures an answer may load by itself ([io.github.nanomuse.pictures.KnownPictures]), one
+ * address per line. A table of its own, because a row of `sync_messages` is written anew as a whole
+ * whenever it is pushed. An answer without a row here loads no picture from another site.
+ */
+@Entity(tableName = "message_pictures", indices = [Index(value = ["sessionId"])])
+data class MessagePictures(@PrimaryKey val messageId: String, val sessionId: String, val addresses: String)
+
 @Entity(tableName = "sync_meta")
 data class SyncMeta(@PrimaryKey val key: String, val value: String)
 
@@ -83,6 +93,8 @@ interface SyncStore {
     /** The rows that came from the relay with a device on them (pulled, not this phone's own). */
     suspend fun pulledMessages(): List<SyncMessage>
     suspend fun putMessages(list: List<SyncMessage>)
+    /** The addresses of an answer whose pictures may load by themselves. */
+    suspend fun putPictures(messageId: String, sessionId: String, addresses: List<String>)
     suspend fun removeMessages(messageIds: List<String>)
     suspend fun removeMessagesOf(sessionId: String)
     /** Everything goes out again on the next push (the switch turned back on). */
@@ -94,6 +106,8 @@ interface SyncStore {
         const val CURSOR_SCOPE = "cursor_scope"
         const val SIDE_CURSOR = "side_cursor"
         const val ACCOUNT = "account"
+        /** The thumbs on replies, as [ReplyVotes] writes them. */
+        const val VOTES = "votes"
     }
 }
 
@@ -137,6 +151,21 @@ interface SyncDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putMessages(list: List<SyncMessage>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putPictures(row: MessagePictures)
+
+    @Query("SELECT * FROM message_pictures WHERE sessionId = :sessionId")
+    fun picturesOf(sessionId: String): Flow<List<MessagePictures>>
+
+    @Query("DELETE FROM message_pictures WHERE messageId IN (:ids)")
+    suspend fun removePictures(ids: List<String>)
+
+    @Query("DELETE FROM message_pictures WHERE sessionId IN (:ids)")
+    suspend fun removePicturesOf(ids: List<String>)
+
+    @Query("DELETE FROM message_pictures")
+    suspend fun clearPictures()
 
     @Query("DELETE FROM sync_messages WHERE messageId IN (:ids)")
     suspend fun removeMessages(ids: List<String>)
@@ -183,7 +212,7 @@ interface SyncDao {
     suspend fun removeMessagesOfAll(ids: List<String>)
 }
 
-@Database(entities = [SyncConversation::class, SyncMessage::class, SyncMeta::class, SessionOwner::class], version = 4, exportSchema = false)
+@Database(entities = [SyncConversation::class, SyncMessage::class, SyncMeta::class, SessionOwner::class, MessagePictures::class], version = 5, exportSchema = false)
 abstract class SyncDatabase : RoomDatabase() {
     abstract fun dao(): SyncDao
 
@@ -218,9 +247,19 @@ abstract class SyncDatabase : RoomDatabase() {
             }
         }
 
+        /** The pictures an answer may load. What came before has no list, so its pictures wait for a button. */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS message_pictures (messageId TEXT NOT NULL PRIMARY KEY, sessionId TEXT NOT NULL, addresses TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_message_pictures_sessionId ON message_pictures(sessionId)")
+            }
+        }
+
+        internal val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+
         fun get(context: Context): SyncDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, SyncDatabase::class.java, "nanomuse_sync.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(*MIGRATIONS)
                 .fallbackToDestructiveMigration()
                 .build()
                 .also { instance = it }
@@ -246,16 +285,24 @@ class RoomSyncStore(private val dao: SyncDao) : SyncStore {
     override suspend fun putMessages(list: List<SyncMessage>) {
         if (list.isNotEmpty()) dao.putMessages(list)
     }
-    override suspend fun removeMessages(messageIds: List<String>) {
-        messageIds.chunked(500).forEach { dao.removeMessages(it) }
+    override suspend fun putPictures(messageId: String, sessionId: String, addresses: List<String>) {
+        val plain = PictureAddress.set(addresses)
+        if (plain.isNotEmpty()) dao.putPictures(MessagePictures(messageId, sessionId, plain.joinToString("\n")))
     }
-    override suspend fun removeMessagesOf(sessionId: String) = dao.removeMessagesOf(sessionId)
+    override suspend fun removeMessages(messageIds: List<String>) {
+        messageIds.chunked(500).forEach { dao.removeMessages(it); dao.removePictures(it) }
+    }
+    override suspend fun removeMessagesOf(sessionId: String) {
+        dao.removeMessagesOf(sessionId)
+        dao.removePicturesOf(listOf(sessionId))
+    }
     override suspend fun markAllUnpushed() {
         dao.unpushMessages()
         dao.unpushConversations()
     }
     override suspend fun clear() {
         dao.clearMessages()
+        dao.clearPictures()
         dao.clearConversations()
         dao.clearMeta()
     }

@@ -3,11 +3,9 @@ import SwiftUI
 struct NanoMusePublicWatchSettings: View {
     @ObservedObject private var watches = NanoMusePublicWatches.shared
     @ObservedObject private var locks = SessionLockStore.shared
-    @State private var owner = ""
     @State private var kind = "github_repo"
     @State private var target = ""
     @State private var scholar: NanoMuseWatchRow?
-    @State private var scholarRevision = 0
     @State private var failed = false
 
     private static let kinds = ["github_repo", "github_user", "research_author", "research_work", "research_topic", "feed"]
@@ -40,24 +38,36 @@ struct NanoMusePublicWatchSettings: View {
         default: return AppLocalized("Added by you")
         }
     }
+    private func name(status: String) -> String {
+        switch status {
+        case "suggested": return AppLocalized("Suggested sources")
+        case "active": return AppLocalized("Following")
+        default: return AppLocalized("Paused")
+        }
+    }
+
     var body: some View {
-        let observed = watches.revision
-        return Form {
-            if watches.available && !locks.appIsLocked {
+        Form {
+            if locks.appIsLocked {
+                Text(AppLocalized("Sources unavailable."))
+            } else if let obstacle = watches.obstacle {
                 Section {
-                    Toggle(AppLocalized("Follow public sources"), isOn: Binding(get: { watches.enabled },
-                        set: { _ = edit(["enabled": $0], at: observed) })).tint(NanoMuseTones.action)
+                    Text(obstacle.words)
+                    Button(AppLocalized("Try again")) { Task { await watches.load() } }
+                }
+            } else if !watches.loaded {
+                ProgressView().accessibilityLabel(Text(AppLocalized("Loading…")))
+            } else {
+                Section {
+                    Toggle(AppLocalized("Follow public sources"), isOn: Binding(get: { watches.enabled }, set: { edit(["enabled": $0]) }))
+                        .tint(NanoMuseTones.action)
                 } footer: {
-                    Text(AppLocalized("This iPhone checks followed sources when iOS gives it time. The first check sets a baseline. Suggestions wait for your confirmation."))
+                    Text(AppLocalized("Your server follows these sources for all your devices. The first check sets a baseline. Suggestions wait for your confirmation."))
                 }
                 ForEach(["suggested", "active", "paused"], id: \.self) { status in
                     let items = watches.rows.filter { $0.status == status }
                     if !items.isEmpty {
-                        Section {
-                            ForEach(items) { row in rowView(row, at: observed) }
-                        } header: {
-                            Text(status == "suggested" ? AppLocalized("Suggested sources") : status == "active" ? AppLocalized("Following") : AppLocalized("Paused"))
-                        }
+                        Section { ForEach(items) { row in rowView(row) } } header: { Text(name(status: status)) }
                     }
                 }
                 if watches.enabled {
@@ -67,19 +77,35 @@ struct NanoMusePublicWatchSettings: View {
                         }
                         field(kind, $target)
                         Button(AppLocalized("Add")) {
-                            if edit(["kind": kind, "target": target], at: observed) { target = "" }
+                            let given = target
+                            Task { if await change(["kind": kind, "target": given]) { target = "" } }
                         }.disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     } header: { Text(AppLocalized("Add a source")) }
                 }
-            } else { Text(AppLocalized("Sources unavailable.")) }
+            }
+            if !watches.kept.isEmpty, !locks.appIsLocked {
+                Section {
+                    ForEach(watches.kept) { row in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(row.label).font(.body).textSelection(.enabled)
+                            Text(name(row.kind)).font(.footnote).foregroundStyle(.secondary)
+                            Button(AppLocalized("Remove"), role: .destructive) { watches.forget(row) }.buttonStyle(.borderless)
+                                .accessibilityLabel(Text(AppLocalized("Remove") + ", " + row.label))
+                        }.padding(.vertical, 3)
+                    }
+                } header: {
+                    Text(AppLocalized("Only on this iPhone"))
+                } footer: {
+                    Text(AppLocalized("Your server does not have these yet, and nobody checks them meanwhile. It follows up to 16 sources at once; the app offers them again by itself."))
+                }
+            }
         }
+        .disabled(watches.busy)
         .navigationTitle(AppLocalized("Public sources"))
-        .onAppear { owner = NanoMuseAccountData.shared.current; watches.reload() }
-        .onReceive(locks.$appIsLocked) { _ in Task { watches.reload() } }
-        .onReceive(locks.$lockedSessionIds) { _ in Task { watches.reload() } }
+        .task { await watches.load() }
         .sheet(item: $scholar) { row in
             NanoMuseScholarBinding { bindingKind, verified in
-                let ok = edit(["id": row.id, "action": "confirm", "kind": bindingKind, "target": verified], at: scholarRevision)
+                let ok = await watches.edit(["watch_id": row.id, "action": "confirm", "kind": bindingKind, "target": verified])
                 if ok { scholar = nil }
                 return ok
             }
@@ -87,44 +113,56 @@ struct NanoMusePublicWatchSettings: View {
         .alert(AppLocalized("Check the source and try again."), isPresented: $failed) { Button(AppLocalized("OK")) {} }
     }
 
-    @ViewBuilder private func rowView(_ row: NanoMuseWatchRow, at observed: Int) -> some View {
+    @ViewBuilder private func rowView(_ row: NanoMuseWatchRow) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(row.label).font(.body).textSelection(.enabled)
             Text(name(row.kind) + " · " + origin(row)).font(.footnote).foregroundStyle(.secondary)
             if row.unavailable { Text(AppLocalized("Source unavailable. Will retry.")).font(.footnote).foregroundStyle(.secondary) }
-            if let ms = row.lastChecked {
+            if let checked = row.lastChecked {
                 HStack(spacing: 4) {
                     Text(AppLocalized("Last checked"))
-                    Text(Date(timeIntervalSince1970: ms / 1000), style: .relative)
+                    Text(checked, style: .relative)
                 }.font(.caption).foregroundStyle(.secondary).accessibilityElement(children: .combine)
             }
             HStack(spacing: 18) {
                 if row.status == "suggested" {
-                    Button(AppLocalized("Follow")) {
-                        if row.kind == "scholar_profile" { scholarRevision = observed; scholar = row }
-                        else { _ = edit(["id": row.id, "action": "confirm"], at: observed) }
+                    step(AppLocalized("Follow"), row) {
+                        if row.kind == "scholar_profile" { scholar = row } else { edit(["watch_id": row.id, "action": "confirm"]) }
                     }.disabled(!watches.enabled)
                 } else if row.status == "paused" {
-                    Button(AppLocalized("Resume")) { _ = edit(["id": row.id, "action": "resume"], at: observed) }.disabled(!watches.enabled)
+                    step(AppLocalized("Resume"), row) { edit(["watch_id": row.id, "action": "resume"]) }.disabled(!watches.enabled)
                 } else {
-                    Button(AppLocalized("Pause")) { _ = edit(["id": row.id, "action": "pause"], at: observed) }
+                    step(AppLocalized("Pause"), row) { edit(["watch_id": row.id, "action": "pause"]) }
                 }
-                Button(AppLocalized("Remove"), role: .destructive) { _ = edit(["id": row.id, "action": "dismiss"], at: observed) }
+                step(AppLocalized("Remove"), row, role: .destructive) { edit(["watch_id": row.id, "action": "dismiss"]) }
             }.buttonStyle(.borderless)
         }.padding(.vertical, 3)
+    }
+
+    /// VoiceOver hears which source a button is about.
+    private func step(_ title: String, _ row: NanoMuseWatchRow, role: ButtonRole? = nil, _ act: @escaping () -> Void) -> some View {
+        Button(title, role: role, action: act).accessibilityLabel(Text(title + ", " + row.label))
     }
     private func field(_ type: String, _ value: Binding<String>) -> some View {
         TextField(hint(type), text: value).textInputAutocapitalization(.never).autocorrectionDisabled()
     }
-    private func edit(_ fields: [String: Any], at revision: Int) -> Bool {
-        let ok = watches.edit(fields, owner: owner, revision: revision)
-        if !ok, case nil = scholar { failed = true }
+    private func edit(_ fields: [String: Any]) { Task { await change(fields) } }
+
+    /// The list moves under VoiceOver when an entry changes its section: say where it is now.
+    @discardableResult
+    private func change(_ fields: [String: Any]) async -> Bool {
+        let ok = await watches.edit(fields)
+        if !ok {
+            if watches.obstacle == nil { failed = true }
+        } else if let id = fields["watch_id"] as? String, let row = watches.rows.first(where: { $0.id == id }) {
+            NanoMuseQuietly.say(row.label + ", " + name(status: row.status))
+        }
         return ok
     }
 }
 
 private struct NanoMuseScholarBinding: View {
-    let confirm: (String, String) -> Bool
+    let confirm: (String, String) async -> Bool
     @State private var byPaper = false
     @State private var value = ""
     @State private var invalid = false
@@ -139,7 +177,7 @@ private struct NanoMuseScholarBinding: View {
                     TextField(byPaper ? "10.…/…" : "A… / ORCID", text: $value)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button(AppLocalized("Follow")) {
-                        invalid = !confirm(byPaper ? "research_work" : "research_author", value)
+                        Task { invalid = !(await confirm(byPaper ? "research_work" : "research_author", value)) }
                     }.disabled(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if invalid { Text(AppLocalized("Check the source and try again.")).foregroundStyle(.secondary) }
                 } footer: {

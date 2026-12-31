@@ -14,9 +14,10 @@ import { cx } from "../util";
  */
 
 /** The opening lines, drawn as the agent's grey bubbles; they are not messages the model sees. */
-export function IntroLines({ lines }: { lines: string[] }) {
+export function IntroLines({ lines, name }: { lines: string[]; name: string }) {
   return (
     <div className="flex items-end gap-2 pr-10">
+      <h3 className="sr-only">{name}</h3>
       <div className="min-w-0 max-w-full">
         {lines.map((line, i) => (
           <div key={i} className="my-1 max-w-[340px] rounded-[20px] bg-surface-2 px-3.5 py-2.5 text-[14.5px] leading-snug whitespace-pre-wrap break-words wide:max-w-[600px]">
@@ -48,9 +49,9 @@ export function NamingCard({
   const typed = value.trim();
   return (
     <section className="rise mx-1 my-2 rounded-[22px] border border-border/70 bg-surface p-3.5">
-      <div className="flex items-center gap-2 text-[13px] font-medium text-fg">
+      <h3 className="flex items-center gap-2 text-[13px] font-medium text-fg">
         <Sparkles size={14} className="text-accent" /> {t("Pick a name for me, or type one")}
-      </div>
+      </h3>
       <div className="mt-2.5 flex flex-wrap gap-2">
         {chips.map((name) => {
           const picked = chosen === name;

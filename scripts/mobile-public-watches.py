@@ -1,4 +1,4 @@
-"""Bundle the same offline watch engine for Rhino on Android and JavaScriptCore on iOS."""
+"""Bundle the offline watch engine for Rhino on Android."""
 
 import argparse
 import json
@@ -7,10 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "android/src/shared/public-watches"
-OUTPUTS = (
-    ROOT / "android/src/android/app/src/main/assets/nanomuse/public-watches.js",
-    ROOT / "android/src/ios/NanoMuse/Resources/public-watches.js",
-)
+OUTPUTS = (ROOT / "android/src/android/app/src/main/assets/nanomuse/public-watches.js",)
 
 
 def main() -> int:

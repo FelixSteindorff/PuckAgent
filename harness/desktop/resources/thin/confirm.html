@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Puck</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body class="small">
+<main role="dialog" aria-labelledby="title">
+  <h1 id="title"></h1>
+  <div id="about" tabindex="-1" role="group" aria-labelledby="about"></div>
+  <div id="other" hidden>
+    <p class="problem" data-t="confirm.otherKey"></p>
+    <button id="right" type="button" data-t="confirm.otherKey.right"></button>
+  </div>
+  <form id="form">
+    <div id="new" hidden>
+      <label for="fresh" id="fresh-label"></label>
+      <input id="fresh" type="password" autocomplete="off" maxlength="128" aria-describedby="rule">
+      <p id="rule" class="muted" data-t="confirm.rule"></p>
+      <label for="again" data-t="confirm.again"></label>
+      <input id="again" type="password" autocomplete="off" maxlength="128">
+      <p></p>
+    </div>
+    <div id="now">
+      <label for="pin" id="pin-label"></label>
+      <input id="pin" type="password" autocomplete="off" maxlength="128">
+    </div>
+    <p id="problem" class="problem" role="alert"></p>
+    <div class="buttons">
+      <button id="go" type="submit" class="first"></button>
+      <button id="leave" type="button" data-t="confirm.leave"></button>
+    </div>
+  </form>
+</main>
+<script src="strings.js"></script>
+<script src="confirm.js"></script>
+</body>
+</html>

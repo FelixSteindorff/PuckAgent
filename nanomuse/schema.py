@@ -199,6 +199,39 @@ class LLMResponse(BaseModel):
         )
 
 
+class Whole(BaseModel):
+    """What a yes to a step agrees to, stated by the tool that would take the step. Only a step
+    that has one, with nothing ``unshown``, can be allowed on a notification
+    (nanomuse/server/ask_note.py). A tool that cannot say all of it leaves it away."""
+
+    what: Literal["mail", "app"]
+    to: list[str] = Field(default_factory=list)
+    cc: list[str] = Field(default_factory=list)
+    bcc: list[str] = Field(default_factory=list)
+    sender: str = ""
+    account: str = ""
+    subject: str = ""
+    text: str = ""
+    #: the names of what is attached, and each attachment as the call has it
+    files: list[str] = Field(default_factory=list)
+    attached: list[str] = Field(default_factory=list)
+    #: where answers go, when that is not the sender
+    answers: str = ""
+    #: it answers an earlier mail
+    before: bool = False
+    #: the connected service it goes out through; "" for Puck's own mailbox
+    service: str = ""
+    app: str = ""
+    #: what the call has beside the fields above, by the name it has there; the app shows it
+    rest: dict[str, str] = Field(default_factory=dict)
+    #: the tool adds something of its own, such as the mail it forwards
+    adds: bool = False
+    #: a notification cannot say all of it
+    unshown: bool = False
+    #: a password or a code may be in the "text", or in the rest too ("all")
+    secret: Literal["", "text", "all"] = ""
+
+
 class ToolResult(BaseModel):
     """What a tool hands back to the agent."""
 
@@ -240,7 +273,7 @@ class Attachment(BaseModel):
     path: str  # workspace-relative, forward slashes
     name: str
     size: int = 0
-    kind: str = "other"  # image | pdf | text | data | other
+    kind: str = "other"  # image | pdf | text | data | audio | other
     mime: str = ""
 
     @staticmethod
@@ -250,6 +283,8 @@ class Attachment(BaseModel):
             return "image"
         if ext == "pdf":
             return "pdf"
+        if ext in ("wav", "mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "weba"):
+            return "audio"
         if ext in ("csv", "tsv", "json", "xlsx", "xls"):
             return "data"
         if ext in (
@@ -283,9 +318,13 @@ class Attachment(BaseModel):
             if size < 1024 * 1024
             else f"{size / (1024 * 1024):.1f} MB"
         )
-        what = {"image": "image", "pdf": "PDF", "data": "data file", "text": "text file"}.get(
-            self.kind, self.mime or "file"
-        )
+        what = {
+            "image": "image",
+            "pdf": "PDF",
+            "data": "data file",
+            "text": "text file",
+            "audio": "sound file",
+        }.get(self.kind, self.mime or "file")
         return f"{what}, {human}"
 
 

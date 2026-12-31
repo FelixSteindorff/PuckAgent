@@ -52,7 +52,7 @@ class _CountTool(BaseTool):
 
 def _make_agent(tmp_path: Path, llm: MockLLM, tools: list[BaseTool]) -> MuseAgent:
     s = Settings(data_dir=tmp_path)
-    s.sentinel.mode = "off"
+    s.sentinel.mode = "auto"
     audit = AuditLog(tmp_path / "audit.jsonl", session_id="t")
     ui = HeadlessUI()
     sentinel = Sentinel(s.sentinel, audit=audit, ui=ui)

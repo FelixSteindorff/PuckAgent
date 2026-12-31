@@ -28,9 +28,10 @@
 import { avatarFence, avatarMemoryLine } from './avatar-flow.ts'
 import { parseServerFiles, parseServerRooms, type ServerRooms } from './server-rooms.ts'
 import { parseServerPlan, serverCategory, serverCheckIn, type ServerGoal, type ServerPlan } from './server-plan.ts'
+import { localLevel } from './safety-level.ts'
 import type { RemotePost } from './feed-sync.ts'
 import { FENCE_FEED, FENCE_GOAL, FENCE_GOAL_UPDATE, findFences, goalCategory, goalCheckPrompt, goalCreationNote, goalHomeNote, goalOpener, parseFeedDraft, parseGoalBlock, parseGoalUpdate, parseIdeas, type GoalBlock, type GoalUpdateBlock, type IdeaKind, type StaticIdea } from './fences.ts'
-import { afterTurn, boundTo, currentSuggestions, dismissChooser, FIRST_RUN_EMPTY, pickName, promptAddendum, readFirstRun, startConversation, type FirstRunState } from './firstrun.ts'
+import { afterTurn, boundTo, currentSuggestions, dismissChooser, FIRST_RUN_EMPTY, pickName, promptAddendum, openingOf, readFirstRun, settle, startConversation, type FirstRunState } from './firstrun.ts'
 import { DEFAULT_NUDGES, dueAsk, LEDGER_EMPTY, NUDGES_EVERY_MS, NUDGES_ORIGIN, NUDGES_TIMEOUT_MS, readLedger, readNudges, recordAsk, recordDay, recordStarred, recordTask, type Ask, type Moment, type NudgeLedger, type NudgesPolicy, type NudgesView } from './nudges.ts'
 import { noteCommitment, draftDelivered, dueSoon, canCheckIn, commitmentText, type ChatCommitments } from './chat-commitments.ts'
 import { asksForDraft, canPrepare, currentFeedGoals, contextKey, parsePreparation, preparationRequest, preparationSources, type Preparation, type Source } from './feed-preparation.ts'
@@ -40,7 +41,7 @@ import { changeMessage, changeRequest, matchingGoals, privateLine, type Resource
 import type { SessionLine } from './sync.ts'
 import type {} from './connectors.ts'
 import { homeDir, homeWorkspace } from './home.ts'
-import { packageAssetsDir } from './profile.ts'
+import { DEFAULT_PROFILE, packageAssetsDir } from './profile.ts'
 import { describeCall, ownWords, parseArgs } from './steps.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream, readFileSync } from 'node:fs'
@@ -659,6 +660,7 @@ export default class NanomuseRooms extends Service {
       }
     }
     for (const goal of this.store.goals) this.goalBySession.set(goal.sessionId, goal.id)
+    this.ctx.effect(() => this.ctx.nanomuseCloud.profile.onChange(() => this.lookAtFirstRun()), 'nanomuse rooms: a new name')
     this.ctx.effect(() => this.ctx.on('session/event', (session: Session, event: SessionEvent) => this.onEvent(session, event)), 'nanomuse rooms: session events')
     this.ctx.effect(() => this.ctx.on('schedule/changed' as never, (() => void this.refreshAutomations()) as never), 'nanomuse rooms: schedule changes')
     let feedOwner = this.ctx.nanomuseCloud.feedOwner
@@ -747,7 +749,34 @@ export default class NanomuseRooms extends Service {
   /** What the model is told for the first conversation in `sessionId`; empty elsewhere and once it is over. */
   firstRunAddendum(sessionId: string | undefined): string {
     if (!sessionId || !boundTo(this.firstRun, sessionId)) return ''
-    return promptAddendum(this.firstRun, this.lang, this.ctx.nanomuseCloud.profile.current().name) ?? ''
+    this.lookAtFirstRun()
+    return promptAddendum(this.firstRun, this.lang, this.ctx.nanomuseCloud.profile.current().name, this.agentNamed) ?? ''
+  }
+
+  /** Somebody chose the agent's name. */
+  private get agentNamed(): boolean {
+    return !['', DEFAULT_PROFILE.name].includes(this.ctx.nanomuseCloud.profile.current().name.trim())
+  }
+
+  /** What the person is called, as the memory has it. */
+  private get personName(): string {
+    const line = this.store.memory.find((m) => /^call them:/i.test(m.text))
+    return line ? line.text.replace(/^call them:\s*/i, '').trim() : ''
+  }
+
+  /** Names that are known, and a day gone by, move the first conversation on. */
+  private lookAtFirstRun(): void {
+    const next = settle(this.firstRun, this.personName, this.agentNamed)
+    if (next === this.firstRun) return
+    this.firstRun = next
+    void this.saveFirstRun()
+    if (next.phase === 'done') this.onFirstConversationOver()
+  }
+
+  /** The first conversation in `sessionId`, without a question for a name that is known. */
+  private beginFirstRun(base: FirstRunState, sessionId: string): void {
+    const begun = settle(startConversation(base, sessionId), this.personName, this.agentNamed)
+    this.firstRun = base.phase === 'done' && this.firstRun.phase === 'done' ? begun : { ...begun, opening: openingOf(begun) }
   }
 
   /** The setup pages' choices, as they are made. */
@@ -777,14 +806,14 @@ export default class NanomuseRooms extends Service {
       // is not begun again: no opening, no name to choose — the thread simply continues.
       const underway = this.ctx.nanomuseCloud.syncRemoteLines(synced) > 0
       const base: FirstRunState = this.firstRun.phase === 'done' ? this.firstRun : { ...this.firstRun, phase: underway ? 'done' : 'none' }
-      this.firstRun = startConversation(base, synced)
+      this.beginFirstRun(base, synced)
       await this.saveFirstRun()
       return { sessionId: synced }
     }
     const created = await sc.create(await homeWorkspace(this.ctx, (error) => this.warn('home workspace', error)))
     await sc.rename({ sessionId: created.sessionId, title: own(this.lang, 'Main chat', '主要聊天', 'Hauptchat') }).catch(() => undefined)
     // a conversation that already ran its course on an older chat stays over; a fresh install begins
-    this.firstRun = startConversation(this.firstRun.phase === 'done' ? this.firstRun : { ...this.firstRun, phase: 'none' }, created.sessionId)
+    this.beginFirstRun(this.firstRun.phase === 'done' ? this.firstRun : { ...this.firstRun, phase: 'none' }, created.sessionId)
     await this.saveFirstRun()
     // the main chat from its first turn: pushed as the account's main conversation (C8)
     await this.ctx.nanomuseCloud.setSyncMain(String(created.sessionId)).catch((error: unknown) => this.warn('sync main', error))
@@ -835,6 +864,7 @@ export default class NanomuseRooms extends Service {
     }
     if (outcome.named) await this.ctx.nanomuseCloud.writeProfile({ name: outcome.named }).catch((error: unknown) => this.warn('first name', error))
     if (this.firstRun.phase === 'done') this.onFirstConversationOver()
+    else this.lookAtFirstRun()
   }
 
   /** The first conversation reached its end: the feed's first day is written in the background, once. */
@@ -1501,6 +1531,7 @@ export default class NanomuseRooms extends Service {
 
   applyRemotePlan(text: string): void {
     this.serverPlan = parseServerPlan(text)
+    this.followSafetyLevel()
     void this.pullServerRooms().catch((error: unknown) => this.warn('the server\'s rooms', error))
     // kept with the routine, so a start without the relay does not write a day of its own
     const elsewhere = this.serverPlan.present === true
@@ -1516,9 +1547,16 @@ export default class NanomuseRooms extends Service {
   async changePlan(change: Record<string, unknown>): Promise<string> {
     const answer = await this.ctx.nanomuseCloud.changePlan(change)
     this.serverPlan = parseServerPlan(JSON.stringify(answer.plan ?? {}))
+    this.followSafetyLevel()
     this.broadcast()
     await this.pullServerRooms().catch((error: unknown) => this.warn('the server\'s rooms', error))
     return answer.id
+  }
+
+  /** The server's level holds on this computer too, and stays when the server cannot be reached. */
+  private followSafetyLevel(): void {
+    const level = this.serverPlan.safetyLevel
+    if (level) void this.ctx.nanomuseCloud.setSafetyLevel(localLevel(level)).catch((error: unknown) => this.warn('safety level', error))
   }
 
   private serverRooms: ServerRooms | undefined
@@ -2441,7 +2479,7 @@ export default class NanomuseRooms extends Service {
           void this.applyFences(session.id, words).catch((error: unknown) => this.warn('fences', error))
         }
         const first = boundTo(this.firstRun, session.id) && this.firstRun.phase !== 'done'
-        // the first conversation reads every reply of its chat (a reply without a block changes nothing)
+        // the first conversation reads every reply of its chat (a few without a block, and it is over)
         if (first && completed) void this.firstTurnEnded(words ?? '').catch((error: unknown) => this.warn('first conversation', error))
         // a task: the person asked, the model answered — never the first conversation's turns, never a schedule's wake or a run
         if (person && completed && !first) void this.nudgeTask().catch((error: unknown) => this.warn('nudges', error))

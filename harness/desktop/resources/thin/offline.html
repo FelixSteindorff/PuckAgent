@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Puck</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+  <img src="../logo.png" alt="">
+  <h1 id="title" data-t="offline.title"></h1>
+  <p id="reason"></p>
+  <p id="server" class="muted"></p>
+  <div class="buttons">
+    <button id="retry" class="first" type="button" data-t="offline.retry" aria-describedby="reason"></button>
+    <button id="change" type="button" data-t="offline.change"></button>
+  </div>
+  <p id="status" class="muted" role="status"></p>
+</main>
+<script src="strings.js"></script>
+<script src="offline.js"></script>
+</body>
+</html>

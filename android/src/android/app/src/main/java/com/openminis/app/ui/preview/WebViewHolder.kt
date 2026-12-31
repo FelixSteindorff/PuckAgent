@@ -46,20 +46,17 @@ class WebViewHolder(
 
     private var mobileUserAgent: String = ""
 
+    // nanoMuse: a page among the phone's own files reaches nothing outside (OwnPage).
+    private val own = io.github.nanomuse.page.OwnPage.of(initialUrl)?.let { io.github.nanomuse.page.OwnPageView(it) }
+
     @SuppressLint("SetJavaScriptEnabled")
     val webView: WebView = WebView(appContext).apply {
         settings.javaScriptEnabled = true       // sandbox HTML demos rely on JS
         settings.domStorageEnabled = true
-        settings.allowFileAccess = true         // file:// for sandbox previews
-        settings.allowContentAccess = true
-        // Same-origin file:// access is needed so `<script src="game.js">`
-        // sitting next to a sandbox HTML loads correctly. We accept the small
-        // attack surface because all paths come from PRoot-resolved sandbox
-        // outputs, never untrusted user content from the network.
-        @Suppress("DEPRECATION")
-        settings.allowFileAccessFromFileURLs = true
-        @Suppress("DEPRECATION")
-        settings.allowUniversalAccessFromFileURLs = true
+        // nanoMuse: no file:// here any more. What lies beside a page of the phone's own is
+        // answered by OwnPageView, and a site has no business among the app's files.
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
         // T-htmlpreview-2d5c4f3d: pages that use viewport units (`100vh` /
         // `height: 100%`) combined with `overflow: hidden` would render
         // blank inside the bottom-sheet preview, because the WebView starts
@@ -95,11 +92,20 @@ class WebViewHolder(
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(wv, true)
         }
+        own?.shut(wv, scripts = true) // nanoMuse: after the settings above, it takes some back
         webViewClient = object : WebViewClient() {
+            // nanoMuse: every request of an own page is answered from its folder, or not at all.
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: android.webkit.WebResourceRequest,
+            ): android.webkit.WebResourceResponse? =
+                if (own != null) own.answer(view, request) else super.shouldInterceptRequest(view, request)
+
             override fun shouldOverrideUrlLoading(
                 view: WebView,
                 request: android.webkit.WebResourceRequest,
             ): Boolean {
+                if (own != null) return own.go(view, request) // nanoMuse: asks before a link leads out
                 val urlStr = request.url?.toString()
                 // T234: Google permanently disallows WebView for sign-in /
                 // OAuth. Hand auth-domain navigation to Chrome Custom Tab.
@@ -125,7 +131,7 @@ class WebViewHolder(
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 isLoading = true
-                currentUrl = url
+                currentUrl = own?.page?.shown(url) ?: url // nanoMuse: the page's file, not its made-up host
                 AppLogger.debug(TAG, "onPageStarted url=${url.take(160)}")
             }
 
@@ -296,7 +302,7 @@ class WebViewHolder(
         hasLoaded = true
         if (webView.isAttachedToWindow && webView.width > 0 && webView.height > 0) {
             AppLogger.info(TAG, "loadUrl (attached) ${currentUrl.take(160)}")
-            webView.loadUrl(currentUrl)
+            if (own != null) own.load(webView) else webView.loadUrl(currentUrl) // nanoMuse: OwnPage
             return
         }
         webView.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
@@ -307,7 +313,7 @@ class WebViewHolder(
                 v.post {
                     if (v.width > 0 && v.height > 0) {
                         AppLogger.info(TAG, "loadUrl (post-attach) ${currentUrl.take(160)}")
-                        webView.loadUrl(currentUrl)
+                        if (own != null) own.load(webView) else webView.loadUrl(currentUrl) // nanoMuse: OwnPage
                     } else {
                         v.viewTreeObserver.addOnGlobalLayoutListener(object :
                             android.view.ViewTreeObserver.OnGlobalLayoutListener {
@@ -315,7 +321,7 @@ class WebViewHolder(
                                 if (v.width > 0 && v.height > 0) {
                                     v.viewTreeObserver.removeOnGlobalLayoutListener(this)
                                     AppLogger.info(TAG, "loadUrl (post-layout) ${currentUrl.take(160)}")
-                                    webView.loadUrl(currentUrl)
+                                    if (own != null) own.load(webView) else webView.loadUrl(currentUrl) // nanoMuse: OwnPage
                                 }
                             }
                         })

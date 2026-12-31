@@ -23,6 +23,10 @@ class UpdateCheckTest {
         assertTrue(UpdateCheck.isNewer("0.1.35", "0.1.35-rc1"))
         assertFalse(UpdateCheck.isNewer("0.1.35-rc1", "0.1.35"))
         assertTrue(UpdateCheck.isNewer("0.1.35-rc1", "0.1.34"))
+        // Puck 1.1.0 comes after nanoMuse 1.0.12, and a build number changes nothing.
+        assertTrue(UpdateCheck.isNewer("1.1.0", "1.0.12"))
+        assertFalse(UpdateCheck.isNewer("1.1.0+18", "1.1.0"))
+        assertTrue(UpdateCheck.isNewer("1.1.1", "1.1.0+18"))
     }
 
     @Test

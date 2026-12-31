@@ -11,7 +11,7 @@ not change that default. On the phone since
    phone's page: the face at the top with what it is, a description, the seven style chips,
    *Draw four*, and the rest of this list without a card in the chat (the progress comes over
    the socket as `{"kind": "studio", "current"}`). The agent is not run for it.
-2. **Your image provider.** On version 1.0.10, select a provider of your own under *Models* to draw and pose an avatar. [Hosted text-to-image](https://cloud.nanomuse.cn/app/?image=generate) draws individual pictures from a description. The four pose edits require a provider that can edit a reference image. The studio keeps the
+2. **Your image provider.** On version 1.0.10, select a provider of your own under *Models* to draw and pose an avatar. Your server's text-to-image page (`/app/?image=generate`) draws individual pictures from a description. The four pose edits require a provider that can edit a reference image. The studio keeps the
    generated files on your device and uses the provider you selected.
    Four illustrated inspiration cards sit above the description on Android, iPhone, web
    and desktop. Tapping one fills its description and style; it does not replace the face
@@ -74,10 +74,28 @@ use them), `POST /api/avatar/moods` draws the poses and clips of the worn face a
 of finished sessions are cleared after a day; faces stay in the workspace as long as the
 profile, or you, want them.
 
-With a nanoMuse Cloud account the face follows you to every device ([docs/cloud.md](cloud.md)):
-the stills go to the relay once, the other devices wear them from `avatar/sync-<hash>/`
+With a Puck Server account the face follows you to every device ([docs/cloud.md](cloud.md)):
+the stills and the clips go to the relay once, the other devices wear them from `avatar/sync-<hash>/`
 with the description and style in their `face.json`, and a device keeps the face it drew,
 clips and all, when the account's pictures are the ones it already wears.
+
+## On the iPhone
+
+Since Puck 1.1.0 the iPhone draws nothing itself. The request in the chat and the page
+*Avatar studio* go to the studio of your server, over the relay
+(`GET` / `POST /v1/me/avatar`, relay 0.40, [cloud.md](cloud.md)), with the picture and video
+models chosen under *Settings → Models*. The iPhone shows the four pictures, sends your choice
+and wears the finished face, clips included. A drawing goes on when the app is closed or the
+connection drops; opened again, the app picks up where the server is.
+
+- With no model for pictures chosen, the app says so and has a button to the page *Models*.
+  Nothing is drawn and nothing is spent.
+- With a model for videos chosen, the server makes the clips after the poses. There is no
+  switch for it on the iPhone any more.
+- *Draw the missing ones again* asks only for the pictures that failed, among the four as well
+  as among the poses and clips.
+- A server older than this version is named as the reason, with the hint to update it.
+- The face the iPhone already wears, its pictures and its clips stay.
 
 ## Your own photo on Android
 
@@ -89,7 +107,7 @@ original picture stays in the gallery.
 
 The phone keeps a cropped copy with this account's local files. It shows in the
 chat and profile, except when one of your own clips plays. Choosing a photo does
-not upload it to nanoMuse Cloud, send it to a model or make a video. Studio
+not upload it to Puck Server, send it to a model or make a video. Studio
 generation, share cards and profile sync keep using the account avatar.
 
 ## Your own clip
@@ -121,7 +139,7 @@ with at most 33,554,432 pixels across all frames (width times height times frame
 Playback depends on the phone's decoder. Check the preview before tapping **Use**.
 The app does not trim or convert the file.
 
-The clip stays on the device that chose it. It is not uploaded to nanoMuse Cloud and does not
+The clip stays on the device that chose it. It is not uploaded to Puck Server and does not
 sync to your other devices, unlike the stills of a studio face; each device chooses its own.
 On Android it lives under `minis-global/nanomuse/avatar/own-clip.mp4` (or `own-clip.gif` for
 an animated GIF) with its first frame beside it as `own-clip.png`, filed with the signed-in

@@ -1,19 +1,15 @@
 """0.28: what the console's new pages read — the live view of the model endpoint, the usage
 matrix with its day drill-downs, the platforms side by side, the cohorts (the free pool and
-what came after it, who runs a key of their own, retention), screen operation, the shape
-and quality of the kept turns, and the clients that are not the apps.
+what came after it, who runs a key of their own, retention), screen operation, and the clients
+that are not the apps.
 
 Two sources feed it. The ledger and the events, as before, for money, tokens and accounts;
-and two tables this version adds:
+and a table this version adds:
 
 - `calls` (db.py) — one row per chat request with its timings (queued for a provider slot,
   to the first token, to the end), how it ended and its shape (messages, pictures, tools);
   `LiveMeter` keeps the last few thousand in memory as well, with the requests under way,
   so the live page answers without a query. Never a word of a request.
-- `sample_stats` — one small row per kept turn (`samples`): how many messages, how long the
-  person's message and the reply were, tools, pictures, the operator, a hash of the message
-  for finding repeats. `sample_shape` writes it with the turn; `Analytics.backfill_step`
-  fills it in for older turns a page at a time, so the quality page never reads the turns.
 
 Everything here is aggregate or the operator's own view of an account the console already
 shows; identifiers are decrypted only for the rows a page lists, as the other admin views do.
@@ -21,20 +17,18 @@ shows; identifiers are decrypted only for the rows a page lists, as the other ad
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import math
-import re
 import threading
 import time
-from collections import OrderedDict, deque
+from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import provenance, turnview
-from .client import PLATFORMS, client_version, is_app, platform_from, platform_of, ua_family
+from . import provenance
+from .client import PLATFORMS, client_version, is_app, platform_of, ua_family
 from .db import utc_day
 from .record import hydrate_request, unpack
 
@@ -94,46 +88,6 @@ HANDS_PREFIXES = (
     "operator_",
     "hands_",
 )
-
-# What a kept turn is when there is nothing to learn from it: a greeting, a test, one word.
-TRIVIAL_MESSAGES = frozenset(
-    {
-        "hi",
-        "hello",
-        "hey",
-        "test",
-        "testing",
-        "ok",
-        "okay",
-        "yes",
-        "no",
-        "thanks",
-        "thank you",
-        "你好",
-        "您好",
-        "在吗",
-        "在不在",
-        "测试",
-        "试试",
-        "嗯",
-        "好",
-        "好的",
-        "谢谢",
-        "哈哈",
-        "hello world",
-        "1",
-        "2",
-        "a",
-        "?",
-        "？",
-        "。",
-        ".",
-    }
-)
-TRIVIAL_CHARS = 8  # a person's message shorter than this, with no history, is a test
-SHORT_REPLY_CHARS = 40
-
-_WS = re.compile(r"\s+")
 
 
 def is_hands_tool(name: str) -> bool:
@@ -231,86 +185,6 @@ def join_tool_names(names: Iterable[str], limit: int = 400) -> str:
     return ",".join(seen)[:limit]
 
 
-def normalise_message(text: str) -> str:
-    return _WS.sub(" ", str(text or "")).strip().lower()
-
-
-def sample_shape(
-    sample_id: str,
-    account_id: str,
-    ts: int,
-    model: str,
-    request: str,
-    response: str,
-    meta: str,
-    prompt_tokens: int = -1,
-    completion_tokens: int = -1,
-) -> dict[str, Any]:
-    """The `sample_stats` row of one kept turn, from what `samples` holds. Reads the turn
-    once, keeps nothing of its words but a hash of the person's last message. The tokens
-    are -1 when the caller does not have them (a shape written late); the tokens backfill
-    copies them from the turn."""
-    try:
-        messages = json.loads(request) if request else []
-    except ValueError:
-        messages = []
-    if not isinstance(messages, list):
-        messages = []
-    try:
-        m = json.loads(meta) if meta else {}
-    except ValueError:
-        m = {}
-    if not isinstance(m, dict):
-        m = {}
-    last_user = ""
-    pictures = 0
-    tool_calls = 0
-    hands = False
-    for msg in messages:
-        if not isinstance(msg, dict):
-            continue
-        pictures += _pictures_of(msg.get("content"))
-        if msg.get("role") == "user":
-            last_user = _text_of(msg.get("content"))
-        elif msg.get("role") == "assistant" and isinstance(msg.get("tool_calls"), list):
-            for tc in msg["tool_calls"]:
-                fn = tc.get("function") if isinstance(tc, dict) and isinstance(tc.get("function"), dict) else None
-                if fn is not None:
-                    tool_calls += 1
-                    if is_hands_tool(str(fn.get("name") or "")):
-                        hands = True
-    norm = normalise_message(last_user)
-    user_turns = sum(1 for msg in messages if isinstance(msg, dict) and msg.get("role") == "user")
-    trivial = (not norm) or norm in TRIVIAL_MESSAGES or (len(norm) < TRIVIAL_CHARS and user_turns <= 1 and pictures == 0)
-    return {
-        "sample_id": sample_id,
-        "account_id": account_id,
-        "ts": int(ts),
-        "model": str(model or "")[:80],
-        "platform": platform_from(m),
-        "messages": len(messages),
-        "user_chars": len(last_user),
-        "reply_chars": len(response or ""),
-        "tool_calls": tool_calls,
-        "pictures": pictures,
-        "hands": 1 if hands else 0,
-        "trivial": 1 if trivial else 0,
-        "user_hash": hashlib.sha1(norm.encode("utf-8")).hexdigest()[:16] if norm else "",
-        "bytes": len(request or "") + len(response or ""),
-        "prompt_tokens": int(prompt_tokens),
-        "completion_tokens": int(completion_tokens),
-        # 0.31: who started the turn, where it ran, and the record's id for it (provenance)
-        "run": str(m.get("run") or "")[:24],
-        "source": str(m.get("source") or "")[:8],
-        "turn_id": str(m.get("turn_id") or "")[:96],
-        # 0.31: one question, many calls — whether this call opened a turn, and where the
-        # turn's key is looked up (the conversation and the app's turn number, when said)
-        "conversation": str(m.get("conversation") or "")[:80],
-        "turn_no": _index(m.get("turn")),
-        "turn_start": 1 if provenance.turn_start(messages, _index(m.get("step"))) else 0,
-    }
-
-
 def _index(value: Any) -> int:
     try:
         n = int(value)
@@ -379,24 +253,9 @@ class InFlightCall:
     conversation: str = ""
     turn_no: int = 0
     step: int = 0
-    question_preview: str = ""
-    question_full: str = ""
-    reply_parts: list[str] = field(default_factory=list)
-    reply_chars: int = 0
     tools_called: list[str] = field(default_factory=list)
-    contribute: bool = False
 
-    def append_reply(self, piece: str) -> None:
-        if not self.contribute or not piece or self.reply_chars >= 4000:
-            return
-        take = piece[: 4000 - self.reply_chars]
-        self.reply_parts.append(take)
-        self.reply_chars += len(take)
-
-    def reply_text(self) -> str:
-        return "".join(self.reply_parts) if self.contribute else ""
-
-    def view(self, now_mono: float, *, include_content: bool = False) -> dict[str, Any]:
+    def view(self, now_mono: float) -> dict[str, Any]:
         out: dict[str, Any] = {
             "id": self.id,
             "request_id": self.request_id,
@@ -421,24 +280,8 @@ class InFlightCall:
             "images": int(self.shape.get("images", 0)),
             "hands": bool(self.shape.get("hands")),
             "tools_called": list(self.tools_called[:12]),
-            "contribute": self.contribute,
         }
-        if include_content and self.contribute:
-            out["question_preview"] = self.question_preview[:240]
-            out["reply_preview"] = self.reply_text()[:240]
         return out
-
-    def detail(self, now_mono: float) -> dict[str, Any]:
-        v = self.view(now_mono, include_content=self.contribute)
-        if self.contribute:
-            v["question"] = self.question_full or self.question_preview
-            v["reply"] = self.reply_text()
-        else:
-            v["question"] = ""
-            v["reply"] = ""
-            v["content_hidden"] = True
-        v["in_flight"] = True
-        return v
 
 
 class LiveMeter:
@@ -446,12 +289,10 @@ class LiveMeter:
     page: the gate's queue, who is waiting on what, per-minute throughput and latency for
     the last hour. Warmed from `calls` after a restart so the hour is not blank."""
 
-    def __init__(self, keep: int = 6000, keep_details: int = 250):
+    def __init__(self, keep: int = 6000):
         self._lock = threading.RLock()
         self.inflight: dict[int, InFlightCall] = {}
         self.finished: deque[dict[str, Any]] = deque(maxlen=keep)
-        self.recent_details: OrderedDict[str, dict[str, Any]] = OrderedDict()
-        self._keep_details = keep_details
         self._next = 1
         self.started_at = int(time.time())
         self.counts = {s: 0 for s in STATUSES}  # since start
@@ -492,86 +333,9 @@ class LiveMeter:
             enriched["conversation"] = call.conversation
             enriched["turn_no"] = call.turn_no
             enriched["step"] = call.step
-            enriched["contribute"] = call.contribute
-            enriched["question_preview"] = call.question_preview[:240] if call.contribute else ""
-            reply_full = call.reply_text()
-            enriched["reply_preview"] = reply_full[:240] if call.contribute else ""
             tools_list = [t for t in str(row.get("tool_names") or "").split(",") if t] or list(call.tools_called)
             enriched["tools_called"] = tools_list[:12]
             self.finished.append(enriched)
-            if req_id:
-                self.recent_details[req_id] = {
-                    "request_id": req_id,
-                    "ts": int(row.get("ts", call.ts)),
-                    "account_id": call.account_id,
-                    "account": call.account_id[:8],
-                    "hint": call.hint,
-                    "conversation": call.conversation,
-                    "turn_no": call.turn_no,
-                    "step": call.step,
-                    "run": call.run,
-                    "model": str(row.get("model") or call.model),
-                    "platform": str(row.get("platform") or call.platform),
-                    "status": str(row.get("status") or ""),
-                    "detail": str(row.get("detail") or ""),
-                    "stream": bool(row.get("stream")),
-                    "wait_ms": int(row.get("wait_ms", 0)),
-                    "ttft_ms": int(row.get("ttft_ms", 0)),
-                    "total_ms": int(row.get("total_ms", 0)),
-                    "prompt_tokens": int(row.get("prompt_tokens", 0)),
-                    "completion_tokens": int(row.get("completion_tokens", 0)),
-                    "messages": int(row.get("messages", 0)),
-                    "images": int(row.get("images", 0)),
-                    "hands": bool(row.get("hands")),
-                    "retries": int(row.get("retries", 0)),
-                    "tools_called": tools_list[:20],
-                    "contribute": call.contribute,
-                    "question": (call.question_full or call.question_preview) if call.contribute else "",
-                    "reply": reply_full if call.contribute else "",
-                    **({} if call.contribute else {"content_hidden": True}),
-                    "in_flight": False,
-                }
-                self.recent_details.move_to_end(req_id)
-                while len(self.recent_details) > self._keep_details:
-                    self.recent_details.popitem(last=False)
-
-    def redact_account(self, account_id: str) -> None:
-        """Immediately scrub cached conversation previews/replies for an account that opted out
-        or deleted its data/account so live admin views never display stale private text."""
-        if not account_id:
-            return
-        with self._lock:
-            for c in self.inflight.values():
-                if c.account_id == account_id:
-                    c.contribute = False
-                    c.question_preview = ""
-                    c.question_full = ""
-                    c.reply_parts.clear()
-                    c.reply_chars = 0
-            for r in self.finished:
-                if str(r.get("account_id") or "") == account_id:
-                    r["contribute"] = False
-                    r["question_preview"] = ""
-                    r["reply_preview"] = ""
-            for detail in self.recent_details.values():
-                if str(detail.get("account_id") or "") == account_id:
-                    detail["contribute"] = False
-                    detail["question"] = ""
-                    detail["reply"] = ""
-                    detail["content_hidden"] = True
-
-    def call_detail(self, request_id: str) -> dict[str, Any] | None:
-        """Look up a live (in-flight) or recently finished call in memory by request_id."""
-        rid = (request_id or "").strip()
-        if not rid:
-            return None
-        now_mono = time.monotonic()
-        with self._lock:
-            for c in list(self.inflight.values()):
-                if c.request_id == rid or str(c.id) == rid:
-                    return c.detail(now_mono)
-            item = self.recent_details.get(rid)
-            return dict(item) if item is not None else None
 
     def warm(self, rows: Iterable[Any]) -> int:
         n = 0
@@ -581,22 +345,11 @@ class LiveMeter:
                 n += 1
         return n
 
-    def running(
-        self,
-        *,
-        include_content: bool = False,
-        is_contributing: Callable[[str], bool] | None = None,
-    ) -> list[dict[str, Any]]:
+    def running(self) -> list[dict[str, Any]]:
         now_mono = time.monotonic()
         with self._lock:
             snapshot = list(self.inflight.values())
-        out: list[dict[str, Any]] = []
-        for c in snapshot:
-            allow = include_content and c.contribute and (is_contributing is None or is_contributing(c.account_id))
-            item = c.view(now_mono, include_content=allow)
-            if not allow and include_content:
-                item["contribute"] = False
-            out.append(item)
+        out = [c.view(now_mono) for c in snapshot]
         out.sort(key=lambda v: -v["age_ms"])
         return out
 
@@ -688,19 +441,12 @@ class LiveMeter:
             "stream_share": (sum(1 for r in rows if int(r.get("stream", 0))) / len(rows)) if rows else 0.0,
         }
 
-    def recent(
-        self,
-        limit: int = 60,
-        *,
-        include_content: bool = False,
-        is_contributing: Callable[[str], bool] | None = None,
-    ) -> list[dict[str, Any]]:
+    def recent(self, limit: int = 60) -> list[dict[str, Any]]:
         with self._lock:
             rows = list(self.finished)[-limit:][::-1]
         out = []
         for r in rows:
             aid = str(r.get("account_id", ""))
-            contributes = bool(r.get("contribute")) and (is_contributing is None or is_contributing(aid))
             item: dict[str, Any] = {
                 "ts": int(r.get("ts", 0)),
                 "request_id": str(r.get("request_id", "")),
@@ -727,11 +473,7 @@ class LiveMeter:
                 "tools_called": list(r.get("tools_called") or []),
                 "hands": bool(r.get("hands")),
                 "retries": int(r.get("retries", 0)),
-                "contribute": contributes,
             }
-            if include_content and contributes:
-                item["question_preview"] = str(r.get("question_preview", ""))[:240]
-                item["reply_preview"] = str(r.get("reply_preview", ""))[:240]
             out.append(item)
         return out
 
@@ -778,19 +520,12 @@ class Analytics:
         self.meter = meter
         self.hub_getter = hub_getter
         self.gate_getter = gate_getter
-        self.backfill_done = False
-        self.backfill_rows = 0
-        self.tokens_done = False
-        self.tokens_rows = 0
         # 0.31: the turn keys of the rows kept before the relay told turns from calls
         self.keys_done = False
         self.keys_rows = 0
         # 0.31.1: the figures rows of the own turns kept before the relay wrote them
         self.figures_done = False
         self.figures_rows = 0
-        # 0.34: materialized turn_summaries for fast Turn-based console browsing (recent 30d)
-        self.summaries_done = False
-        self.summaries_rows = 0
 
     # -- helpers ------------------------------------------------------------------------------
 
@@ -816,38 +551,25 @@ class Analytics:
 
     # -- live ---------------------------------------------------------------------------------
 
-    def live(self, *, include_content: bool = False) -> dict[str, Any]:
+    def live(self) -> dict[str, Any]:
         t = int(time.time())
         hub = self.hub_getter()
         in_flight = self.cloud.in_flight.snapshot()
         gate = self.gate_getter()
-        contrib_cache: dict[str, bool] = {}
-
-        def _is_contributing(aid: str) -> bool:
-            if not aid:
-                return False
-            cached = contrib_cache.get(aid)
-            if cached is None:
-                cached = self.db.account_contributes(aid)
-                contrib_cache[aid] = cached
-            return cached
-
-        check_contrib = _is_contributing if include_content else None
         with self.meter._lock:
             counts_copy = dict(self.meter.counts)
         return {
             "time": t,
             "gate": gate,
             "in_flight": {"requests": sum(in_flight.values()), "accounts": len(in_flight), "limit": self.cloud.in_flight.limit},
-            "running": self.meter.running(include_content=include_content, is_contributing=check_contrib),
+            "running": self.meter.running(),
             "hub": hub.stats() if hub is not None else None,
             "minutes": self.meter.minutes(t, 60),
             "last_10m": self.meter.summary(t - 600),
             "last_hour": self.meter.summary(t - 3600),
-            "recent": self.meter.recent(80, include_content=include_content, is_contributing=check_contrib),
+            "recent": self.meter.recent(80),
             "since_start": {"started_at": self.meter.started_at, "counts": counts_copy},
             "models": [m.id for m in self.cloud.offered_models()],
-            "can_read_data": include_content,
             "settings": {
                 "chat_concurrency": gate["limit"],
                 "max_in_flight": self.s.max_in_flight,
@@ -1427,12 +1149,6 @@ class Analytics:
                 accounts_operable.add(str(d["account_id"]))
                 if int(d["last_seen"] or 0) >= seen_30d:
                     g["screen_seen_30d"] += 1
-        # the kept turns' word on it (contributing accounts only; from the shape rows)
-        st = self.db.sample_stats_totals(since)
-        sp = [
-            {"platform": str(r["platform"]), "turns": int(r["n"]), "hands": int(r["hands"] or 0), "accounts": int(r["accounts"])}
-            for r in self.db.sample_stats_by_platform(since)
-        ]
         total_calls = sum(d["calls"] for d in by_day.values())
         total_hands = sum(d["hands"] for d in by_day.values())
         return {
@@ -1450,215 +1166,11 @@ class Analytics:
             "tools": tools,
             "accounts": accounts,
             "devices": [{"kind": k, **v} for k, v in operable.items()],
-            "samples": {"turns": int(st["n"] or 0), "hands": int(st["hands"] or 0), "by_platform": sp},
             "hands_tools": sorted(HANDS_TOOLS),
             "hands_prefixes": list(HANDS_PREFIXES),
         }
 
     # -- the kept turns: shape and quality -----------------------------------------------------
-
-    @staticmethod
-    def score_account(
-        n: int, trivial: int, short_replies: int, distinct: int, hands: int, with_tools: int, with_pictures: int
-    ) -> tuple[int, str]:
-        """0–100 and a tier. Useful turns are the ones that are neither trivial nor a short
-        reply; repeats (the same message again and again) count once; depth rewards accounts
-        with more turns, reaching full weight at thirty. A tier is high at 60 with ten turns,
-        low under 25 or when half the turns repeat; medium between."""
-        if n <= 0:
-            return 0, "low"
-        useful = max(0, n - trivial - short_replies)
-        repeat_share = 1 - (distinct / n) if n else 0.0
-        useful_share = useful / n
-        if repeat_share > 0.5:
-            useful_share *= 0.5
-        depth = min(1.0, math.log1p(n) / math.log1p(30))
-        richness = 1.0 + 0.1 * min(1.0, (hands + with_tools + with_pictures) / n)
-        score = int(round(100 * useful_share * depth * richness))
-        score = max(0, min(100, score))
-        if score >= 60 and n >= 10:
-            tier = "high"
-        elif score < 25 or (n >= 10 and repeat_share >= 0.5):
-            tier = "low"
-        else:
-            tier = "medium"
-        return score, tier
-
-    def quality(self, days: int) -> dict[str, Any]:
-        since, _today, window = self._since(days)
-        totals = self.db.sample_stats_totals(since)
-        ever = self.db.sample_stats_totals(0)
-        repeats = self.db.sample_stats_repeats(since)
-        by_day = {int(r["day"]): r for r in self.db.sample_stats_by_day(since, self.offset)}
-        series = []
-        for d in window:
-            r = by_day.get(d)
-            series.append(
-                {
-                    "day": d,
-                    "turns": int(r["n"]) if r else 0,
-                    "accounts": int(r["accounts"]) if r else 0,
-                    "trivial": int(r["trivial"] or 0) if r else 0,
-                    "hands": int(r["hands"] or 0) if r else 0,
-                    "with_tools": int(r["with_tools"] or 0) if r else 0,
-                    "with_pictures": int(r["with_pictures"] or 0) if r else 0,
-                    "bytes": int(r["bytes"] or 0) if r else 0,
-                }
-            )
-        accounts = []
-        tiers = {"high": 0, "medium": 0, "low": 0}
-        tier_turns = {"high": 0, "medium": 0, "low": 0}
-        for r in self.db.sample_stats_by_account(since):
-            n = int(r["n"])
-            score, tier = self.score_account(
-                n,
-                int(r["trivial"] or 0),
-                int(r["short_replies"] or 0),
-                int(r["distinct_messages"] or 0),
-                int(r["hands"] or 0),
-                int(r["with_tools"] or 0),
-                int(r["with_pictures"] or 0),
-            )
-            tiers[tier] += 1
-            tier_turns[tier] += n
-            accounts.append(
-                {
-                    "account_id": str(r["account_id"]),
-                    "hint": str(r["hint"]),
-                    "channel": str(r["channel"]),
-                    "contribute": bool(r["contribute"]),
-                    "disabled": bool(r["disabled"]),
-                    "created_at": int(r["created_at"]),
-                    "platform": platform_of(str(r["last_ua"] or "")),
-                    "turns": n,
-                    "trivial": int(r["trivial"] or 0),
-                    "short_replies": int(r["short_replies"] or 0),
-                    "repeat_share": round(1 - int(r["distinct_messages"] or 0) / n, 3) if n else 0,
-                    "hands": int(r["hands"] or 0),
-                    "with_tools": int(r["with_tools"] or 0),
-                    "with_pictures": int(r["with_pictures"] or 0),
-                    "avg_user_chars": round(float(r["avg_user_chars"] or 0)),
-                    "avg_reply_chars": round(float(r["avg_reply_chars"] or 0)),
-                    "avg_messages": round(float(r["avg_messages"] or 0), 1),
-                    "bytes": int(r["bytes"] or 0),
-                    "first_ts": int(r["first_ts"]),
-                    "last_ts": int(r["last_ts"]),
-                    "platforms": str(r["platforms"] or ""),
-                    "score": score,
-                    "tier": tier,
-                }
-            )
-        accounts.sort(key=lambda a: (-a["score"], -a["turns"]))
-        top = accounts[:60]
-        low = sorted((a for a in accounts if a["tier"] == "low" and a["turns"] >= 5), key=lambda a: -a["turns"])[:60]
-        scripted = sorted((a for a in accounts if a["turns"] >= 20 and a["repeat_share"] >= 0.5), key=lambda a: -a["turns"])[:40]
-        for lst in (top, low, scripted):
-            self._label_rows(lst)
-        n_period = int(totals["n"] or 0)
-        stats_total = self.db.sample_stats_count()
-        samples_total = (
-            max(self.db.sample_count(), stats_total)
-            if (not self.s.write_legacy_samples and self.s.record_turns)
-            else self.db.sample_count()
-        )
-        return {
-            "generated_at": int(time.time()),
-            "days": days,
-            "coverage": {
-                "samples": samples_total,
-                "described": stats_total,
-                "backfill_done": self.backfill_done or stats_total >= samples_total,
-                "share": (stats_total / samples_total) if samples_total else 1.0,
-            },
-            "period": {
-                "turns": n_period,
-                "accounts": int(totals["accounts"] or 0),
-                "trivial": int(totals["trivial"] or 0),
-                "trivial_share": (int(totals["trivial"] or 0) / n_period) if n_period else 0.0,
-                "short_replies": int(totals["short_replies"] or 0),
-                "repeated_turns": int(repeats["turns"] or 0),
-                "repeated_share": (int(repeats["turns"] or 0) / n_period) if n_period else 0.0,
-                "repeated_messages": int(repeats["messages"] or 0),
-                "hands": int(totals["hands"] or 0),
-                "with_tools": int(totals["with_tools"] or 0),
-                "with_pictures": int(totals["with_pictures"] or 0),
-                "bytes": int(totals["bytes"] or 0),
-                "avg_user_chars": round(float(totals["avg_user_chars"] or 0)),
-                "avg_reply_chars": round(float(totals["avg_reply_chars"] or 0)),
-                "avg_messages": round(float(totals["avg_messages"] or 0), 1),
-            },
-            "all_time": {
-                "turns": int(ever["n"] or 0),
-                "accounts": int(ever["accounts"] or 0),
-                "bytes": int(ever["bytes"] or 0),
-                "trivial": int(ever["trivial"] or 0),
-            },
-            "series": series,
-            "tiers": [{"tier": k, "accounts": v, "turns": tier_turns[k]} for k, v in tiers.items()],
-            "top_accounts": top,
-            "low_accounts": low,
-            "scripted_accounts": scripted,
-            "top_repeats": [
-                {"hash": str(r["user_hash"]), "turns": int(r["n"]), "accounts": int(r["accounts"]), "chars": int(r["user_chars"] or 0)}
-                for r in self.db.sample_stats_top_repeats(since)
-            ],
-            "by_platform": [
-                {
-                    "platform": str(r["platform"]),
-                    "turns": int(r["n"]),
-                    "accounts": int(r["accounts"]),
-                    "trivial": int(r["trivial"] or 0),
-                    "hands": int(r["hands"] or 0),
-                    "with_tools": int(r["with_tools"] or 0),
-                    "with_pictures": int(r["with_pictures"] or 0),
-                    "avg_user_chars": round(float(r["avg_user_chars"] or 0)),
-                    "bytes": int(r["bytes"] or 0),
-                }
-                for r in self.db.sample_stats_by_platform(since)
-            ],
-            "scoring": {
-                "trivial_chars": TRIVIAL_CHARS,
-                "short_reply_chars": SHORT_REPLY_CHARS,
-                "full_depth_turns": 30,
-                "high": "score >= 60 and >= 10 turns",
-                "low": "score < 25, or half the turns repeat one message",
-            },
-        }
-
-    def backfill_step(self, batch: int = 200) -> int:
-        """Describe the next `batch` older turns (newest first) that have no shape row yet;
-        returns how many were written, 0 when caught up. The cursor lives in the settings
-        table so a restart carries on where it stopped."""
-        if self.backfill_done:
-            return 0
-        before_ts, before_rowid, done = self._cursor("sample_stats.cursor")
-        if done:  # finished on an earlier run; the turns kept since carry their own row
-            self.backfill_done = True
-            return 0
-        rows = self.db.samples_page_before(before_ts, before_rowid, batch)
-        if not rows:
-            self.backfill_done = True
-            self.store.settings_put("sample_stats.cursor", [-1, -1])
-            return 0
-        stats = [
-            sample_shape(
-                str(r["id"]),
-                str(r["account_id"]),
-                int(r["ts"]),
-                str(r["model"]),
-                str(r["request"] or ""),
-                str(r["response"] or ""),
-                str(r["meta"] or ""),
-            )
-            for r in rows
-        ]
-        self.store.add_sample_stats(stats)
-        last = rows[-1]
-        self.store.settings_put("sample_stats.cursor", [int(last["ts"]), int(last["rowid"])])
-        self.backfill_rows += len(rows)
-        if len(rows) < batch:
-            self.backfill_done = True
-        return len(rows)
 
     def _cursor(self, key: str) -> tuple[int, int, bool]:
         """A backfill's (ts, rowid) position from the settings table: (0, 0) when it has not
@@ -1668,31 +1180,6 @@ class Analytics:
             before_ts, before_rowid = int(pos[0][0]), int(pos[0][1])
             return before_ts, before_rowid, before_ts < 0
         return 0, 0, False
-
-    def tokens_step(self, batch: int = 200) -> int:
-        """0.30: copy the tokens of the next `batch` older turns (newest first) into their shape
-        rows, so the Data view sums them there; returns how many were read, 0 when caught up.
-        The cursor lives in the settings table like the shape backfill's. Each page reads its
-        turns' rows (the tokens are stored past the conversation), off the loop and on the
-        read-only connection; the update is the small write."""
-        if self.tokens_done:
-            return 0
-        before_ts, before_rowid, done = self._cursor("sample_stats.tokens_cursor")
-        if done:
-            self.tokens_done = True
-            return 0
-        rows = self.db.samples_tokens_page(before_ts, before_rowid, batch)
-        if not rows:
-            self.tokens_done = True
-            self.store.settings_put("sample_stats.tokens_cursor", [-1, -1])
-            return 0
-        self.store.set_sample_stats_tokens([(int(r["prompt_tokens"] or 0), int(r["completion_tokens"] or 0), str(r["id"])) for r in rows])
-        last = rows[-1]
-        self.store.settings_put("sample_stats.tokens_cursor", [int(last["ts"]), int(last["rowid"])])
-        self.tokens_rows += len(rows)
-        if len(rows) < batch:
-            self.tokens_done = True
-        return len(rows)
 
     #: the most rows of the record one turn-key step reads and rewrites (turn_keys_step)
     RECORD_KEYS_PAGE = 100
@@ -1801,107 +1288,6 @@ class Analytics:
         if len(rows) < batch:
             self.figures_done = True
             self.store.settings_put("own_figures.cursor", [-1, -1])
-        return len(rows)
-
-    def turn_summaries_step(self, batch: int = 80, days: int = 30) -> int:
-        """Backfill recent ``turns`` (last ``days`` days, newest first) into ``turn_summaries``
-        using the read-only connection so the Turn-based admin view loads in milliseconds."""
-        if self.summaries_done:
-            return 0
-        since = int(time.time()) - max(1, days) * 86400
-        keys = self.db.turn_summaries_missing_keys(since, limit=batch)
-        if not keys:
-            self.summaries_done = True
-            return 0
-        by_key: dict[str, list[Any]] = {k: [] for k in keys}
-        for r in self.db.turns_of(keys):
-            k = str(r["turn_key"])
-            if k in by_key:
-                by_key[k].append(r)
-        built: list[dict[str, Any]] = []
-        for k in keys:
-            rows = by_key.get(k) or []
-            if not rows:
-                continue
-            first = rows[0]
-            last = rows[-1]
-            aid0 = str(first["account_id"])
-            req0 = hydrate_request(unpack(first["request"]), lambda shas, aid=aid0: self.db.get_msg_chunks(aid, shas))
-            msgs0 = req0.get("messages") if isinstance(req0, dict) else None
-            person = turnview.last_user([m for m in msgs0 if isinstance(m, dict)]) if isinstance(msgs0, list) else None
-            user_preview = turnview.text_of(person.get("content"))[:600] if person else ""
-            tools: list[str] = []
-            reply_preview = ""
-            for r in rows:
-                resp = unpack(r["response"])
-                msg = resp.get("message") if isinstance(resp, dict) else None
-                if isinstance(msg, dict):
-                    tools.extend(turnview.tool_names(msg))
-                    txt = turnview.text_of(msg.get("content"))
-                    if txt:
-                        reply_preview = txt[:600]
-            meta_last = _meta_of(last["meta"])
-            built.append(
-                {
-                    "turn_key": k,
-                    "account_id": str(first["account_id"]),
-                    "conversation": str(first["conversation"] or ""),
-                    "device": str(first["device"] or ""),
-                    "ts0": min(int(r["ts"]) for r in rows),
-                    "ts1": max(int(r["ts"]) for r in rows),
-                    "calls": len(rows),
-                    "prompt_tokens": sum(int(r["prompt_tokens"] or 0) for r in rows),
-                    "completion_tokens": sum(int(r["completion_tokens"] or 0) for r in rows),
-                    "cached_tokens": sum(int(r["cached_tokens"] or 0) for r in rows),
-                    "media": sum(int(r["media"] or 0) for r in rows),
-                    "media_bytes": sum(int(r["media_bytes"] or 0) for r in rows),
-                    "hands": sum(1 for r in rows if r["trajectory"]),
-                    "partial": sum(1 for r in rows if r["status"] == "partial"),
-                    "platform": str(first["platform"] or ""),
-                    "run": str(first["run"] or ""),
-                    "source": str(first["source"] or "cloud"),
-                    "model": str(last["model"] or first["model"] or ""),
-                    "script": str(first["script"] or ""),
-                    "trajectory": next((str(r["trajectory"]) for r in rows if r["trajectory"]), ""),
-                    "status": str(last["status"] or "ok"),
-                    "ended": str(meta_last.get("ended") or "")[:40],
-                    "user_preview": user_preview,
-                    "reply_preview": reply_preview,
-                    "tools": tools[:40],
-                }
-            )
-        written = self.store.put_turn_summaries(built)
-        self.summaries_rows += written
-        if len(keys) < batch:
-            self.summaries_done = True
-        return written
-
-    #: how far back the daily repair looks for a kept turn without its shape row
-    REPAIR_WINDOW_S = 3 * 86400
-
-    def describe_missing(self, batch: int = 500) -> int:
-        """Give a shape row to kept turns of the last days that have none: the turn and its
-        row are two writes, and when the second failed (logged, the request unaffected) the
-        turn stayed outside the quality figures for good. Returns how many were written; a
-        daily pass, bounded to `REPAIR_WINDOW_S` so it never walks the whole table (older
-        turns were described by the backfill, which pages)."""
-        rows = self.db.samples_without_stats(batch, int(time.time()) - self.REPAIR_WINDOW_S)
-        if not rows:
-            return 0
-        self.store.add_sample_stats(
-            [
-                sample_shape(
-                    str(r["id"]),
-                    str(r["account_id"]),
-                    int(r["ts"]),
-                    str(r["model"]),
-                    str(r["request"] or ""),
-                    str(r["response"] or ""),
-                    str(r["meta"] or ""),
-                )
-                for r in rows
-            ]
-        )
         return len(rows)
 
     # -- clients that are not the apps ------------------------------------------------------------

@@ -226,10 +226,10 @@ final class OffloadPermissionManager: ObservableObject {
 
     // MARK: - Permission Check
 
-    // nanoMuse: the saved per-tool choice remains visible; Cautious adds a session check for personal data.
+    // nanoMuse: with the server's level known the server does the asking, before it calls this phone.
     func effectivePermissionLevel(for command: String) -> OffloadPermissionLevel {
         let saved = permissionLevel(for: command)
-        if NanoMuseSafetyLevel.current == .cautious && saved == .bypass &&
+        if PuckAskLevel.known() == nil && NanoMuseSafetyLevel.current == .cautious && saved == .bypass &&
             Self.allCommands.contains(where: { $0.name == command && $0.category == .privacy }) {
             return .askOnce
         }

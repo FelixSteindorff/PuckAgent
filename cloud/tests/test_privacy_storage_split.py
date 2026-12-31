@@ -1,5 +1,5 @@
-"""0.35.0 tests: strict contribute=0 admin isolation, msg_chunks O(N^2) dedup,
-WRITE_LEGACY_SAMPLES=0, future-timestamp clamping, and core.db / records.db split."""
+"""0.35.0 tests: the operator reads no conversation, msg_chunks O(N^2) dedup,
+future-timestamp clamping, and core.db / records.db split."""
 
 from __future__ import annotations
 
@@ -39,8 +39,6 @@ def _make_split_stack(tmp_path, **overrides):
         upstream_base="http://upstream/compat/v1",
         upstream_key="up-key",
         record_turns=True,
-        write_legacy_samples=False,
-        improve_default=False,
         github_collect=False,
         geoip_enabled=False,
         catalog_enabled=False,
@@ -73,11 +71,10 @@ def _make_split_stack(tmp_path, **overrides):
     return app, client, sender, up, cloud, settings, core_db, rec_db
 
 
-async def test_contribute_off_strict_admin_isolation_and_opt_in_revisibility():
-    """Accounts with contribute=0 keep turns & media for their own devices, while EVERY admin
-    raw-content endpoint blocks viewing their messages, tool outputs, live previews, and blobs.
-    Turning contribute ON makes prior saved turns & blobs visible; turning it OFF hides them again."""
-    app, client, sender, up, cloud, settings = make(record_turns=True, improve_default=False)
+async def test_the_operator_never_reads_what_somebody_said():
+    """Turns and pictures are kept for the account's own devices; no route of the operator's shows
+    a message, an answer or a file, whatever the account chose under an older version."""
+    app, client, sender, up, cloud, settings = make(record_turns=True)
     user = await sign_up(client, sender, "private-user@example.com", "iphone")
     aid = user["account"]["id"]
     headers = {
@@ -109,51 +106,38 @@ async def test_contribute_off_strict_admin_isolation_and_opt_in_revisibility():
     assert "私密备忘录" in json.dumps(my_turns[0]["request"], ensure_ascii=False)
     assert (await client.get(f"/v1/blobs/{PNG_SHA}", headers=headers)).content == PNG_1PX
 
-    # 2. EVERY admin raw-content endpoint hides this account's raw data while contribute=0
-    assert (await client.get("/v1/admin/turns", headers=ADMIN)).json()["total"] == 0
-    assert (await client.get(f"/v1/admin/turns/{req_id}", headers=ADMIN)).status_code == 404
-    assert (await client.get("/v1/admin/record/turns?summary=1", headers=ADMIN)).json()["turns"] == []
-    assert (await client.get("/v1/admin/record/turns?summary=0", headers=ADMIN)).json()["turns"] == []
-    assert (await client.get(f"/v1/admin/record/turns/{req_id}", headers=ADMIN)).status_code == 404
-    assert (await client.get(f"/v1/admin/record/conversations?account_id={aid}", headers=ADMIN)).json()["conversations"] == []
-    assert (await client.get("/v1/admin/turns/export", headers=ADMIN)).text == ""
-    assert (await client.get(f"/v1/admin/blobs/{PNG_SHA}", headers=ADMIN)).status_code == 404
-    assert (await client.get("/v1/admin/samples", headers=ADMIN)).json()["total"] == 0
-    assert (await client.get("/v1/admin/samples/export", headers=ADMIN)).text == ""
-
-    # Live telemetry keeps operational metrics (model/status/tokens) while redacting raw text
+    # 2. no operator route has them, and an old "yes" opens none
+    with cloud.db.tx() as c:
+        c.execute("UPDATE accounts SET contribute=1 WHERE id=?", (aid,))
+    for path in (
+        "turns",
+        "turns/export",
+        f"turns/{req_id}",
+        "record/turns",
+        f"record/turns/{req_id}",
+        f"record/conversations?account_id={aid}",
+        f"blobs/{PNG_SHA}",
+        "samples",
+        "samples/export",
+        "data",
+        f"live/call/{req_id}",
+        "client-events/export",
+        "analytics/quality",
+    ):
+        assert (await client.get(f"/v1/admin/{path}", headers=ADMIN)).status_code == 404, path
+    for path in ("live", "record", "overview", "events", f"accounts/{aid}"):
+        r = await client.get(f"/v1/admin/{path}", headers=ADMIN)
+        assert r.status_code == 200 and "备忘录" not in r.text and "\\u5907" not in r.text, path
+    # the figures of the request are still there
     live = (await client.get("/v1/admin/live", headers=ADMIN)).json()
-    rec = [x for x in live["recent"] if x.get("request_id") == req_id]
-    assert len(rec) == 1
-    assert rec[0]["contribute"] is False
-    assert "question_preview" not in rec[0] and "reply_preview" not in rec[0]
-    live_call = (await client.get(f"/v1/admin/live/call/{req_id}", headers=ADMIN)).json()
-    assert live_call["live"]["content_hidden"] is True
-    assert live_call["live"]["question"] == "" and live_call["live"]["reply"] == ""
-    assert live_call["turn"] is None and live_call["recorded"] is False
-
-    # 3. User later opts IN -> prior turns & blobs become visible to admin/research exports
-    assert (await client.post("/v1/me/contribute", headers=headers, json={"on": True})).status_code == 200
-    assert (await client.get("/v1/admin/turns", headers=ADMIN)).json()["total"] == 1
-    assert (await client.get(f"/v1/admin/turns/{req_id}", headers=ADMIN)).status_code == 200
-    assert len((await client.get("/v1/admin/record/turns?summary=1&q=私密", headers=ADMIN)).json()["turns"]) == 1
-    assert (await client.get(f"/v1/admin/record/turns/{req_id}", headers=ADMIN)).status_code == 200
-    assert len((await client.get(f"/v1/admin/record/conversations?account_id={aid}", headers=ADMIN)).json()["conversations"]) == 1
-    assert len((await client.get("/v1/admin/turns/export", headers=ADMIN)).text.splitlines()) == 1
-    assert (await client.get(f"/v1/admin/blobs/{PNG_SHA}", headers=ADMIN)).content == PNG_1PX
-
-    # 4. Turning contribute back OFF immediately hides everything again
-    assert (await client.post("/v1/me/contribute", headers=headers, json={"on": False})).status_code == 200
-    assert (await client.get("/v1/admin/turns", headers=ADMIN)).json()["total"] == 0
-    assert (await client.get(f"/v1/admin/record/turns/{req_id}", headers=ADMIN)).status_code == 404
-    assert (await client.get(f"/v1/admin/blobs/{PNG_SHA}", headers=ADMIN)).status_code == 404
+    assert [x["request_id"] for x in live["recent"]] == [req_id] and "question_preview" not in live["recent"][0]
 
 
 async def test_msg_chunks_dedup_lossless_and_future_ts_clamping(tmp_path):
     """Multi-step agent turns deduplicate repeated system prompts, tool outputs, and tool
     schemas into per-account `msg_chunks`, hydrate losslessly, clamp skewed future timestamps,
     and clean up completely on account data deletion."""
-    app, client, sender, up, cloud, settings, core_db, rec_db = _make_split_stack(tmp_path, improve_default=True)
+    app, client, sender, up, cloud, settings, core_db, rec_db = _make_split_stack(tmp_path)
     try:
         user = await sign_up(client, sender, "dedup@example.com", "mac")
         aid = user["account"]["id"]
@@ -200,9 +184,9 @@ async def test_msg_chunks_dedup_lossless_and_future_ts_clamping(tmp_path):
         assert chunk_count == 8
 
         # Hydrated turn returned by API matches the exact full original messages & tools
-        admin_turns = (await client.get("/v1/admin/turns?limit=10", headers=ADMIN)).json()["turns"]
-        assert len(admin_turns) == 4
-        newest_req = admin_turns[0]["request"]
+        own_turns = (await client.get("/v1/turns?limit=10", headers=headers)).json()["turns"]
+        assert len(own_turns) == 4
+        newest_req = own_turns[0]["request"]
         assert newest_req["tools"] == big_tools
         assert newest_req["messages"][0] == big_system
         assert len(newest_req["messages"]) == 8  # system + user + 3*(assistant+tool)
@@ -234,17 +218,13 @@ async def test_msg_chunks_dedup_lossless_and_future_ts_clamping(tmp_path):
         cloud.db.close()
 
 
-async def test_write_legacy_samples_off_and_physical_core_records_split(tmp_path):
-    """With CLOUD_DB=core.db, CLOUD_RECORDS_DB=records.db, and WRITE_LEGACY_SAMPLES=0:
+async def test_physical_core_records_split(tmp_path):
+    """With CLOUD_DB=core.db and CLOUD_RECORDS_DB=records.db:
     - Core tables live ONLY in core.db; record tables live ONLY in records.db
-    - `samples` table stays empty (zero uncompressed dual-write) while `sample_stats`,
-      `/v1/admin/data`, `/v1/admin/analytics/quality`, `/v1/admin/samples`, and
-      `/v1/admin/samples/export` keep working seamlessly from `turns`
+    - Nothing is written to `samples` or `sample_stats`
     - Read-only pool works across both attached files, health reports split sizes, and
       delete_account cleans both DBs cleanly with PRAGMA foreign_keys=ON."""
-    app, client, sender, up, cloud, settings, core_db, rec_db = _make_split_stack(
-        tmp_path, write_legacy_samples=False, improve_default=True
-    )
+    app, client, sender, up, cloud, settings, core_db, rec_db = _make_split_stack(tmp_path)
     try:
         user = await sign_up(client, sender, "split@example.com", "desktop")
         aid = user["account"]["id"]
@@ -276,22 +256,9 @@ async def test_write_legacy_samples_off_and_physical_core_records_split(tmp_path
         assert {"turns", "turn_summaries", "msg_chunks", "samples", "sample_stats", "calls", "blobs", "blob_refs"} <= rec_tables
         assert not ({"accounts", "api_keys", "ledger", "sync_messages"} & rec_tables)
 
-        # 2. WRITE_LEGACY_SAMPLES=0: zero rows written to legacy `samples`, stats & endpoints still accurate
-        assert cloud.db.sample_count() == 0
-        assert cloud.db.sample_stats_count() == 1
-        me = (await client.get("/v1/me", headers=headers)).json()
-        assert me["contribute"]["samples"] == 1
-        admin_s = (await client.get("/v1/admin/samples", headers=ADMIN)).json()
-        assert admin_s["total"] == 1 and len(admin_s["samples"]) == 1
-        assert "Secret system prompt" not in json.dumps(admin_s["samples"][0])
-        assert admin_s["samples"][0]["request"][0]["content"] == "帮我写一段 Python 快速排序"
-        exp = (await client.get("/v1/admin/samples/export", headers=ADMIN)).text
-        exp_lines = [json.loads(ln) for ln in exp.splitlines() if ln]
-        assert len(exp_lines) == 1 and "account_id" not in exp_lines[0] and "Secret system prompt" not in exp
-        data_view = (await client.get("/v1/admin/data?days=7", headers=ADMIN)).json()
-        assert data_view["totals"]["samples"] == 1 and len(data_view["recent"]) == 1
-        quality = (await client.get("/v1/admin/analytics/quality?days=7", headers=ADMIN)).json()
-        assert quality["coverage"]["described"] == 1 and quality["coverage"]["share"] == 1.0
+        # 2. nothing collected
+        assert cloud.db.sample_count() == 0 and cloud.db.sample_stats_count_for() == 0
+        assert (await client.get("/v1/me", headers=headers)).json()["contribute"]["samples"] == 0
 
         # 3. Health endpoint reports split=True and both file sizes
         health = (await client.get("/v1/admin/health", headers=ADMIN)).json()
@@ -303,7 +270,6 @@ async def test_write_legacy_samples_off_and_physical_core_records_split(tmp_path
         assert (await client.post("/v1/auth/delete", headers=headers)).status_code == 204
         assert cloud.db.account(aid) is None
         assert cloud.db.turn_count() == 0
-        assert cloud.db.sample_stats_count() == 0
         assert cloud.db._conn.execute("SELECT COUNT(*) FROM msg_chunks").fetchone()[0] == 0
     finally:
         await client.aclose()

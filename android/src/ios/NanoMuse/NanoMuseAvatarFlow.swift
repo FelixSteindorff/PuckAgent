@@ -116,18 +116,21 @@ final class NanoMuseAvatarFlow: ObservableObject {
 
     enum Stage: Equatable {
         case idle
-        /// The relay would charge the allowance: the cost card is up.
+        /// What it takes is shown, or being asked: the cost card is up.
         case confirming(session: String, description: String)
         /// Candidates are being drawn or waiting to be picked.
         case choosing(session: String, description: String)
         /// One was picked; the poses are being drawn.
         case finalizing(session: String, description: String, chosen: Int)
+        /// No image model is chosen on the server: the card leads to the page where one is.
+        case noModel(session: String)
         /// The new face is on: the share card is up until dismissed.
         case done(session: String, description: String)
 
         var session: String? {
             switch self {
             case .idle: return nil
+            case .noModel(let s): return s
             case .confirming(let s, _), .choosing(let s, _), .finalizing(let s, _, _), .done(let s, _): return s
             }
         }
@@ -153,6 +156,7 @@ final class NanoMuseAvatarFlow: ObservableObject {
     func rebind(from draft: String, to real: String) {
         switch stage {
         case .confirming(let s, let d) where s == draft: stage = .confirming(session: real, description: d)
+        case .noModel(let s) where s == draft: stage = .noModel(session: real)
         case .choosing(let s, let d) where s == draft: stage = .choosing(session: real, description: d)
         case .finalizing(let s, let d, let c) where s == draft: stage = .finalizing(session: real, description: d, chosen: c)
         case .done(let s, let d) where s == draft: stage = .done(session: real, description: d)
@@ -164,7 +168,7 @@ final class NanoMuseAvatarFlow: ObservableObject {
     var statusLine: String? {
         switch stage {
         case .choosing: return studio.phase == .drawing ? AppLocalized("Generating options") : nil
-        case .finalizing: return AppLocalized("Finalizing avatar")
+        case .finalizing: return studio.headerStatus ?? AppLocalized("Finalizing avatar")
         default: return nil
         }
     }
@@ -185,21 +189,19 @@ final class NanoMuseAvatarFlow: ObservableObject {
         self.vm = vm
         // The first conversation's "what should I call you?" is not answered by this.
         if NanoMuseFirstConversation.shared.isBound(to: session) { NanoMuseFirstConversation.shared.dismissChooser() }
-        if let reason = studio.cannotDrawReason {
-            vm.nmLocalTurn(user: text, assistant: String(format: AppLocalized("I can't draw a new look yet: %@"), reason))
-            return true
-        }
         if studio.isBusy {
             vm.nmLocalTurn(user: text, assistant: AppLocalized("Give me a moment. I'm still drawing the last one."))
             return true
         }
-        if studio.usesOwnKey {
-            vm.nmLocalTurn(user: text, assistant: String(format: AppLocalized("I'm drawing a few takes on \"%@\" now. Pictures take a little while; I'll tell you when they're ready."), desc))
-            begin(session: session, description: desc)
-        } else {
-            vm.nmLocalTurn(user: text)
-            studio.refreshEstimate()
-            stage = .confirming(session: session, description: desc)
+        vm.nmLocalTurn(user: text)
+        stage = .confirming(session: session, description: desc)
+        studio.description = desc
+        studio.style = .muse
+        Task {
+            guard !(await studio.prepare()), case .confirming(let here, _) = stage else { return }
+            stage = studio.obstacle == .noModel ? .noModel(session: here) : .idle
+            let why = studio.lastError ?? AppLocalized("Your server cannot be reached right now.")
+            self.vm?.nmLocalTurn(assistant: String(format: AppLocalized("I can't draw a new look yet: %@"), why))
         }
         return true
     }
@@ -208,7 +210,9 @@ final class NanoMuseAvatarFlow: ObservableObject {
     func confirmDraw() {
         guard case .confirming(let session, let desc) = stage else { return }
         vm?.nmLocalTurn(assistant: String(format: AppLocalized("I'm drawing a few takes on \"%@\" now. Pictures take a little while; I'll tell you when they're ready."), desc))
-        begin(session: session, description: desc)
+        announcedRound = false
+        stage = .choosing(session: session, description: desc)
+        studio.draw()
     }
 
     /// "Not now" on the cost card, "Keep current" under the options.
@@ -221,16 +225,6 @@ final class NanoMuseAvatarFlow: ObservableObject {
         if case .done = stage { stage = .idle }
     }
 
-    private func begin(session: String, description: String) {
-        announcedRound = false
-        if studio.start(description: description, style: .muse) {
-            stage = .choosing(session: session, description: description)
-        } else {
-            stage = .idle
-            vm?.nmLocalTurn(assistant: String(format: AppLocalized("I can't draw a new look yet: %@"), studio.lastError ?? AppLocalized("The pictures did not come through. Try again in a minute.")))
-        }
-    }
-
     /// A tap on a candidate, or a typed "the second one".
     func choose(_ index: Int, typed: String? = nil) {
         guard case .choosing(let session, let desc) = stage, index >= 0, index < studio.candidates.count else { return }
@@ -240,14 +234,8 @@ final class NanoMuseAvatarFlow: ObservableObject {
         stage = .finalizing(session: session, description: desc, chosen: index)
         let line = typed ?? String(format: AppLocalized("Option %d"), index + 1)
         let fence = NanoMuseFences.fence(Self.blockOptions, ["desc": desc, "chosen": index, "files": files])
-        var reply = String(format: AppLocalized("Done. My new look is on. I'm %@ now."), desc)
-        // With a video model set the clips follow in the background (NanoMuseAvatarMotion); say so,
-        // as Android's `nm_avatar_clips_coming` does.
-        if NanoMuseAvatarMotion.shared.enabled {
-            reply += " " + AppLocalized("I'll also make four short clips so I can move. That takes a few minutes in the background, through your video model.")
-        }
+        let reply = AppLocalized("Good choice. Your server is drawing the other poses now. I'll wear the new look as soon as they are done.")
         vm?.nmLocalTurn(user: line, assistant: reply + "\n\n" + fence)
-        appendMemory(desc)
     }
 
     func regenerate(typed: String? = nil) {
@@ -265,11 +253,17 @@ final class NanoMuseAvatarFlow: ObservableObject {
         case (.choosing, .describe):
             // Every candidate failed; the studio went back to describe.
             if let error = studio.lastError {
-                vm?.nmLocalTurn(assistant: AppLocalized("The pictures did not come through. Check the image model under the agent page → Avatar studio and try again.") + "\n" + error)
+                vm?.nmLocalTurn(assistant: AppLocalized("The pictures did not come through. Check the image model under Settings › Models and try again.") + "\n" + error)
             }
             stage = .idle
         case (.finalizing(let session, let desc, _), .finished):
             stage = .done(session: session, description: desc)
+            vm?.nmLocalTurn(assistant: String(format: AppLocalized("Done. My new look is on. I'm %@ now."), desc))
+            appendMemory(desc)
+        case (.finalizing, .describe):
+            // The poses failed, or the server did not take the choice.
+            vm?.nmLocalTurn(assistant: AppLocalized("The new look did not get finished. I keep the one I have.") + (studio.lastError.map { "\n" + $0 } ?? ""))
+            stage = .idle
         default:
             break
         }
@@ -322,7 +316,6 @@ struct NanoMuseAvatarOptionsCard: View {
                             } else {
                                 VStack(spacing: 4) {
                                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
-                                    Button(AppLocalized("Retry")) { studio.retry(index) }.font(.footnote)
                                 }
                             }
                         }
@@ -336,12 +329,19 @@ struct NanoMuseAvatarOptionsCard: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .disabled(candidate.image == nil)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(String(format: AppLocalized("Option %d"), index + 1)))
+                    .accessibilityValue(Text(candidate.words))
+                    .accessibilityAddTraits(.isButton)
                 }
             }
             if studio.phase == .pick {
                 HStack(spacing: 10) {
                     Button(AppLocalized("Again")) { flow.regenerate() }
+                    if studio.candidates.contains(where: { $0.image == nil }) {
+                        Button(AppLocalized("Draw the missing ones again")) { studio.fill() }
+                    }
                     Spacer()
                     Button(AppLocalized("Keep current")) { flow.cancel() }
                 }
@@ -354,7 +354,33 @@ struct NanoMuseAvatarOptionsCard: View {
     }
 }
 
-/// The relay's price before anything is drawn (own-key phones never see it).
+/// No image model on the server: the way to the page where one is chosen.
+struct NanoMuseAvatarNoModelCard: View {
+    @ObservedObject private var flow = NanoMuseAvatarFlow.shared
+    @State private var shown = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(AppLocalized("Choose an image model")) { shown = true }
+                .buttonStyle(.borderedProminent)
+                .tint(NanoMuseTones.button)
+            Button(AppLocalized("Not now")) { flow.cancel() }
+        }
+        .font(.footnote.weight(.medium))
+        .padding(12)
+        .background(NanoMuseTones.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .sheet(isPresented: $shown, onDismiss: { flow.cancel() }) {
+            NavigationStack {
+                NanoMuseModelsView()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) { Button(AppLocalized("Done")) { shown = false } }
+                    }
+            }
+        }
+    }
+}
+
+/// What a new face takes, before anything is drawn.
 struct NanoMuseAvatarCostCard: View {
     @ObservedObject private var studio = NanoMuseAvatarStudioModel.shared
     @ObservedObject private var flow = NanoMuseAvatarFlow.shared
@@ -362,31 +388,18 @@ struct NanoMuseAvatarCostCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(AppLocalized("Before drawing")).font(.subheadline.weight(.semibold))
-            let what = studio.costWhat
-            if studio.estimating {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(AppLocalized("Checking today's allowance…")).foregroundStyle(.secondary) }
+            if studio.estimating || studio.cost == nil {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(AppLocalized("Asking your server…")).foregroundStyle(.secondary) }
                     .font(.footnote)
-            } else if let e = studio.estimate {
-                if e.unlimited {
-                    Text(what + ".").font(.footnote)
-                } else {
-                    Text(String(format: AppLocalized("%@: about ¥%@ from your allowance."), what, NanoMuseFaceCostSheet.money(e.cny))).font(.footnote)
-                    if let left = e.leftCny {
-                        Text(String(format: AppLocalized("You have ¥%@ of the allowance left."), NanoMuseFaceCostSheet.money(left))).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if !e.affordable {
-                        Text(AppLocalized("That is more than what is left. Invite a friend for more allowance, or wait for tomorrow's share."))
-                            .font(.footnote).foregroundStyle(.red)
-                    }
-                }
+                    .accessibilityElement(children: .combine)
             } else {
-                Text(String(format: AppLocalized("%@. Today's allowance could not be checked right now."), what)).font(.footnote)
+                Text(studio.costLine).font(.footnote).foregroundStyle(studio.cost?.affordable == false ? Color.red : Color.primary)
             }
             HStack(spacing: 10) {
-                Button(studio.estimate?.affordable == false ? AppLocalized("Try anyway") : AppLocalized("Draw it")) { flow.confirmDraw() }
+                Button(studio.cost?.affordable == false ? AppLocalized("Try anyway") : AppLocalized("Draw it")) { flow.confirmDraw() }
                     .buttonStyle(.borderedProminent)
                     .tint(NanoMuseTones.button)
-                    .disabled(studio.estimating)
+                    .disabled(studio.estimating || studio.cost == nil)
                 Button(AppLocalized("Not now")) { flow.cancel() }
             }
             .font(.footnote.weight(.medium))

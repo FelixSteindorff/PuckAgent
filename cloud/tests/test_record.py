@@ -34,6 +34,7 @@ def relay(tmp_path, **overrides):
     from nanomuse_cloud.config import Settings
 
     up = fake_upstream()
+    overrides.setdefault("record_turns", True)  # off unless a relay asks for it
     settings = Settings(
         database=":memory:",
         secret="test-secret",
@@ -239,8 +240,8 @@ def test_account_totals_seek_only_its_calls_and_distinct_files(tmp_path, split):
         "own": 1,
         "partial": 1,
         "turns": 1,
-        "files": 2,
-        "store_bytes": 10,
+        "files": 1,  # the face wears the other one: deleting the record leaves it
+        "store_bytes": 3,
     }
     assert not any(reader.record_totals(0, "empty").values())
     assert reader.account_blob_bytes("empty") == 0
@@ -360,19 +361,7 @@ async def test_every_cloud_turn_is_kept_whole_and_read_back_by_the_account(tmp_p
     assert (await client.get(f"/v1/blobs/{PNG_SHA}", headers=theirs)).status_code == 404
     assert (await client.head(f"/v1/blobs/{PNG_SHA}", headers=theirs)).status_code == 404
 
-    # switch off: the operator sees aggregate storage totals, never raw turns or media blobs
-    assert (await client.get("/v1/admin/turns", headers=ADMIN)).json()["total"] == 0
-    assert (await client.get("/v1/admin/turns/export", headers=ADMIN)).text == ""
-    assert (await client.get(f"/v1/admin/blobs/{PNG_SHA}", headers=ADMIN)).status_code == 404
-    # once the account opts in, its prior saved turns and media become visible to the operator
-    assert (await client.post("/v1/me/contribute", headers=headers, json={"on": True})).status_code == 200
-    got = (await client.get("/v1/admin/turns", headers=ADMIN)).json()
-    assert got["total"] == 2 and got["turns"][1]["account_id"] == data["account"]["id"] and "ip" in got["turns"][1]["meta"]
-    assert (await client.get(f"/v1/admin/turns?account_id={other['account']['id']}", headers=ADMIN)).json()["total"] == 0
-    r = await client.get("/v1/admin/turns/export", headers=ADMIN)
-    lines = [json.loads(ln) for ln in r.text.splitlines() if ln]
-    assert len(lines) == 2 and {ln["id"] for ln in lines} == {t["id"] for t in turns} and all("account_id" in ln for ln in lines)
-    assert (await client.get(f"/v1/admin/blobs/{PNG_SHA}", headers=ADMIN)).content == PNG_1PX
+    # the operator has the figures
     view = (await client.get("/v1/admin/record?days=3", headers=ADMIN)).json()
     assert view["on"] is True and view["keep_days"] == 0 and view["media_cap_bytes"] == 50 * 1024**3
     assert view["totals"] == {
@@ -388,8 +377,6 @@ async def test_every_cloud_turn_is_kept_whole_and_read_back_by_the_account(tmp_p
     }
     assert len(view["days"]) == 3 and view["days"][-1]["turns"] == 2 and view["days"][-1]["media"] == 1
     assert view["days"][-1]["questions"] == 1 and view["questions"]["n"] == 1 and view["questions"]["pending"] == 0
-    # the training view is untouched by all this: the turns happened while the switch was off
-    assert (await client.get("/v1/admin/samples", headers=ADMIN)).json()["total"] == 0
 
 
 async def test_a_slower_record_cannot_list_an_older_turn_above_a_newer_one(tmp_path, monkeypatch):
@@ -711,6 +698,95 @@ async def test_a_relay_that_keeps_no_record(tmp_path):
     assert cloud.sweep_record() == {"turns": 0, "files": 1, "trimmed": 0}
     assert (await client.get(f"/v1/blobs/{PNG_SHA}", headers=ha)).status_code == 404 and not cloud.media.has(PNG_SHA)
     assert (await client.get(f"/v1/blobs/{named_sha}", headers=ha)).content == named
+
+
+def test_the_record_is_off_unless_asked_for(monkeypatch):
+    from nanomuse_cloud.config import Settings
+
+    for value, on in ((None, False), ("", False), ("0", False), ("1", True)):
+        monkeypatch.delenv("RECORD_TURNS", raising=False)
+        if value is not None:
+            monkeypatch.setenv("RECORD_TURNS", value)
+        assert Settings().record_turns is on, value
+
+
+async def test_a_record_switched_off_stays_readable_and_goes_when_asked(tmp_path):
+    app, client, sender, up, cloud = relay(tmp_path)
+    a = await sign_up(client, sender, identifier="was-on@example.com")
+    ha = {"Authorization": f"Bearer {a['api_key']}"}
+    account = a["account"]["id"]
+    msgs = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": PNG_URL}}]}]
+
+    async def ask() -> None:
+        r = await client.post("/v1/chat/completions", headers=ha, json={"model": "qwen3.8-27b", "messages": msgs})
+        assert r.status_code == 200
+        await settled(app)
+
+    await ask()
+    # a file of a synced chat and a clip of the face, beside the record's picture
+    files = {"sync:chat-1": b"in a chat", "profile": b"a clip"}
+    for owner, data in files.items():
+        sha = hashlib.sha256(data).hexdigest()
+        assert (await client.put(f"/v1/blobs/{sha}", headers={**ha, "Content-Type": "image/png"}, content=data)).status_code == 200
+        cloud.db.set_blob_refs(account, owner, [sha])
+
+    object.__setattr__(cloud.s, "record_turns", False)
+    await ask()
+    record = (await client.get("/v1/me", headers=ha)).json()["contribute"]["record"]
+    assert record["on"] is False and record["turns"] == 1 and record["files"] == 1  # none new, the old one named
+    turns = (await client.get("/v1/turns", headers=ha)).json()["turns"]
+    assert len(turns) == 1 and (await client.get(f"/v1/turns/{turns[0]['id']}", headers=ha)).status_code == 200
+    assert (await client.get("/v1/admin/record", headers=ADMIN)).json()["totals"]["n"] == 1
+    cloud.db._conn.execute("UPDATE blobs SET last_used_at=last_used_at-30*86400")
+    assert cloud.sweep_record() == {"turns": 0, "files": 0, "trimmed": 0}  # nothing goes by itself
+
+    assert (await client.delete("/v1/me/samples", headers=ha)).json() == {"deleted": 0, "turns": 1, "files": 1}
+    assert not cloud.media.has(PNG_SHA)
+    for data in files.values():  # the chat keeps its picture, the face its clip
+        assert (await client.get(f"/v1/blobs/{hashlib.sha256(data).hexdigest()}", headers=ha)).content == data
+    assert (await client.post("/v1/auth/delete", headers=ha)).status_code == 204
+    assert not any(cloud.media.has(hashlib.sha256(d).hexdigest()) for d in files.values())
+
+
+async def test_the_days_also_count_for_a_record_switched_off(tmp_path):
+    app, client, sender, up, cloud = relay(tmp_path, record_keep_days=7)
+    a = await sign_up(client, sender, identifier="days@example.com")
+    ha = {"Authorization": f"Bearer {a['api_key']}"}
+    body = {"model": "qwen3.8-27b", "messages": [{"role": "user", "content": "hi"}]}
+    assert (await client.post("/v1/chat/completions", headers=ha, json=body)).status_code == 200
+    await settled(app)
+    object.__setattr__(cloud.s, "record_turns", False)
+    assert cloud.sweep_record()["turns"] == 0
+    cloud.db._conn.execute("UPDATE turns SET ts=ts-8*86400")
+    assert cloud.sweep_record()["turns"] == 1 and cloud.db.turn_count() == 0
+
+
+async def test_files_of_chats_synced_long_ago_survive_the_switch(tmp_path):
+    """Chats synced before the relay wrote a reference for each file: the first sweep of a
+    relay without a record names them instead of taking them for loose uploads."""
+    app, client, sender, up, cloud = relay(tmp_path, record_turns=False)
+    a = await sign_up(client, sender, identifier="long-ago@example.com")
+    ha = {"Authorization": f"Bearer {a['api_key']}"}
+    shas = {}
+    for name in ("chat", "loose"):
+        data = name.encode()
+        shas[name] = hashlib.sha256(data).hexdigest()
+        assert (await client.put(f"/v1/blobs/{shas[name]}", headers={**ha, "Content-Type": "image/png"}, content=data)).status_code == 200
+    chat = {"cid": "chat-long-ago", "kind": "side", "title": "t", "created_at": 1738000000, "updated_at": 1738000000}
+    message = {
+        "mid": "message-long-ago",
+        "cid": chat["cid"],
+        "role": "user",
+        "text": "look",
+        "created_at": 1738000000,
+        "attachments": [{"name": "a.png", "mime": "image/png", "size": 4, "sha256": shas["chat"]}],
+    }
+    r = await client.post("/v1/sync/changes", headers=ha, json={"device": "phone-1", "conversations": [chat], "messages": [message]})
+    assert r.status_code == 200 and r.json()["accepted"] == 2, r.text
+    assert cloud.db._conn.execute("DELETE FROM blob_refs WHERE owner LIKE 'sync:%'").rowcount == 1
+    cloud.db._conn.execute("UPDATE blobs SET last_used_at=last_used_at-30*86400")
+    assert cloud.sweep_record() == {"turns": 0, "files": 1, "trimmed": 0}
+    assert cloud.media.has(shas["chat"]) and not cloud.media.has(shas["loose"])
 
 
 async def test_the_faces_clips_travel_with_the_profile(tmp_path):

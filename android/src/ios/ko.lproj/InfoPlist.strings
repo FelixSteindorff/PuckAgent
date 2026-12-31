@@ -13,14 +13,14 @@
 "NSHealthUpdateUsageDescription" = "Puck는 AI 에이전트가 걸음 수, 체중, 수분 섭취량 등의 건강 데이터를 기록할 수 있도록 건강 쓰기 접근 권한을 사용합니다.";
 "NSContactsUsageDescription" = "Puck는 AI 에이전트가 연락처를 검색, 조회, 관리할 수 있도록 연락처 접근 권한을 사용합니다.";
 "NSAppleMusicUsageDescription" = "Puck는 AI 에이전트가 음악 보관함을 검색하고 재생을 제어할 수 있도록 미디어 보관함 접근 권한을 사용합니다.";
-"NSMicrophoneUsageDescription" = "Puck는 채팅에서 음성 텍스트 변환 입력을 위해 마이크 접근 권한이 필요합니다.";
+"NSMicrophoneUsageDescription" = "Puck는 말하는 동안 음성 메시지를 녹음하고 Puck와 통화하고 채팅에서 음성을 텍스트로 입력하기 위해 마이크를 사용합니다.";
 "NSSpeechRecognitionUsageDescription" = "Puck는 음성을 텍스트 메시지로 변환하기 위해 음성 인식을 사용합니다.";
 "NSHomeKitUsageDescription" = "Puck는 AI 에이전트가 스마트 홈 액세서리를 조회하고 제어할 수 있도록 HomeKit 접근 권한을 사용합니다.";
 "NSAlarmKitUsageDescription" = "Puck는 AI 에이전트가 알람과 타이머를 설정할 수 있도록 AlarmKit을 사용합니다.";
-"NSLocalNetworkUsageDescription" = "Puck는 디버그 서버를 위해, 그리고 AI 에이전트가 사용자의 네트워크에 있는 서비스에 접근할 수 있도록 로컬 네트워크를 사용합니다."; /* Puck: the app has no VM; the sentence matches Info.plist */
+"NSLocalNetworkUsageDescription" = "Puck는 Puck와의 통화와 디버그 서버를 위해, 그리고 AI 에이전트가 사용자의 네트워크에 있는 서비스에 접근할 수 있도록 로컬 네트워크를 사용합니다."; /* Puck: the app has no VM; the sentence matches Info.plist */
 
 /* Puck: the keys Info.plist declares but this file lacked, so the prompt is in the person's language */
 "NFCReaderUsageDescription" = "Puck는 AI 에이전트가 사용자를 대신해 NFC 태그를 읽고 쓸 수 있도록 NFC를 사용합니다.";
 "NSBluetoothAlwaysUsageDescription" = "Puck는 AI 에이전트가 사용자를 대신해 주변 BLE 기기를 검색하고 연결하여 통신할 수 있도록 Bluetooth를 사용합니다.";
 "NSBluetoothPeripheralUsageDescription" = "Puck는 AI 에이전트가 사용자를 대신해 주변 BLE 기기를 검색하고 연결하여 통신할 수 있도록 Bluetooth를 사용합니다.";
-"NSFaceIDUsageDescription" = "Puck는 잠긴 채팅 세션을 보호하기 위해 Face ID를 사용하며, 사용자만 그 내용을 볼 수 있습니다.";
+"NSFaceIDUsageDescription" = "Puck은 Face ID를 사용하여 본인만 저장된 로그인을 승인하고 잠긴 채팅을 볼 수 있게 합니다.";

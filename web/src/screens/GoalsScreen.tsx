@@ -20,7 +20,6 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { Sheet } from "../components/Sheet";
-import { StarNudgeOnce } from "../components/StarNudge";
 import { useT } from "../i18n";
 import { CADENCES, CATEGORIES, WEEKDAYS, categoryOf, describeCadence, dueLabel, joinCadence, ordinal, splitCadence, waitingLabel, weekdayName } from "../goals";
 import { useStore } from "../store";
@@ -76,13 +75,10 @@ export function GoalsView({ creating, setCreating }: { creating: boolean; setCre
     }
   };
 
-  // a goal just marked done: the moment for a word about a star (contract C1), when the policy allows
-  const [goalDone, setGoalDone] = useState(false);
   const toggleDone = async (g: Goal) => {
     try {
       const done = g.status !== "done";
       await api.patchGoal(g.id, { status: done ? "done" : "active" });
-      if (done) setGoalDone(true);
       void refreshGoals();
     } catch (e) {
       toast((e as Error).message);
@@ -117,7 +113,6 @@ export function GoalsView({ creating, setCreating }: { creating: boolean; setCre
           </section>
         )}
 
-        <StarNudgeOnce moment="goal_done" due={goalDone} className="mx-4 mb-3" />
         <SectionHeader label={t("Tracking")} dot onAdd={() => createRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
         {tracked.length === 0 ? (
           <p className="px-5 pb-3 text-[13px] text-muted">{t("Nothing tracked yet")}</p>
@@ -164,7 +159,7 @@ export function GoalsView({ creating, setCreating }: { creating: boolean; setCre
           void refreshGoals();
         }}
       />
-      <Sheet open={sheetCategory !== null} onClose={() => setSheetCategory(null)}>
+      <Sheet open={sheetCategory !== null} onClose={() => setSheetCategory(null)} label={sheetCategory ? t("Create a {category} goal", { category: t(sheetCategory.label) }) : undefined}>
         {sheetCategory && (
           <div className="px-1 pb-2">
             <h3 className="text-[20px] font-bold">{t("Create a {category} goal", { category: t(sheetCategory.label) })}</h3>

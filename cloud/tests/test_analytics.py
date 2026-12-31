@@ -112,57 +112,6 @@ def test_tool_names_from_replies_and_chunks_are_joined_distinct_and_cut():
     assert len(an.join_tool_names([f"tool_{i}" for i in range(200)])) <= 400
 
 
-def test_sample_shape_keeps_figures_and_a_hash_never_the_words():
-    request = json.dumps(
-        [
-            {"role": "user", "content": "Plan my trip to Kyoto next week, three days, temples and food"},
-            {"role": "assistant", "content": None, "tool_calls": [{"function": {"name": "web_search", "arguments": "{}"}}]},
-            {"role": "tool", "content": "..."},
-            {
-                "role": "user",
-                "content": [{"type": "text", "text": "  Looks good,   book the  first "}, {"type": "image_url", "image_url": {}}],
-            },
-        ]
-    )
-    row = an.sample_shape("s1", "acc1", 1700000000, "qwen", request, "Done. " * 20, json.dumps({"ua": PHONE_UA}))
-    assert row["sample_id"] == "s1" and row["account_id"] == "acc1" and row["platform"] == "ios"
-    assert row["messages"] == 4 and row["pictures"] == 1 and row["tool_calls"] == 1 and row["hands"] == 0
-    assert row["trivial"] == 0 and row["user_chars"] == len("  Looks good,   book the  first ")
-    assert row["reply_chars"] == 120 and row["bytes"] == len(request) + 120
-    # the hash is of the normalised words: spacing and case do not make a different message
-    again = an.sample_shape("s2", "acc1", 1, "qwen", json.dumps([{"role": "user", "content": "looks good, book the first"}]), "", "{}")
-    assert again["user_hash"] == row["user_hash"] and len(row["user_hash"]) == 16
-    assert not any(word in json.dumps(row) for word in ("Kyoto", "book", "Done"))
-    # a greeting, a bare "test", a message too short to mean anything: trivial
-    for text in ("hi", "你好", "test", "1", ""):
-        assert an.sample_shape("s", "a", 1, "m", json.dumps([{"role": "user", "content": text}]), "x", "{}")["trivial"] == 1, text
-    # a short message late in a conversation, or beside a picture, is not
-    deep = json.dumps([{"role": "user", "content": "first"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "go on"}])
-    assert an.sample_shape("s", "a", 1, "m", deep, "x", "{}")["trivial"] == 0
-    # bad JSON is a row with zeros, not an exception
-    assert an.sample_shape("s", "a", 1, "m", "{not json", "x", "{also bad")["messages"] == 0
-    # the operator's tools make a screen-operation turn
-    hands = json.dumps(
-        [{"role": "user", "content": "open settings"}, {"role": "assistant", "tool_calls": [{"function": {"name": "phone_tap"}}]}]
-    )
-    assert an.sample_shape("s", "a", 1, "m", hands, "x", "{}")["hands"] == 1
-
-
-def test_score_account_tiers():
-    score = an.Analytics.score_account
-    assert score(0, 0, 0, 0, 0, 0, 0) == (0, "low")
-    # thirty useful, distinct, tool-using turns: high
-    s, tier = score(30, 0, 0, 30, 10, 20, 5)
-    assert s >= 60 and tier == "high"
-    # a handful of good turns is not yet high, whatever the score
-    s, tier = score(5, 0, 0, 5, 0, 0, 0)
-    assert tier == "medium"
-    # all trivial: low; half the turns one repeated message: low
-    assert score(20, 20, 0, 20, 0, 0, 0) == (0, "low")
-    assert score(40, 0, 0, 10, 0, 0, 0)[1] == "low"
-    assert 0 <= score(1000, 0, 0, 1000, 1000, 1000, 1000)[0] <= 100
-
-
 def test_percentile_is_nearest_rank():
     assert an.percentile([], 0.5) == 0
     assert an.percentile([5], 0.99) == 5
@@ -217,7 +166,6 @@ def test_live_meter_phases_minutes_and_summary():
     assert meter.running() == [] and meter.counts["ok"] == 1
     for i in range(6):
         call = meter.start("a", "qwen", "android", False)
-        call.contribute = i == 5
         _finish(meter, call, "upstream_timeout" if i == 0 else "ok", ttft_ms=100 * (i + 1))
     assert len(meter.finished) == 5  # the ring keeps the newest
     assert meter.counts["ok"] == 6 and meter.counts["upstream_timeout"] == 1
@@ -229,8 +177,6 @@ def test_live_meter_phases_minutes_and_summary():
     assert s["requests"] == 5 and s["ok"] == 5 and s["errors"] == 0 and s["p50_ttft_ms"] > 0 and s["tokens_out"] == 250
     rec = meter.recent(2)
     assert rec[0]["ts"] >= rec[1]["ts"] and rec[0]["account_id"] == "a" and "question_preview" not in rec[0]
-    rec_with_content = meter.recent(2, include_content=True)
-    assert "question_preview" in rec_with_content[0] and "question_preview" not in rec_with_content[1]
     # warmed rows count in the window like the ones seen live
     fresh = an.LiveMeter()
     assert fresh.warm(meter.finished) == 5 and fresh.summary(now - 600)["requests"] == 5 and fresh.counts["ok"] == 0
@@ -315,7 +261,7 @@ def make_settings(**more) -> Settings:
 @pytest.fixture
 def stack():
     up = fake_upstream()
-    settings = make_settings()
+    settings = make_settings(record_turns=True)
     sender = LogSender()
     cloud = Cloud(settings, Database(":memory:"), sender)
     app = create_app(settings, cloud, upstream_transport=httpx.ASGITransport(app=up))
@@ -676,7 +622,7 @@ async def test_the_analytics_pages_answer_from_the_rows(stack):
     # the clamps
     assert (await client.get("/v1/admin/analytics/usage?days=9999", headers=ADMIN)).json()["days"] == 365
     assert (await client.get("/v1/admin/analytics/usage?days=0", headers=ADMIN)).json()["days"] == 1
-    for path in ("usage", "day", "platforms", "cohorts", "hands", "quality", "abuse"):
+    for path in ("usage", "day", "platforms", "cohorts", "hands", "abuse"):
         assert (await client.get(f"/v1/admin/analytics/{path}")).status_code == 401
 
 
@@ -767,72 +713,6 @@ async def test_the_usage_page_says_how_much_of_the_prompts_the_cache_served(stac
     assert (await client.get("/v1/admin/analytics/usage?days=7", headers=ADMIN)).json()["own_keys"] == []
 
 
-async def test_kept_turns_get_a_shape_row_and_older_ones_are_backfilled(stack):
-    app, client, sender, up, cloud = stack
-    headers, aid = await sign_up(client, sender)
-    assert (await client.post("/v1/me/contribute", headers=headers, json={"on": True})).status_code == 200
-    # three turns kept before 0.28 have no shape row: written straight into `samples`
-    for text in ("hi", "Plan my week around two deadlines and a trip", "Plan my week around two deadlines and a trip"):
-        cloud.db.add_sample(
-            aid, "qwen3.8-27b", json.dumps([{"role": "user", "content": text}]), "Here is a plan " * 5, 10, 20, json.dumps({"ua": PHONE_UA})
-        )
-    assert cloud.db.sample_count() == 3 and cloud.db.sample_stats_count() == 0
-    # a turn kept now carries its row at once
-    r = await client.post(
-        "/v1/chat/completions",
-        headers=headers,
-        json={"model": "qwen3.8-27b", "messages": [{"role": "user", "content": "What is the capital of Peru"}]},
-    )
-    assert r.status_code == 200
-    assert cloud.db.sample_count() == 4 and cloud.db.sample_stats_count() == 1
-
-    analytics = app.state.analytics
-    quality = analytics.quality(7)
-    assert quality["coverage"] == {"samples": 4, "described": 1, "backfill_done": False, "share": 0.25}
-    # the backfill walks newest first, in pages, and remembers where it was; a turn that has
-    # its row already is left as it is
-    assert analytics.backfill_step(2) == 2 and cloud.db.sample_stats_count() == 2
-    assert cloud.db.settings_get("sample_stats.cursor")[0] != [-1, -1]
-    assert analytics.backfill_step(2) == 2 and cloud.db.sample_stats_count() == 4 and analytics.backfill_done is False
-    assert analytics.backfill_step(2) == 0 and analytics.backfill_done is True
-    assert cloud.db.settings_get("sample_stats.cursor")[0] == [-1, -1]
-    # a fresh Analytics (a restart) sees the finished cursor and reads nothing
-    fresh = an.Analytics(cloud, an.LiveMeter(), lambda: None, lambda: {"active": 0, "waiting": 0, "limit": 1})
-    assert fresh.backfill_step(2) == 0 and fresh.backfill_done is True
-
-    quality = (await client.get("/v1/admin/analytics/quality?days=7", headers=ADMIN)).json()
-    assert quality["coverage"]["backfill_done"] is True and quality["coverage"]["share"] == 1.0
-    assert quality["period"]["turns"] == 4 and quality["period"]["accounts"] == 1 and quality["period"]["trivial"] == 1
-    assert quality["period"]["repeated_turns"] == 0  # a message twice is not yet a repeat (three is)
-    assert quality["all_time"]["turns"] == 4 and quality["series"][-1]["turns"] == 4
-    assert sum(t["accounts"] for t in quality["tiers"]) == 1
-    acc = quality["top_accounts"][0]
-    assert (
-        acc["turns"] == 4 and acc["trivial"] == 1 and acc["repeat_share"] == 0.25 and acc["platform"] == "ios" and acc["contribute"] is True
-    )
-    assert acc["tier"] in ("medium", "low") and "identifier" in acc and "hint" in acc
-    assert quality["by_platform"][0]["platform"] == "ios" and quality["by_platform"][0]["turns"] == 4
-    assert not any(word in json.dumps(quality) for word in ("Peru", "deadlines", "plan"))
-    # the person turning the switch off and deleting their turns takes the rows along
-    r = await client.delete("/v1/me/samples", headers=headers)
-    assert r.status_code in (200, 204), r.text
-    assert cloud.db.sample_count() == 0 and cloud.db.sample_stats_count() == 0
-    # a turn whose shape row never got written (the second write failed) is not lost to the
-    # figures: the daily pass finds it by its missing row, and finds nothing the next day
-    cloud.db.add_sample(aid, "qwen3.8-27b", json.dumps([{"role": "user", "content": "Draft the invoice mail"}]), "Sure", 5, 5, "{}")
-    assert cloud.db.sample_count() == 1 and cloud.db.sample_stats_count() == 0
-    assert fresh.describe_missing() == 1 and cloud.db.sample_stats_count() == 1
-    assert fresh.describe_missing() == 0
-    # the pass looks a few days back only (older turns are the paged backfill's): a turn
-    # without its row from before the window is left alone, so the walk stays short
-    cloud.db.add_sample(aid, "qwen3.8-27b", json.dumps([{"role": "user", "content": "An old one"}]), "Yes", 5, 5, "{}")
-    with cloud.db.tx() as c:
-        c.execute(
-            "UPDATE samples SET ts=? WHERE id NOT IN (SELECT sample_id FROM sample_stats)", (int(time.time()) - fresh.REPAIR_WINDOW_S - 60,)
-        )
-    assert cloud.db.sample_count() == 2 and fresh.describe_missing() == 0
-
-
 async def test_the_analytics_loop_warms_the_meter_sweeps_old_calls_and_backfills():
     """The lifespan task: on start the last hour's rows come back into the meter, the
     backfill runs to the end, and rows older than CALLS_KEEP_DAYS go."""
@@ -870,7 +750,10 @@ async def test_the_analytics_loop_warms_the_meter_sweeps_old_calls_and_backfills
     }
     cloud.db.add_call({**base, "ts": now - 120})
     cloud.db.add_call({**base, "ts": now - 3 * 86400})
-    cloud.db.add_sample(aid, "m", json.dumps([{"role": "user", "content": "an old kept turn"}]), "r", 1, 1, "{}")
+    # a turn an older version kept, so the backfill of the turn keys has something to read
+    with cloud.db.tx() as c:
+        c.execute("INSERT INTO samples(id, account_id, ts, model, request, response) VALUES ('s', ?, ?, 'm', '[]', 'r')", (aid, now))
+        c.execute("INSERT INTO sample_stats(sample_id, account_id, ts, turn_start) VALUES ('s', ?, ?, -1)", (aid, now))
     app = create_app(settings, cloud, upstream_transport=httpx.ASGITransport(app=up))
     with TestClient(app):
         meter = app.state.meter
@@ -881,10 +764,10 @@ async def test_the_analytics_loop_warms_the_meter_sweeps_old_calls_and_backfills
         def events_left() -> int:
             return int(cloud.db._conn.execute("SELECT COUNT(*) FROM events").fetchone()[0])
 
-        while time.time() < deadline and (not app.state.analytics.backfill_done or cloud.db.calls_count() > 1 or events_left() > 2):
+        while time.time() < deadline and (not app.state.analytics.keys_done or cloud.db.calls_count() > 1 or events_left() > 2):
             time.sleep(0.05)
         assert meter.summary(now - 3600)["requests"] == 1  # the recent row, back in the meter
-        assert app.state.analytics.backfill_done is True and cloud.db.sample_stats_count() == 1
+        assert app.state.analytics.keys_done is True
         assert cloud.db.calls_count() == 1  # the three-day-old row is gone
         kinds = sorted(str(r["kind"]) for r in cloud.db._conn.execute("SELECT kind FROM events").fetchall())
         assert kinds == ["account.deleted", "sign_in.code"]
@@ -919,58 +802,13 @@ def test_the_pages_read_through_the_read_only_service(tmp_path):
     reads = cloud.reads
     assert reads.db is cloud.db.reader() and reads.db is not cloud.db and reads.s is cloud.s
     assert reads.admin_overview(7)["accounts"]["total"] == 1
-    assert reads.admin_data(7)["accounts"]["total"] == 1
     assert reads.admin_invites()["funnel"]["invited"] == 0
     assert reads.admin_account(aid, 7)["account"]["id"] == aid
-    assert [m["id"] for m in reads.admin_turns()] == []
     with pytest.raises(sqlite3.OperationalError, match="readonly"):
         reads.note(aid, "sign_in.code", "x")
     # a setting the operator changes is the one the next view reads (a fresh copy each time)
     cloud.admin_update_settings({"allowance_cny": 12.5}, actor="test")
     assert cloud.reads.s.allowance_cny == 12.5
-
-
-async def test_the_data_view_sums_tokens_from_the_shape_rows_and_fills_older_ones_in(stack):
-    """The Data view's sums come from `sample_stats`, never from the conversation rows; a
-    shape row written before 0.30 has no tokens (-1) until the tokens backfill copies them
-    from the turn, a page at a time, remembering where it was."""
-    app, client, sender, up, cloud = stack
-    headers, aid = await sign_up(client, sender)
-    assert (await client.post("/v1/me/contribute", headers=headers, json={"on": True})).status_code == 200
-    # two turns kept before 0.30: a shape row each, without tokens
-    for text in ("Plan my week around two deadlines", "Draft the invoice mail"):
-        sid = cloud.db.add_sample(aid, "qwen3.8-27b", json.dumps([{"role": "user", "content": text}]), "Sure " * 10, 100, 50, "{}")
-        cloud.db.add_sample_stats([an.sample_shape(sid, aid, int(time.time()), "qwen3.8-27b", "[]", "", "{}")])
-    assert cloud.db.sample_stats_without_tokens() == 2
-    # a turn kept now carries its tokens at once
-    r = await client.post(
-        "/v1/chat/completions",
-        headers=headers,
-        json={"model": "qwen3.8-27b", "messages": [{"role": "user", "content": "What is the capital of Peru"}]},
-    )
-    assert r.status_code == 200
-    view = cloud.reads.admin_data(7)
-    assert view["tokens_pending"] == 2 and view["totals"]["samples"] == 3
-    fresh_tokens = view["totals"]["prompt_tokens"] + view["totals"]["completion_tokens"]
-    assert fresh_tokens > 0  # the new turn's only; the two older rows count as nothing yet
-    analytics = app.state.analytics
-    assert analytics.tokens_step(2) == 2 and cloud.db.sample_stats_without_tokens() == 1
-    assert cloud.db.settings_get("sample_stats.tokens_cursor")[0] != [-1, -1]
-    assert analytics.tokens_step(2) == 1 and analytics.tokens_done is True
-    assert cloud.db.sample_stats_without_tokens() == 0
-    view = cloud.reads.admin_data(7)
-    assert view["tokens_pending"] == 0
-    assert view["totals"]["prompt_tokens"] + view["totals"]["completion_tokens"] == fresh_tokens + 2 * 150
-    assert view["by_account"][0]["prompt_tokens"] == 200 + view["recent"][0]["prompt_tokens"]
-    assert {p["platform"]: p["samples"] for p in view["by_platform"]} == {"other": 2, "ios": 1}  # the two synthetic rows carry no UA
-    # a fresh Analytics (a restart) sees the finished cursor and reads nothing
-    fresh = an.Analytics(cloud, an.LiveMeter(), lambda: None, lambda: {"active": 0, "waiting": 0, "limit": 1})
-    assert fresh.tokens_step(2) == 0 and fresh.tokens_done is True
-    # the export runs in a thread over a temporary file, whole and with its length
-    r = await client.get("/v1/admin/samples/export?since=0", headers=ADMIN)
-    assert r.status_code == 200 and r.headers["content-length"] == str(len(r.content))
-    lines = [json.loads(line) for line in r.text.splitlines()]
-    assert len(lines) == 3 and all("account_id" not in line for line in lines)
 
 
 # -- the hub: a device may say which model it runs on --------------------------------------------

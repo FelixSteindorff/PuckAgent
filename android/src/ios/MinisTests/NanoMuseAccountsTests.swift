@@ -47,11 +47,17 @@ final class NanoMuseAccountsTests: XCTestCase {
         XCTAssertNil(decoded.poolLeftCny, "an account cached before 1.0.1 carries no pool")
     }
 
-    func testTheSettingsRowReadsThePoolInYuanOnAMoneyRelay() {
-        // the Settings row and the account page name the same figure: what is left of the pool
+    func testTheSettingsRowReadsHowMuchOfTheLimitIsUsed() {
+        // the Settings row and the account page name the same figure: the share of the limit used, no sum of money
         let reply: [String: Any] = ["account": ["channel": "sms", "hint": "138****1234"], "tokens": ["granted": 1000, "used": 10],
                                     "spend": ["total": 1.8, "grant": 5, "left": 3.2, "usd_cny": 7.2]]
         XCTAssertEqual(NanoMuseCloud.parseAccount(reply).poolLeftCny, 3.2)
+        XCTAssertEqual(NanoMuseCloud.parseAccount(reply).leftLine, String(format: AppLocalized("%d%% of the limit used"), 36))
+        let sheet = NanoMuseSheet.parse(reply)
+        XCTAssertEqual(sheet.spend?.limitUsed, 36)
+        XCTAssertTrue(sheet.offersModels)
+        XCTAssertFalse(NanoMuseSheet.parse(["models": [Any]()]).offersModels)
+        XCTAssertNil(NanoMuseSheet.parse(["spend": ["total": 1.8, "grant": 0, "unlimited": true]]).spend?.limitUsed)
         // a member or an open relay has no pool; an older relay sends tokens only
         XCTAssertNil(NanoMuseCloud.parseAccount(["account": ["channel": "sms"], "spend": ["total": 1.8, "unlimited": true, "left": NSNull()]]).poolLeftCny)
         XCTAssertNil(NanoMuseCloud.parseAccount(["account": ["channel": "sms"], "tokens": ["granted": 1000, "used": 10]]).poolLeftCny)

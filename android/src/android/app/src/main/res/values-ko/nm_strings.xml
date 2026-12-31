@@ -1243,7 +1243,7 @@
     <string name="nm_wait_queued">앞에 %1$d건, %2$d초 경과</string>
     <string name="nm_wait_next">다음은 내 차례입니다. %1$d초 경과</string>
     <string name="nm_fb_up">좋은 답변</string>
-    <string name="nm_fb_down">좋지 않은 답변</string>
+    <string name="nm_fb_down">나쁜 답변</string>
     <string name="nm_fb_why">무엇이 문제였나요?</string>
     <string name="nm_fb_reason_wrong">틀렸어요</string>
     <string name="nm_fb_reason_unhelpful">도움이 되지 않았어요</string>
@@ -1571,4 +1571,14 @@
     <string name="nm_storage_clear_chats">선택한 대화의 파일을 삭제하면 복구할 수 없습니다. 메시지와 붙여넣은 텍스트, 다른 대화에서 사용하는 미디어와 어느 대화에 속하는지 알 수 없는 미디어는 유지됩니다.</string>
     <string name="nm_storage_delete_failed">일부 항목을 삭제하지 못했습니다. 목록을 확인하고 다시 시도하세요.</string>
     <string name="nm_storage_read_failed">이 폴더를 읽을 수 없습니다.</string>
+    <string name="nm_open_address_title">이 주소를 열까요?</string>
+    <string name="nm_open_address_open">열기</string>
+    <string name="nm_open_address_no_app">이 휴대전화에는 이 주소를 여는 앱이 없습니다.</string>
+    <string name="nm_own_page_old_webview">스크립트가 이 휴대전화 안에만 머무는지 확실하지 않아 이 페이지를 스크립트 없이 표시합니다. Android System WebView 152 이상이 필요합니다.</string>
+    <string name="nm_picture">사진</string>
+    <string name="nm_picture_load">%1$s의 사진 불러오기</string>
+    <string name="nm_picture_load_named">사진 불러오기: %1$s, 출처 %2$s</string>
+    <string name="nm_picture_loading">사진 불러오는 중: %1$s</string>
+    <string name="nm_picture_loaded">사진을 불러왔습니다: %1$s</string>
+    <string name="nm_picture_failed">사진을 불러오지 못했습니다.</string>
 </resources>

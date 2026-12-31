@@ -74,4 +74,4 @@ async def test_a_background_pass_leaves_a_waiting_goal_alone_until_its_day(
     store.update(held.id, recheck=TODAY)
     picked = svc._pick_goal_for_pass()
     assert picked and picked.id == held.id
-    assert "waiting for a reply" in svc.app.agent.build_system_prompt("hi")
+    assert "waiting for a reply" in (svc.app.agent.goals_status() or "")

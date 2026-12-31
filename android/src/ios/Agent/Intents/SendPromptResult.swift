@@ -11,6 +11,7 @@ struct SendPromptResult: AppEntity {
     @Property(title: "Session ID")
     var sessionId: String
 
+    /// nanoMuse: always empty, the server does not say which model answered. It stays for shortcuts that read it.
     @Property(title: "Model")
     var modelName: String
 
@@ -29,14 +30,14 @@ struct SendPromptResult: AppEntity {
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(
             title: "\(sessionId)",
-            subtitle: "\(modelName) · \(status)"
+            subtitle: "\(status)"
         )
     }
 
-    init(sessionId: String, modelName: String, status: String, isNewSession: Bool, prompt: String = "", responseText: String = "") {
+    init(sessionId: String, status: String, isNewSession: Bool, prompt: String = "", responseText: String = "") {
         self.id = sessionId
         self.sessionId = sessionId
-        self.modelName = modelName
+        self.modelName = ""
         self.status = status
         self.isNewSession = isNewSession
         self.prompt = prompt

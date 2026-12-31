@@ -9,10 +9,12 @@ once and call the functions here.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from nanomuse.agent.holds import took_over_note
+from nanomuse.permissions import Kind, amount_said, at_till, said_kind
 from nanomuse.phone.link import DeviceError
 from nanomuse.phone.screen import Screen
 from nanomuse.schema import ToolResult
@@ -100,6 +102,52 @@ def trusted_node_words(screen: Screen | None, point: tuple[float, float] | None)
     return words or None
 
 
+def _screen_words(screen: Screen | None) -> str:
+    words = [str(n.get(k) or "") for n in screen.nodes for k in ("text", "desc")] if screen else []
+    return " ".join(words)[:8000]
+
+
+def on_screen_sum(screen: Screen | None) -> str:
+    """What the screen names as the sum to pay, for the question about a purchase."""
+    return amount_said(_screen_words(screen))
+
+
+def on_keyboard(screen: Screen | None, point: tuple[float, float] | None) -> bool:
+    """Whether ``point`` lies among the letters of an on-screen keyboard: *Delete* there takes
+    back a letter."""
+    rows = []
+    for node in screen.nodes if screen is not None else []:
+        box, name = node.get("box"), str(node.get("text") or node.get("desc") or "")
+        if len(name) == 1 and name.isalpha() and isinstance(box, list) and len(box) == 4:
+            rows.append((box[1], box[3]))
+    if point is None or len(rows) < 20:
+        return False
+    return bool(min(top for top, _ in rows) <= point[1] <= max(bottom for _, bottom in rows))
+
+
+def said_on_screen(screen: Screen | None, trusted: str) -> Kind | None:
+    """What pressing the element with these words does (:func:`trusted_node_words`), going by
+    each of them and by whether the screen around it is one where money is spent."""
+    till = at_till(_screen_words(screen))
+    kinds = {said_kind(part, till) for part in (*trusted.split(" / "), trusted)}
+    return next((k for k in (Kind.DESTROY, Kind.BUY, Kind.SEND) if k in kinds), None)
+
+
+_SEARCH = re.compile(
+    r"search|\bfind\b|suche|such\b|url.?bar|address.?bar|adressleiste|搜索|搜一搜|查找|検索|omnibox",
+    re.IGNORECASE,
+)
+
+
+def types_a_search(screen: Screen | None) -> bool:
+    """Whether the field that has the focus is one to search with, by the screen's own word:
+    what is entered there is looked up, not sent to anybody."""
+    fields = [n for n in screen.nodes if n.get("focused")] if screen is not None else []
+    return len(fields) == 1 and any(
+        _SEARCH.search(str(fields[0].get(key) or "")) for key in ("desc", "hint", "res", "class")
+    )
+
+
 def screen_result(screen: Screen, surface: Surface, prefix: str = "") -> ToolResult:
     """The screen as a tool result: its rendering, the screenshot when there is one, and a
     note when there is not."""
@@ -154,6 +202,7 @@ __all__ = [
     "hand_over",
     "inside",
     "num",
+    "on_keyboard",
     "screen_result",
     "trusted_node_words",
     "wait_hold",

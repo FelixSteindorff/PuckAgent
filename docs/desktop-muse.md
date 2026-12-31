@@ -139,9 +139,10 @@ workspace so the composer is live) as the **first conversation**, the phone's
 model's history) and asks what to call you. From there the model does the talking and
 reports what happened in a small `nanomuse-naming` block at the end of its reply (the
 address, its name suggestions, the name it got); the chat shows the suggestions as the
-naming card (*NamingCard*, a tap or a typed name), and the phase moves on that block and
-on nothing else: a reply without one means the person talked about something else, the
-model helped and steered back. When the agent has its name the first run is over: the
+naming card (*NamingCard*, a tap or a typed name), and the phase moves on that block: a
+reply without one means the person talked about something else, the model helped and steered
+back. A name that is known already is not asked for, and after three such replies, or a day,
+nobody asks any more. When the agent has its name the first run is over: the
 Feed's first day is written, the daily routine is set.
 
 Help & support → *See the first run again* reopens the pages on purpose (the first

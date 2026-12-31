@@ -5,9 +5,8 @@ from __future__ import annotations
 import hashlib
 import time
 
-from test_record import PNG_1PX, relay, sign_up
+from test_record import PNG_1PX, relay
 
-from nanomuse_cloud.analytics import LiveMeter
 from nanomuse_cloud.record import MediaStore
 
 ADMIN = {"X-Admin-Token": "admin"}
@@ -60,33 +59,6 @@ def test_media_store_retry_deletes_skips_reuploaded_live_blob(tmp_path) -> None:
     assert store.has(sha) is True
 
 
-def test_live_meter_redact_account_scrubs_inflight_finished_and_details() -> None:
-    meter = LiveMeter()
-    c1 = meter.start("acc_secret", "m1", "ios", True)
-    c1.request_id = "req_live"
-    c1.contribute = True
-    c1.question_preview = "my private prompt"
-    c1.question_full = "my private prompt full"
-    c1.append_reply("private answer")
-
-    c2 = meter.start("acc_secret", "m1", "ios", False)
-    c2.request_id = "req_done"
-    c2.contribute = True
-    c2.question_preview = "earlier secret"
-    c2.question_full = "earlier secret full"
-    c2.append_reply("earlier reply")
-    meter.finish(c2, {"account_id": "acc_secret", "request_id": "req_done", "status": "ok", "ts": int(time.time())})
-
-    meter.redact_account("acc_secret")
-
-    d_live = meter.call_detail("req_live")
-    assert d_live is not None and d_live["question"] == "" and d_live["reply"] == "" and d_live.get("content_hidden") is True
-    d_done = meter.call_detail("req_done")
-    assert d_done is not None and d_done["question"] == "" and d_done["reply"] == "" and d_done.get("content_hidden") is True
-    recent = meter.recent(10, include_content=True)
-    assert recent and "question_preview" not in recent[0] and recent[0]["contribute"] is False
-
-
 async def test_admin_record_cache_shared_across_cloud_reads(tmp_path) -> None:
     from nanomuse_cloud.config import Settings
     from nanomuse_cloud.senders import LogSender
@@ -130,25 +102,3 @@ async def test_session_admin_cannot_spoof_control_actor(tmp_path) -> None:
     assert r.status_code == 200
     audit = (await client.get("/v1/admin/controls/audit", headers={"Authorization": f"Bearer {tok}"})).json()["audit"]
     assert audit and audit[0]["actor"] == "admin:alice"
-
-
-async def test_contribute_off_immediately_redacts_live_meter(tmp_path) -> None:
-    app, client, sender, _up, _cloud = relay(tmp_path, improve_default=True)
-    data = await sign_up(client, sender, identifier="live-redact@example.com")
-    headers = {"Authorization": f"Bearer {data['api_key']}"}
-    models = (await client.get("/v1/models", headers=headers)).json()["data"]
-    model_id = models[0]["id"]
-    r = await client.post(
-        "/v1/chat/completions",
-        headers=headers,
-        json={"model": model_id, "messages": [{"role": "user", "content": "secret question 123"}]},
-    )
-    assert r.status_code == 200
-    live_before = (await client.get("/v1/admin/live", headers=ADMIN)).json()
-    assert any("secret question 123" in (row.get("question_preview") or "") for row in live_before["recent"])
-    # Opt out -> live meter scrubbed immediately
-    off = await client.post("/v1/me/contribute", headers=headers, json={"on": False})
-    assert off.status_code == 200
-    live_after = (await client.get("/v1/admin/live", headers=ADMIN)).json()
-    assert all("secret question 123" not in (row.get("question_preview") or "") for row in live_after["recent"])
-    assert app is not None

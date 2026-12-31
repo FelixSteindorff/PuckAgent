@@ -224,6 +224,8 @@ def test_the_usual_instruction_comes_in_the_persons_language():
     assert watch_text("de") == watch_text("German") == WATCH_TEXTS["de"]
     assert watch_text("zh-CN") == WATCH_TEXTS["zh"] and watch_text("ja") == WATCH_TEXTS["ja"]
     assert watch_text("") == watch_text("fr") == WATCH_TEXTS["en"]
+    # an aim and the limits, not a list of cases
+    assert all(len(text) < 700 and text.count("\n") == 2 for text in WATCH_TEXTS.values())
 
 
 def test_codes_are_hidden_in_german_mails_too():

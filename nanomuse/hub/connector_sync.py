@@ -83,7 +83,10 @@ class ConnectorSync(AccountSync):
 
     def shareable(self, server: MCPServerSettings) -> bool:
         url = self._url(server)
-        return bool(url) and server.auth != "oauth" and not is_loopback(url)
+        # only an address and its headers travel: another device would not know the tool is
+        # there only when asked
+        here_alone = server.auth == "oauth" or bool(server.service) or server.asks_apart
+        return bool(url) and not here_alone and not is_loopback(url)
 
     def is_shared(self, server: MCPServerSettings) -> bool:
         return self._row(server) is not None

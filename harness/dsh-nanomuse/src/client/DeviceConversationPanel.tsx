@@ -3,6 +3,8 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { DeviceConversation } from '../device-conversations.ts'
 import { call, failureText, type Translate } from './api.ts'
 import type { LiveDevice } from './live.ts'
+import { lowerHeadings } from './ChatHeadings.ts'
+import { HEADING } from './row-text.ts'
 import { Markdown } from './ui.tsx'
 import { canStartBoundDeviceChat, deviceChatAccent, deviceChatLabel } from '../device-chat.ts'
 import { DeviceChatDrafts } from '../device-chat-drafts.ts'
@@ -143,11 +145,12 @@ export function DeviceConversationPanel({ t, connected, devices }: { t: Translat
       h('p', null, t(!connected ? 'devicePresenceUnknown' : !target?.online ? 'deviceOffline' : canStartBoundDeviceChat(target) ? 'deviceOnline' : 'deviceNotReachable')),
       ...chat.turns.map((turn) => h('div', { key: turn.id },
         turn.destination ? h('small', null, label(turn.destination.id, turn.destination.name)) : null,
+        h('h4', { className: HEADING }, t('chHeadingYou')),
         h('p', { className: 'nm-device-prompt', style: { whiteSpace: 'pre-wrap' } }, turn.text),
-        turn.answer != null ? h(Markdown, { text: turn.answer }) : h('p', null, stateText(turn.state)),
+        turn.answer != null ? h('div', { ref: (el: HTMLElement | null) => { if (el) lowerHeadings(el, 4) } }, h('h4', { className: HEADING }, label(chat.device, chat.name)), h(Markdown, { text: turn.answer })) : h('p', null, stateText(turn.state)),
         turn.error ? h('small', null, turn.error) : null)),
       ...(pending && connected && activeTarget?.online ? events.map((event, index) => event.stage === 'approval'
-        ? h('div', { key: String(event.approval_id) }, String(event.preview ?? ''),
+        ? h('div', { key: String(event.approval_id) }, h('h4', { className: HEADING }, t('chHeadingApproval')), String(event.preview ?? ''),
           ...[true, false].map((allow) => h(Button, { key: String(allow), onClick: () =>
             run(api('approve', { id: chat.id, approval_id: event.approval_id, allow })) }, t(allow ? 'deviceChatAllow' : 'deviceChatDeny'))))
         : h('p', { key: index }, String(event.text ?? event.summary ?? event.name ?? ''))) : []),

@@ -1,7 +1,7 @@
 /**
  * About nanoMuse and the version (C2). The installed line reads
- * "nanoMuse Desktop <app> · harness <bundle>": the app's number from the Electron
- * shell (`nanomuse:info`), the bundle's from package.json at build time. The host
+ * "Puck 1.1.0, build 18" and what it rests on; the same source feeds the Electron shell and
+ * this bundle (nanomuse/version.json). Below it stand the account's other devices. The host
  * reads the latest release from nanomuse.cn's index (GitHub when the index is out of
  * reach), compares, and the second line says "0.1.x is out" with Update — the
  * installer for this computer — or "Latest 0.1.x — you have it". The host checks once
@@ -14,6 +14,8 @@ import { bridge, openLink } from './bridge.ts'
 import { useLive, type UpdateInfo } from './live.ts'
 import { openStar } from './AccountPage.tsx'
 import { DOCS_URL, ISSUES_URL, REPO_URL } from './panels.ts'
+import { RELEASE } from '../release.ts'
+import { DeviceVersions, OwnVersionLines, puckLabel } from './PuckVersion.tsx'
 import { Sheet } from './ui.tsx'
 import { useWindowsUpdates, updatePresentation, requestWindowsUpdate } from './windows-updates.ts'
 
@@ -21,6 +23,7 @@ export const RELEASES_URL = 'https://github.com/FelixSteindorff/PuckAgent/releas
 
 interface AppInfo {
   version: string
+  build?: number
   platform: string
   arch: string
   /** The Linux build runs from an AppImage (shell 1.0.0); absent from older shells. */
@@ -47,9 +50,9 @@ export function useAppInfo(): AppInfo | undefined {
   )
 }
 
-/** "nanoMuse Desktop 0.1.34 · harness 0.1.34" under the shell; the bundle alone in a browser. */
+/** What runs: the shell's number; the bundle's in a browser and under a shell from before 1.1.0. */
 export function versionLine(t: Translate, bundle: string, app: AppInfo | undefined): string {
-  return app ? t('abVersionLine', { app: app.version || '—', bundle: bundle || '—' }) : t('abVersionBundle', { bundle: bundle || '—' })
+  return puckLabel(t, app?.build === undefined ? { ...RELEASE, version: bundle || RELEASE.version } : { version: app.version, build: app.build })
 }
 
 /** The About sheet's open/close, for the ••• menu. */
@@ -68,7 +71,7 @@ export function useUpdateCheck(): { info: UpdateInfo | null; checking: boolean; 
 
 /**
  * The version (C2), two lines that are always there: what is installed
- * ("nanoMuse Desktop 0.1.34 · harness 0.1.34"), and what the check found — "Checking…",
+ * ("Puck 1.1.0, build 18"), and what the check found — "Checking…",
  * "Latest release 0.1.35", "0.1.35 is out" with Update, or "Could not check — Check
  * now". A check runs when the rows appear and nothing is known yet.
  */
@@ -81,7 +84,7 @@ export function UpdateRow({ t, bundle }: { t: Translate; bundle: string }): Reac
   const asset = info && app ? pickAsset(info.assets, app.platform, app.arch, app.appImage === true) : undefined
   // nothing known yet (the host's daily check has not run): one check per window, on sight
   useEffect(() => { if (desktop === null && !info && !checking && !autoChecked) { autoChecked = true; check() } }, [info === null, desktop === null])
-  const installed = app ? t('vrInstalled', { app: app.version || '—', bundle: bundle || '—' }) : t('abVersionBundle', { bundle: bundle || '—' })
+  const installed = versionLine(t, bundle, app)
   let found: ReactNode
   let action: ReactNode = null
   if (desktop) {
@@ -102,6 +105,7 @@ export function UpdateRow({ t, bundle }: { t: Translate; bundle: string }): Reac
     h('div', { className: 'nm-row-main' },
       h('span', { className: 'nm-row-title' }, t('vrTitle')),
       h('span', { className: 'nm-row-sub nm-version-line' }, installed),
+      h(OwnVersionLines, { t }),
       h('span', { className: 'nm-row-sub nm-version-line' }, found)),
     action)
 }
@@ -136,6 +140,7 @@ export function makeAboutSheet(t: Translate, bundle: string) {
           h('div', { className: 'nm-row-main' },
             h('span', { className: 'nm-row-title' }, t('legalLicense')),
             h('span', { className: 'nm-row-sub nm-wrap' }, t('legalLicenseText'))))),
+      h(DeviceVersions, { t }),
       h('div', { className: 'nm-card' },
         // going to GitHub from here counts as the star being done: the asks stop (C1)
         link(t('gnStar'), REPO_URL, () => openStar(REPO_URL)),

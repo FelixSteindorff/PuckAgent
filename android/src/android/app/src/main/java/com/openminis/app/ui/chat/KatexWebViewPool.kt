@@ -217,6 +217,7 @@ internal object KatexWebViewPool {
             setBackgroundColor(Color.TRANSPARENT)
             settings.javaScriptEnabled = true
             settings.allowFileAccess = true
+            settings.blockNetworkLoads = true // nanoMuse: a formula needs nothing from outside
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             addJavascriptInterface(JsBridge { w, h, err ->
                 pending?.complete(Triple(w, h, err))

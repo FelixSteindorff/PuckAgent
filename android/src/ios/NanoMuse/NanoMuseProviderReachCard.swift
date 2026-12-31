@@ -5,7 +5,7 @@
 //  The card the chat shows for a failed turn when the provider could not be reached (DNS,
 //  connect, TLS, a timeout, an interception page), OpenAI refused the region, the sign-in ran
 //  out or the plan has nothing left: what happened in one sentence, what helps, and the
-//  actions — Try again, the Network setting, Sign in again, a key of one's own. The raw line
+//  actions — Try again, Sign in again, a key of one's own. The raw line
 //  sits behind "Details" for a bug report. Every other error keeps upstream's banner
 //  (ChatMessageViews.inlineError).
 //
@@ -17,7 +17,6 @@ struct NanoMuseProviderReachCard: View {
     var onRetry: (() -> Void)?
 
     @State private var details = false
-    @State private var network = false
 
     private var host: String { reach.host.isEmpty ? AppLocalized("the provider") : reach.host }
     private var plan: Bool { reach.isChatGPTPlan }
@@ -86,9 +85,6 @@ struct NanoMuseProviderReachCard: View {
         .background(NanoMuseTones.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(NanoMuseTones.hairline, lineWidth: 1))
         .padding(.top, 4)
-        .sheet(isPresented: $network) {
-            NavigationStack { NanoMuseNetworkView() }
-        }
     }
 
     // MARK: - Words
@@ -139,7 +135,6 @@ struct NanoMuseProviderReachCard: View {
         case .unreachable, .regionBlocked:
             return [
                 AppLocalized("A VPN on this phone, switched on before you try again"),
-                AppLocalized("A proxy this app uses for providers: Settings → Network"),
                 AppLocalized("Another provider, with a key of your own"),
             ]
         case .quota: return [AppLocalized("Waiting for the window to pass"), AppLocalized("Another provider, with a key of your own")]
@@ -150,77 +145,30 @@ struct NanoMuseProviderReachCard: View {
 
     // MARK: - Actions
 
-    /// A key of one's own failed and the relay could take this one turn: the slots stay as
-    /// they are, the retry runs on nanoMuse Cloud (NanoMuseCloudOnce). Not for the relay's own failures.
-    private var cloudOnce: Bool {
-        onRetry != nil && reach.kind != .relay && !NanoMuseProxy.isRelayHost(reach.host) && NanoMuseCloudOnce.available
-    }
-
     @ViewBuilder
     private var actions: some View {
         NanoMuseFlowLayout(spacing: 8) {
             if reach.kind == .signedOut {
-                Button(plan ? AppLocalized("Sign in again") : AppLocalized("Open providers")) {
-                    NanoMuseOwnScheme.open("minis://settings/providers")
+                Button(plan ? AppLocalized("Sign in again") : AppLocalized("Open Models")) {
+                    NanoMuseOwnScheme.open("minis://settings/models")
                 }
                 .buttonStyle(.borderedProminent).tint(NanoMuseTones.button).controlSize(.small)
                 if let onRetry { Button(AppLocalized("Try again"), action: onRetry).buttonStyle(.plain).font(.footnote).foregroundStyle(NanoMuseTones.action) }
-                if cloudOnce { NanoMuseCloudOnceButton(onRetry: onRetry) }
             } else {
                 if let onRetry {
                     Button(AppLocalized("Try again"), action: onRetry)
                         .buttonStyle(.borderedProminent).tint(NanoMuseTones.button).controlSize(.small)
                 }
-                if cloudOnce { NanoMuseCloudOnceButton(onRetry: onRetry) }
-                if reach.kind == .unreachable || reach.kind == .regionBlocked {
-                    Button {
-                        network = true
-                    } label: {
-                        Label(AppLocalized("Network settings"), systemImage: "gearshape").font(.footnote)
-                    }
-                    .buttonStyle(.plain).foregroundStyle(NanoMuseTones.action)
-                }
                 if reach.kind != .rateLimited {
                     Button {
-                        NanoMuseOwnScheme.open("minis://settings/providers")
+                        NanoMuseOwnScheme.open("minis://settings/models")
                     } label: {
-                        Label(AppLocalized("Add a key of your own"), systemImage: "key").font(.footnote)
+                        Label(AppLocalized("Open Models"), systemImage: "key").font(.footnote)
                     }
                     .buttonStyle(.plain).foregroundStyle(NanoMuseTones.action)
                 }
             }
         }
         .padding(.top, 2)
-    }
-}
-
-// MARK: - "Use nanoMuse Cloud this time"
-
-/// The small action that arms a one-turn fallback to the relay and retries; nothing in
-/// Settings › Models changes.
-struct NanoMuseCloudOnceButton: View {
-    var onRetry: (() -> Void)?
-
-    var body: some View {
-        Button {
-            NanoMuseCloudOnce.arm()
-            onRetry?()
-        } label: {
-            Label(AppLocalized("Use Puck Server this time"), systemImage: "cloud").font(.footnote)
-        }
-        .buttonStyle(.plain).foregroundStyle(NanoMuseTones.action)
-    }
-}
-
-/// The same under upstream's plain inline error, which has no provider card: shown when the
-/// relay is signed in and can answer, and the failing model was not the relay's own.
-struct NanoMuseCloudOnceRow: View {
-    var onRetry: (() -> Void)?
-
-    var body: some View {
-        if onRetry != nil, NanoMuseCloudOnce.available, !NanoMuseCloudOnce.lastTurnWasCloud {
-            NanoMuseCloudOnceButton(onRetry: onRetry)
-                .padding(.top, 2)
-        }
     }
 }

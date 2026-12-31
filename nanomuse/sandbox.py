@@ -31,6 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from nanomuse import apart, fence
 from nanomuse.config import SandboxSettings
 from nanomuse.logger import logger
 from nanomuse.runtime import on_device
@@ -256,7 +257,8 @@ class Sandbox:
             return f"bubblewrap {self.version}".strip()
         if self.active:
             return f"bubblewrap {self.version}".strip() + f"; {self.NO_NETWORK_BLOCKING}"
-        return f"off: {self.reason}"
+        own = "; commands have a user of their own" if apart.on() else ""
+        return f"off: {self.reason}{own}"
 
     def describe(self) -> str:
         """One line for the model and the app."""
@@ -266,6 +268,11 @@ class Sandbox:
                 "(Alpine under PRoot, no root): it is the box. The phone's own files are not "
                 "there; the workspace is; the network is reachable. `nanomuse-device`, "
                 "`nanomuse-browser` and `nanomuse-open` reach the phone and the browser view."
+            )
+        if not self.active and apart.on():
+            return (
+                "Commands run in the workspace under a user of their own, with a scrubbed "
+                "environment. They cannot read Puck's own data or its browser." + fence.describe()
             )
         if not self.active:
             return "Commands run in the workspace with a scrubbed environment (no sandbox)."

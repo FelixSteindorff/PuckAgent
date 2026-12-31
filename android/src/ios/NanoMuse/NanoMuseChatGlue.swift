@@ -22,7 +22,7 @@ extension Notification.Name {
 /// What the Muse header's ••• menu can ask of the chat under it (the entries
 /// Android's ChatScreen menu has; the shell's own rows stay in the shell).
 enum NanoMuseChatAction: String {
-    case newChat, model, thinking, compactNow, clearChat, terminal, browser, files, tokenUsage
+    case newChat, clearChat, terminal, browser, files
 
     static func post(_ action: NanoMuseChatAction, session: String) {
         NotificationCenter.default.post(name: .nanoMuseChatAction, object: session, userInfo: ["action": action.rawValue])
@@ -69,8 +69,6 @@ extension AIChatViewModel {
         NanoMuseFirstConversation.shared.afterTurn(session: key, assistantText: reply, vm: self)
         NanoMuseSessionAddenda.onTurnFinished(session: key)
         NanoMuseSync.shared.turnFinished(session: key)
-        // "Use nanoMuse Cloud this time" covered this one turn; where the turn ran decides whether the next failure offers it
-        NanoMuseCloudOnce.turnEnded(onCloud: resolveCurrentEntry()?.providerInstanceId == NanoMuseCloud.instance?.id)
     }
 
     /// A turn the server answered is over: the baseline the sync compares with, the haptic, the composer.
@@ -79,15 +77,28 @@ extension AIChatViewModel {
             userDidCancel = false
             return
         }
+        var missed = false
         if let sid = sessionId {
             let rows = await ChatStore.shared.loadMessages(sessionId: sid)
-            lastKnownDbSortOrder = rows.last?.sortOrder ?? lastKnownDbSortOrder
-            lastKnownDbCount = rows.count
-            lastKnownDbOrderHash = Self.computeOrderHash(of: rows)
+            missed = rows.contains { $0.sortOrder > lastKnownDbSortOrder && !nmHas(row: $0.id.lowercased()) }
+            if !missed {
+                lastKnownDbSortOrder = rows.last?.sortOrder ?? lastKnownDbSortOrder
+                lastKnownDbCount = rows.count
+                lastKnownDbOrderHash = Self.computeOrderHash(of: rows)
+            }
         }
         guard !Task.isCancelled else { return }
         if messages.last?.error == nil { playCompletionHaptic() }
         isProcessing = false
+        // The sync was faster and wrote the answer past this chat. Its own notice waits a minute
+        // after a turn; the person does not.
+        if missed, messages.last?.error == nil { await reloadMessagesFromDB(reason: "serverTurnMissedRows") }
+    }
+
+    /// Whether this chat has a stored row already, drawn or in what it remembers.
+    private func nmHas(row id: String) -> Bool {
+        agentHistory.contains { $0.dbMessageId?.lowercased() == id }
+            || messages.contains { $0.nmVoice?.mid == id || $0.blocks.contains { $0.nmMid == id } }
     }
 
     /// Appended to the system prompt of this session (empty when there is nothing to add).
@@ -113,6 +124,7 @@ extension AIChatViewModel {
         NanoMuseSessionAddenda.rebind(from: draft, to: real)
         NanoMuseFirstConversation.shared.rebind(from: draft, to: real)
         NanoMuseAvatarFlow.shared.rebind(from: draft, to: real)
+        NanoMuseVoiceRecorder.shared.rebind(from: draft, to: real)
     }
 
     // MARK: Helpers
@@ -183,6 +195,8 @@ extension AIChatViewModel {
         var entry: NanoMusePresence.Working?
         if remote, let sid = sessionId, let cid = NanoMuseSync.shared.cid(for: sid) {
             entry = NanoMusePresence.shared.working(for: cid)
+            // the button under the conversation says so, and leads to the question
+            if entry?.state == "waiting", !PuckServerApprovals.shared.waiting.isEmpty { entry = nil }
         }
         let device = NanoMusePresence.line(lastIsRemoteUser: remote, lastFromDevice: last?.nmFromDevice, entry: entry, me: NanoMuseHub.shared.deviceId)
         NanoMusePresence.shared.show(device.map { NanoMusePresence.sentence(device: $0, entry: entry) }, on: last, session: key)

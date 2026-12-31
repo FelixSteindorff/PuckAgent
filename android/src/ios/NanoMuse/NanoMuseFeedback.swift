@@ -10,8 +10,8 @@
 //  `AIChatViewModel.cancel()` calls `stopped` when the person presses Stop (the event goes at
 //  once; the question is offered for a while, in the chat the Stop happened in, and only for a
 //  turn the person started: a routine's or another device's turn gets no card). `nmAfterTurn`
-//  calls `turnEnded` at every end, which reports a turn that ended in an error. The thumbs keep
-//  what was voted per reply for the screen (`votes`). The two views sit in the cards host above
+//  calls `turnEnded` at every end, which reports a turn that ended in an error. The thumbs are
+//  the reply's, the same on every device (`votes`, NanoMuseReplyVotes). The two views sit in the cards host above
 //  the composer (NanoMuseChatCardsHost). Android: ui/feedback/TurnFeedback.kt, FeedbackCards.kt;
 //  desktop: src/client/Feedback.tsx.
 //
@@ -35,9 +35,13 @@ final class NanoMuseFeedback: ObservableObject {
     static let stopReasons = ["wrong", "slow", "changed_mind", "done", "other"]
     static let downReasons = ["wrong", "unhelpful", "unsafe", "slow", "other"]
 
+    /// In front of a bubble's id, where the reply has none of its own yet.
+    static let bubble = "bubble:"
+
     @Published private(set) var stopAsk: StopAsk?
-    /// Reply id → `up` or `down`, as voted on this screen since the app started.
-    @Published private(set) var votes: [String: String] = [:]
+    /// Reply id → the thumb on it, set here or on another device (NanoMuseReplyVotes). A reply
+    /// without an id of its own yet is known by its bubble's, for the time it is on screen.
+    @Published private(set) var votes: [String: NanoMuseReplyVotes.Vote] = [:]
 
     private var stoppedSessions = Set<String>()
 
@@ -86,11 +90,20 @@ final class NanoMuseFeedback: ObservableObject {
     /// when one was picked (one of `downReasons`); the same thumb again takes it back (`none`),
     /// unless `keep` says the vote stands (the reason picked after the thumb).
     func vote(session: String, messageId: String, _ vote: String, reason: String? = nil, keep: Bool = false) {
-        let current = votes[messageId]
+        let current = votes[messageId]?.vote
         let next = (current == vote && !keep) ? "none" : vote
-        if next == "none" { votes.removeValue(forKey: messageId) } else { votes[messageId] = next }
         let why = (next == "down") ? reason.flatMap { Self.downReasons.contains($0) ? $0 : nil } : nil
+        let mark = next == "none" ? nil : NanoMuseReplyVotes.Vote(vote: next, reason: why ?? "")
+        votes[messageId] = mark
+        // The reply itself carries the mark, on every device; the server learns from it there.
+        if !messageId.hasPrefix(Self.bubble) { NanoMuseSync.shared.rate(messageId, mark) }
         NanoMuseClientEvents.turnFeedback(session: session, vote: next, reason: why)
+    }
+
+    /// What the synced chats know, after a pull, a change of account or a start.
+    func show(_ known: [String: NanoMuseReplyVotes.Vote]) {
+        let all = known.merging(votes.filter { $0.key.hasPrefix(Self.bubble) }) { mark, _ in mark }
+        if votes != all { votes = all }
     }
 
     /// For tests.
@@ -113,7 +126,9 @@ struct NanoMuseThumbsRow: View {
     @State private var asking = false
     @State private var noted = false
 
-    private var vote: String? { feedback.votes[messageId] }
+    @ObservedObject private var voiceOver = NanoMuseVoiceOver.shared
+
+    private var vote: String? { feedback.votes[messageId]?.vote }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -154,6 +169,8 @@ struct NanoMuseThumbsRow: View {
             }
         }
         .padding(.leading, 4)
+        // With VoiceOver every reply is rated where it stands (NanoMuseReplyRating).
+        .accessibilityHidden(voiceOver.running)
         .nmOnChange(of: messageId) { _ in
             asking = false
             noted = false
@@ -182,7 +199,7 @@ struct NanoMuseThumbsRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(up ? AppLocalized("Good reply") : AppLocalized("Not a good reply")))
+        .accessibilityLabel(Text(up ? AppLocalized("Good reply") : AppLocalized("Bad reply")))
     }
 
     private func fadeNote() {

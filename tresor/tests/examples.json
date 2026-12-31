@@ -1,0 +1,53 @@
+{
+ "about": "The same input gives the same bytes in Python (test_examples.py), TypeScript (web/src/tresor.test.ts) and Swift (MinisTests/PuckTresorSealTests.swift). The keys here are made up for this file and open nothing.",
+ "guard": {
+  "private": "uG81Eykq3f_6Be86-oiASo5IAh92d1FTtMEggZioJl8",
+  "key": "BJfmnABzScBP3hgLApBUmT8roSO772Q7zKF1rCl7RSeyWFZ4w4nj06byubDPV-qquOi4lUQj-E6HCUISmkOFMNA"
+ },
+ "seals": [
+  {
+   "name": "a message between two that know each other",
+   "typed": "",
+   "code": "",
+   "private": "fwaQAxPodb0JYJqFwei8A0TnJH3gM2wUvWPK46AGV-4",
+   "body": "{\"call\":\"state\",\"client\":\"example-client\"}",
+   "message": {
+    "key": "BHKARcEBofUDMi_KXHdxhSiWCiBRY5MZWJ6LUminbV-1S3Y47ERZ0jRGemd62hUhXRgl9rRYOjhgmyNOkI0Z9EE",
+    "nonce": "iFg_frgJJGqvzsX6",
+    "data": "C_pKIz7PvP-pHetWSQHwsbHURj0_NjR85POLJfDUWpydF2mdMS1h6dNu74bJhDqS_07H7ohQsP2upQ",
+    "pair": false
+   },
+   "answer_text": "{\"paired\":true,\"request\":\"{\\\"guard\\\": \\\"5f1c\\\", \\\"id\\\": \\\"0a1b2c3d4e5f6071\\\", \\\"nonce\\\": \\\"9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d\\\", \\\"site\\\": \\\"shop.example\\\", \\\"page\\\": \\\"https://www.shop.example/login\\\", \\\"reason\\\": \\\"Tee nachbestellen, \\\\\\\"wie immer\\\\\\\"\\\", \\\"words\\\": \\\"Bestell bitte Tee für Zoë 🍵 / danke\\\\nbis morgen\\\", \\\"named\\\": false, \\\"asked\\\": 1790000000, \\\"until\\\": 1790000600, \\\"minutes\\\": 120}\"}",
+   "answer": {
+    "nonce": "7dzsEJMcAuAVsZV4",
+    "data": "K3lm1vrpT7dOipVB9ydf1hDRf5u72OyNUA67cyNDjT2J1ebEXg97VD3IAu-M-mWpf35vNPAuceCesrh1aCH5PG0cYUCJ5futQhPg2Kw7Y1vCiXV38QvL0vofzh-20evLYGty43hwk4SdjM0mV5ha5b5t07-9WZKTUQ-lX8gNarD7FpwmkJTnFFjOtcXShmLHiMjWsfSKajqX28BdADw2V2CyJh2IQ9BkeMhAJc63QDDdzGP_bQEqa0g_LYWD5wpZWiLHElQo14qJSLExuPk3vT0UnIAaUjbiOpNDw37Zwwf7IWTKBqkyjL3cD09_mf9L0NvxPeiICtRSy3yJmd8WKzHkFRhdgxhBLVok0W00-e6tXqKlS0qOQNpl1IoRCJ-MYMvEvlhVBiWYv3DLkWOqxxlpUmlsRkqfnJXANbNlpT0yGG0aLaAsBJAnnRtr4yL4Bzh6Qox6gMr2O5xObxwGCE7LZZqH-ObWPzcVtSl2lXZ0V4QXhmKOAkhFkLV4FXygMFL_FeBhwhEFqaKHi9-ECarbHgew-iJle64mV5f0YwCCcuGXEl9l3sCfAZsMtwNjhpyf9Jnm939tuFsJf5487E4b0RRZUa4x"
+   }
+  },
+  {
+   "name": "pairing with the code",
+   "typed": "0123-4567 89ab.cdeo",
+   "code": "0123456789ABCDE0",
+   "private": "odo9wtuasg89jGJdDlnjvHTre7wYZKeRrJpq7J0MLoc",
+   "body": "{\"call\":\"pair\",\"name\":\"iPhone von Zoë\",\"client\":\"\"}",
+   "message": {
+    "key": "BMsbO5A7VITF30qyLvPdeB65Xw_y_QuvLkQrLKhtx5NslJHYCYT5ylo_CR9Iad92E4SPIAM009qqESp-e5mVMx8",
+    "nonce": "0u3pJNGDtb41Og-L",
+    "data": "7-Yc8Ba37klBam-5IPIIGJcHPZNGBY0CZtY1mfiPSafbyN2pTW09IBD5hlWQ7dBGdKua1eZ98PKAYWVSFy1mRMuy4UE",
+    "pair": true
+   },
+   "answer_text": "{\"client\":\"example-client\"}",
+   "answer": {
+    "nonce": "D4EaocgfRBK4BQCR",
+    "data": "duiYjL5kt-VU_h3913xIuqYj_hT_i0Y2VBbDv2CzAv0ATAml99eFYRYi7A"
+   }
+  }
+ ],
+ "approval": {
+  "request": "{\"guard\": \"5f1c\", \"id\": \"0a1b2c3d4e5f6071\", \"nonce\": \"9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d\", \"site\": \"shop.example\", \"page\": \"https://www.shop.example/login\", \"reason\": \"Tee nachbestellen, \\\"wie immer\\\"\", \"words\": \"Bestell bitte Tee für Zoë 🍵 / danke\\nbis morgen\", \"named\": false, \"asked\": 1790000000, \"until\": 1790000600, \"minutes\": 120}",
+  "minutes": 30,
+  "signed": "cHVjay10cmVzb3ItYXBwcm92ZQozMAp7Imd1YXJkIjogIjVmMWMiLCAiaWQiOiAiMGExYjJjM2Q0ZTVmNjA3MSIsICJub25jZSI6ICI5ZDlkOWQ5ZDlkOWQ5ZDlkOWQ5ZDlkOWQ5ZDlkOWQ5ZDlkOWQ5ZDlkOWQ5ZDlkOWQ5ZDlkOWQ5ZDlkOWQ5ZDlkIiwgInNpdGUiOiAic2hvcC5leGFtcGxlIiwgInBhZ2UiOiAiaHR0cHM6Ly93d3cuc2hvcC5leGFtcGxlL2xvZ2luIiwgInJlYXNvbiI6ICJUZWUgbmFjaGJlc3RlbGxlbiwgXCJ3aWUgaW1tZXJcIiIsICJ3b3JkcyI6ICJCZXN0ZWxsIGJpdHRlIFRlZSBmw7xyIFpvw6sg8J-NtSAvIGRhbmtlXG5iaXMgbW9yZ2VuIiwgIm5hbWVkIjogZmFsc2UsICJhc2tlZCI6IDE3OTAwMDAwMDAsICJ1bnRpbCI6IDE3OTAwMDA2MDAsICJtaW51dGVzIjogMTIwfQ",
+  "private": "6u9fXUy5A9woUB_9Tpjcx5Pfx5hZTyRRjiUuzFfI83Q",
+  "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEr94TM7870bTH4qEjdBpskqKxjb2jT6XD4HW2jyQ7uKkV8ELzDYrgHAP3U3BSortWs1N4aNLkCLP5SKyDLnE1pA",
+  "signature": "MEYCIQDTEs4TSpDW_6aSJ-VOdxwMkyjhqVbzwjTOvwDtQNF1yAIhAJCJbDPDDcipcVeq_qrSwXIgrhBP4XZh5SrpBQaOmQd_"
+ }
+}

@@ -20,7 +20,9 @@ from typing import Any
 
 from nanomuse.config import EmailSettings, MailboxSettings
 from nanomuse.contacts import ContactBook
-from nanomuse.schema import RiskLevel, ToolResult
+from nanomuse.mail_step import address
+from nanomuse.permissions import Kind
+from nanomuse.schema import RiskLevel, ToolResult, Whole
 from nanomuse.tools.base import BaseTool, CallAssessment, int_arg
 from nanomuse.vault import CredentialVault
 
@@ -172,6 +174,7 @@ class ReadEmails(_EmailBase):
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         return CallAssessment(
             risk=RiskLevel.MODERATE,
+            kind=Kind.READ,
             reads_private_data=True,
             summary=f"read_emails folder={args.get('folder', 'INBOX')} limit={args.get('limit', 10)}"
             + (f" account={args['account']}" if args.get("account") else "")
@@ -254,6 +257,10 @@ class ReadEmails(_EmailBase):
         return ToolResult(output="\n\n".join([*out, *failed]) or "No messages matched.")
 
 
+def _addresses(field: Any) -> list[str]:
+    return [a.strip() for a in str(field or "").replace(";", ",").split(",") if a.strip()]
+
+
 class SendEmail(_EmailBase):
     name: str = "send_email"
     description: str = (
@@ -282,21 +289,14 @@ class SendEmail(_EmailBase):
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         # A standing permission is bound to the recipient(s), never to "any email".
-        recipients = sorted(
-            {
-                addr.strip().lower()
-                for field in (args.get("to"), args.get("cc"))
-                if field
-                for addr in str(field).replace(";", ",").split(",")
-                if addr.strip()
-            }
-        )
-        to = str(args.get("to", ""))
+        to, cc = _addresses(args.get("to")), _addresses(args.get("cc"))
+        plain = bool(to) and all(address(a) == a for a in (*to, *cc))
+        recipients = sorted({addr.lower() for addr in (*to, *cc)})
         warnings: list[str] = []
         if self.book is not None and self.book.configured and recipients:
             known = {addr: self.book.by_email(addr) for addr in recipients}
-            shown = [f"{c.name} <{a}>" if c else a for a, c in known.items()]
-            to = ", ".join(shown)
+            names = {a: f"{c.name} <{a}>" if c else a for a, c in known.items()}
+            to, cc = [names[a.lower()] for a in to], [names[a.lower()] for a in cc]
             unknown = [a for a, c in known.items() if c is None]
             if unknown:
                 warnings.append(
@@ -305,20 +305,44 @@ class SendEmail(_EmailBase):
                     else f"{unknown[0]} is not in the address book"
                 )
         sender = ""
+        said_from = ""
         host = self.settings.smtp_host
         try:
             box = self._box(str(args.get("account") or ""))
             host = box.smtp_host
             if len(self.settings.mailboxes()) > 1:
-                sender = f" from={self._name(box)}"
+                said_from = self._name(box)
+                sender = f" from={said_from}"
         except RuntimeError:
             pass  # execute says which mailboxes there are
         return CallAssessment(
             risk=RiskLevel.SENSITIVE,
+            kind=Kind.SEND,
             egress=True,
             egress_target=host or None,
             target=",".join(recipients) or None,
-            summary=f"send_email{sender} to={to} subject={str(args.get('subject', ''))[:80]!r}",
+            summary=(
+                f"send_email{sender} to={', '.join(to)}"
+                + (f" cc={', '.join(cc)}" if cc else "")
+                + f" subject={str(args.get('subject', ''))[:80]!r}"
+            ),
+            whole=Whole(
+                what="mail",
+                # a name the model wrote before an address is no name to go by
+                to=to if plain else [],
+                cc=cc if plain else [],
+                sender=said_from,
+                subject=str(args.get("subject") or ""),
+                text=str(args.get("body") or ""),
+                rest={
+                    k: str(v)
+                    for k, v in args.items()
+                    if v and k not in ("subject", "body", *(("to", "cc") if plain else ()))
+                },
+                unshown=not plain,
+            )
+            if recipients
+            else None,
             warnings=warnings,
         )
 

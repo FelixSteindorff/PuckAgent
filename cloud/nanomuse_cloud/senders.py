@@ -48,6 +48,9 @@ def aliyun_limit_code(code: str) -> bool:
 class CodeSender(Protocol):
     def send(self, ident: Identifier, code: str) -> None: ...
 
+    #: what a sign-in page offers: "email", and "phone" only where an SMS really goes out
+    channels: tuple[str, ...]
+
     def accepts(self, ident: Identifier) -> bool:
         """Can a code reach this identifier at all? Asked before one is made, so the
         answer is a plain 400 and not a failed send."""
@@ -55,7 +58,10 @@ class CodeSender(Protocol):
 
 
 class LogSender:
-    """Development: the code goes to the log, and stays reachable for tests."""
+    """Development: the code goes to the log, and stays reachable for tests. It takes a phone
+    number too, but no page offers one: no SMS goes out."""
+
+    channels = ("email",)
 
     def __init__(self) -> None:
         self.sent: list[tuple[Identifier, str]] = []
@@ -69,6 +75,8 @@ class LogSender:
 
 
 class SmtpSender:
+    channels = ("email",)
+
     def __init__(self, s: Settings) -> None:
         if not (s.smtp_host and s.smtp_from):
             raise ValueError("SMTP_HOST and SMTP_FROM are required for CODE_SENDER=smtp")
@@ -241,6 +249,8 @@ class AliyunSmsSender:
 
     ENDPOINTS = {"dypns": "https://dypnsapi.aliyuncs.com/", "dysms": "https://dysmsapi.aliyuncs.com/"}
 
+    channels = ("phone",)
+
     def __init__(self, s: Settings) -> None:
         if not (s.aliyun_access_key_id and s.aliyun_access_key_secret and s.aliyun_sms_sign and s.aliyun_sms_template):
             raise ValueError("ALIYUN_ACCESS_KEY_ID/SECRET, ALIYUN_SMS_SIGN and ALIYUN_SMS_TEMPLATE are required for CODE_SENDER=aliyun")
@@ -351,7 +361,9 @@ def make_sender(s: Settings) -> CodeSender:
 
 
 class BothSender:
-    """SMS for phones, mail for addresses — the normal production setup."""
+    """SMS for phones, mail for addresses."""
+
+    channels = ("email", "phone")
 
     def __init__(self, mail: SmtpSender, sms: AliyunSmsSender) -> None:
         self.mail, self.sms = mail, sms

@@ -47,9 +47,13 @@ RES = MAIN / "res"
 IOS = ROOT / "android" / "src" / "ios"
 
 APP_ID = "io.github.nanomuse.app"
+ANDROID_ID = "io.github.felixsteindorff.puck"  # what Puck installs as; the iPhone takes its id from Local.xcconfig
 NAME = "nanoMuse"
-VERSION_NAME = "1.0.12"
-VERSION_CODE = 59
+# Puck counts by itself (scripts/version.py); a merge from nanoMuse must not bring its numbers back
+_VERSION = json.loads((ROOT / "nanomuse" / "version.json").read_text(encoding="utf-8"))
+VERSION_NAME = _VERSION["version"]
+BUILD = _VERSION["build"]
+VERSION_CODE = 1000 + BUILD  # why: ANDROID_OFFSET in scripts/version.py
 REPO = "nano-muse/nanoMuse"
 REPO_URL = f"https://github.com/{REPO}"
 PRIVACY_URL = f"{REPO_URL}/blob/main/docs/privacy.md"
@@ -74,7 +78,7 @@ def gradle() -> None:
     edit(
         APP / "build.gradle.kts",
         [
-            (r'applicationId = "[^"]+"', f'applicationId = "{APP_ID}"'),
+            (r'applicationId = "[^"]+"', f'applicationId = "{ANDROID_ID}"'),
             (r"versionCode = \d+", f"versionCode = {VERSION_CODE}"),
             (r'versionName = "[^"]+"', f'versionName = "{VERSION_NAME}"'),
         ],
@@ -85,7 +89,7 @@ def package_ids() -> None:
     edit(
         RES / "xml" / "shortcuts.xml",
         [
-            (r'android:targetPackage="[^"]+"', f'android:targetPackage="{APP_ID}"'),
+            (r'android:targetPackage="[^"]+"', f'android:targetPackage="{ANDROID_ID}"'),
         ],
     )
     a11y = JAVA / "accessibility" / "MinisAccessibilityService.kt"
@@ -394,7 +398,7 @@ def ios_project() -> None:
         [
             # upstream's `1.13` and every version of ours before this one
             (r"MARKETING_VERSION = \d+(?:\.\d+)+;", f"MARKETING_VERSION = {VERSION_NAME};"),
-            (r"CURRENT_PROJECT_VERSION = \d+;", f"CURRENT_PROJECT_VERSION = {VERSION_CODE};"),
+            (r"CURRENT_PROJECT_VERSION = \d+;", f"CURRENT_PROJECT_VERSION = {BUILD};"),
             (
                 r'INFOPLIST_KEY_CFBundleDisplayName = "Share to Minis";',
                 f'INFOPLIST_KEY_CFBundleDisplayName = "Share to {NAME}";',
@@ -615,7 +619,7 @@ def check() -> int:
     problems = 0
     gradle_text = (APP / "build.gradle.kts").read_text(encoding="utf-8")
     for want in (
-        f'applicationId = "{APP_ID}"',
+        f'applicationId = "{ANDROID_ID}"',
         f"versionCode = {VERSION_CODE}",
         f'versionName = "{VERSION_NAME}"',
     ):

@@ -259,6 +259,10 @@ html[data-nm-platform='win32']:not([data-nm-fullscreen]) .nm-col-top { height: 2
 .nm-remote-video { max-width: 320px; max-height: 240px; border-radius: 10px; display: block; }
 .nm-remote-audio { max-width: 280px; display: block; }
 .nm-remote-file { font-size: 12px; padding: 3px 8px; border-radius: 8px; background: var(--nm-hover, rgba(0,0,0,0.05)); color: var(--dsw-alias-label-secondary); }
+/* a message's heading: for a screen reader only, and never part of a copied selection */
+.nm-chat-heading { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; user-select: none; }
+.nm-picture-load { min-height: 32px; max-width: 100%; padding: 4px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.nm-remote-acts { padding: 0 4px; }
 .nm-remote-from { font-size: 11px; color: var(--dsw-alias-label-tertiary); padding: 0 4px; }
 /* the other device is working on its last prompt (C9): a quiet line with a slow dot */
 .nm-remote-working { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--dsw-alias-label-tertiary); padding: 0 4px; }
@@ -824,6 +828,7 @@ html[data-nm-platform='darwin']:not([data-nm-fullscreen]) .nm-pf-top { padding-t
 .nm-cn-copy { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .nm-cn-copy:hover { background: var(--nm-hover); color: var(--dsw-alias-label-primary); }
 .nm-cn-redirect { font-size: 12px; padding: 2px 6px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2); user-select: all; white-space: nowrap; }
+.nm-cn-access { display: grid; gap: 4px; margin: 8px 0; padding: 0; border: 0; }
 .nm-cn-redirect-line { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
 .nm-cn-redirect-copy { border: 0; padding: 0 4px; background: transparent; color: var(--nm-accent, var(--dsw-alias-label-primary)); font: inherit; font-size: 12.5px; cursor: pointer; }
 .nm-cn-redirect-copy:hover { text-decoration: underline; }

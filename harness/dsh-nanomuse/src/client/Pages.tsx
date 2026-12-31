@@ -6,7 +6,7 @@
  */
 import { createElement as h, Fragment, useEffect, useState, type ChangeEvent, type ReactNode } from 'react'
 import { groupGrants, standingGrants, type GrantTier, type StandingGrant } from '../desk.ts'
-import { isSafetyLevel, SAFETY_LEVELS, type SafetyLevel } from '../safety-level.ts'
+import { ASK_LEVELS, LOCAL_LEVELS, localLevel, type AskLevel } from '../safety-level.ts'
 import { call, failureText, type Translate } from './api.ts'
 import { bridge, gatedPermissions, type PermissionKind } from './bridge.ts'
 import type { Words } from './locales.ts'
@@ -17,7 +17,7 @@ import { useLive, type Live } from './live.ts'
 import { DEVICES_PANEL } from './panels.ts'
 import { usePrefs } from './prefs.ts'
 import { CONNECTORS_SECTION, useConnectors } from './Connectors.tsx'
-import { roomsCall } from './rooms.ts'
+import { roomsCall, useRooms } from './rooms.ts'
 import { ago, grantScopeLine } from './ui.tsx'
 
 export const PERMISSIONS_SECTION = 'nanomuse-permissions'
@@ -48,6 +48,7 @@ export function makePermissionsSection(t: Translate) {
     const prefs = usePrefs()
     const connectors = useConnectors()
     const live = useLive()
+    const serverLevel = useRooms().serverPlan?.safetyLevel
     const gated = gatedPermissions()
     const { states } = usePermissions(['accessibility', 'screen', 'microphone'])
     const word = (kind: PermissionKind) => {
@@ -67,7 +68,7 @@ export function makePermissionsSection(t: Translate) {
         h(Row, { icon: h(IconLink, { size: 18 }), title: t('pmConnectors'), sub: connectors ? t('pmConnectorsSub', { n: connectors.servers.length }) : '…', onClick: () => { settingsBus.openSection?.(CONNECTORS_SECTION) } }),
         h(Row, { icon: h(IconDevices, { size: 18 }), title: t('pmDevices'), sub: `${t('remoteControl')}: ${live.hub.remoteControl ? t('cnOn') : t('cnOff')} · ${devices ? t('pmDevicesSub', { n: devices }) : t('pmDevicesNone')}`, onClick: () => { settingsBus.openSection?.(DEVICES_PANEL) } })),
       h('h2', null, t('pmHow')),
-      live.safetyLevel ? h(SafetyLevelPicker, { t, level: live.safetyLevel, active: live.streaming, needsOptIn: live.safetyUnattendedNeedsOptIn === true }) : null,
+      serverLevel || live.safetyLevel ? h(SafetyLevelPicker, { t, level: serverLevel ?? localLevel(live.safetyLevel), server: serverLevel !== undefined, active: live.streaming }) : null,
       h('div', { className: 'nm-card' },
         h(Row, { icon: h(IconShield, { size: 18 }), title: t('pmPreset'), sub: t('pmPresetSub'), onClick: () => { settingsBus.openSection?.('agent-presets') } })),
       h('h2', null, t('sgTitle')),
@@ -95,34 +96,39 @@ function RememberedRefusals({ t, rows }: { t: Translate; rows: NonNullable<Live[
     error ? h('p', { role: 'alert', className: 'nm-fine' }, error) : null)
 }
 
-const SAFETY_LEVEL_WORDS: Record<SafetyLevel, { title: Words; description: Words }> = {
+const LEVEL_WORDS: Record<AskLevel, { title: Words; description: Words }> = {
   cautious: { title: 'safetyCautious', description: 'safetyCautiousDetail' },
   balanced: { title: 'safetyBalanced', description: 'safetyBalancedDetail' },
-  unattended: { title: 'safetyUnattended', description: 'safetyUnattendedDetail' },
+  independent: { title: 'safetyIndependent', description: 'safetyIndependentDetail' },
 }
 
-function SafetyLevelPicker({ t, level, active, needsOptIn }: { t: Translate; level: SafetyLevel; active: boolean; needsOptIn: boolean }): ReactNode {
+/** How often Puck asks: the server's setting for every device, or this computer's own without one. */
+function SafetyLevelPicker({ t, level, server, active }: { t: Translate; level: AskLevel; server: boolean; active: boolean }): ReactNode {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const setLevel = async (value: unknown) => {
-    if (!isSafetyLevel(value) || (value === level && !needsOptIn) || busy || !active) return
+  const choose = async (value: AskLevel) => {
+    if (value === level || busy) return
     setBusy(true)
     setError('')
     try {
-      await call('safety-level', { level: value })
+      if (server) await roomsCall('plan', { op: 'safety_level_set', level: value })
+      else await call('safety-level', { level: value })
     } catch (err) {
       setError(failureText(t, err))
     } finally {
       setBusy(false)
     }
   }
-  return h('div', { className: 'nm-card' },
-    h(Row, { icon: h(IconShield, { size: 18 }), title: t('safetyLevel'), sub: t(needsOptIn ? 'safetyUnattendedLegacy' : SAFETY_LEVEL_WORDS[level].description), right:
-      h('select', { className: 'nm-field nm-select', 'aria-label': t('safetyLevel'), value: level, disabled: busy || !active,
-        onChange: (event: ChangeEvent<HTMLSelectElement>) => { void setLevel(event.currentTarget.value) },
-      }, SAFETY_LEVELS.map((value) => h('option', { key: value, value }, t(SAFETY_LEVEL_WORDS[value].title)))) }),
-    needsOptIn ? h(Row, { title: t('safetyUnattendedDetail'), right:
-      h('button', { type: 'button', className: 'nm-pill nm-pill-ghost nm-pill-sm', disabled: busy || !active, onClick: () => { void setLevel('unattended') } }, t('safetyUnattendedOptIn')) }) : null,
+  const levels: readonly AskLevel[] = server ? ASK_LEVELS : LOCAL_LEVELS
+  return h('fieldset', { className: 'nm-card', style: { margin: 0, border: 0 }, disabled: !server && !active },
+    h('legend', { className: 'nm-row-title' }, t('safetyLevel')),
+    levels.map((value) => h('label', { key: value, className: 'nm-row' },
+      h('input', { type: 'radio', name: 'nm-safety-level', value, checked: level === value, 'aria-describedby': `nm-safety-${value}`, onChange: () => { void choose(value) } }),
+      h('div', { className: 'nm-row-main' },
+        h('span', { className: 'nm-row-title' }, t(LEVEL_WORDS[value].title)),
+        h('span', { id: `nm-safety-${value}`, className: 'nm-row-sub nm-wrap' }, t(LEVEL_WORDS[value].description))))),
+    h('p', { className: 'nm-fine' }, t('safetyAlways'), server ? ` ${t('safetyEverywhere')}` : ''),
+    server && level === 'independent' ? h('p', { className: 'nm-fine' }, t('safetyHere')) : null,
     error ? h('p', { role: 'alert', className: 'nm-fine' }, error) : null)
 }
 

@@ -21,6 +21,7 @@ from typing import Any
 
 from nanomuse.logger import logger
 from nanomuse.schema import Message, Role
+from nanomuse.workspace import open_checked
 
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 MAX_SIDE = 1568
@@ -58,7 +59,7 @@ def file_mime(path: Path) -> str | None:
     """Use the same image type for uploads, chat history and file previews."""
     if is_image(path):
         try:
-            with path.open("rb") as f:
+            with open_checked(path) as f:
                 return _image_mime(f.read(12)) or "application/octet-stream"
         except OSError:
             return "application/octet-stream"
@@ -97,7 +98,8 @@ def model_takes_images(model: str) -> bool | None:
 @lru_cache(maxsize=64)
 def _encoded(path: str, mtime_ns: int, size: int) -> tuple[str, str] | None:
     """(media type, base64) for the image at ``path``, scaled down — cached by file state."""
-    data = Path(path).read_bytes()
+    with open_checked(Path(path)) as file:
+        data = file.read()
     media = _image_mime(data)
     if not media:
         return None

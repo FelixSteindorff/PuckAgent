@@ -1247,7 +1247,7 @@
     <string name="nm_wait_queued">%1$d ang nauuna sa iyo, %2$d s na ang lumipas</string>
     <string name="nm_wait_next">Ikaw na ang susunod, %1$d s na ang lumipas</string>
     <string name="nm_fb_up">Magandang sagot</string>
-    <string name="nm_fb_down">Hindi magandang sagot</string>
+    <string name="nm_fb_down">Pangit na sagot</string>
     <string name="nm_fb_why">Ano ang mali?</string>
     <string name="nm_fb_reason_wrong">Mali</string>
     <string name="nm_fb_reason_unhelpful">Hindi nakatulong</string>
@@ -1575,4 +1575,14 @@
     <string name="nm_storage_clear_chats">Hindi maibabalik ang mga file na tinanggal sa mga napiling chat. Mananatili ang mga mensahe, naka-paste na text at media na ginagamit ng ibang chat o hindi matukoy kung saang chat kabilang.</string>
     <string name="nm_storage_delete_failed">Hindi na-delete ang ilang item. Suriin ang listahan at subukang muli.</string>
     <string name="nm_storage_read_failed">Hindi mabasa ang folder na ito.</string>
+    <string name="nm_open_address_title">Buksan ang address na ito?</string>
+    <string name="nm_open_address_open">Buksan</string>
+    <string name="nm_open_address_no_app">Walang app sa teleponong ito na nagbubukas ng address na ito.</string>
+    <string name="nm_own_page_old_webview">Tumatakbo ang page na ito nang wala ang mga script nito, dahil hindi tiyak na mananatili ang mga iyon sa teleponong ito. Kailangan ang Android System WebView 152 o mas bago.</string>
+    <string name="nm_picture">Larawan</string>
+    <string name="nm_picture_load">I-load ang larawan mula sa %1$s</string>
+    <string name="nm_picture_load_named">I-load ang larawan: %1$s, mula sa %2$s</string>
+    <string name="nm_picture_loading">Nilo-load ang larawan: %1$s</string>
+    <string name="nm_picture_loaded">Na-load ang larawan: %1$s</string>
+    <string name="nm_picture_failed">Hindi ma-load ang larawan.</string>
 </resources>

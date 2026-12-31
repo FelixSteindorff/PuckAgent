@@ -1583,4 +1583,14 @@
     <string name="nm_storage_clear_chats">Usunięcia plików z wybranych rozmów nie można cofnąć. Pozostaną wiadomości, wklejony tekst oraz multimedia używane w innych rozmowach lub o nieustalonym pochodzeniu.</string>
     <string name="nm_storage_delete_failed">Nie udało się usunąć niektórych elementów. Sprawdź listę i spróbuj ponownie.</string>
     <string name="nm_storage_read_failed">Nie można odczytać tego folderu.</string>
+    <string name="nm_open_address_title">Otworzyć ten adres?</string>
+    <string name="nm_open_address_open">Otwórz</string>
+    <string name="nm_open_address_no_app">Żadna aplikacja na tym telefonie nie otwiera tego adresu.</string>
+    <string name="nm_own_page_old_webview">Ta strona działa bez swoich skryptów, bo nie ma pewności, że pozostaną na tym telefonie. Potrzebny jest Android System WebView 152 lub nowszy.</string>
+    <string name="nm_picture">Obraz</string>
+    <string name="nm_picture_load">Wczytaj obraz z %1$s</string>
+    <string name="nm_picture_load_named">Wczytaj obraz: %1$s, z %2$s</string>
+    <string name="nm_picture_loading">Wczytywanie obrazu: %1$s</string>
+    <string name="nm_picture_loaded">Wczytano obraz: %1$s</string>
+    <string name="nm_picture_failed">Nie udało się wczytać obrazu.</string>
 </resources>

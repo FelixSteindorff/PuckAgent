@@ -680,7 +680,7 @@ static void handle_process_exit(struct task *task, int code) {
     homekit_offload_register();
     notification_offload_register();
     player_offload_register();
-    model_use_offload_register();
+    // nanoMuse: no model_use_offload_register(); calling other models is the server's
     reminders_offload_register();
     bluetooth_offload_register();
     nfc_offload_register();

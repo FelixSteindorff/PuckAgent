@@ -31,9 +31,16 @@ from nanomuse.llm.base import (
     says_no_tools,
     split_think,
 )
+from nanomuse.llm.manners import fit, learn
 from nanomuse.llm.openai_chat import EmptyCompletion, PartialStreamError
 from nanomuse.llm.retry import is_retryable_llm_error, wait_with_retry_after
-from nanomuse.llm.session import cache_key, client_headers, new_fallback, session_id
+from nanomuse.llm.session import (
+    cache_key,
+    client_headers,
+    new_fallback,
+    session_id,
+    takes_cache_key,
+)
 from nanomuse.llm.vision import (
     content_parts,
     has_images,
@@ -115,8 +122,10 @@ def _to_responses_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _to_input_items(
-    messages: list[Message], with_images: bool = False
+    messages: list[Message], with_images: bool = False, in_front: bool = False
 ) -> tuple[str | None, list[dict[str, Any]]]:
+    """``in_front`` puts the system text before the conversation as a ``developer`` message
+    instead of handing it back for the ``instructions``."""
     instructions: list[str] = []
     items: list[dict[str, Any]] = []
     call_id_counts: dict[str, int] = {}
@@ -168,7 +177,10 @@ def _to_input_items(
                     "output": m.content or "",
                 }
             )
-    return ("\n\n".join(instructions) or None), items
+    text = "\n\n".join(instructions)
+    if text and in_front:
+        return None, [{"role": "developer", "content": text}, *items]
+    return (text or None), items
 
 
 class OpenAIResponsesLLM(BaseLLM):
@@ -205,8 +217,13 @@ class OpenAIResponsesLLM(BaseLLM):
         with_images = (
             pictures and self.settings.vision != "off" and self.vision_available is not False
         )
+        # OpenAI's newer models put the `instructions` behind the conversation, where its
+        # beginning is no longer the same twice. Compatible servers may not know the role.
+        in_front = takes_cache_key(str(self.client.base_url))
         instructions, items = _to_input_items(
-            messages if with_images or not pictures else without_images(messages), with_images
+            messages if with_images or not pictures else without_images(messages),
+            with_images,
+            in_front,
         )
         params: dict[str, Any] = {
             "model": self.settings.model,
@@ -225,6 +242,7 @@ class OpenAIResponsesLLM(BaseLLM):
             # Check the resolved SDK endpoint, including its default and OPENAI_BASE_URL.
             params["extra_body"] = {"prompt_cache_key": key, **(self.settings.extra_body or {})}
         call = begin_call(self.settings.base_url)
+        on_delta = call.measured.heard(on_delta)
         extra_headers = dict(call.headers)
         if self.session_header:
             extra_headers[self.session_header] = session_id(self._session_fallback)
@@ -243,7 +261,7 @@ class OpenAIResponsesLLM(BaseLLM):
                     str(e).splitlines()[0][:200],
                 )
                 self.vision_available = False
-                params["input"] = _to_input_items(without_images(messages), False)[1]
+                params["input"] = _to_input_items(without_images(messages), False, in_front)[1]
                 resp = await self._send(params, on_delta, on_reasoning_delta)
                 end_call(
                     call,
@@ -279,6 +297,21 @@ class OpenAIResponsesLLM(BaseLLM):
         return out
 
     async def _send(
+        self,
+        params: dict[str, Any],
+        on_delta: DeltaCallback | None,
+        on_reasoning_delta: DeltaCallback | None = None,
+    ) -> LLMResponse:
+        url = str(self.client.base_url)
+        for _ in range(2):  # as in OpenAIChatLLM: one refusal each, then without the field
+            try:
+                return await self._send_as_is(fit(params, url), on_delta, on_reasoning_delta)
+            except openai.BadRequestError as e:
+                if not learn(fit(params, url), url, 400, str(e)):
+                    raise
+        return await self._send_as_is(fit(params, url), on_delta, on_reasoning_delta)
+
+    async def _send_as_is(
         self,
         params: dict[str, Any],
         on_delta: DeltaCallback | None,

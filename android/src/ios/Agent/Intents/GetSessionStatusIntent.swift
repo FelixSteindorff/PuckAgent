@@ -14,6 +14,7 @@ struct SessionStatus: AppEntity {
     @Property(title: "Title")
     var title: String
 
+    /// nanoMuse: always empty, the server does not say which model answered. It stays for shortcuts that read it.
     @Property(title: "Model")
     var modelName: String
 
@@ -32,16 +33,16 @@ struct SessionStatus: AppEntity {
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(
             title: "\(title)",
-            subtitle: "\(isRunning ? "Running" : "Idle") · \(modelName)"
+            subtitle: "\(isRunning ? "Running" : "Idle")"
         )
     }
 
-    init(sessionId: String, title: String, modelName: String, isRunning: Bool,
+    init(sessionId: String, title: String, isRunning: Bool,
          lastMessage: String, lastTool: String, updatedAt: Date) {
         self.id = sessionId
         self.sessionId = sessionId
         self.title = title
-        self.modelName = modelName
+        self.modelName = ""
         self.isRunning = isRunning
         self.lastMessage = lastMessage
         self.lastTool = lastTool
@@ -73,22 +74,6 @@ struct GetSessionStatusIntent: AppIntent {
         let title = session?.title ?? "Untitled"
         let updatedAt = session?.updatedAt ?? Date()
 
-        // Resolve model name from binding
-        var modelName = session?.modelId ?? "unknown"
-        let store = ProviderConfigStore.shared
-        if let binding = store.binding(for: sessionID) {
-            switch binding.primarySource {
-            case .group(_, let resolvedEntryId):
-                if let entry = store.entry(for: resolvedEntryId) {
-                    modelName = entry.model.displayName
-                }
-            case .directEntry(let modelEntryId, _):
-                if let entry = store.entry(for: modelEntryId) {
-                    modelName = entry.model.displayName
-                }
-            }
-        }
-
         // Extract latest assistant text and tool summary from cached VM
         var lastMessage = ""
         var lastTool = ""
@@ -117,7 +102,6 @@ struct GetSessionStatusIntent: AppIntent {
         let status = SessionStatus(
             sessionId: sessionID,
             title: title,
-            modelName: modelName,
             isRunning: isRunning,
             lastMessage: lastMessage,
             lastTool: lastTool,

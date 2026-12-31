@@ -66,8 +66,8 @@ android {
         applicationId = "io.github.felixsteindorff.puck"
         minSdk = 26
         targetSdk = 35
-        versionCode = 59
-        versionName = "1.0.12"
+        versionCode = 1032
+        versionName = "1.1.0"
 
         // nanoMuse: show the checkout and actual signing configuration on the About page.
         buildConfigField("String", "NM_REVISION", "\"$nanoMuseRevision\"")
@@ -410,5 +410,7 @@ dependencies {
     androidTestImplementation("junit:junit:4.13.2")
     androidTestImplementation(composeBom)
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    // nanoMuse: the one Compose brings asks for a method Android 16 and later no longer have
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

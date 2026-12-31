@@ -115,9 +115,47 @@ final class NanoMuseServerPlan: ObservableObject {
         var writable: Bool?
         /// Its other rooms (NanoMuseServerRooms): a stamp that moves when they change, and how much waits for the person.
         var rooms: Badge?
+        /// How often Puck asks (PuckAskLevel); nil from a server that does not say.
+        var safety_level: String?
+        /// A question about a mail shows how it begins (PuckMailText); nil from a server that does not know the setting.
+        var notify_mail_text: Bool?
+        /// Voice messages; nil from a server that does not know them.
+        var voice: Voice?
     }
 
-    @Published private(set) var plan = Plan()
+    /// What is chosen for speech on the server, and how long recordings stay there.
+    struct Voice: Decodable, Equatable {
+        var listen: Bool
+        var speak: Bool
+        /// Days; 0 is not at all, -1 is always.
+        var keep_days: Int
+        var kept: Int?
+        /// How many recordings each choice deletes at once.
+        var would_go: [String: Int]?
+
+        static let choices = [0, 7, 30, 365, -1]
+        static func words(_ days: Int) -> String {
+            switch days {
+            case 0: return AppLocalized("Not at all")
+            case 7: return AppLocalized("7 days")
+            case 30: return AppLocalized("30 days")
+            case 365: return AppLocalized("1 year")
+            default: return AppLocalized("Always")
+            }
+        }
+        /// What is asked before a choice deletes something; nil when it deletes nothing.
+        func question(_ days: Int) -> String? {
+            let gone = would_go?[String(days)] ?? 0
+            guard gone > 0 else { return nil }
+            return gone == 1 ? AppLocalized("1 recording is older and is deleted at once, on every device. Its words stay.")
+                : String(format: AppLocalized("%lld recordings are older and are deleted at once, on every device. Their words stay."), gone)
+        }
+    }
+
+    /// Voice messages can be recorded: something on the server recognises speech.
+    var listens: Bool { plan.voice?.listen == true && NanoMuseCloud.isSignedIn }
+
+    @Published private(set) var plan = Plan() { didSet { PuckAskLevel.remember(plan.safety_level) } }
 
     /// Approvals and questions under Tasks.
     var waiting: Int { plan.rooms?.waiting ?? 0 }
@@ -139,7 +177,9 @@ final class NanoMuseServerPlan: ObservableObject {
     private static let key = "nanomuse.server.plan"
 
     private init() {
-        if let saved = UserDefaults.standard.string(forKey: Self.key) { plan = Self.parse(saved) }
+        // Not through the setter: it writes a setting, the views that follow the settings ask for
+        // `shared` while it is still being made, and the app is gone at its start.
+        if let saved = UserDefaults.standard.string(forKey: Self.key) { _plan = Published(initialValue: Self.parse(saved)) }
     }
 
     static func parse(_ text: String) -> Plan {

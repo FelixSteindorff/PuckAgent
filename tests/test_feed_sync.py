@@ -40,8 +40,14 @@ class FakeRelay:
             old = self.rows.get(e["id"])
             if (old and old["deleted"]) or (e.get("deleted") and not old):
                 continue
+            if "kind" not in e and not e.get("deleted"):  # a like, from any device
+                if old and old["liked"] != e["liked"]:
+                    self.seq += 1
+                    old.update(liked=e["liked"], seq=self.seq)
+                continue
             self.seq += 1
             base = old if e.get("deleted") and old else {"device": device, "device_name": device}
+            base = {"liked": bool(old and old["liked"]), **base}
             self.rows[e["id"]] = {**base, **e, "seq": self.seq, "deleted": bool(e.get("deleted"))}
         return {"cursor": self.seq, "accepted": len(entries), "rejected": []}
 
@@ -281,3 +287,114 @@ async def test_the_same_story_is_not_posted_twice(pair) -> None:
     # unrelated news, and a bare site address, are no match
     assert (await tool.execute(title="Bayern gewinnt in Dortmund", body="https://h.example")).ok
     assert (await tool.execute(title="NVDA wird 20 Jahre alt", body="https://h.example")).ok
+
+
+def likes(svc: MuseService) -> dict[str, bool]:
+    return {p["title"]: bool(p.get("liked")) for p in svc.feed_view()["posts"]}
+
+
+async def test_a_like_reaches_the_other_device_from_either_side(pair) -> None:
+    one, two, _ = pair
+    post(one, "post_1", "Morning")
+    await one.sync.feed.round()
+    await two.sync.feed.round()
+
+    # the device that wrote it, then the other one takes it back
+    assert one.set_feed_like("post_1", True)
+    await one.sync.feed.round()
+    await two.sync.feed.round()
+    assert likes(one) == likes(two) == {"Morning": True}
+    assert two.set_feed_like("pc-1:post_1", False)
+    assert likes(two) == {"Morning": False}
+    await two.sync.feed.round()
+    await one.sync.feed.round()
+    assert likes(one) == likes(two) == {"Morning": False}
+    assert one.sync.feed.state["likes"] == two.sync.feed.state["likes"] == {}
+    assert not two.set_feed_like("pc-1:gone", True)
+
+
+async def test_a_like_waits_for_the_relay_and_an_older_state_does_not_undo_it(pair) -> None:
+    one, two, relay = pair
+    post(one, "post_1", "Morning")
+    await one.sync.feed.round()
+    await two.sync.feed.round()
+
+    relay.fail = CloudError(503, "down", "Down")
+    assert one.set_feed_like("post_1", True) and two.set_feed_like("pc-1:post_1", True)
+    await one.sync.feed.round()
+    await two.sync.feed.round()
+    assert likes(one) == likes(two) == {"Morning": True}
+    relay.fail = None
+    # everything comes again, with the state from before the like
+    one.sync.feed.state["cursor"] = two.sync.feed.state["cursor"] = 0
+    await two.sync.feed.round()
+    await one.sync.feed.round()
+    assert likes(one) == likes(two) == {"Morning": True}
+    assert relay.rows["pc-1:post_1"]["liked"] is True
+    assert one.sync.feed.state["likes"] == {}
+
+
+async def test_a_like_given_before_the_post_was_sent_goes_with_it(pair) -> None:
+    one, two, _ = pair
+    one.sync.feed.set_enabled(False)
+    post(one, "post_1", "Morning")
+    assert one.set_feed_like("post_1", True)
+    assert one.sync.feed.state["likes"] == {}
+    one.sync.feed.set_enabled(True)
+    await one.sync.feed.round()
+    await one.sync.feed.round()
+    await two.sync.feed.round()
+    assert likes(one) == likes(two) == {"Morning": True}
+
+
+async def test_a_like_on_a_prepared_post_stays_here(pair) -> None:
+    one, _, relay = pair
+    post(one, "post_1", "Prepared", source_revisions=["r1"])
+    assert one.set_feed_like("post_1", True)
+    await one.sync.feed.round()
+    assert one.feed_posts()["posts"][0]["liked"] is True and relay.rows == {}
+    assert one.sync.feed.state["likes"] == {}
+
+
+async def test_the_pictures_of_an_entry_go_along(pair) -> None:
+    one, two, relay = pair
+    cat, other = "https://pics.example/cat.png", "https://evil.example/?q=1"
+    body = f"![A cat]({cat}) ![x]({other})"
+    post(one, "post_1", "Cats", body=body, pictures=[cat])
+    background(one, body)
+    one.threads[MAIN_THREAD].timeline.events[-1]["pictures"] = [cat]
+    await one.sync.feed.round()
+    await two.sync.feed.round()
+    assert {tuple(r["pictures"]) for r in relay.rows.values()} == {(cat,)}
+    assert two.feed_view()["posts"][0]["pictures"] == [cat] == two.feed()[0]["pictures"]
+    # the list names what stands in the text, nothing else
+    relay.rows["pc-1:post_1"].update(pictures=[cat, "https://evil.example/2", 7], seq=99)
+    relay.seq = 99
+    await two.sync.feed.round()
+    assert two.feed_view()["posts"][0]["pictures"] == [cat]
+
+
+async def test_the_accounts_server_believes_no_list(pair) -> None:
+    one, two, relay = pair
+    cat = "https://pics.example/cat.png"
+    post(one, "post_1", "Cats", body=f"![A cat]({cat})", pictures=[cat])
+    await one.sync.feed.round()
+    two.settings.server.share_url = "https://puck.example"
+    assert two.hub.chats.offered
+    await two.sync.feed.round()
+    assert "pictures" not in two.feed_view()["posts"][0]
+
+
+def test_a_saved_post_keeps_the_feeds_list_and_not_the_devices(pair) -> None:
+    one, _two, _relay = pair
+    cat, other = "https://pics.example/cat.png", "https://evil.example/?q=1"
+    body = f"![A cat]({cat}) ![x]({other})"
+    post(one, "post_1", "Cats", body=body, pictures=[cat])
+    keep = {"id": "post_1", "title": "Cats", "body": body, "on": True, "pictures": [other]}
+    one.rooms._post(keep)
+    assert one.rooms.view()["posts"][0]["pictures"] == [cat]
+    one._save_feed({**one.feed_posts(), "posts": []})
+    one.rooms._post(keep)  # the Feed has moved on: the kept copy still knows
+    assert one.rooms.view()["posts"][0]["pictures"] == [cat]
+    one.rooms._post({**keep, "id": "post_2", "body": f"![x]({other})"})
+    assert "pictures" not in one.rooms.view()["posts"][0]

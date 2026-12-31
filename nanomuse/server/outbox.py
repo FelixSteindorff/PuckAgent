@@ -122,11 +122,24 @@ class DeliveryOutbox:
             is not None
         )
 
+    def last_time(self, kind: str, source_id: str) -> str:
+        """The latest planned time (ISO, UTC) that was claimed for this source; "" for none. A
+        run started by hand has no planned time."""
+        row = self._conn.execute(
+            "SELECT MAX(occurrence) FROM scheduled_deliveries "
+            "WHERE kind=? AND source_id=? AND occurrence GLOB '[0-9][0-9][0-9][0-9]-*T*'",
+            (kind, source_id),
+        ).fetchone()
+        return str(row[0] or "")
+
     def pending(self) -> list[Delivery]:
         rows = self._conn.execute(
             "SELECT * FROM scheduled_deliveries WHERE status='pending' ORDER BY created_at"
         ).fetchall()
         return [self._delivery(row) for row in rows]
+
+    def waits(self, delivery_id: str) -> bool:
+        return any(d.id == delivery_id for d in self.pending())
 
     def _mark_done(self, delivery_id: str) -> bool:
         cur = self._conn.execute(

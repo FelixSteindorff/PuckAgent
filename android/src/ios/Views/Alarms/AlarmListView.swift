@@ -69,9 +69,9 @@ struct AlarmItem: Identifiable {
             f.timeStyle = .none
             return f.string(from: d)
         case "relative":
-            return "Daily"
+            return AppLocalized("Daily") // nanoMuse: the words of this page in the app's language
         case "timer":
-            return "Timer"
+            return AppLocalized("Timer")
         default:
             return ""
         }
@@ -84,17 +84,17 @@ struct AlarmItem: Identifiable {
 
         if scheduleType == "relative", let days = repeatDays, !days.isEmpty {
             if days.count == 7 {
-                return "Everyday"
+                return AppLocalized("Every day")
             } else if days == weekdays {
-                return "Weekdays"
+                return AppLocalized("Weekdays")
             } else if days == ["Sat", "Sun"] || days == ["Sun", "Sat"] {
-                return "Weekends"
+                return AppLocalized("Weekends")
             } else if days.count == 1 {
-                return days[0]
+                return Self.dayName(days[0], in: allDays)
             } else {
                 // Show abbreviated: Mon, Wed, Fri
                 let ordered = allDays.filter { days.contains($0) }
-                return ordered.joined(separator: ", ")
+                return ordered.map { Self.dayName($0, in: allDays) }.joined(separator: ", ")
             }
         } else if scheduleType == "fixed", let d = fireDate {
             let f = DateFormatter()
@@ -102,6 +102,14 @@ struct AlarmItem: Identifiable {
             return f.string(from: d)
         }
         return nil
+    }
+
+    /// nanoMuse: the short name of a day the bridge calls "Mon", as the app's language has it.
+    private static func dayName(_ day: String, in allDays: [String]) -> String {
+        guard let index = allDays.firstIndex(of: day) else { return day }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
+        return calendar.shortWeekdaySymbols[index]
     }
 }
 
@@ -192,13 +200,13 @@ class AlarmListViewModel: ObservableObject {
         // Build sorted sections
         let sortedWeeks = weekBuckets.keys.sorted()
         let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "M/d"
+        dateFormatter.setLocalizedDateFormatFromTemplate("Md") // nanoMuse: day and month in the order of the region
 
         var sections: [(title: String, alarms: [AlarmItem])] = []
 
         // Repeating / timer alarms first
         if !undated.isEmpty {
-            sections.append((title: "Repeating & Timers", alarms: undated))
+            sections.append((title: AppLocalized("Repeating and timers"), alarms: undated))
         }
 
         for weekStart in sortedWeeks {
@@ -206,9 +214,9 @@ class AlarmListViewModel: ObservableObject {
             let weekEnd = calendar.date(byAdding: .day, value: 6, to: weekStart) ?? weekStart
             let title: String
             if weekStart == startOfThisWeek {
-                title = "This Week"
+                title = AppLocalized("This Week")
             } else if weekStart == calendar.date(byAdding: .weekOfYear, value: 1, to: startOfThisWeek) {
-                title = "Next Week"
+                title = AppLocalized("Next Week")
             } else {
                 title = "\(dateFormatter.string(from: weekStart)) – \(dateFormatter.string(from: weekEnd))"
             }
@@ -321,6 +329,7 @@ private struct AlarmRowView: View {
             }
         }
         .padding(.vertical, 4)
+        .accessibilityElement(children: .combine) // nanoMuse: one alarm is one stop for VoiceOver
     }
 
     @ViewBuilder
@@ -331,13 +340,16 @@ private struct AlarmRowView: View {
                 Image(systemName: "bell.fill")
                     .foregroundStyle(.orange)
                     .symbolEffect(.pulse)
+                    .accessibilityLabel(AppLocalized("Ringing"))
             } else {
                 Image(systemName: "bell.fill")
                     .foregroundStyle(.orange)
+                    .accessibilityLabel(AppLocalized("Ringing"))
             }
         case "countdown":
             Image(systemName: "timer")
                 .foregroundStyle(.blue)
+                .accessibilityLabel(AppLocalized("Counting down"))
         default:
             EmptyView()
         }

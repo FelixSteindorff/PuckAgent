@@ -99,17 +99,9 @@ def test_main_rewrites_every_readme_and_check_reports_the_ones_behind(
     assert "nothing to do" in capsys.readouterr().out
 
 
-def test_the_ten_readmes_carry_the_block_and_the_maintainer_card(script: ModuleType) -> None:
-    paths = script.readmes()
-    assert len(paths) == 10 and paths[0] == ROOT / "README.md"
-    for path in paths[1:]:  # README.md is Puck's own; the translations are nanoMuse's
-        text = path.read_text(encoding="utf-8")
-        assert text.count(script.START) == 1 and text.count(script.END) == 1, path.name
-        assert text.index(script.START) < text.index(script.END), path.name
-        assert 'href="https://github.com/lgy0404"' in text, path.name
-        # The same badge URL twice (badge row and footer): one camo URL, one view per visit.
-        assert text.count("hits.sh/github.com/nano-muse/nanoMuse.svg?") == 2, path.name
-        assert "lgy0404" not in text[text.index(script.START) : text.index(script.END)], path.name
+def test_only_pucks_own_readme_is_here(script: ModuleType) -> None:
+    # nanoMuse's README in nine languages is not kept (scripts/puck_brand.py, GONE)
+    assert script.readmes() == [ROOT / "README.md"]
 
 
 def test_lagging_live_list_never_rolls_back_any_translation(

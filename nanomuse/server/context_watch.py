@@ -15,7 +15,7 @@ from nanomuse.llm.factory import llm_ready
 from nanomuse.logger import logger
 from nanomuse.private import keep_private
 from nanomuse.server import context_review, context_sources
-from nanomuse.server.events import MAIN_THREAD
+from nanomuse.server.events import MAIN_THREAD, learnable
 from nanomuse.server.preparations import Source, fingerprint
 from nanomuse.server.public_watches import PublicWatches
 from nanomuse.server.waiting import personal_message
@@ -251,7 +251,7 @@ class ContextWatch:
     def _local(self, now: datetime) -> dict[str, Source]:
         svc = self.service
         records: list[Source] = []
-        for event in reversed(svc.threads[MAIN_THREAD].timeline.events[-120:]):
+        for event in reversed(learnable(svc.threads[MAIN_THREAD].timeline.events[-120:])):
             if not personal_message(event) or not event.get("text") or not event.get("ts"):
                 continue
             try:

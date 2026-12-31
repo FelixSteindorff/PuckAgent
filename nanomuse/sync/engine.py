@@ -65,6 +65,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from nanomuse.cloud import CloudError
+from nanomuse.links import canonical, known_pictures
 from nanomuse.logger import logger
 from nanomuse.schema import MAIN_THREAD, Message, now_iso
 from nanomuse.sync.client import SyncClient
@@ -86,6 +87,9 @@ MAX_ROUNDS = 50
 # the largest file that travels with a message, and how many of a pull are fetched
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_FETCHED = 20
+# thumbs on replies in one request, and how long one waits for a reply the relay does not know
+VOTES = 100
+VOTE_WAITS_S = 60 * 60
 # the quietest gap between two presence posts of one run (0.31): a step that changes
 # every second still reads on the other devices as one moving line, not a stream
 PRESENCE_INTERVAL_S = 2.0
@@ -127,11 +131,14 @@ class ConversationSync:
             "side_chats": bool(svc.settings.sync.side_chats),
             "cids": {},  # thread id → cid
             "titles": {},  # last local title accounted for, not necessarily the relay's title
+            "auto": {},  # thread → [name before, title made here], until the relay has it
             # C10: thread id → the account (`account.id`) it was synced with; absent = none
             "owners": {},
             # C10: account id → the thread that holds that account's main chat while another
             # account is signed in (hidden; restored as `main` when the account comes back)
             "mains": {},
+            # message id → {vote, reason, at}: the person's thumbs the relay has not heard of yet
+            "votes": {},
         }
         self._load()
         self.client = SyncClient(svc.hub.cloud)
@@ -187,6 +194,16 @@ class ConversationSync:
             for key in ("cids", "titles", "owners", "mains"):
                 if isinstance(data.get(key), dict):
                     self.state[key] = {str(k): str(v) for k, v in data[key].items()}
+            if isinstance(data.get("auto"), dict):
+                self.state["auto"] = {
+                    str(k): [str(x) for x in v]
+                    for k, v in data["auto"].items()
+                    if isinstance(v, list) and len(v) == 2
+                }
+            if isinstance(data.get("votes"), dict):
+                self.state["votes"] = {
+                    str(k): v for k, v in data["votes"].items() if isinstance(v, dict)
+                }
 
             # A legacy cursor may have advanced with only main chat changes.
             if "side_chats" not in data and self.side_chats and self.cursor > 0:
@@ -374,7 +391,7 @@ class ConversationSync:
         self.feed.cancel()
         if account_id and account_id != previous:
             self.state.pop("side_cursor", None)
-            self.state.update(account_id=account_id, cursor=0, refresh_sides=False)
+            self.state.update(account_id=account_id, cursor=0, refresh_sides=False, votes={})
             self.working.clear()
             self._announced.clear()
             self._presence_scheduled.clear()
@@ -451,7 +468,7 @@ class ConversationSync:
         changed = False
         for ev in thread.timeline.events:
             # another device's row is that device's to send again, not ours (C8)
-            if ev.get("synced") and not ev.get("via_device"):
+            if ev.get("synced") and (not ev.get("via_device") or ev.get("voice")):
                 ev["synced"] = False
                 changed = True
         if changed:
@@ -687,9 +704,21 @@ class ConversationSync:
         if self.active and self._eligible(thread):
             self.push_soon(delay=0.2)
 
+    def titled(self, thread: Thread, was: str) -> None:
+        """The runtime itself named ``thread``, which was called ``was``: the relay takes the
+        title only when nobody has named the chat meanwhile (0.40)."""
+        self.state["auto"][thread.id] = [was, thread.title]
+        self._save()
+
+    async def catch_up(self) -> None:
+        """What the relay has by now, when the conversations are synced at all."""
+        if self.active:
+            await self._pull_quietly()
+
     def thread_deleted(self, thread_id: str) -> None:
         cid = self.state["cids"].pop(thread_id, None)
         self.state["titles"].pop(thread_id, None)
+        self.state["auto"].pop(thread_id, None)
         owner = self.state["owners"].pop(thread_id, None)
         if owner and self.state["mains"].get(owner) == thread_id:
             del self.state["mains"][owner]
@@ -923,12 +952,76 @@ class ConversationSync:
             thread.timeline.save()
         return str(event["mid"])
 
+    # ------------------------------------------------------------------ feedback
+    def vote(self, thread: Thread, event: dict[str, Any]) -> None:
+        """The person rated a reply here: the other devices show it too."""
+        if not self.enabled or not self.svc.hub.signed_in or not self._eligible(thread):
+            return
+        if not event.get("mid") and (
+            not event.get("final") or event.get("quiet") or event.get("source")
+        ):
+            return  # stays on this device, and so does what is said about it
+        self.state["votes"][self.mid_of(thread, event)] = {
+            "vote": str(event.get("feedback") or ""),
+            "reason": str(event.get("feedback_reason") or ""),
+            "at": int(time.time()),
+        }
+        self._save()
+        self.push_soon(delay=0)
+
+    async def _send_votes(self, session: tuple[int, int]) -> None:
+        """After the messages, so the relay knows what is rated. What it does not know stays
+        for an hour: a reply can still be on its way there."""
+        votes: dict[str, dict[str, Any]] = self.state["votes"]
+        batch = dict(list(votes.items())[:VOTES])
+        if not batch:
+            return
+        try:
+            out = await self.client.push_feedback(
+                self.svc.hub.device_id, [{"mid": mid, **vote} for mid, vote in batch.items()]
+            )
+        except CloudError as exc:
+            if exc.status not in (404, 405):
+                raise
+            out = {}  # a relay before 0.36 has no such call
+        unknown = {
+            str(r.get("mid"))
+            for r in out.get("rejected") or []
+            if isinstance(r, dict) and r.get("reason") == "unknown_mid"
+        }
+        if not self._current(session):
+            return
+        for mid, vote in batch.items():
+            fresh = time.time() - int(vote.get("at") or 0) < VOTE_WAITS_S
+            if votes.get(mid) == vote and not (mid in unknown and fresh):
+                del votes[mid]
+        self._save()
+        if votes:
+            self._retry_push = True
+
+    def _apply_vote(self, row: dict[str, Any]) -> None:
+        """A thumb from another device (or our own, coming back). ``feedback_at`` is when it
+        arrived here: one that waited for a network is still news for what is learned from it."""
+        mid, vote = str(row.get("mid") or ""), str(row.get("vote") or "")
+        thread = self.thread_of(str(row.get("cid") or ""))
+        if not mid or thread is None or not self._eligible(thread) or mid in self.state["votes"]:
+            return
+        event = self._find_event(thread, mid)
+        reason = str(row.get("reason") or "")
+        if event is None or event.get("type") != "assistant" or vote not in ("up", "down", ""):
+            return
+        if (vote, reason) == (event.get("feedback") or "", event.get("feedback_reason") or ""):
+            return
+        self.svc.ui.patch(
+            thread.id, event["id"], feedback=vote, feedback_reason=reason, feedback_at=now_iso()
+        )
+
     # ------------------------------------------------------------------ files
     async def upload(self, event: dict[str, Any]) -> None:
         """The files of one message onto the relay, each under its hash. What cannot go
         (too large, gone, refused) stays a name."""
         for f in [*(event.get("files") or []), *(event.get("made") or [])]:
-            if not isinstance(f, dict) or f.get("sha256") or not f.get("path"):
+            if not isinstance(f, dict) or f.get("sha256") or not f.get("path") or f.get("gone"):
                 continue
             try:
                 path = self.svc.resolve_workspace_path(str(f["path"]))
@@ -939,6 +1032,9 @@ class ConversationSync:
                 cloud = self.client.cloud
                 if not await cloud.has_blob(sha):
                     await cloud.put_blob(sha, f.get("mime") or "application/octet-stream", data)
+                if f.get("gone"):  # deleted while it went up
+                    self.svc.voice.file_gone("", sha)
+                    continue
                 f["sha256"], f["size"] = sha, len(data)
             except (CloudError, OSError, ValueError) as exc:
                 logger.debug("sync: {} stays here: {}", f.get("name"), exc)
@@ -961,12 +1057,39 @@ class ConversationSync:
                 if hashlib.sha256(data).hexdigest() != f["sha256"] or f.get("kind") != "remote":
                     continue
                 try:
-                    saved = self.svc.save_upload(str(f.get("name") or "file"), data)
+                    voice = bool(f.get("voice"))
+                    saved = self.svc.save_upload(str(f.get("name") or "file"), data, voice=voice)
                 except (OSError, ValueError):
                     continue
                 f.update(path=saved.path, kind=saved.kind, size=saved.size)
                 f["mime"] = saved.mime or f.get("mime") or ""
+                if voice:
+                    self.svc.voice.note(thread, event, f, f["sha256"])
                 self.svc.ui.patch(thread.id, event["id"], files=event["files"])
+
+    async def recordings_gone(self, rows: list[dict[str, str]]) -> None:
+        """Recordings deleted here go at the relay and on the other devices. In one queue with
+        the pushes: a message on its way up is there first. Raises when the relay did not
+        take it, so that it is told again."""
+        async with self._lock:
+            self.client.cloud.api_key = self.svc.hub._key()
+            if self.enabled:
+                try:
+                    for at in range(0, len(rows), BATCH):
+                        await self.client.push_recordings(
+                            self.svc.hub.device_id,
+                            [
+                                {"mid": r["mid"], "sha256": r["sha256"]}
+                                for r in rows[at : at + BATCH]
+                            ],
+                        )
+                    return
+                except CloudError as exc:
+                    if exc.code != "sync_off":
+                        raise
+            for r in rows:  # no chats on the relay, but the file of one asked from a phone
+                if r["sha256"]:
+                    await self.client.cloud.delete_blob(r["sha256"])
 
     async def _files_travel(self) -> bool:
         """Whether the account lets files travel with the chats (the relay's switch)."""
@@ -985,7 +1108,11 @@ class ConversationSync:
                     "mime": str(f.get("mime") or "")[:100],
                     "size": int(f.get("size") or 0),
                 }
-                if f.get("sha256"):
+                if f.get("voice"):
+                    item.update(voice=True, seconds=f.get("seconds") or 0)
+                if f.get("gone"):
+                    item["gone"] = True
+                elif f.get("sha256"):
                     item["sha256"] = str(f["sha256"])
                 out.append(item)
         return out
@@ -1015,11 +1142,18 @@ class ConversationSync:
                     or ev.get("share_generation") != share_token
                 ):
                     continue
-            if ev.get("via_device"):
+            if ev.get("voice"):
+                # its words are the message: it goes when they are there, and only from the
+                # runtime that recognised them, also when a phone recorded it
+                if ev["voice"] != "done":
+                    continue
+            elif ev.get("via_device"):
                 # written on another device: shown here, never pushed as ours
                 continue
             if kind == "assistant" and not ev.get("final"):
                 continue
+            if self.svc.calls.holds(ev["id"]):
+                continue  # being spoken on a call: what is heard of it is what was said
             text = str(ev.get("text") or "")
             attachments = [] if ev.get("source") == "shared_public_watch" else self._attachments(ev)
             if not text.strip() and not attachments:
@@ -1037,6 +1171,10 @@ class ConversationSync:
             }
             if attachments:
                 wire["attachments"] = attachments
+            if ev.get("stays_here"):
+                wire["stays_here"] = True
+            if ev.get("pictures"):
+                wire["pictures"] = list(ev["pictures"])  # an older relay drops them
             out.append((ev, wire))
         return out
 
@@ -1107,15 +1245,17 @@ class ConversationSync:
                         # Never send a message ahead of the row that creates its chat.
                         break
                     local_titles[cid] = (thread.id, thread.title)
-                    conversations.append(
-                        {
-                            "cid": cid,
-                            "kind": "main" if thread.id == MAIN_THREAD else "side",
-                            "title": "" if restore else thread.title,
-                            "created_at": _unix(thread.created_at),
-                            "updated_at": _unix(thread.updated_at),
-                        }
-                    )
+                    header: dict[str, Any] = {
+                        "cid": cid,
+                        "kind": "main" if thread.id == MAIN_THREAD else "side",
+                        "title": "" if restore else thread.title,
+                        "created_at": _unix(thread.created_at),
+                        "updated_at": _unix(thread.updated_at),
+                    }
+                    made = self.state["auto"].get(thread.id)
+                    if made and header["title"] == made[1]:
+                        header.update(title_auto=True, instead_of=made[0])
+                    conversations.append(header)
                 if previous is None:
                     self.state["cids"][thread.id] = cid
                     self._save()
@@ -1162,6 +1302,7 @@ class ConversationSync:
                 # Neither recovering a missing header nor adopting another device's
                 # main is a rename. Only send a title if it changes after this request.
                 self.state["titles"][tid] = title
+                self.state["auto"].pop(tid, None)
             refused_mids = {
                 str(r.get("mid")): str(r.get("reason") or "")
                 for r in rejected
@@ -1201,6 +1342,7 @@ class ConversationSync:
                 break
         else:
             self._retry_push = True
+        await self._send_votes(session)
         if pushed:
             self.last_push_at = now_iso()
             logger.debug("sync: {} message(s) pushed", pushed)
@@ -1257,6 +1399,8 @@ class ConversationSync:
             # message's conversation along with the page so none of them is an orphan.
             convs = [c for c in out.get("conversations") or [] if isinstance(c, dict)]
             msgs = [m for m in out.get("messages") or [] if isinstance(m, dict)]
+            votes = [v for v in out.get("feedback") or [] if isinstance(v, dict)]
+            gone = [r for r in out.get("recordings") or [] if isinstance(r, dict)]
             if not self.cursor and self.side_chats and int(out.get("skipped") or 0) > 0:
                 # A busy side chat can fill the entire tail. Fetch main once and keep
                 # the earlier all-chat cursor for changes racing the second request.
@@ -1276,6 +1420,7 @@ class ConversationSync:
                     msgs.extend(
                         m for m in extra.get("messages") or [] if int(m.get("seq") or 0) <= through
                     )
+                    votes.extend(extra.get("feedback") or [])
             convs.sort(key=lambda c: int(c.get("seq") or 0))
             msgs.sort(key=lambda m: int(m.get("seq") or 0))
             self._applying = True
@@ -1287,6 +1432,10 @@ class ConversationSync:
                 for row in msgs:
                     self._apply_message(row, brought)
                     applied += 1
+                for row in votes:
+                    self._apply_vote(row)
+                for row in gone:
+                    self.svc.voice.gone_elsewhere(str(row.get("mid") or ""))
             finally:
                 self._applying = False
             for cid in {str(m.get("cid") or "") for m in msgs}:
@@ -1359,6 +1508,9 @@ class ConversationSync:
             return
         if thread is not None:
             if title and title != thread.title:
+                known = self.state["titles"].get(thread.id)
+                if row.get("title_auto") and known is not None and thread.title != known:
+                    return  # renamed here meanwhile: that name is on its way
                 self.state["titles"][thread.id] = title
                 self.svc.rename_thread(thread.id, title)
             return
@@ -1408,6 +1560,7 @@ class ConversationSync:
         existing = self._find_event(thread, mid)
         if row.get("deleted"):
             if existing is not None:
+                self.svc.voice.drop([existing])
                 thread.timeline.remove(existing["id"])
                 self.svc.bus.publish(
                     {"kind": "event_removed", "thread": thread.id, "id": existing["id"]}
@@ -1436,6 +1589,8 @@ class ConversationSync:
             event["via_device_name"] = str(row.get("device_name") or "")
         if role == "assistant":
             event["final"] = True
+            if seen := self.pictures_of(row, text, thread.id):
+                event["pictures"] = seen
         if row.get("truncated"):
             event["truncated"] = True
         attachments = row.get("attachments")
@@ -1447,8 +1602,17 @@ class ConversationSync:
                     "size": int(a.get("size") or 0),
                     "mime": str(a.get("mime") or ""),
                     "path": "",
-                    "kind": "remote",
+                    "kind": "audio" if a.get("gone") else "remote",
                     **({"sha256": str(a["sha256"])} if a.get("sha256") else {}),
+                    **(
+                        {
+                            "voice": True,
+                            "seconds": a.get("seconds") or 0,
+                            "gone": bool(a.get("gone")),
+                        }
+                        if a.get("voice")
+                        else {}
+                    ),
                 }
                 for a in attachments
                 if isinstance(a, dict)
@@ -1456,6 +1620,9 @@ class ConversationSync:
         ev = thread.timeline.add(event)
         if brought is not None and any(f.get("sha256") for f in event.get("files") or []):
             brought.append((thread, ev))
+        for f in event.get("files") or []:
+            if f.get("voice") and f.get("sha256"):
+                self.svc.voice.note(thread, ev, f, f["sha256"])
         # in time order with what is here already (add() appends; the sort is stable, so a
         # local event with the same second stays in front — C8: ties, local first)
         thread.timeline.events.sort(key=lambda e: str(e.get("ts") or ""))
@@ -1463,11 +1630,32 @@ class ConversationSync:
         if role == "assistant" and device:
             # the reply is here: that device's "working…" line goes (C9)
             self._clear_working(cid, device)
+        # whether another device used a tool there that is there only when asked, or this
+        # message belongs to such a part or ends it
+        from nanomuse.server.events import join_stays, stays_open  # the server imports this module
+
+        ui = self.svc.ui
+        busy = thread.id in ui.running and thread.id not in ui.background
+        join_stays(thread.timeline.events, ev, bool(row.get("stays_here")), busy)
+        if stays_open(thread.timeline.events):
+            ui.kept.add(thread.id)
+        elif not busy:
+            ui.kept.discard(thread.id)
         # Show the bubble now, but do not mutate a running model's history.
         # A restart before the turn finishes must not lose this pending merge.
         ev["sync_pending_history"] = True
         self.svc.bus.publish({"kind": "event", "event": ev})
         self.svc.bus.publish({"kind": "thread", "thread": thread.meta()})
+
+    def pictures_of(self, row: dict[str, Any], text: str, thread: str = "") -> list[str]:
+        """Which pictures in another device's words load by themselves. The account's server
+        goes by what it saw itself, whatever the row says. Any other runtime takes the list from
+        the relay, which keeps only the server's (docs/cloud.md)."""
+        if self.svc.hub.chats.offered:
+            return self.svc.ui.pictures(thread, text) if thread else []
+        given = row.get("pictures")
+        allowed = {str(url) for url in given} if isinstance(given, list) else set()
+        return known_pictures(text, lambda url: canonical(url) in allowed)
 
     def restore_pending_history(self, thread: Thread) -> None:
         """Merge a received page once, after the current turn and before the next."""
@@ -1477,7 +1665,24 @@ class ConversationSync:
         if not pending:
             return
         known = {m.meta.get("mid") for m in thread.agent.messages}
+        # a question that came before the reply said that it stays here
+        stays = {ev.get("mid") for ev in thread.timeline.events if ev.get("stays_here")} - {None}
+        for m in thread.agent.messages:
+            if m.meta.get("mid") in stays:
+                m.meta["stays_here"] = True
         for ev in pending:
+            # what the model already has from after this message: does it stay, or not
+            later = {
+                bool(e.get("stays_here"))
+                for e in thread.timeline.events[thread.timeline.events.index(ev) + 1 :]
+                if e.get("type") in ("user", "assistant")
+                and e.get("source") != "background"
+                and not e.get("sync_pending_history")
+            }
+            if ev.get("stays_here") and False in later:
+                continue  # it came late, and the part it belongs to is over
+            if not ev.get("stays_here") and True not in later:
+                thread.agent.end_what_stays()
             mid = ev["mid"]
             if mid not in known:
                 msg = (
@@ -1486,6 +1691,8 @@ class ConversationSync:
                     else Message.assistant(ev["text"])
                 )
                 msg.meta["mid"] = mid
+                if ev.get("stays_here"):
+                    msg.meta["stays_here"] = True
                 thread.agent.messages.append(msg)
                 known.add(mid)
         thread.agent._save_session()

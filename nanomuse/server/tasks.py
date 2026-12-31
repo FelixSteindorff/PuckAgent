@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from nanomuse.reminders.store import name_of
 from nanomuse.schema import MAIN_THREAD
+from nanomuse.server import ask_note
 from nanomuse.server.events import STOPPED_NOTICE
 from nanomuse.tools.terminate import NO_SUMMARY
 
@@ -119,6 +120,7 @@ class Tasks:
             if kind == "approval":
                 if eid not in ui.pending_approvals and eid not in self.svc.hub.remote_approvals:
                     continue
+                asked = ui.asked.get(eid)
                 about = [*(ev.get("warnings") or []), *(ev.get("reasons") or [])]
                 goal = self._goal_of(str(ev.get("purpose") or ""))
                 out.append(
@@ -131,6 +133,16 @@ class Tasks:
                         detail="\n".join(str(x) for x in about)[:1000],
                         purpose=str(ev.get("purpose") or "")[:300],
                         risk=str(ev.get("risk") or ""),
+                        # a mail with every word, for the question on the phone
+                        whole=ask_note.full(asked, self.svc._german()) if asked else "",
+                        # what a yes covers: this step, or this kind of step for the task
+                        covers=str(ev.get("covers") or "once"),
+                        # a yes takes a passkey, a PIN or Face ID where one is set up
+                        by_hand=ev.get("by_hand") is True,
+                        amount=str(ev.get("amount") or ""),
+                        kind_of_step=str(ev.get("kind") or ""),
+                        scopes=["once"],  # for a device of an earlier version
+                        timeout=int(ev.get("timeout") or ui.approval_timeout),
                     )
                 )
             elif kind == "question" and ui.has_pending_question(t.id):

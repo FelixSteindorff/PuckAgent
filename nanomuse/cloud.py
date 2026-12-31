@@ -3,8 +3,7 @@ the relay offers, and the hub's address.
 
 The relay (``cloud/`` in this repository, ``docs/cloud.md``) is one more OpenAI-compatible
 provider to the agent — ``<base_url>/v1`` with the account key — so signing in here is the
-same first step the phone offers: *Sign in — free*, with a phone number or an e-mail. The key is kept in the
-vault under :data:`CLOUD_KEY`; nothing here ever shows it to the model.
+same first step the phone offers. The key is kept in the vault under :data:`CLOUD_KEY`; nothing here ever shows it to the model.
 """
 
 from __future__ import annotations
@@ -24,14 +23,14 @@ DEFAULT_GUI_MODEL = "qwen3.5-397b-a17b"
 DEFAULT_MODEL = DEFAULT_CHAT_MODEL
 
 MESSAGES = {
-    "bad_identifier": "Enter a mainland phone number or an e-mail address.",
+    "bad_identifier": "Enter an e-mail address.",
     "phone_region": "Codes reach mainland China numbers only for now; elsewhere, sign in with an e-mail address.",
     "code_wrong": "That code is not right.",
     "code_expired": "That code has expired; ask for a new one.",
     "code_too_often": "Too many codes were sent; wait a few minutes.",
     "not_invited": "This relay is private; that address is not on its list.",
     "domain_limited": "Today's sign-up limit for addresses at that domain is reached on this relay. Try again tomorrow, or use another address.",
-    "channel_unsupported": "This relay does not send codes to that kind of address. Use the other kind (e-mail or phone number), or sign in with a password.",
+    "channel_unsupported": "This server sends codes by e-mail only.",
     "send_failed": "The code could not be sent; try again in a moment.",
     "bad_key": "Sign in again.",
     "out_of_tokens": "This account has used its tokens.",
@@ -39,7 +38,7 @@ MESSAGES = {
     "model_not_offered": "That model is not offered here.",
     "hosted_media_retired": "This relay has disabled image and video generation. Add your own image or video provider and API key under Models.",
     "rate_limited": "Too many requests; slow down a little.",
-    "allowance_exhausted": "The free allowance is used up. Invite a friend (the relay adds to both your allowances) or add your own model key; your sign-in and your devices keep working either way.",
+    "allowance_exhausted": "The usage limit the operator of this server set for your account is reached. They can raise it, or you add your own model key; your sign-in and your devices keep working either way.",
     "daily_cap": "Today's token quota is used up; it comes back tomorrow.",
     "upstream": "The model provider did not answer.",
     "upstream_unconfigured": "Puck Server has no model key configured.",
@@ -54,6 +53,14 @@ MESSAGES = {
     "no_session": "That sign-in is already gone.",
 }
 
+#: What a relay that sends SMS says instead (relay 0.38 names where its codes can go; one from
+#: before spoke of phone numbers without being able to reach any, so its words are not taken).
+WITH_SMS = {
+    "Enter an e-mail address or a mainland China phone number",
+    "Enter a mainland China phone number",
+    "This server sends codes to mainland China phone numbers only",
+}
+
 
 class CloudError(Exception):
     def __init__(self, status: int, code: str, message: str, extra: dict[str, Any] | None = None):
@@ -62,10 +69,12 @@ class CloudError(Exception):
         self.code = code
         self.message = message
         # what the relay said beside the words (an ``allowance_exhausted`` carries what is
-        # left, the invite link, the own-key guide)
+        # left and the own-key guide)
         self.extra: dict[str, Any] = dict(extra or {})
 
     def describe(self) -> str:
+        if self.message in WITH_SMS:
+            return f"{self.message}."
         return MESSAGES.get(self.code, self.message or self.code)
 
 
@@ -147,15 +156,10 @@ class CloudClient:
     async def request_code(self, identifier: str) -> None:
         await self._request("POST", "/v1/auth/code", {"identifier": identifier}, token="")
 
-    async def verify(
-        self, identifier: str, code: str, device: str, invite: str = ""
-    ) -> dict[str, Any]:
+    async def verify(self, identifier: str, code: str, device: str) -> dict[str, Any]:
         """→ ``{api_key, account{channel,hint}, tokens{…}, models[…]}``; the key is kept on
-        this client from then on. ``invite`` is a friend's code; it counts for a new account
-        only and the relay ignores it otherwise."""
+        this client from then on."""
         body: dict[str, Any] = {"identifier": identifier, "code": code, "device": device}
-        if invite.strip():
-            body["invite"] = invite.strip()
         data = await self._request("POST", "/v1/auth/verify", body, token="")
         key = str(data.get("api_key") or "")
         if key:
@@ -187,17 +191,10 @@ class CloudClient:
         return await self._request("GET", "/v1/me")
 
     async def config(self) -> dict[str, Any]:
-        """The relay's public figures (relay 0.15, ``GET /v1/config``): the allowance a new
-        account gets, the invite bonus, whether sign-up is open, the links. No key needed;
+        """The relay's public figures (relay 0.15, ``GET /v1/config``): the limit of a new
+        account, whether sign-up is open, the links. No key needed;
         an older relay answers 404, which comes back as a :class:`CloudError`."""
         return await self._request("GET", "/v1/config", token="")
-
-    async def nudges(self) -> dict[str, Any]:
-        """When the app may ask for a star on GitHub (relay 0.18, ``GET /v1/nudges``, contract
-        C1): the policy the operator set, or the relay's defaults. No key needed; an older
-        relay answers 404, which comes back as a :class:`CloudError`. The runtime keeps a
-        copy through :class:`nanomuse.nudges.NudgesPolicy`, which reads once a day."""
-        return await self._request("GET", "/v1/nudges", token="")
 
     async def profile(self, with_face: bool = True) -> dict[str, Any]:
         """The agent's name and look as the account's devices share it (``rev`` 0 = none yet);
@@ -215,9 +212,9 @@ class CloudClient:
     async def push_send(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request("POST", "/v1/me/push/send", payload)
 
-    async def set_contribute(self, on: bool) -> dict[str, Any]:
-        """Keep (or stop keeping) this account's chat turns for the community's model."""
-        return await self._request("POST", "/v1/me/contribute", {"on": on})
+    async def stop_contributing(self) -> dict[str, Any]:
+        """Off, for good: a relay from before 0.38 could keep chat turns to train a model."""
+        return await self._request("POST", "/v1/me/contribute", {"on": False})
 
     async def delete_samples(self) -> int:
         data = await self._request("DELETE", "/v1/me/samples")
@@ -295,6 +292,11 @@ class CloudClient:
             )
         return response.content, response.headers.get("content-type", "").split(";")[0]
 
+    async def delete_blob(self, sha256: str) -> None:
+        """The account does not need this file any more (relay 0.39). One that a message still
+        names stays there."""
+        await self._request("DELETE", f"/v1/blobs/{sha256}")
+
     async def sessions(self) -> list[dict[str, Any]]:
         data = await self._request("GET", "/v1/me/sessions")
         sessions = data.get("sessions")
@@ -302,6 +304,16 @@ class CloudClient:
 
     async def revoke_session(self, prefix: str) -> None:
         await self._request("DELETE", f"/v1/me/sessions/{prefix}")
+
+    async def session_key(self, device: str, ttl_s: int) -> dict[str, Any]:
+        """A key of this account for one more computer, which ends by itself: ``{api_key,
+        expires_at}``."""
+        data = await self._request(
+            "POST", "/v1/auth/session-key", {"device": device, "ttl_s": ttl_s}
+        )
+        if not data.get("api_key") or not data.get("expires_at"):
+            raise CloudError(502, "bad_response", f"{self.base_url} gave no key")
+        return data
 
     async def sign_out_all(self, everything: bool = False) -> int:
         data = await self._request("POST", "/v1/auth/sign-out-all", {"all": everything})

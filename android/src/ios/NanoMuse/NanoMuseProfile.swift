@@ -14,17 +14,8 @@ import UIKit
 // MARK: - Relay media calls
 
 /// Raw relay requests that `NanoMuseCloud.call` (JSON in, JSON out, 30 s)
-/// does not cover: picture generation takes a minute and edits are
-/// multipart.
+/// does not cover.
 enum NanoMuseRelayMedia {
-    struct Estimate: Equatable {
-        var cny: Double
-        var leftCny: Double?
-        var unlimited: Bool
-        var affordable: Bool
-        var inviteBonusCny: Double?
-    }
-
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 180
@@ -64,98 +55,6 @@ enum NanoMuseRelayMedia {
         let code = (err?["code"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "http_\(status)"
         let message = (err?["message"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "HTTP \(status)"
         throw NanoMuseCloudError(code: code, message: message, status: status)
-    }
-
-    /// The relay's image model: the first the menu lists with image output.
-    @MainActor
-    static func imageModel() async throws -> String {
-        let request = try authorized("GET", "/v1/models")
-        let reply = try await perform(request)
-        let models = reply["data"] as? [[String: Any]] ?? []
-        for model in models {
-            let arch = model["architecture"] as? [String: Any]
-            let outputs = arch?["output_modalities"] as? [String] ?? []
-            let kind = (model["nanomuse"] as? [String: Any])?["kind"] as? String
-            if outputs.contains("image") || kind == "image", let id = model["id"] as? String, !id.isEmpty, NanoMuseRelayMenu.allows(.image, at: NanoMuseCloud.baseURL, model: id) {
-                return id
-            }
-        }
-        throw NanoMuseCloudError(code: "model_not_offered", message: AppLocalized("Puck Server offers no image model right now."), status: 404)
-    }
-
-    @MainActor
-    static func estimate(images: Int, clips: Int = 0) async throws -> Estimate {
-        let request = try authorized("GET", "/v1/estimate?images=\(images)&clips=\(clips)")
-        let reply = try await perform(request)
-        func num(_ key: String) -> Double? {
-            if let d = reply[key] as? Double { return d }
-            if let i = reply[key] as? Int { return Double(i) }
-            if let s = reply[key] as? String { return Double(s) }
-            return nil
-        }
-        let unlimited = (reply["unlimited"] as? Bool) ?? false
-        return Estimate(
-            cny: num("cny") ?? 0,
-            leftCny: unlimited ? nil : num("left_cny"),
-            unlimited: unlimited,
-            affordable: (reply["affordable"] as? Bool) ?? true,
-            inviteBonusCny: num("invite_bonus_cny")
-        )
-    }
-
-    /// One picture from a prompt, as the decoded image.
-    @MainActor
-    static func generate(prompt: String, model: String, size: String = "1024*1024") async throws -> UIImage {
-        var request = try authorized("POST", "/v1/images/generations")
-        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": model, "prompt": prompt, "n": 1, "size": size,
-        ])
-        return try await decodeImage(try await perform(request))
-    }
-
-    /// The picture posed again (a new mood of the same face).
-    @MainActor
-    static func edit(_ image: UIImage, prompt: String, model: String, size: String = "1024*1024") async throws -> UIImage {
-        var request = try authorized("POST", "/v1/images/edits")
-        let boundary = "nanomuse-" + UUID().uuidString
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        guard let png = NanoMuseFaceStore.square(image, side: 768).pngData() else {
-            throw NanoMuseCloudError(code: "bad_image", message: "The picture could not be encoded", status: 0)
-        }
-        var body = Data()
-        func field(_ name: String, _ value: String) {
-            body.append("--\(boundary)\r\n".data(using: .utf8)!)
-            body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
-            body.append(value.data(using: .utf8)!)
-            body.append("\r\n".data(using: .utf8)!)
-        }
-        field("model", model)
-        field("prompt", prompt)
-        field("n", "1")
-        field("size", size)
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"image\"; filename=\"face.png\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: image/png\r\n\r\n".data(using: .utf8)!)
-        body.append(png)
-        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-        request.httpBody = body
-        return try await decodeImage(try await perform(request))
-    }
-
-    private static func decodeImage(_ reply: [String: Any]) async throws -> UIImage {
-        let data = reply["data"] as? [[String: Any]] ?? []
-        guard let first = data.first else {
-            throw NanoMuseCloudError(code: "bad_reply", message: "The relay sent no picture", status: 0)
-        }
-        if let b64 = first["b64_json"] as? String, let bytes = Data(base64Encoded: b64), let image = UIImage(data: bytes) {
-            return image
-        }
-        if let urlString = first["url"] as? String, let url = URL(string: urlString) {
-            let (bytes, _) = try await session.data(from: url)
-            if let image = UIImage(data: bytes) { return image }
-        }
-        throw NanoMuseCloudError(code: "bad_reply", message: "The relay sent a picture that could not be read", status: 0)
     }
 
     // MARK: Profile
@@ -220,9 +119,9 @@ enum NanoMuseRelayMedia {
     // MARK: Data controls
 
     struct Contribute: Equatable {
+        /// `on` and `samples` are an older relay's: turns it kept to train a model.
         var on: Bool
         var samples: Int
-        var defaultOn: Bool
         var privacyURL: String
         /// The account's record on this relay (relay 0.29); nil from an older relay.
         var record: Record?
@@ -249,11 +148,11 @@ enum NanoMuseRelayMedia {
     }
 
     @MainActor
-    static func setContribute(_ on: Bool) async throws -> Contribute {
+    static func stopContributing() async throws {
         var request = try authorized("POST", "/v1/me/contribute")
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["on": on])
-        return parseContribute(try await perform(request))
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["on": false])
+        _ = try await perform(request)
     }
 
     @MainActor
@@ -290,7 +189,6 @@ enum NanoMuseRelayMedia {
         return Contribute(
             on: (d["on"] as? Bool) ?? false,
             samples: int(d["samples"]),
-            defaultOn: (d["default_on"] as? Bool) ?? false,
             privacyURL: d["privacy_url"] as? String ?? "",
             record: record
         )
@@ -469,12 +367,27 @@ final class NanoMuseProfileSync: ObservableObject {
         }
     }
 
+    /// The pictures and clips are wanted even when the relay's face is the one worn here: its
+    /// poses were drawn again.
+    private var wantsFace = false
+
+    /// The look as the server just drew it. Returns when it is on, or could not be had.
+    func takeFace() async {
+        wantsFace = true
+        pull()
+        for _ in 0..<150 where wantsFace { try? await Task.sleep(nanoseconds: 200_000_000) }
+    }
+
     func pull() {
-        guard NanoMuseCloud.isSignedIn else { return }
+        guard NanoMuseCloud.isSignedIn else { wantsFace = false; return }
         let forAccount = who
         guard pulls.begin(for: forAccount) else { return }
         Task { @MainActor [self] in
-            defer { if pulls.finish(for: who) { pull() } }
+            let fresh = wantsFace
+            defer {
+                if fresh { wantsFace = false }
+                if pulls.finish(for: who) { pull() }
+            }
             guard forAccount == who, NanoMuseCloud.isSignedIn else { return }
             do {
                 let head = try await NanoMuseRelayMedia.profile(withFace: false)
@@ -482,7 +395,7 @@ final class NanoMuseProfileSync: ObservableObject {
                 let known = UserDefaults.standard.integer(forKey: Keys.rev)
                 // the other devices' connections come with every read, whatever the rev
                 NanoMuseSharedConnectors.shared.absorb(["connectors": head.connectors])
-                if head.rev <= known, head.rev > 0 || known > 0 {
+                if !fresh, head.rev <= known, head.rev > 0 || known > 0 {
                     // the look is current; this phone's connections — or a rename — may still be unsaid
                     if NanoMuseSharedConnectors.shared.stamp() != UserDefaults.standard.string(forKey: Keys.pushedConnectors) {
                         connectorsChanged()
@@ -510,7 +423,7 @@ final class NanoMuseProfileSync: ObservableObject {
                     // worn in place of a drawn face, as a remote dragon takes one off.
                     store.wear(emoji: NanoMuseEmojiLook(emoji: head.emoji, color: head.color))
                 } else if head.hasFace {
-                    if head.faceId == store.meta.faceId && store.hasCustomFace {
+                    if !fresh, head.faceId == store.meta.faceId && store.hasCustomFace {
                         UserDefaults.standard.set(head.rev, forKey: Keys.rev)
                         // the same face; another device may have drawn a clip of it since
                         remember(clips: head.clips)
@@ -527,12 +440,10 @@ final class NanoMuseProfileSync: ObservableObject {
                     }
                     if stills[.idle] != nil {
                         store.wear(remote: stills, faceId: full.faceId, description: full.description, style: full.style)
-                        // the clips travel with the face (relay 0.29): the ones another device drew come
-                        // down as files; whatever mood is still missing is drawn here when enabled
+                        // the clips travel with the face (relay 0.29), as files
                         remember(clips: full.clips)
                         await adoptClips(full.clips, forAccount: forAccount)
                         guard forAccount == who else { return }
-                        NanoMuseAvatarMotion.shared.animateIfEnabled()
                     }
                 } else if head.rev > 0, store.source != .dragon {
                     // Another device went back to the dragon: the drawn face or the emoji look goes.
@@ -654,9 +565,10 @@ final class NanoMuseProfileSync: ObservableObject {
 
     /// A clip this phone drew (or had before signing in) goes up for the account's other
     /// devices: the file first, then the profile's `clips`, this one added to the others'.
-    /// Only while signed in, wearing the face, on a relay that keeps the account's files.
+    /// Only while signed in, wearing the face, on a relay that knows files (0.29);
+    /// it travels whether or not the relay keeps a record of the turns.
     func shareClip(_ mood: NanoMuseMood, bytes: Data) {
-        guard NanoMuseCloud.isSignedIn, NanoMuseCloud.account?.recordOn == true,
+        guard NanoMuseCloud.isSignedIn, NanoMuseCloud.account?.recordOn != nil,
               NanoMuseFaceStore.shared.hasCustomFace, NanoMuseAvatarMotion.animated.contains(mood) else { return }
         let forAccount = who
         let faceId = NanoMuseFaceStore.shared.meta.faceId

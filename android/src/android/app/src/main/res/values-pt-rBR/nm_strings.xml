@@ -1576,4 +1576,14 @@
     <string name="nm_storage_clear_chats">Não é possível desfazer a exclusão dos arquivos das conversas selecionadas. Mensagens, textos colados e mídias usadas em outras conversas ou de origem incerta serão mantidos.</string>
     <string name="nm_storage_delete_failed">Não foi possível excluir alguns itens. Confira a lista e tente de novo.</string>
     <string name="nm_storage_read_failed">Não foi possível ler esta pasta.</string>
+    <string name="nm_open_address_title">Abrir este endereço?</string>
+    <string name="nm_open_address_open">Abrir</string>
+    <string name="nm_open_address_no_app">Nenhum app neste telefone abre este endereço.</string>
+    <string name="nm_own_page_old_webview">Esta página está sendo exibida sem os scripts dela, porque não é certo que eles fiquem neste telefone. É preciso ter o Android System WebView 152 ou mais recente.</string>
+    <string name="nm_picture">Imagem</string>
+    <string name="nm_picture_load">Carregar imagem de %1$s</string>
+    <string name="nm_picture_load_named">Carregar imagem: %1$s, de %2$s</string>
+    <string name="nm_picture_loading">Carregando imagem: %1$s</string>
+    <string name="nm_picture_loaded">Imagem carregada: %1$s</string>
+    <string name="nm_picture_failed">Não foi possível carregar a imagem.</string>
 </resources>

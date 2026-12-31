@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 
+from old_invites import code_for, link
 from test_accounts import auth, make
 from test_cloud import sign_up
 
@@ -145,9 +146,10 @@ async def test_the_operator_deleting_an_account_forgets_its_live_state_and_count
 async def test_invite_abuse_deletions_forget_the_live_state_too():
     app, client, sender, up, cloud, settings = make(signup_tokens=1000, invite_bonus_cny=1)
     inviter = await sign_up(client, sender)
-    code = (await client.get("/v1/me/invite", headers=auth(inviter["api_key"]))).json()["code"]
-    invitee = await sign_up(client, sender, identifier="13900001111", device="p2", invite=code)
+    code = code_for(cloud, inviter["account"]["id"])
+    invitee = await sign_up(client, sender, identifier="13900001111", device="p2")
     invitee_id = invitee["account"]["id"]
+    link(cloud, code, invitee_id)
     app.state.sync.presence.set(invitee_id, "cid-2", "p2", "Phone", True)
     r = await client.post(
         "/v1/admin/invites/abuse",

@@ -173,6 +173,8 @@ test('versions compare numerically, with pre-releases below the release', () => 
   assert.equal(compareVersions('0.2.0-alpha', '0.2.0-beta'), -1)
   assert.equal(compareVersions('0.2.0+build.7', '0.2.0'), 0)
   assert.equal(compareVersions('0.2.0-rc.1+build.7', '0.2.0-rc.1'), 0)
+  assert.equal(compareVersions('1.1.0+18', '1.0.12'), 1)
+  assert.equal(compareVersions('dsh-nanomuse 1.1.0+18', '1.1.0'), 0)
   // a labelled version reads as its number: 0.1.40 compared "dsh-nanomuse 0.1.40" as 0 and
   // offered the installed release as an update
   assert.equal(compareVersions('0.1.40', 'dsh-nanomuse 0.1.40'), 0)

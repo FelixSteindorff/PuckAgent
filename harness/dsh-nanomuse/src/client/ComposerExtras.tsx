@@ -10,6 +10,7 @@
  */
 import { createElement as h, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Translate } from './api.ts'
+import { rowText } from './row-text.ts'
 import { bridge } from './bridge.ts'
 import { prefillComposer } from './composer.ts'
 import { IconMic, IconReply } from './icons.tsx'
@@ -93,7 +94,7 @@ function answerText(from: Element): string {
   for (let el = node.previousElementSibling; el; el = el.previousElementSibling) {
     const kind = el.getAttribute('data-chat-flow-kind') ?? ''
     if (kind === 'user' || kind === 'context') break
-    if (kind.startsWith('assistant')) parts.unshift((el.textContent ?? '').trim())
+    if (kind.startsWith('assistant')) parts.unshift(rowText(el).trim())
   }
   return parts.filter(Boolean).join('\n\n')
 }

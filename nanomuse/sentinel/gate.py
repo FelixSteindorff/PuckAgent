@@ -4,9 +4,9 @@
                                                                               │
     agent  ◄──  redact(result)  ◄──  taint bookkeeping  ◄──  execute  ◄───────┘
 
-Nothing the model asks for reaches the outside world unless the Sentinel lets it. An
-approval the user gives is a capability bound to a tool and a target (host, recipient,
-program) with a lifetime — see :mod:`nanomuse.sentinel.grants`.
+Nothing the model asks for reaches the outside world unless the Sentinel lets it. A question
+has two answers, yes and no; a yes holds for the task under way and that kind of step, and for
+one step where the kind is asked about every time (:mod:`nanomuse.permissions`).
 """
 
 from __future__ import annotations
@@ -14,34 +14,42 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import sqlite3
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from weakref import WeakValueDictionary
 
-from nanomuse.agent.holds import login_handoff
-from nanomuse.config import UNATTENDED_MODES, SentinelSettings
+from nanomuse import connectors, unseen
+from nanomuse.background import spawn
+from nanomuse.config import SentinelSettings
 from nanomuse.links import SeenLinks, canonical, find_links, redirect_allowed
 from nanomuse.logger import logger
-from nanomuse.schema import STEP_KEY, RiskLevel, ToolCall, ToolResult
+from nanomuse.mail_step import withhold
+from nanomuse.permissions import EACH_TIME, Kind, confirmed_by_hand
+from nanomuse.plain_step import Service
+from nanomuse.schema import STEP_KEY, RiskLevel, ToolCall, ToolResult, Whole
 from nanomuse.sentinel.audit import AuditLog, channel_of
+from nanomuse.sentinel.captcha import TOOL as CAPTCHA_TOOL
+from nanomuse.sentinel.captcha import CaptchaHelp, CaptchaRefused
 from nanomuse.sentinel.grants import (
     Grant,
     GrantStore,
     grant_key,
-    normalize_scope,
     wire_grant_target,
 )
-from nanomuse.sentinel.policy import Decision, Policy, host_allowed
+from nanomuse.sentinel.policy import Decision, Policy, PolicyResult, host_allowed
 from nanomuse.tools.base import BaseTool, CallAssessment, safe_execute
-from nanomuse.ui import UI, UNATTENDED_APPROVAL, ApprovalDecision, ApprovalRequest
+from nanomuse.tools.browser_sites import site_of
+from nanomuse.ui import UI, ApprovalDecision, ApprovalRequest
 from nanomuse.vault import PLACEHOLDER_RE, CredentialVault
 
 if TYPE_CHECKING:
@@ -53,9 +61,80 @@ if TYPE_CHECKING:
 UNKNOWN_PAGE = (
     "the page was not opened: private data was read earlier in this conversation, and this "
     "address did not come from a public source. Nobody was asked. Find the page with "
-    "web_search and open the address exactly as given, or use another source. The user can "
-    "have this very address opened by writing it in the chat"
+    "web_search and open the address exactly as given, or use another source. If the user "
+    "asked for this very page, open it for them with the browser's `navigate`"
 )
+
+#: a page opened for the person at an address the model made: worth a question, not a refusal
+MADE_ADDRESS = (
+    "private data was read earlier in this conversation, and this address was not among what was "
+    "read or written here: the agent put it together, so it could carry some of that data"
+)
+READ_ADDRESS = "the address stands word for word in something read in this conversation"
+ANOTHER_ADDRESS = (
+    "another address from private sources was already opened in this task; which of several is "
+    "opened can tell a stranger something too"
+)
+ACTING_ADDRESS = (
+    "opening this address may already do something in your name, such as confirming, signing in or "
+    "signing off"
+)
+#: words in an address whose mere opening settles something: mail is full of them
+_ACTS = re.compile(
+    r"(?<![a-z])(?:unsubscribe|unsub|abmeld\w*|abbestell\w*|austragen|opt-?(?:in|out)|confirm\w*"
+    r"|best(?:ae|%c3%a4|ä)tig\w*|verif\w*|validat\w*|activat\w*|aktivier\w*|approv\w*"
+    r"|freigeb\w*|freigabe|accept\w*|annehmen|zustimm\w*|decline\w*|reject\w*|ablehn\w*"
+    r"|cancel\w*|storn\w*|k(?:ue|%c3%bc|ü)ndig\w*|delet\w*|remove\w*|l(?:oe|%c3%b6|ö)sch\w*"
+    r"|reset\w*|passwor[dt]\w*|magic\w*|log-?in|sign-?in|sso|oauth\w*|token|otp|pay|zahl\w*"
+    r"|rsvp|vote|subscribe)(?![a-z])",
+    re.IGNORECASE,
+)
+#: what tells of nothing but Puck's own: reading it brings no stranger's words in
+_OWN_TOOLS = frozenset(
+    {"skills", "goals", "reminders", "triggers", "remember", "forget", "recall", "ask_user"}
+)
+
+#: Puck's own tools that carry something out of the conversation, into what other runs, other
+#: conversations or other agents go by, and their actions that do not
+_CARRIES_ON: dict[str, frozenset[str]] = {
+    "remember": frozenset(),
+    "profile_doc": frozenset({"read"}),
+    "interests": frozenset({"list"}),
+    "skills": frozenset({"list", "use", "remove"}),
+    "goals": frozenset({"list", "get"}),
+    "reminders": frozenset({"list", "cancel"}),
+    "triggers": frozenset({"list", "cancel"}),
+    "contacts": frozenset({"search", "get", "list", "remove"}),
+    "calendar": frozenset({"", "agenda", "search", "free", "refresh", "delete", "undo"}),
+    "feed_post": frozenset(),
+    "delegate": frozenset(),
+    "device_put": frozenset(),
+    "in_background": frozenset(),
+    "coding_agents": frozenset({"agents", "sessions", "session", "runs", "stop"}),
+}
+STAYS_HERE = (
+    "this conversation read something that is only there when you ask for it, and this would "
+    "keep some of it or hand it on"
+)
+
+SAID_NO = (
+    "the person already said no to this in this task. Do without it, and say in one line what "
+    "was left out"
+)
+CHANGED = (
+    "you confirmed this step, and then it was no longer the one that was shown (another price, "
+    "another button); nothing was done"
+)
+WAITING = (
+    "this step waits for the person's yes; nothing was done yet. The question is on their "
+    "devices. Go on with whatever does not depend on it and do not try the step again: once "
+    "they agree it is carried out and you are told here. If nothing else is left, say in one "
+    "line what is waiting"
+)
+#: runs nobody sits in front of: a question there waits by itself
+BACKGROUND_RUNS = frozenset({"schedule", "goal", "feed"})
+#: how long such a question waits, in seconds
+BACKGROUND_WAIT_S = 24 * 3600.0
 
 
 def _note(kind: str, data: dict[str, Any]) -> None:
@@ -85,9 +164,9 @@ def _host(url: str) -> str:
 
 @dataclass
 class TaskContext:
-    """The agent run a tool call belongs to: gives approvals a purpose, and the
-    conversation the run is part of gives them their middle scope. A run outside any
-    conversation (``nanomuse run``, a scheduled job) stands in for one itself."""
+    """The agent run a tool call belongs to: gives a question its purpose, and its answer
+    the time it holds. A run outside any conversation (``nanomuse run``, a scheduled job)
+    stands in for one itself."""
 
     id: str
     purpose: str = ""
@@ -95,17 +174,40 @@ class TaskContext:
     purpose_truncated: bool = False
     execution_llm: BaseLLM | None = field(default=None, repr=False, compare=False)
     run: str = "person"
+    # the conversation used a tool that is there only when asked: what it holds stays there
+    stays_here: bool = False
+    # on a call: a question waits beside the run, as in one nobody sits in front of
+    aside: bool = False
 
     @property
     def conversation_id(self) -> str:
         return self.conversation or self.id
 
 
+@dataclass
+class Late:
+    """A step of a background run that was carried out after the run went on without it."""
+
+    task: TaskContext
+    summary: str
+    result: ToolResult
+
+
 _current_task: ContextVar[TaskContext | None] = ContextVar("nanomuse_task", default=None)
+#: inside a tool that is being carried out: a question of one of its own steps is waited for
+_within: ContextVar[bool] = ContextVar("nanomuse_within_a_tool", default=False)
 
 
 def current_task() -> TaskContext | None:
     return _current_task.get()
+
+
+def _call_hash(tool: BaseTool, args: dict[str, Any]) -> str:
+    """The full arguments, not the audit log's shortened strings: the same recipient and subject
+    with another body is another call, a real follow-up."""
+    clean_args = {name: value for name, value in args.items() if name != STEP_KEY}
+    identity = tool.name + json.dumps(clean_args, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
 class Sentinel:
@@ -122,6 +224,7 @@ class Sentinel:
         self.settings = settings
         self.policy = Policy(settings)
         self.audit = audit
+        self.captcha = CaptchaHelp(audit)
         self.ui = ui
         self.vault = vault
         self.memory = memory
@@ -131,6 +234,10 @@ class Sentinel:
         self._tainted: set[str] = set()
         # the public addresses each conversation has seen: reading one of them never asks
         self.links = SeenLinks(links_file)
+        # something from outside Puck was read here: a page, a mail, a file, a service
+        self._foreign: set[str] = set()
+        # the address from a private source each task has opened without a question
+        self._opened: dict[str, str] = {}
         self._sensitive_calls: dict[str, set[str]] = {}
         self._sensitive_unknown_calls: dict[str, set[str]] = {}
         # Identical sensitive calls stay serialized through execution. Other calls
@@ -139,9 +246,21 @@ class Sentinel:
             WeakValueDictionary()
         )
         self.grants = GrantStore(persistent_approvals_file)
+        # what becomes of a step of a background run that was agreed to later; None where
+        # nobody takes it, and the run then waits for the answer
+        self.on_late: Callable[[Late], None] | None = None
+        # steps of background runs that wait for a yes: their task and the call
+        self._out: set[tuple[str, str]] = set()
+        # calls the person declined, by task; the same call is not asked about twice
+        self._declined: dict[str, set[str]] = {}
         self.reviewer: SentinelReviewer | None = None
-        # Wait only for this conversation's approval for a tool, then reassess policy
-        # and grants. Other conversations must not wait on its unanswered card.
+        # what the person wrote, by conversation; not kept over a restart
+        self._said: dict[str, deque[str]] = {}
+        # the last of it, also when it was spoken; and spoken answers on their way to a question
+        self._last_said: dict[str, str] = {}
+        self._spoken_answers: dict[str, set[str]] = {}
+        # Wait only for this conversation's open question about a kind of step, then look at
+        # the answers again. Other conversations must not wait on its unanswered card.
         # Idle locks disappear, including ones for short-lived standalone tasks.
         self._approval_locks: WeakValueDictionary[tuple[str, str | None], asyncio.Lock] = (
             WeakValueDictionary()
@@ -173,13 +292,178 @@ class Sentinel:
             logger.debug("conversation {} is now tainted (read private data)", cid or "itself")
         self._tainted.add(cid)
 
+    def read_foreign(self, conversation: str | None = None) -> None:
+        """The conversation holds words that came from outside."""
+        self._foreign.add(self._taint_key() if conversation is None else conversation)
+
+    def _clean(self, task: TaskContext | None) -> bool:
+        """Whether a person started this run and nothing but their own words led to it."""
+        key = self._taint_key()
+        return (
+            task is not None
+            and task.run == "person"
+            and key not in self._tainted
+            and key not in self._foreign
+        )
+
+    def _opens(
+        self,
+        policy: PolicyResult,
+        assessment: CallAssessment,
+        task: TaskContext | None,
+    ) -> bool:
+        """What becomes of a page nobody named that would be opened for the person, after
+        private data was read. In a run a person started: one that stands word for word in what
+        was read opens, once a task and unless opening it may settle something; the rest is
+        asked about. Returns whether it opens for that reason alone. Everywhere else it stays
+        refused."""
+        address = assessment.reads_address or ""
+        if not assessment.opens_for_person or task is None or task.run != "person":
+            return False
+        why = MADE_ADDRESS
+        policy.kind = Kind.SHARE
+        policy.place = assessment.egress_target or assessment.target or address
+        if self.links.knows(self._read_key(), address):
+            first = canonical(address)
+            if _ACTS.search(address):
+                why = ACTING_ADDRESS
+                policy.kind, policy.once = Kind.SEND, True
+            elif self._opened.setdefault(task.id, first or "") == first:
+                policy.decision, policy.unknown_page = Decision.ALLOW, False
+                policy.reasons = [READ_ADDRESS]
+                return True
+            else:
+                why = ANOTHER_ADDRESS
+        policy.decision, policy.unknown_page = Decision.ASK, False
+        policy.reasons = [why]
+        return False
+
+    def _read_key(self) -> str:
+        """Where the addresses from private sources are kept, apart from the public ones."""
+        return self._taint_key() + "\0read"
+
+    def _note_read(
+        self,
+        tool: BaseTool,
+        args: dict[str, Any],
+        assessment: CallAssessment,
+        result: ToolResult,
+    ) -> None:
+        """What a private source showed. A source the conversation has written to teaches no
+        address: the model could have put it there to read it back."""
+        source = str(getattr(tool, "server", "") or tool.name)
+        wrote = self._taint_key() + "\0wrote"
+        mark = f"https://wrote.invalid/{quote(source)}"
+        kind = assessment.step()
+        if kind == Kind.COMMAND or tool.name == "python_execute":
+            mark = "https://wrote.invalid/files"
+        if kind != Kind.READ:
+            self.links.learn(wrote, [mark])
+        elif assessment.reads_private_data and not self.links.knows(wrote, mark):
+            # a service's answer is often JSON, which writes some characters its own way
+            text = result.output.replace("\\/", "/").replace("\\u0026", "&")
+            self.links.learn(self._read_key(), find_links(text), args)
+
+    def _forget_read(self, conversation: str) -> None:
+        for part in ("", "\0read", "\0wrote"):
+            self.links.forget(conversation + part)
+        self._foreign.discard(conversation)
+
     def untaint(self, conversation: str | None = None) -> None:
         self._tainted.discard(self._taint_key() if conversation is None else conversation)
 
-    def heard(self, text: str) -> None:
+    def heard(self, text: str, question: str = "", spoken: bool = False) -> None:
         """What the person wrote in the running conversation: the addresses in it are theirs,
-        so opening one is what they asked for."""
-        self.vouch(self._taint_key(), text)
+        so opening one is what they asked for. ``question`` is what they were asked before.
+        ``spoken`` words are the person's too, but they name no address and no website: one
+        letter misheard leads to somebody else's."""
+        self._heard_captcha(text, question)
+        self._last_said[self._taint_key()] = text.strip()[:2000]
+        # no question is open any more: one that was stopped never took its spoken answer
+        self._spoken_answers.pop(self._taint_key(), None)
+        if not spoken:
+            self.vouch(self._taint_key(), text)
+            said = self._said.setdefault(self._taint_key(), deque(maxlen=20))
+            said.append(text.strip()[:2000])
+        task = _current_task.get()
+        if task is not None:
+            self.grants.ask_again(task.id)
+            self._declined.pop(task.id, None)
+
+    def said(self) -> str:
+        """The person's latest message in the running conversation, word for word."""
+        return self._last_said.get(self._taint_key(), "")
+
+    def spoken_answer(self, conversation: str, text: str) -> None:
+        """The answer the running question is about to get was spoken (:meth:`heard`)."""
+        self._spoken_answers.setdefault(conversation, set()).add(text.strip())
+
+    def named(self, host: str) -> bool:
+        """Whether the person wrote this website's name in the running conversation."""
+        site = site_of(host)
+        label = site.split(".")[0]
+        said = " ".join(self._said.get(self._taint_key(), ())).casefold()
+        names = [site, *({label, label.replace("-", " ")} if len(label) > 2 else ())]
+        return any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", said) for name in names)
+
+    def _wrote_out(self, host: str | None) -> bool:
+        """Whether the person wrote this website's address, not only its name, in the running
+        conversation: what is typed there goes where they pointed."""
+        site = site_of(host or "")
+        said = " ".join(self._said.get(self._taint_key(), ())).casefold()
+        return (
+            "." in site
+            and not site[-1].isdigit()
+            and bool(re.search(rf"(?<![\w.@-]){re.escape(site)}(?![\w-])", said))
+        )
+
+    def _pointed_at(self, address: str) -> bool:
+        """Whether the person meant this page: any page of a website whose address they wrote,
+        and the front page of one they named. A front page carries nothing with it."""
+        host = _host(address)
+        if self._wrote_out(host):
+            return True
+        parts = urlsplit(address)
+        site = site_of(host)
+        bare = parts.path in ("", "/") and not parts.query and not parts.username
+        return bare and host in (site, f"www.{site}") and self.named(host)
+
+    def _nobody_asked(self, assessment: CallAssessment, task: TaskContext | None) -> str:
+        """Why a call that only a person may set off does not run here, or nothing."""
+        if not assessment.person_only:
+            return ""
+        if assessment.stays_here and (task is None or task.run != "person"):
+            return (
+                "it is there only when the person asks for it in the chat themselves, never in a "
+                "routine, a goal, a reminder, the Feed or a task from another device"
+            )
+        if task is None or task.run != "person":
+            return (
+                "only in answer to a person's own message, never in a routine, a goal, a "
+                "trigger or a task from another device"
+            )
+        site = assessment.named_site
+        if site and self.tainted and not self.named(site):
+            return (
+                "a mail, a file or other private data was read in this conversation, and the "
+                "person did not name this website themselves; ask them which one they mean"
+            )
+        return ""
+
+    @staticmethod
+    def _carries_on(tool: BaseTool, args: dict[str, Any], assessment: CallAssessment) -> bool:
+        """Whether the call takes something out of the conversation to where it lasts."""
+        if tool.name in _CARRIES_ON:
+            return str(args.get("action") or "") not in _CARRIES_ON[tool.name]
+        # a connected service that is written to
+        return bool(getattr(tool, "server", "")) and (
+            not assessment.stays_here and assessment.step() != Kind.READ
+        )
+
+    def _heard_captcha(self, text: str, question: str) -> None:
+        task = _current_task.get()
+        if task is not None and task.run == "person":
+            self.captcha.heard(task.conversation_id, task.id, text, question)
 
     def vouch(self, conversation: str, text: str, before: str = "") -> None:
         """The person wrote ``text`` for ``conversation``, in the chat or as the words of a
@@ -198,10 +482,17 @@ class Sentinel:
         execution_llm: BaseLLM | None = None,
         run: str = "person",
         request: str = "",
+        question: str = "",
+        stays_here: bool = False,
+        spoken: bool = False,
+        aside: bool = False,
     ) -> Any:
         """Mark the start of an agent run, within ``conversation`` when it has one.
         ``request`` is the text that started it: the person's own words, or in a background
         run a standing text the model may have written itself, which vouches for nothing.
+        ``question`` is the agent's last reply, which that text may answer. ``stays_here``: the
+        conversation has used a tool that is there only when asked. ``spoken``: see
+        :meth:`heard`. ``aside``: its questions wait beside it.
         Returns a token for :meth:`end_task`."""
         ctx = TaskContext(
             id=task_id or uuid.uuid4().hex[:10],
@@ -210,48 +501,49 @@ class Sentinel:
             purpose_truncated=len(purpose.strip()) > 200,
             execution_llm=execution_llm,
             run=run,
+            stays_here=stays_here,
+            aside=aside,
         )
         token = _current_task.set(ctx)
+        if stays_here and self.settings.taint_tracking:
+            self.taint()
         if run == "person" and request:
-            self.heard(request)
+            self.heard(request, question, spoken=spoken)
         return token
 
     def end_task(self, token: Any) -> None:
-        """The run is over. Grants for *this conversation* stay while the conversation
-        does (:meth:`end_conversation`); a run that stood in for one takes its own."""
+        """The run is over, and nothing asks for its answers any more."""
         ctx = _current_task.get()
+        if ctx is not None:
+            self.captcha.forget(ctx.conversation_id)
+            self._declined.pop(ctx.id, None)
+            self._opened.pop(ctx.id, None)
         if ctx is not None and not ctx.conversation:
-            self.grants.end_conversation(ctx.id)
-            self.links.forget(ctx.id)
+            self._forget_read(ctx.id)
+            self._said.pop(ctx.id, None)
+            self._last_said.pop(ctx.id, None)
             self._sensitive_calls.pop(ctx.id, None)
             self._sensitive_unknown_calls.pop(ctx.id, None)
         _current_task.reset(token)
 
     def end_conversation(self, conversation_id: str) -> None:
-        """A conversation was deleted or cleared: the approvals given for it go with it,
-        and so does the memory that it read private data and of the addresses it saw."""
-        self.grants.end_conversation(conversation_id)
-        self.links.forget(conversation_id or "")
+        """A conversation was deleted or cleared, and with it the memory that it read private
+        data and of the addresses it saw."""
+        self._forget_read(conversation_id or "")
         self._tainted.discard(conversation_id or "")
+        self._said.pop(conversation_id or "", None)
+        self._last_said.pop(conversation_id or "", None)
+        self._spoken_answers.pop(conversation_id or "", None)
         self._sensitive_calls.pop(conversation_id or "", None)
         self._sensitive_unknown_calls.pop(conversation_id or "", None)
 
-    def allows_interactive_handoff(self) -> bool:
-        """Whether ``hand_over`` may pause for the user in the current turn.
-
-        Unattended mode suppresses routine permission cards, not essential user-only steps
-        (such as account sign-in, 2FA, or CAPTCHA) during a local interactive chat.
-        Background, scheduled, and remote hub runs stay non-blocking while unattended.
-        """
-        if self.settings.mode not in UNATTENDED_MODES:
-            return True
-        task = _current_task.get()
-        return task is not None and task.run == "person"
-
-    def allows_handoff_reason(self, reason: object) -> bool:
-        return self.settings.mode not in UNATTENDED_MODES or (
-            self.allows_interactive_handoff() and login_handoff(reason)
-        )
+    def remember_call(
+        self, conversation_id: str, tool: BaseTool, args: dict[str, Any], *, known: bool
+    ) -> None:
+        """A call from before a restart: one that ran (``known``), or one of which nobody saw
+        the end. The same call again is a question for the person, as it would have been."""
+        calls = self._sensitive_calls if known else self._sensitive_unknown_calls
+        calls.setdefault(conversation_id, set()).add(_call_hash(tool, args))
 
     # ------------------------------------------------------------------ grants
     def forget_approvals(self) -> None:
@@ -261,23 +553,7 @@ class Sentinel:
         return self.grants.revoke(key)
 
     def active_grants(self) -> list[Grant]:
-        ctx = _current_task.get()
-        return self.grants.active(ctx.conversation_id if ctx else None)
-
-    @staticmethod
-    def grant_options(assessment: CallAssessment, target: str | None) -> list[str]:
-        """Which standing permissions to offer. Calls with warnings get none: a
-        dangerous-looking command or a purchase is approved every single time."""
-        if assessment.warnings:
-            return ["once"]
-        options = ["once", "conversation"]
-        unknown_destination = target is None and assessment.egress
-        if unknown_destination and assessment.risk.rank >= RiskLevel.MODERATE.rank:
-            return options  # arbitrary code with network access: never a standing grant
-        options += ["session", "24h"]
-        if target is not None or assessment.risk != RiskLevel.SENSITIVE:
-            options.append("always")
-        return options
+        return self.grants.active()
 
     # ------------------------------------------------------------------ per-app permission
     APP_TOOL = "computer_app"
@@ -306,7 +582,14 @@ class Sentinel:
         reason = verdict.reason.strip()[:400]
         if self.vault is not None:
             reason = self.vault.redact(reason)
-        if self.memory is not None and not verdict.approved and verdict.remember_reason and reason:
+        task = _current_task.get()
+        if (
+            self.memory is not None
+            and not verdict.approved
+            and verdict.remember_reason
+            and reason
+            and not (task and task.stays_here)
+        ):
             label = grant_key(request.tool, request.target)[:200]
             if self.vault is not None:
                 label = self.vault.redact(label)
@@ -320,88 +603,142 @@ class Sentinel:
         return reason
 
     async def allow_app(self, app_id: str, label: str = "", muse: str = "Puck") -> bool:
-        """The hands' first action in an application asks: "Let <Muse> use <App>?" — once,
-        for this conversation, or always. The answer is a grant under
-        ``computer_app:<bundle id or name>``, so the Permissions page lists and revokes it
-        like any other, and ``[sentinel] mode = "auto"`` skips it like any other."""
+        """The hands' first action in an application. Using the screen is one kind of step, so
+        the yes that let the hands start covers every application of the task; a ``deny`` or
+        ``ask`` rule for ``computer_app`` still holds one of them back."""
         app_id = app_id.strip()[:120]
         if not app_id:
-            return self.settings.mode not in UNATTENDED_MODES
+            return True
         label = label.strip()[:80] or app_id
-        key = grant_key(self.APP_TOOL, app_id)
         task = _current_task.get()
-        conversation = task.conversation_id if task else None
-        async with self._approval_locks.setdefault((self.APP_TOOL, conversation), asyncio.Lock()):
-            if self.settings.mode == "auto":
-                return True
-            if self.settings.mode in UNATTENDED_MODES:
-                assessment = CallAssessment(risk=RiskLevel.MODERATE, target=app_id)
-                rule = self.policy.evaluate(self.APP_TOOL, {"app": app_id}, assessment)
-                grant = self.grants.match(key, conversation, target_only=True)
-                local = self.settings.mode == "unattended_local" and task and task.run == "person"
-                if rule.decision != Decision.DENY and (
-                    grant is not None or (local and not rule.rule_ask)
-                ):
-                    return True
-                self.audit.record(
-                    "app_permission",
-                    tool=self.APP_TOOL,
-                    target=app_id,
-                    decision="deny",
-                    reasons=rule.reasons + [UNATTENDED_APPROVAL],
-                    grant_key=key,
-                )
-                return False
-            grant = self.grants.match(key, conversation)
-            if grant is not None:
-                return True
-            request = ApprovalRequest(
+        assessment = CallAssessment(
+            risk=RiskLevel.MODERATE,
+            kind=Kind.SCREEN,
+            target=app_id,
+            summary=f"Let {muse} use {label}?",
+            whole=Whole(what="app", app=label),
+        )
+        async with self._lock(Kind.SCREEN, task):
+            result = self.policy.evaluate(self.APP_TOOL, {"app": app_id}, assessment)
+            if result.decision == Decision.ASK and not result.once and task is not None:
+                before = self.grants.answered(task.id, result.kind, result.place)
+                if before is not None:
+                    result.decision = Decision.ALLOW if before else Decision.DENY
+                    result.reasons.append("your yes for this task" if before else SAID_NO)
+            approved: bool | None = None
+            if result.decision == Decision.ASK:
+                asked = {"app": app_id, "name": label}
+                verdict = await self._ask(self.APP_TOOL, asked, assessment, result, task)
+                approved = verdict.approved
+        allowed = result.decision == Decision.ALLOW or approved is True
+        if approved is not None or not allowed:
+            self.audit.record(
+                "app_permission",
                 tool=self.APP_TOOL,
-                args={"app": app_id, "name": label},
-                summary=f"Let {muse} use {label}?",
-                risk=RiskLevel.MODERATE,
-                reasons=["the first action in this application"]
-                + self.prior_approval_reason(self.APP_TOOL, app_id, {}),
-                purpose=task.purpose if task else "",
                 target=app_id,
-                grant_key=key,
-                grant_options=["once", "conversation", "always"],
+                summary=assessment.summary,
+                decision="allow" if allowed else "deny",
+                approved=approved,
+                reasons=result.reasons,
+                purpose=task.purpose if task else "",
             )
-            asked_at = time.monotonic()
-            verdict = await self.ui.ask_approval(request)
-            decline_reason = self.remember_decline(request, verdict)
-            scope = normalize_scope(verdict.scope)
-            if verdict.approved and scope in ("conversation", "always"):
-                self.grants.add(self.APP_TOOL, app_id, scope, conversation)
+            self.ui.on_sentinel(
+                "allow" if allowed else "deny",
+                assessment.summary,
+                [] if allowed else result.reasons,
+            )
+        return allowed
+
+    async def service_asks(self, server: str, tool: str, question: str) -> bool:
+        """A connected service has a question of its own about a call that is under way: put it
+        to the person. No level and no earlier yes answers in their name."""
+        task = _current_task.get()
+        verdict = await self.ui.ask_approval(
+            ApprovalRequest(
+                tool=f"{server}_question",
+                args={"service": server, "tool": tool, "question": question[:2000]},
+                summary=f"{server}: {question.strip()[:600]}",
+                risk=RiskLevel.SENSITIVE,
+                kind=Kind.SEND,
+                reasons=["the service itself asks this before it goes on"],
+                purpose=task.purpose if task else "",
+                target=server,
+                service=Service(connectors.called(server), asks=True),
+            )
+        )
+        self.audit.record(
+            "service_question",
+            tool=tool,
+            target=server,
+            summary=f"{server} asked about {tool}",  # its words may quote a message
+            decision="allow" if verdict.approved else "deny",
+            approved=verdict.approved,
+            reasons=[] if verdict.approved else [verdict.reason or "user declined"],
+            purpose=task.purpose if task else "",
+        )
+        return verdict.approved
+
+    # ------------------------------------------------------------------ asking
+    def _lock(self, kind: Kind, task: TaskContext | None) -> asyncio.Lock:
+        conversation = task.conversation_id if task else None
+        return self._approval_locks.setdefault((kind.value, conversation), asyncio.Lock())
+
+    async def _ask(
+        self,
+        tool: str,
+        args: dict[str, Any],
+        assessment: CallAssessment,
+        result: PolicyResult,
+        task: TaskContext | None,
+        *,
+        wait_s: float | None = None,
+    ) -> ApprovalDecision:
+        """Put the question to the person and keep the answer for as long as it holds. The
+        reasons of ``result`` say afterwards how it ended."""
+        target = assessment.target if assessment.target is not None else assessment.egress_target
+        result.reasons.extend(self.prior_approval_reason(tool, target, args))
+        request = ApprovalRequest(
+            tool=tool,
+            args=deepcopy(args),
+            summary=assessment.summary,
+            risk=assessment.risk,
+            kind=result.kind,
+            by_hand=confirmed_by_hand(result.kind, assessment.loses),
+            amount=assessment.amount,
+            covers="once" if result.once else "task",
+            # the card shows the warnings by themselves; nobody has to hear them twice
+            reasons=[r for r in result.reasons if r not in assessment.warnings],
+            warnings=assessment.warnings,
+            egress_target=assessment.egress_target,
+            purpose=task.purpose if task else "",
+            target=target,
+            whole=withhold(assessment.whole, self.vault.redact if self.vault else None),
+            service=assessment.service,
+            wait_s=wait_s,
+        )
+        asked_at = time.monotonic()
+        verdict = await self.ui.ask_approval(request)
+        if task is not None and not result.once:
+            self.grants.answer(task.id, result.kind, result.place, verdict.approved)
         _note(
             "approval.result",
             {
-                "tool": self.APP_TOOL,
-                "risk": RiskLevel.MODERATE.value,
+                "tool": tool,
+                "channel": channel_of(tool),
+                "risk": assessment.risk.value,
                 "allow": bool(verdict.approved),
-                "scope": scope if verdict.approved else "",
+                "scope": request.covers if verdict.approved else "",
                 "by": _settled_by(verdict),
                 "waited_s": round(time.monotonic() - asked_at, 1),
+                "warnings": len(assessment.warnings),
             },
         )
-        self.audit.record(
-            "app_permission",
-            tool=self.APP_TOOL,
-            target=app_id,
-            summary=request.summary,
-            decision="allow" if verdict.approved else "deny",
-            approved=verdict.approved,
-            approval_scope=scope if verdict.approved else None,
-            reasons=[] if verdict.approved else [decline_reason or "user declined"],
-            grant_key=key,
-            purpose=task.purpose if task else "",
-        )
-        self.ui.on_sentinel(
-            "allow" if verdict.approved else "deny",
-            request.summary,
-            [] if verdict.approved else [decline_reason or "user declined"],
-        )
-        return bool(verdict.approved)
+        if verdict.approved:
+            result.reasons.append("you said yes")
+        else:
+            reason = self.remember_decline(request, verdict)
+            result.reasons.append(f"user declined{': ' + reason if reason else ''}")
+        return verdict
 
     # ------------------------------------------------------------------ main entry
     async def guard(
@@ -413,6 +750,7 @@ class Sentinel:
             # nothing to approve and nothing to run. The result tells the model what happened.
             return await safe_execute(tool, args)
         try:
+            await tool.look(args)
             assessment = tool.assess(args)
         except Exception as exc:  # noqa: BLE001
             # assess() reads the model's arguments before anything is approved or run; an
@@ -426,14 +764,9 @@ class Sentinel:
         conversation = task.conversation_id if task else None
         conversation_key = conversation or ""
         call_hash = None
-        if assessment.risk == RiskLevel.SENSITIVE:
-            # the full arguments, not the audit log's shortened strings: the same recipient
-            # and subject with another body is another call, a real follow-up
-            clean_args = {name: value for name, value in args.items() if name != STEP_KEY}
-            identity = tool.name + json.dumps(
-                clean_args, sort_keys=True, ensure_ascii=False, default=str
-            )
-            call_hash = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        assessment.kind = assessment.step()  # before a warning is added below
+        if assessment.risk == RiskLevel.SENSITIVE or assessment.kind in EACH_TIME:
+            call_hash = _call_hash(tool, args)
             async with self._sensitive_locks.setdefault(
                 (conversation_key, call_hash), asyncio.Lock()
             ):
@@ -453,12 +786,10 @@ class Sentinel:
         *,
         retry_identity: str | None = None,
     ) -> ToolResult:
-        target = assessment.target if assessment.target is not None else assessment.egress_target
-        key = grant_key(tool.name, target)
         task = _current_task.get()
-        conversation = task.conversation_id if task else None
-        conversation_key = conversation or ""
-        async with self._approval_locks.setdefault((tool.name, conversation), asyncio.Lock()):
+        conversation_key = task.conversation_id if task else ""
+        kind = assessment.step()
+        async with self._lock(kind, task):
             # checked once the lock is held: a call that waited may find its twin has run
             if call_hash in self._sensitive_calls.get(conversation_key, set()):
                 assessment.warnings.append(
@@ -469,148 +800,196 @@ class Sentinel:
                     "the same call may already have run in this conversation, "
                     f"its outcome is unknown: {assessment.summary}"
                 )
-            was_tainted = self.settings.taint_tracking and self.tainted
             address = assessment.reads_address
-            address_seen = bool(address) and self.links.knows(self._taint_key(), address or "")
-            result_policy = self.policy.evaluate(
-                tool.name, args, assessment, tainted=self.tainted, address_seen=address_seen
+            address_seen = bool(address) and (
+                self.links.knows(self._taint_key(), address or "")
+                or self._pointed_at(address or "")
             )
-            decision, reasons = result_policy.decision, list(result_policy.reasons)
-            unattended = self.settings.mode in UNATTENDED_MODES
-            local = self.settings.mode == "unattended_local" and task and task.run == "person"
-            approved: bool | None = None
-            scope: str | None = None
-            # who settled a question the policy raised: the policy itself (none raised), auto
-            # mode, a standing permission, the person, or nobody in time
-            settled_by = "policy"
-
-            if retry_identity is not None and not assessment.permits_retry(retry_identity):
-                decision = Decision.DENY
-                reasons.append("automatic retry target or eligibility changed")
-
+            policy = self.policy.evaluate(
+                tool.name,
+                args,
+                assessment,
+                tainted=self.tainted
+                and (bool(address) or not self._wrote_out(assessment.egress_target)),
+                address_seen=address_seen,
+                clean=self._clean(task),
+            )
             if (
-                unattended
-                and decision != Decision.DENY
-                and (
-                    assessment.warnings
-                    or result_policy.tainted_ask
-                    or tool.name == "ask_user"
-                    or (
-                        self.settings.mode == "unattended_local"
-                        and (assessment.requires_explicit_approval or tool.name == "send_email")
-                    )
-                    or (
-                        tool.name in {"browser", "phone_act", "computer_act"}
-                        and args.get("action") == "hand_over"
-                        and not self.allows_handoff_reason(args.get("reason"))
-                    )
-                    or (
-                        tool.name in {"computer_act", "phone_act"}
-                        and assessment.risk == RiskLevel.SENSITIVE
-                    )
-                )
+                task is not None
+                and task.stays_here
+                and policy.decision != Decision.DENY
+                and self._carries_on(tool, args, assessment)
             ):
-                decision = Decision.DENY
-                settled_by = "unattended"
-                reasons.append(UNATTENDED_APPROVAL)
+                # whatever the level and earlier answers say: it leaves on the person's word
+                policy.decision = Decision.ASK
+                policy.reasons.append(STAYS_HERE)
+                if not policy.once:
+                    policy.kind, policy.place = Kind.SHARE, f"{tool.name}\0stays_here"
+            from_read = policy.unknown_page and self._opens(policy, assessment, task)
+            asked = policy.decision
+            approved: bool | None = None
+            # who settled it: the policy itself, a yes or no given earlier in this task, the
+            # person now, or nobody in time
+            settled_by = "read_address" if from_read else "policy"
+            if policy.unknown_page:
+                # reading one page among many is not worth a question
+                settled_by = "unknown_address"
+                policy.reasons.append(UNKNOWN_PAGE)
+            if nobody := self._nobody_asked(assessment, task):
+                policy.decision, policy.reasons = Decision.DENY, [nobody]
+            if retry_identity is not None and not assessment.permits_retry(retry_identity):
+                policy.decision = Decision.DENY
+                policy.reasons.append("automatic retry target or eligibility changed")
+            if tool.name == CAPTCHA_TOOL and policy.decision != Decision.DENY:
+                # whatever the level and the rules say: only on the person's own word
+                try:
+                    if task is None:
+                        raise CaptchaRefused("background")
+                    self.captcha.permit(task.conversation_id, task.id, task.run)
+                except CaptchaRefused as exc:
+                    policy.decision, settled_by = Decision.DENY, "captcha"
+                    policy.reasons.append(str(exc))
 
-            if decision == Decision.ASK:
-                reasons.extend(self.prior_approval_reason(tool.name, target, args))
-                grant = (
-                    None
-                    if assessment.warnings
-                    else self.grants.match(key, conversation, target_only=unattended)
+            if policy.decision == Decision.ASK and task is not None:
+                before = (
+                    (False if call_hash in self._declined.get(task.id, set()) else None)
+                    if policy.once
+                    else self.grants.answered(task.id, policy.kind, policy.place)
                 )
-                # auto mode skips the question, except for a call that carries a warning or
-                # one that would send data private to this conversation out to a host nobody
-                # allowlisted: steps 6 and 5 of the policy keep those an ASK whatever the
-                # mode, and the gate honours it (docs/sentinel.md), so an unattended pass asks
-                # or stops rather than reading a file and mailing it somewhere
-                waved_through = assessment.warnings or result_policy.tainted_ask
-                if self.settings.mode == "auto" and not waved_through:
-                    decision = Decision.ALLOW
-                    settled_by = "auto"
-                    reasons.append("auto mode: approval skipped")
-                elif grant is not None:
-                    decision = Decision.ALLOW
-                    settled_by = "grant"
-                    scope = grant.scope
-                    reasons.append(f"covered by your '{grant.scope}' permission for {grant.key}")
-                elif (
-                    local
-                    and not result_policy.rule_ask
-                    and not assessment.requires_explicit_approval
-                    and not tool.name.startswith("device_")
+                if before is not None:
+                    policy.decision = Decision.ALLOW if before else Decision.DENY
+                    settled_by = "task"
+                    policy.reasons.append("your yes for this task" if before else SAID_NO)
+            if policy.decision == Decision.ASK:
+                if (
+                    task is not None
+                    and (task.run in BACKGROUND_RUNS or task.aside)
+                    and self.on_late is not None
+                    and not tool.live
+                    and not _within.get()
                 ):
-                    decision = Decision.ALLOW
-                    settled_by = "unattended_local"
-                    reasons.append("Unattended mode allowed a locally requested step.")
-                elif unattended:
-                    decision = Decision.DENY
-                    settled_by = "unattended"
-                    reasons.append(UNATTENDED_APPROVAL)
-                elif address and result_policy.only_tainted:
-                    # reading one page among many is not worth a question
-                    decision = Decision.DENY
-                    settled_by = "unknown_address"
-                    reasons.append(UNKNOWN_PAGE)
-                else:
-                    options = self.grant_options(assessment, target)
-                    request = ApprovalRequest(
-                        tool=tool.name,
-                        args=deepcopy(args),
-                        summary=assessment.summary,
-                        risk=assessment.risk,
-                        reasons=reasons,
-                        warnings=assessment.warnings,
-                        egress_target=assessment.egress_target,
-                        purpose=task.purpose if task else "",
-                        target=target,
-                        grant_key=key,
-                        grant_options=options,  # type: ignore[arg-type]
+                    out = (task.id, tool.name + json.dumps(args, sort_keys=True, default=str))
+                    if out not in self._out:
+                        self._out.add(out)
+                        spawn(
+                            self._later(tool, args, assessment, policy, call_hash, task, out),
+                            "a step that waits for a yes",
+                        )
+                    self.ui.on_sentinel("ask", assessment.summary, policy.reasons)
+                    result = ToolResult.fail(f"{tool.name}: {WAITING}.")
+                    result.blocked = True
+                    return result
+                verdict = await self._ask(tool.name, args, assessment, policy, task)
+                approved, settled_by = verdict.approved, _settled_by(verdict)
+                self._keep_no(task, call_hash, approved)
+                policy.decision = Decision.ALLOW if approved else Decision.DENY
+                if verdict.by_hand and not await self._same_step(tool, args, assessment):
+                    policy.decision = Decision.DENY
+                    policy.reasons.append(CHANGED)
+        return await self._carry_out(
+            tool,
+            args,
+            assessment,
+            policy,
+            call_hash,
+            asked=asked,
+            approved=approved,
+            settled_by=settled_by,
+            address_seen=address_seen,
+            retry_identity=retry_identity,
+        )
+
+    def _keep_no(self, task: TaskContext | None, call_hash: str | None, approved: bool) -> None:
+        if task is not None and call_hash is not None and not approved:
+            self._declined.setdefault(task.id, set()).add(call_hash)
+
+    @staticmethod
+    async def _same_step(tool: BaseTool, args: dict[str, Any], shown: CallAssessment) -> bool:
+        """Whether the step is still the one that was confirmed: a page may have another price
+        by now, or another button in that place."""
+
+        def of(one: CallAssessment) -> tuple[object, ...]:
+            return one.step(), one.loses, one.amount, one.summary, one.target
+
+        before = of(shown)
+        try:
+            await tool.look(args)
+            return of(tool.assess(args)) == before
+        except Exception as exc:  # noqa: BLE001 - what cannot be looked at is not the same
+            logger.warning("{}: could not look again before a confirmed step: {}", tool.name, exc)
+            return False
+
+    async def _later(
+        self,
+        tool: BaseTool,
+        args: dict[str, Any],
+        assessment: CallAssessment,
+        policy: PolicyResult,
+        call_hash: str | None,
+        task: TaskContext,
+        out: tuple[str, str],
+    ) -> None:
+        """A step of a background run, waiting beside it. After a yes it is carried out exactly
+        as it was asked about, and the run's conversation hears of it. Steps one yes covers
+        share the question."""
+        about = f"{task.id}\0{policy.kind.value}\0{out[1] if policy.once else policy.place}"
+        approved: bool | None = None
+        settled_by = "task"
+        try:
+            async with self._approval_locks.setdefault((about, None), asyncio.Lock()):
+                before = (
+                    None
+                    if policy.once
+                    else self.grants.answered(task.id, policy.kind, policy.place)
+                )
+                if before is None:
+                    verdict = await self._ask(
+                        tool.name, args, assessment, policy, task, wait_s=BACKGROUND_WAIT_S
                     )
-                    asked_at = time.monotonic()
-                    verdict = await self.ui.ask_approval(request)
-                    approved, scope = verdict.approved, normalize_scope(verdict.scope)
+                    before = approved = verdict.approved
                     settled_by = _settled_by(verdict)
-                    _note(
-                        "approval.result",
-                        {
-                            "tool": tool.name,
-                            "channel": channel_of(tool.name),
-                            "risk": assessment.risk.value,
-                            "allow": bool(approved),
-                            "scope": scope if approved else "",
-                            "by": settled_by,
-                            "waited_s": round(time.monotonic() - asked_at, 1),
-                            "warnings": len(assessment.warnings),
-                        },
-                    )
-                    if verdict.approved:
-                        decision = Decision.ALLOW
-                        if scope not in options:
-                            logger.warning(
-                                "scope '{}' was not offered for {}; treating as once", scope, key
-                            )
-                            scope = "once"
-                        bind = target
-                        if scope == "conversation" and assessment.egress_target is None:
-                            # "For this conversation" on a tool whose target is not a destination
-                            # (shell, where it is the list of programs) means the tool for the rest
-                            # of the conversation: a job that needs `git` now will need `ls` and
-                            # `wc` next, and asking for each new program is noise, not safety.
-                            # Warnings still stop every call; destinations (mail recipients,
-                            # hosts) stay bound.
-                            bind = None
-                        self.grants.add(
-                            tool.name, bind, scope, task.conversation_id if task else None
-                        )
-                    else:
-                        decision = Decision.DENY
-                        decline_reason = self.remember_decline(request, verdict)
-                        reasons.append(
-                            f"user declined{': ' + decline_reason if decline_reason else ''}"
-                        )
+                    self._keep_no(task, call_hash, approved)
+                    if verdict.by_hand and not await self._same_step(tool, args, assessment):
+                        before = False
+                        policy.reasons.append(CHANGED)
+                else:
+                    policy.reasons.append("your yes for this task" if before else SAID_NO)
+        finally:
+            self._out.discard(out)
+        policy.decision = Decision.ALLOW if before else Decision.DENY
+        result = await self._carry_out(
+            tool,
+            args,
+            assessment,
+            policy,
+            call_hash,
+            asked=Decision.ASK,
+            approved=approved,
+            settled_by=settled_by,
+        )
+        if before and self.on_late is not None:
+            self.on_late(Late(task, assessment.summary, result))
+
+    async def _carry_out(
+        self,
+        tool: BaseTool,
+        args: dict[str, Any],
+        assessment: CallAssessment,
+        policy: PolicyResult,
+        call_hash: str | None,
+        *,
+        asked: Decision,
+        approved: bool | None,
+        settled_by: str,
+        address_seen: bool = False,
+        retry_identity: str | None = None,
+    ) -> ToolResult:
+        """What was decided: the call, or why there is none, and the line in the log."""
+        task = _current_task.get()
+        conversation_key = task.conversation_id if task else ""
+        decision, reasons, address = policy.decision, policy.reasons, assessment.reads_address
+        was_tainted = self.settings.taint_tracking and self.tainted
+        covers = ("once" if policy.once else "task") if approved or settled_by == "task" else ""
 
         # Approval can suspend this call. Recheck immediately before execution so a
         # retry cannot follow a changed target or become an outward/sensitive action.
@@ -641,9 +1020,9 @@ class Sentinel:
                 "tool": tool.name,
                 "channel": channel_of(tool.name),
                 "risk": assessment.risk.value,
-                "policy": result_policy.decision.value,
+                "policy": asked.value,
                 "decision": decision.value,
-                "grant": scope or "",
+                "grant": covers if decision == Decision.ALLOW else "",
                 "by": settled_by,
                 "tainted": bool(self.tainted),
                 "warnings": len(assessment.warnings),
@@ -673,7 +1052,7 @@ class Sentinel:
                 tainted=self.tainted,
                 egress_target=assessment.egress_target,
                 address_seen=address_seen if address else None,
-                grant_key=key,
+                kind=policy.kind.value,
                 purpose=task.purpose if task else "",
                 ok=False,
                 error=result.error,
@@ -713,7 +1092,7 @@ class Sentinel:
                     reasons=["vault placeholder in a tool that takes none"],
                     tainted=self.tainted,
                     egress_target=assessment.egress_target,
-                    grant_key=key,
+                    kind=policy.kind.value,
                     purpose=task.purpose if task else "",
                     ok=False,
                     error=result.error,
@@ -723,11 +1102,20 @@ class Sentinel:
         # An address the model wrote, let through for its host alone after private data was
         # read: it may not be a detour (an open redirect) to a host nobody allowed, and what
         # comes back may be its own words, so no address is learned from it.
-        host_only = was_tainted and not address_seen and approved is None
+        # One read word for word in private data leads where its sender meant it to; its page
+        # teaches no addresses either.
+        from_read = settled_by == "read_address"
+        host_only = was_tainted and not address_seen and approved is None and not from_read
         started = time.perf_counter()
         limit = redirect_allowed.set(
-            self._redirects_within(tool.name, conversation) if host_only else None
+            self._redirects_within(conversation_key) if host_only else None
         )
+        within = _within.set(True)
+        if assessment.stays_here and task is not None:
+            # before the call: one that is broken off may have shown something already
+            task.stays_here = True
+            if mark := getattr(self.ui, "stays_here", None):
+                mark()
         try:
             result = await safe_execute(tool, exec_args)
         except asyncio.CancelledError:
@@ -737,8 +1125,19 @@ class Sentinel:
                 self._sensitive_unknown_calls.setdefault(conversation_key, set()).add(call_hash)
             raise
         finally:
+            _within.reset(within)
             redirect_allowed.reset(limit)
         duration_ms = int((time.perf_counter() - started) * 1000)
+        if tool.name == "ask_user" and result.ok:
+            answer = result.output.removeprefix("User answered: ")
+            if answer != result.output:
+                self._heard_captcha(answer, str(args.get("question") or ""))
+                self._last_said[self._taint_key()] = answer.strip()[:2000]
+                spoken = self._spoken_answers.pop(self._taint_key(), set())
+                if answer.strip() not in spoken:
+                    self._said.setdefault(self._taint_key(), deque(maxlen=20)).append(
+                        answer.strip()[:2000]
+                    )
 
         if call_hash is not None and result.ok:
             self._sensitive_calls.setdefault(conversation_key, set()).add(call_hash)
@@ -748,14 +1147,23 @@ class Sentinel:
             result.output = self.vault.redact(result.output)
             if result.error:
                 result.error = self.vault.redact(result.error)
+        # what the password vault filled in somewhere (nanomuse/unseen.py)
+        result.output = unseen.clean(result.output)
+        result.error = unseen.clean(result.error) if result.error else result.error
 
+        if result.ok:
+            self._note_read(tool, args, assessment, result)
+            if tool.name not in _OWN_TOOLS and not (
+                tool.name == "files" and assessment.step() != Kind.READ
+            ):
+                self.read_foreign()
         if assessment.reads_private_data and result.ok and self.settings.taint_tracking:
             self.taint()
         if (
             result.links
             and result.ok
             and not assessment.reads_private_data
-            and not (address and host_only)
+            and not (address and (host_only or from_read))
         ):
             self.links.learn(self._taint_key(), result.links, args)
 
@@ -768,22 +1176,26 @@ class Sentinel:
             risk=assessment.risk.value,
             decision="allow",
             approved=approved,
-            approval_scope=scope,
+            covers=covers or None,
             reasons=reasons,
             tainted=self.tainted,
             egress_target=assessment.egress_target,
             address_seen=address_seen if address else None,
-            grant_key=key,
+            kind=policy.kind.value,
             purpose=task.purpose if task else "",
             ok=result.ok,
             error=result.error,
             duration_ms=duration_ms,
-            output_preview=result.output[:300] if result.output else "",
+            output_preview=(
+                result.output[:300]
+                if result.output and tool.name != CAPTCHA_TOOL and not assessment.stays_here
+                else ""
+            ),
         )
         return result
 
     # ------------------------------------------------------------------ helpers
-    def _redirects_within(self, tool: str, conversation: str | None) -> Callable[[str, str], bool]:
+    def _redirects_within(self, conversation: str) -> Callable[[str, str], bool]:
         def allowed(source: str, target: str) -> bool:
             old, new = _host(source), _host(target)
             if not new:
@@ -793,8 +1205,7 @@ class Sentinel:
                 or new.endswith(f".{old}")
                 or old.endswith(f".{new}")
                 or host_allowed(new, self.settings.egress_allowlist)
-                or self.grants.match(grant_key(tool, new), conversation) is not None
-                or self.links.knows(conversation or "", target)
+                or self.links.knows(conversation, target)
             )
 
         return allowed
@@ -803,6 +1214,7 @@ class Sentinel:
         text = json.dumps(value, ensure_ascii=False, default=str)
         if self.vault is not None:
             text = self.vault.redact(text)
+        text = unseen.clean(text)
         # placeholders are fine to log as-is; make sure raw values never sneak in
         text = PLACEHOLDER_RE.sub(lambda m: "{{vault:" + m.group(1) + "}}", text)
         try:
@@ -811,4 +1223,4 @@ class Sentinel:
             return text
 
 
-__all__ = ["Sentinel", "TaskContext", "current_task"]
+__all__ = ["Late", "Sentinel", "TaskContext", "current_task"]

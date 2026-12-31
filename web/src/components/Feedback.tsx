@@ -3,7 +3,6 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { api } from "../api";
 import { useT } from "../i18n";
 import { cx } from "../util";
-import type { SettingsView } from "../types";
 
 /**
  * The lightest feedback a chat can take (relay 0.31): two thumbs under the newest reply, and
@@ -28,25 +27,6 @@ export interface StopAsk {
 }
 
 let stopAsk: StopAsk | null = null;
-let muted = false;
-let generation = 0;
-
-export function setStopAskMode(mode: SettingsView["sentinel"]["mode"] | undefined) {
-  muted = mode === "unattended" || mode === "unattended_local";
-  if (muted) {
-    generation++;
-    clearStopAsk();
-  }
-}
-
-/** An in-flight Stop must not restore a question after switching to Unattended. */
-export function onStopRequested(thread: string) {
-  const started = generation;
-  const eligible = !muted;
-  return () => {
-    if (eligible && generation === started) noteStopped(thread);
-  };
-}
 
 const listeners = new Set<() => void>();
 function emit() {
@@ -55,7 +35,6 @@ function emit() {
 
 /** The person pressed Stop in `thread` and the run was running: the question is worth asking for a while. */
 export function noteStopped(thread: string, now = Date.now()) {
-  if (muted) return;
   stopAsk = { thread, at: now };
   emit();
 }
@@ -87,8 +66,6 @@ export function useStopAsk(thread: string): StopAsk | null {
 
 /** For tests. */
 export function resetStopAsk() {
-  muted = false;
-  generation++;
   stopAsk = null;
   emit();
 }
@@ -141,6 +118,8 @@ export function Thumbs({ thread, eventId, vote: kept, newest, className }: { thr
   // the thumb fills on the click; the runtime's `update` frame then carries the mark into the event
   const [cast_, setCast] = useState<{ was: Vote; now: Vote } | null>(null);
   const vote: Vote = cast_ && cast_.was === kept ? cast_.now : kept;
+  // the reply has a new mark, from here or from another device: that one is shown
+  useEffect(() => setCast(null), [kept]);
   useEffect(() => {
     if (!noted) return;
     const h = setTimeout(() => setNoted(false), 2500);
@@ -177,7 +156,7 @@ export function Thumbs({ thread, eventId, vote: kept, newest, className }: { thr
         <button type="button" aria-label={t("Good reply")} aria-pressed={vote === "up"} onClick={up} className={cx("rounded-full p-1.5", vote === "up" ? "text-fg" : "text-muted/70 hover:text-fg")}>
           <ThumbsUp size={14} fill={vote === "up" ? "currentColor" : "none"} />
         </button>
-        <button type="button" aria-label={t("Not a good reply")} aria-pressed={vote === "down"} onClick={down} className={cx("rounded-full p-1.5", vote === "down" ? "text-fg" : "text-muted/70 hover:text-fg")}>
+        <button type="button" aria-label={t("Bad reply")} aria-pressed={vote === "down"} onClick={down} className={cx("rounded-full p-1.5", vote === "down" ? "text-fg" : "text-muted/70 hover:text-fg")}>
           <ThumbsDown size={14} fill={vote === "down" ? "currentColor" : "none"} />
         </button>
         {noted && <span className={cx(quiet, "ml-1")}>{t("Noted, thanks")}</span>}
@@ -228,7 +207,7 @@ export function StopAskCard({ ask, className }: { ask: StopAsk; className?: stri
   };
   return (
     <section className={cx("rounded-[20px] border border-border bg-surface px-3.5 py-2.5", className)}>
-      <div className="text-[14px] font-medium">{t("Why did you stop it?")}</div>
+      <h3 className="text-[14px] font-medium">{t("Why did you stop it?")}</h3>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {STOP_REASONS.map((r) => (
           <button key={r} type="button" className={pill} onClick={() => answer(r)}>

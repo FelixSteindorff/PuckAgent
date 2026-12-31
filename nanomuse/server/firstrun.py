@@ -4,9 +4,10 @@ web app: the runtime owns the state, the web stays thin.
 The setup pages end with Start, which binds the main chat as the first conversation. There
 the app speaks first — three scripted lines, zero tokens, never in the model's history — and
 asks what to call the person. From then on the model does the talking and reports what
-happened in a small ``nanomuse-naming`` block at the end of its reply; the phase moves on
-that block and on nothing else. A reply without one means the person talked about something
-else, the model helped and steered back, and the phase stays.
+happened in a small ``nanomuse-naming`` block at the end of its reply, which moves the phase.
+A reply without one means the person talked about something else, the model helped and
+steered back, and the phase stays. It does not stay for ever: a name that is known already is
+not asked for (:func:`settle`), and after :data:`MAX_STRAYS` such replies, or a day, it is over.
 
 Phases: ``none → ask_user_name → ask_agent_name → named → done``. The same words, name
 pools and prompt as ``harness/dsh-nanomuse/src/firstrun.ts`` and
@@ -28,6 +29,10 @@ from nanomuse.logger import logger
 Phase = Literal["none", "ask_user_name", "ask_agent_name", "named", "done"]
 PHASES: tuple[Phase, ...] = ("none", "ask_user_name", "ask_agent_name", "named", "done")
 FILE_NAME = "firstrun.json"
+#: replies about something else after which nobody asks for a name any more
+MAX_STRAYS = 3
+#: and the age that ends it, in seconds
+MAX_AGE_S = 24 * 3600
 
 
 @dataclass
@@ -46,6 +51,11 @@ class FirstRunState:
     chosen: str | None = None
     # the language the opening was shown in ("en", "zh" or "de"): the prompt quotes it back
     lang: str = ""
+    # what the opening ends with: the question for the person's name ("user"), for the agent's
+    # ("agent"), or none of them ("none")
+    opening: str = "user"
+    # replies about something else since the phase began
+    strayed: int = 0
     # seconds since the epoch; 0 until it happened
     started_at: float = 0.0
     finished_at: float = 0.0
@@ -59,6 +69,8 @@ class FirstRunState:
             "suggestions": list(self.suggestions),
             "chosen": self.chosen,
             "lang": self.lang,
+            "opening": self.opening,
+            "strayed": self.strayed,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
         }
@@ -86,6 +98,8 @@ class FirstRunState:
             else [],
             chosen=text(raw.get("chosen")),
             lang=str(raw.get("lang") or ""),
+            opening=raw["opening"] if raw.get("opening") in ("agent", "none") else "user",
+            strayed=int(number(raw.get("strayed"))),
             started_at=number(raw.get("started_at")),
             finished_at=number(raw.get("finished_at")),
         )
@@ -102,9 +116,33 @@ def is_de(lang: str) -> bool:
     return lang.lower().startswith("de")
 
 
-def intro_lines(lang: str) -> list[str]:
+def intro_lines(lang: str, opening: str = "user") -> list[str]:
     """The three opening paragraphs, in the person's language; the phone's words, with the
-    computer in the phone's place (the web runs against a runtime on a computer)."""
+    computer in the phone's place (the web runs against a runtime on a computer). ``opening``
+    says which name the last one asks for, if any."""
+    lines = _intro_lines(lang)
+    if opening in _LAST_LINES:
+        en, zh, de = _LAST_LINES[opening]
+        lines[-1] = zh if is_zh(lang) else de if is_de(lang) else en
+    return lines
+
+
+#: the last line when the person's name is known: English, Chinese, German
+_LAST_LINES = {
+    "agent": (
+        "Before we start, what would you like to call me?",
+        "开始之前，你想叫我什么？",
+        "Bevor wir anfangen: Wie möchtest du mich nennen?",
+    ),
+    "none": (
+        "What can I do for you first?",
+        "先从哪件事开始？",
+        "Was kann ich als Erstes für dich tun?",
+    ),
+}
+
+
+def _intro_lines(lang: str) -> list[str]:
     if is_zh(lang):
         return [
             "你好，我是 Puck，住在你电脑里的私人助理。让我替你分担几件事。",
@@ -204,6 +242,36 @@ def start_conversation(
     return nxt
 
 
+def settle(
+    state: FirstRunState, user_name: str, agent_named: bool, now: float | None = None
+) -> FirstRunState:
+    """The state after a look at the profile and the clock: a name that is there is not asked
+    for, however it got there (the settings, another device), and nothing is asked for after a
+    day. ``agent_named``: the agent has a name somebody chose. The same object when nothing
+    changes."""
+    if not running(state):
+        return state
+    now = time.time() if now is None else now
+    over = replace(state, phase="done", finished_at=now)
+    if now - state.started_at >= MAX_AGE_S:
+        return over
+    if state.phase == "named":
+        return state  # its first reply under the name is still to come
+    user_name = user_name.strip()
+    if state.phase == "ask_user_name" and not user_name:
+        return state
+    if agent_named:
+        return over
+    if state.phase == "ask_user_name":
+        return replace(state, phase="ask_agent_name", user_address=user_name, strayed=0)
+    return state
+
+
+def opening_of(state: FirstRunState) -> str:
+    """What the opening asks for, given the phase it starts in."""
+    return {"ask_user_name": "user", "ask_agent_name": "agent"}.get(state.phase, "none")
+
+
 @dataclass
 class TurnOutcome:
     state: FirstRunState
@@ -219,14 +287,25 @@ class TurnOutcome:
 
 def after_turn(state: FirstRunState, assistant_text: str | None) -> TurnOutcome:
     """The model's reply finished. Reads its ``nanomuse-naming`` block, if any, and moves the
-    phase; a reply without one leaves the phase where it is."""
+    phase; a reply without one leaves the phase where it is, until there were too many."""
     block = parse_naming_block(assistant_text)
+
+    def about_something_else(show_card: bool) -> TurnOutcome:
+        if not (assistant_text or "").strip():
+            return TurnOutcome(state, show_card=show_card)
+        strayed = state.strayed + 1
+        if strayed >= MAX_STRAYS:
+            nxt = replace(state, phase="done", strayed=strayed, finished_at=time.time())
+            return TurnOutcome(nxt)
+        return TurnOutcome(replace(state, strayed=strayed), show_card=show_card)
+
     if state.phase == "ask_user_name":
         if block is None or not block.address_given:
-            return TurnOutcome(state)
+            return about_something_else(show_card=False)
         nxt = replace(
             state,
             phase="ask_agent_name",
+            strayed=0,
             user_address=block.user_address or state.user_address,
             suggestions=list(block.suggestions) if block.suggestions else list(state.suggestions),
         )
@@ -238,7 +317,7 @@ def after_turn(state: FirstRunState, assistant_text: str | None) -> TurnOutcome:
             return TurnOutcome(
                 replace(state, phase="done", chosen=name, finished_at=time.time()), named=name
             )
-        return TurnOutcome(state, show_card=True)
+        return about_something_else(show_card=True)
     if state.phase == "named":
         return TurnOutcome(replace(state, phase="done", finished_at=time.time()))
     return TurnOutcome(state)
@@ -288,9 +367,13 @@ CAN_DO = (
 )
 
 
-def prompt_addendum(state: FirstRunState, lang: str, agent_name: str) -> str | None:
+def prompt_addendum(
+    state: FirstRunState, lang: str, agent_name: str, agent_named: bool = False
+) -> str | None:
     """The system-prompt addendum for the current phase; None once it is over. ``agent_name``
-    is the name on file now."""
+    is the name on file now, ``agent_named`` whether somebody chose it."""
+    # the last reply before it is over does not ask a question nobody will hear the answer to
+    last = state.strayed >= MAX_STRAYS - 1
     address_line = (
         f' The user goes by "{state.user_address}"; address them that way.'
         if state.user_address
@@ -298,6 +381,35 @@ def prompt_addendum(state: FirstRunState, lang: str, agent_name: str) -> str | N
     )
     if state.phase == "ask_user_name":
         lines = "\n".join("  > " + line.replace("\n", "\n  > ") for line in intro_lines(lang))
+        detour = (
+            "help with it and do not bring the question up again. No block in that case."
+            if last
+            else "help with it first, in full, and end with one light sentence bringing the "
+            "question back (what should I call you?). No block in that case; the app keeps "
+            "waiting."
+        )
+        if agent_named:
+            return "\n".join(
+                [
+                    "First conversation. The app already showed the user this opening on your "
+                    "behalf:",
+                    lines,
+                    "They are now replying to the last line (what should I call you?). Decide "
+                    "from their message what they meant:",
+                    '(a) If it says how to address them (a name, a nickname, "just call me '
+                    'boss"), confirm it in one short sentence and end the reply with exactly '
+                    "this fenced block:",
+                    "```" + FENCE_NAMING,
+                    '{"user_address": "<how to address them>"}',
+                    "```",
+                    f'Your own name is settled ("{agent_name}"): do not ask for one.',
+                    "(b) If they say they would rather not be called anything in particular, "
+                    'do the same with "user_address": null.',
+                    "(c) If the message is about something else (a question, a task, small "
+                    "talk), " + detour,
+                    "Reply in the user's language; keep it short.",
+                ]
+            )
         return "\n".join(
             [
                 "First conversation. The app already showed the user this opening on your behalf:",
@@ -319,9 +431,7 @@ def prompt_addendum(state: FirstRunState, lang: str, agent_name: str) -> str | N
                 "(b) If they say they would rather not be called anything in particular, do "
                 'the same with "user_address": null.',
                 "(c) If the message is about something else (a question, a task, small talk), "
-                "help with it first, in full, and end with one light sentence bringing the "
-                "question back (what should I call you?). No block in that case; the app keeps "
-                "waiting.",
+                + detour,
                 "Reply in the user's language; keep it short.",
             ]
         )
@@ -331,8 +441,8 @@ def prompt_addendum(state: FirstRunState, lang: str, agent_name: str) -> str | N
         first = chips[0] if chips else ""
         return "\n".join(
             [
-                "First conversation. You asked what the user would like to call you; the app "
-                f"is showing a chooser under that question with {quoted} and "
+                "First conversation. The user was asked what they would like to call you; the "
+                f"app is showing a chooser under your last reply with {quoted} and "
                 '"something else". Decide from their message:',
                 '(a) If it gives you a name (typed on its own, "call you 豆丁", "the first '
                 f'one" (meaning "{first}")), that is your name from now on. Reply as yourself: '
@@ -344,9 +454,12 @@ def prompt_addendum(state: FirstRunState, lang: str, agent_name: str) -> str | N
                 '{"agent_name": "<the name>"}',
                 "```",
                 "The app saves the name from the block; no tool call is needed for it.",
-                "(b) If the message is about something else, help with it first, in full, and "
-                "end with one light sentence bringing the naming back; no block, the chooser "
-                "stays.",
+                "(b) If the message is about something else, help with it and do not bring the "
+                "naming up again; no block."
+                if last
+                else "(b) If the message is about something else, help with it first, in full, "
+                "and end with one light sentence bringing the naming back; no block, the "
+                "chooser stays.",
                 "Reply in the user's language." + address_line,
             ]
         )
@@ -426,6 +539,8 @@ class FirstRunStore:
 __all__ = [
     "CAN_DO",
     "FILE_NAME",
+    "MAX_AGE_S",
+    "MAX_STRAYS",
     "MAX_NAME",
     "NAME_POOL_EN",
     "NAME_POOL_ZH",
@@ -447,8 +562,10 @@ __all__ = [
     "intro_lines",
     "is_de",
     "is_zh",
+    "opening_of",
     "pick_name",
     "prompt_addendum",
     "running",
+    "settle",
     "start_conversation",
 ]

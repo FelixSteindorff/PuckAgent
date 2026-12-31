@@ -605,6 +605,9 @@ object NanoMuseCloud {
         return read(r)
     }
 
+    /** The relay keeps no record after all: no more turns go up until the account is read again. */
+    fun recordRefused(context: Context) = prefs(context).edit().putBoolean(KEY_RECORD_ON, false).apply()
+
     /**
      * `POST /v1/events`: what happened around the turns, as codes and numbers (relay 0.31,
      * docs/cloud.md "Client events"); the answer is `{kept, dropped}`. Blocking, for

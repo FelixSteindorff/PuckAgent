@@ -362,7 +362,7 @@ def test_contacts_in_the_app(settings: Settings, tmp_path: Path):
         r = client.post("/api/connections/contacts/sources", json={"name": OWN, "url": str(google)})
         assert r.status_code == 400
         # the system prompt says how many people there are
-        prompt = service.threads["main"].agent.build_system_prompt("hi")
+        prompt = service.threads["main"].agent.build_system_prompt()
         assert "- Address book: 2 people" in prompt
 
 

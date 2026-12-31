@@ -7,6 +7,7 @@
  * ends with: the switch that brings the harness's own controls back.
  */
 import { useAppInfo, versionLine } from './About.tsx'
+import { DeviceVersions, OwnVersionLines } from './PuckVersion.tsx'
 import { createElement as h, Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { call, type Translate } from './api.ts'
 import { acceleratorOf, bridge, gatedPermissions, keyLabel, openLink, type DesktopPrefs, type PermissionKind } from './bridge.ts'
@@ -134,7 +135,9 @@ export function makeHelpSection(t: Translate, version: string) {
         h('div', { className: 'nm-row' },
           h('div', { className: 'nm-row-main' },
             h('span', { className: 'nm-row-title' }, t('helpVersion')),
-            h('span', { className: 'nm-row-sub' }, versionLine(t, version, useAppInfo()))))))
+            h('span', { className: 'nm-row-sub' }, versionLine(t, version, useAppInfo())),
+            h(OwnVersionLines, { t })))),
+      h(DeviceVersions, { t }))
   }
 }
 

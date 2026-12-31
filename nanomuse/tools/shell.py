@@ -27,6 +27,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from nanomuse import apart, fence
+from nanomuse.permissions import Kind, command_kind, dangers, ends_confirmation, loses_theirs
 from nanomuse.sandbox import Sandbox, needs_network
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.stdio import decode_output
@@ -77,37 +79,6 @@ def kill_tree(proc: Any) -> None:
             proc.kill()
         except ProcessLookupError:
             pass
-
-
-# Stop at command boundaries and the standalone end-of-options marker. A letter inside
-# a different long option (for example --preserve-root) is not an rm short flag.
-_RM_OPTIONS = r"(?:(?![ \t]--(?:[ \t\r\n|;&]|$))[^\n|;&])*"
-_RM_FLAG_END = r"(?=[ \t\r\n|;&]|$)"
-
-_DANGEROUS = [
-    (
-        re.compile(
-            r"\brm(?=[ \t])"
-            rf"(?={_RM_OPTIONS}[ \t](?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive){_RM_FLAG_END})"
-            rf"(?={_RM_OPTIONS}[ \t](?:-[a-zA-Z]*f[a-zA-Z]*|--force){_RM_FLAG_END})"
-        ),
-        "recursive force delete",
-    ),
-    (re.compile(r"\bsudo\b"), "privilege escalation (sudo)"),
-    (re.compile(r"\bmkfs\b|\bdd\s+if="), "disk-level operation"),
-    (re.compile(r"curl[^|]*\|\s*(ba)?sh|wget[^|]*\|\s*(ba)?sh"), "pipes a download into a shell"),
-    (re.compile(r"\bchmod\s+-R\s+777\b"), "world-writable permissions"),
-    (re.compile(r">\s*/dev/sd|\bshutdown\b|\breboot\b"), "system-level command"),
-    (re.compile(r"\bgit\s+push\b.*--force"), "force push"),
-]
-
-
-def _spliced(command: str) -> str:
-    # POSIX shells remove an unquoted backslash-newline pair before splitting words,
-    # and also remove it inside double quotes. Thus `rm \<newline>-rf x` runs as
-    # `rm -rf x`, and `su\<newline>do` as `sudo`. This pattern scan is not a shell parser:
-    # it also joins pairs inside single quotes, so literal text can trigger a warning.
-    return command.replace("\\\n", "")
 
 
 _SKIP_PROGRAMS = {"cd", "export", "set", "true", "time", "env", "nohup", "exec"}
@@ -363,6 +334,10 @@ async def _run(
         argv = ["/bin/sh", "-c", cmd] if isinstance(cmd, str) else list(cmd)
         cmd = sandbox.wrap(argv, network=network, cwd=cwd)
         shell = False
+    if apart.on():
+        # as the agent's own user, who cannot read what is Puck's
+        argv = ["/bin/sh", "-c", cmd] if isinstance(cmd, str) else list(cmd)
+        cmd, shell = apart.wrap(argv, share=cwd), False
     # its own session on POSIX, so a timeout (or a cancelled turn) can stop the shell and
     # everything it started: `sleep 999 | tee`, a server put in the background
     own_session = os.name != "nt"
@@ -426,6 +401,8 @@ async def _run(
                 "network say so by what they run (curl, pip, git …) or by a URL in them; if this "
                 "one needs the network, run it again with network=true.]"
             )
+        if refused := fence.hint(stderr + stdout):
+            text += f"\n{refused}"
         return ToolResult(output=text.strip(), error=f"exit code {proc.returncode}")
     return ToolResult(output=text.strip())
 
@@ -478,7 +455,6 @@ class Shell(BaseTool):
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         command = str(args.get("command", ""))
-        warnings = [label for pattern, label in _DANGEROUS if pattern.search(_spliced(command))]
         # a box that takes the network away decides which commands get it; one that
         # cannot (see Sandbox.blocks_network), like no box, leaves every command able to
         boxed = self.sandbox is not None and self.sandbox.active and self.sandbox.blocks_network
@@ -490,7 +466,9 @@ class Shell(BaseTool):
             target=programs_of(command),
             # in the box the card says when a command gets the network; unboxed, all do
             summary=f"shell{' (network)' if boxed and network else ''}: {command[:160]}",
-            warnings=[f"command looks dangerous: {w}" for w in warnings],
+            kind=command_kind(command),
+            loses=loses_theirs(command, own=str(self.workspace)),
+            warnings=[f"command looks dangerous: {w}" for w in dangers(command)],
         )
 
     async def execute(
@@ -539,13 +517,12 @@ class PythonExecute(BaseTool):
     bridge: Any = None  # as on Shell
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
-        """Plain computation and files in the workspace are moderate (auto-allowed in the
-        default mode) when a sandbox holds the script to that. Anything that reaches further
-        — the network, other processes, the environment, paths outside the workspace,
-        deletions — is sensitive and stops for approval, with the reason on the card; and
-        without a working sandbox (macOS, Windows, a Linux box without bubblewrap) every
-        script is, since the static check is then the only wall between the code and the
-        rest of the computer."""
+        """Plain computation and files in the workspace count as creating something when a
+        sandbox holds the script to that. Anything that reaches further (the network, other
+        processes, the environment, paths outside the workspace) is a command, with the reason
+        on the card, and so is every script without a working sandbox (macOS, Windows, a Linux
+        box without bubblewrap): the static check is then the only wall between the code and
+        the rest of the computer. What deletes, or hides what it does, asks every time."""
         code = str(args.get("code", ""))
         first = code.strip().splitlines()[0][:100] if code.strip() else ""
         reach = code_reach(code, self.workspace)
@@ -553,13 +530,21 @@ class PythonExecute(BaseTool):
         network_boxed = boxed and self.sandbox is not None and self.sandbox.blocks_network
         network = bool(reach.get("network")) or bool(reach.get("processes"))
         summary = f"python_execute: {first} ({len(code)} chars)"
+        kind = command_kind(code)
+        if reach.keys() & {"deletion", "dynamic code"}:
+            # code fetched by name can hide anything, a deletion included
+            kind = Kind.DESTROY
+        elif kind == Kind.COMMAND and boxed and not reach:
+            kind = Kind.CHANGE
         if not boxed:
             # the level, not a warning: a warning is something in the code itself and is
-            # never waved through; this is the computer's condition, which `auto` mode and
-            # always_allow_tools are entitled to accept
+            # shown on the card; this is the computer's condition
             summary += "; runs without a sandbox on this computer"
         return CallAssessment(
             risk=RiskLevel.SENSITIVE if reach or not boxed else RiskLevel.MODERATE,
+            kind=kind,
+            # what a script deletes is not known, but it may not end the confirmation
+            loses=ends_confirmation(code),
             egress=network if network_boxed else True,
             target=None,
             summary=summary,
@@ -581,6 +566,7 @@ class PythonExecute(BaseTool):
         ) as fh:
             fh.write(code)
             script = Path(fh.name)
+        apart.let_read(script)
         reach = code_reach(code, self.workspace)
         env, grant = bridge_env(self.bridge, self.name, timeout)
         try:

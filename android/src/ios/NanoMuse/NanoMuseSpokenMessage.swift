@@ -16,7 +16,8 @@ import UIKit
 @MainActor
 final class NanoMuseVoiceOver: ObservableObject {
     static let shared = NanoMuseVoiceOver()
-    @Published private(set) var running = UIAccessibility.isVoiceOverRunning
+    /// Set by nothing but this watcher and the tests.
+    @Published var running = UIAccessibility.isVoiceOverRunning
     private var watcher: NSObjectProtocol?
 
     private init() {
@@ -53,8 +54,11 @@ struct NanoMuseMessagePart: Identifiable, Equatable {
             lines = []
         }
 
-        for raw in markdown.components(separatedBy: "\n") {
-            let line = raw.trimmingCharacters(in: .whitespaces)
+        let all = markdown.components(separatedBy: "\n")
+        var table = 0
+        for (index, raw) in all.enumerated() {
+            if index < table { continue }
+            var line = raw.trimmingCharacters(in: .whitespaces)
             if code != nil {
                 if line.hasPrefix(fence), line.allSatisfy({ $0 == fence.first }) {
                     add(.code, code!.joined(separator: "\n"))
@@ -62,6 +66,14 @@ struct NanoMuseMessagePart: Identifiable, Equatable {
                 } else { code!.append(raw) }
                 continue
             }
+            if let found = PuckTable.at(index, in: all) {
+                flush()
+                add(.item, found.table.names)
+                found.table.rows.forEach { add(.item, found.table.spoken($0)) }
+                table = index + found.lines
+                continue
+            }
+            line = PuckLinks.naming(line)
             if line.hasPrefix("```") || line.hasPrefix("~~~") {
                 flush()
                 fence = String(line.prefix(3))
@@ -97,27 +109,8 @@ struct NanoMuseMessagePart: Identifiable, Equatable {
         }.joined(separator: "\n")
     }
 
-    /// The links in it, each once, in their order: what to call it and where it goes.
-    static func links(_ markdown: String) -> [(title: String, url: URL)] {
-        var found: [(title: String, url: URL)] = []
-        func add(_ title: String, _ address: String) {
-            guard let url = URL(string: address), let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel", "minis"].contains(scheme),
-                  !found.contains(where: { $0.url == url }) else { return }
-            let name = NanoMuseSpoken.plain(title).trimmingCharacters(in: .whitespacesAndNewlines)
-            found.append((name.isEmpty ? (url.host ?? address) : name, url))
-        }
-        let ns = markdown as NSString
-        guard let regex = try? NSRegularExpression(pattern: #"(!?)\[([^\]\n]*)\]\(<?([^)\s>]+)[^)\n]*\)|https?://[^\s<>()\[\]"'`*|]+"#) else { return [] }
-        for match in regex.matches(in: markdown, range: NSRange(location: 0, length: ns.length)) {
-            if match.range(at: 3).location != NSNotFound {
-                if match.range(at: 1).length == 0 { add(ns.substring(with: match.range(at: 2)), ns.substring(with: match.range(at: 3))) }
-            } else {
-                let address = ns.substring(with: match.range).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?"))
-                add("", address)
-            }
-        }
-        return found
-    }
+    /// The links in it, each once, in their order. What the message shows itself is not among them.
+    static func links(_ markdown: String) -> [PuckLink] { PuckLinks.all(markdown).filter { $0.source == nil } }
 
     private static func isRule(_ line: String) -> Bool {
         line.count >= 3 && Set(line.filter { $0 != " " }).count == 1 && "-*_=".contains(line.first!)
@@ -129,7 +122,7 @@ struct NanoMuseMessagePart: Identifiable, Equatable {
     }
 }
 
-// MARK: - One element per message
+// MARK: - One element per cell
 
 struct NanoMuseMessageAction {
     let title: String
@@ -138,6 +131,7 @@ struct NanoMuseMessageAction {
     let run: () -> Void
 }
 
+/// The cell's own way to be one element. The whole message, over all its cells, is PuckReader's.
 struct NanoMuseSpokenMessage: ViewModifier {
     let speaker: String
     /// As the message was written, Markdown and all.
@@ -147,22 +141,16 @@ struct NanoMuseSpokenMessage: ViewModifier {
     let actions: [NanoMuseMessageAction]
     /// "Show steps", when the reply took any (PuckSteps.swift).
     var steps: NanoMuseMessageAction?
+    /// Whose pictures the chat's viewer pages through.
+    var message: UUID?
     @ObservedObject private var voiceOver = NanoMuseVoiceOver.shared
 
-    private static let maxLinks = 6
+    private var links: [PuckLink] { PuckLinks.all(markdown) }
 
-    private func read() { NanoMuseMessageReader.present(speaker: speaker, markdown: markdown) }
+    private func read() { PuckMessageActions.read(markdown, links: links, speaker: speaker, message: message) }
 
     private var all: [NanoMuseMessageAction] {
-        let copy = NanoMuseMessageAction(title: AppLocalized("Copy")) {
-            UIPasteboard.general.string = markdown
-            NanoMuseVoiceOver.say(AppLocalized("Copied"))
-        }
-        let links = NanoMuseMessagePart.links(markdown).prefix(Self.maxLinks).map { link in
-            NanoMuseMessageAction(title: String(format: AppLocalized("Open link: %@"), link.title)) { UIApplication.shared.open(link.url) }
-        }
-        let parts = NanoMuseMessageAction(title: AppLocalized("Read in parts")) { read() }
-        return [copy] + actions.filter { !$0.last } + links + [parts] + [steps].compactMap { $0 } + actions.filter(\.last)
+        PuckMessageActions.arrange(actions, markdown: markdown, links: links, speaker: speaker, steps: steps, message: message)
     }
 
     @ViewBuilder
@@ -199,6 +187,13 @@ enum NanoMuseSpeaker {
         let name = SoulStore.cachedMetadata.name
         return name.isEmpty ? "Puck" : name
     }
+    /// "You, from Linux computer": only for a message another device wrote.
+    static func from(_ device: String?, _ speaker: String) -> String {
+        guard let device, !device.isEmpty else { return speaker }
+        // The server can carry the agent's name: "You, from Puck" would sound like its words.
+        if device == agent { return String(format: AppLocalized("%@, from the server"), speaker) }
+        return String(format: AppLocalized("%1$@, from %2$@"), speaker, device)
+    }
 }
 
 // MARK: - A message in parts
@@ -206,37 +201,69 @@ enum NanoMuseSpeaker {
 struct NanoMuseMessageReader: View {
     let speaker: String
     let markdown: String
+    var links: [PuckLink] = []
+    var message: UUID?
+    @State private var turn = 0
+    var open: (PuckLink) -> Void = { PuckLinks.open($0) }
     let close: () -> Void
 
     /// From a chat cell, which has no sheet of its own: over whatever is on screen.
     @MainActor
-    static func present(speaker: String, markdown: String) {
+    static func present(speaker: String, markdown: String, links: [PuckLink]? = nil, message: UUID? = nil) {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
         guard var top = scene?.keyWindow?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
         weak var shown: UIViewController?
-        let host = UIHostingController(rootView: NanoMuseMessageReader(speaker: speaker, markdown: markdown) { shown?.dismiss(animated: true) })
+        let host = UIHostingController(rootView: NanoMuseMessageReader(speaker: speaker, markdown: markdown, links: links ?? PuckLinks.all(markdown), message: message) { link in
+            // Loaded where it stands: this page stays.
+            if link.offer(in: message) != nil { return PuckLinks.open(link, in: message) }
+            // What the chat shows comes up from the chat, so this page goes first.
+            if link.kind == .image || NanoMuseOwnScheme.isOwn(link.url.scheme) {
+                shown?.dismiss(animated: true) { PuckLinks.open(link, in: message) }
+            } else {
+                PuckLinks.open(link)
+            }
+        } close: { shown?.dismiss(animated: true) })
         shown = host
         top.present(host, animated: true)
     }
 
     var body: some View {
-        let links = NanoMuseMessagePart.links(markdown)
+        let parts = NanoMuseMessagePart.split(markdown)
         NavigationStack {
             List {
-                Section {
-                    ForEach(NanoMuseMessagePart.split(markdown)) { part in row(part) }
+                if !parts.isEmpty {
+                    Section {
+                        ForEach(parts) { part in row(part) }
+                    }
                 }
                 if !links.isEmpty {
                     Section(AppLocalized("Links")) {
                         ForEach(Array(links.enumerated()), id: \.offset) { _, link in
-                            Button(link.title) { UIApplication.shared.open(link.url) }
-                                .accessibilityAddTraits(.isLink)
+                            let offer = turn >= 0 ? link.offer(in: message) : nil
+                            Button { open(link) } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: offer?.title ?? link.title)
+                                    Text(verbatim: link.address)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(Text(verbatim: offer?.action ?? PuckLink.spoken(link.kind, link.title)))
+                            .accessibilityValue(Text(verbatim: link.title == link.address ? "" : link.address))
+                            .accessibilityAddTraits(link.kind == .link ? .isLink : .isButton)
+                            .accessibilityAction { open(link) }
+                            .accessibilityAction(named: Text(AppLocalized("Copy link"))) {
+                                UIPasteboard.general.string = link.url.absoluteString
+                                NanoMuseVoiceOver.say(AppLocalized("Copied"))
+                            }
                         }
                     }
                 }
             }
             .listStyle(.plain)
+            .onReceive(NotificationCenter.default.publisher(for: PuckPictures.changed)) { _ in turn += 1 }
             .navigationTitle(speaker)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(AppLocalized("Close"), action: close) } }

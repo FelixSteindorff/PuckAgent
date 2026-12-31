@@ -443,6 +443,28 @@ class ProfileSync:
                     out[mood] = base64.b64encode(path.read_bytes()).decode()
         return out if "idle" in out else None
 
+    async def share_face(self) -> None:
+        """The face the studio just drew, now: its pictures, also when only the poses are new,
+        and the clips it has, which the other devices then play instead of making their own."""
+        if not self.hub.signed_in:
+            return
+        self._remember(self.rev, "")
+        await self.push()
+        face = self.pushed_face
+        clips: dict[str, dict[str, Any]] = {}
+        for mood in MOODS if face else ():
+            path = self.hub.svc.workspace() / "avatar" / face / f"{mood}.mp4"
+            if not path.is_file():
+                continue
+            data = await asyncio.to_thread(path.read_bytes)
+            sha = hashlib.sha256(data).hexdigest()
+            if not await self.hub.cloud.has_blob(sha):
+                await self.hub.cloud.put_blob(sha, "video/mp4", data)
+            clips[mood] = {"sha256": sha, "mime": "video/mp4", "bytes": len(data)}
+        if clips and self.hub.svc.profile.avatar == face:
+            out = await self.hub.cloud.put_profile({"avatar": "face", "clips": clips})
+            self._remember(int(out.get("rev") or 0), face)
+
     async def push(self) -> None:
         """This device's name and look to the relay (last writer wins)."""
         if not self.hub.signed_in:

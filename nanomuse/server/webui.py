@@ -16,14 +16,17 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from nanomuse.confirm import Confirm, ConfirmNeeded, Ticket
+from nanomuse.links import known_pictures
 from nanomuse.llm import session as llm_session
 from nanomuse.logger import logger
 from nanomuse.prompts import split_quiet
 from nanomuse.schema import ToolCall, ToolResult
 from nanomuse.sentinel.grants import wire_grant_target
+from nanomuse.server import ask_note
 from nanomuse.server.events import MAIN_THREAD, EventBus, Timeline, new_id, now_iso
 from nanomuse.tools.browser import BrowserFrame
-from nanomuse.ui import UNATTENDED_APPROVAL, ApprovalDecision, ApprovalRequest
+from nanomuse.ui import ApprovalDecision, ApprovalRequest
 
 current_thread: contextvars.ContextVar[str] = contextvars.ContextVar(
     "nanomuse_thread", default=MAIN_THREAD
@@ -32,21 +35,26 @@ current_thread: contextvars.ContextVar[str] = contextvars.ContextVar(
 # browser frames kept per thread (in memory; a restart clears them)
 _FRAMES_KEPT = 12
 
+#: events that wait for the person and get a notification
+CARDS = ("approval", "question", "hold")
 _TOOL_LABELS = {
     "web_search": "Searching the web",
     "web_fetch": "Reading a web page",
+    "weather": "Looking up the weather",
     "files": "Working with files",
     "shell": "Running a command",
     "python_execute": "Running Python",
     "read_emails": "Reading email",
     "send_email": "Sending email",
     "browser": "Browsing",
+    "browser_captcha": "Looking at a captcha",
     "goals": "Updating goals",
     "feed_post": "Writing to the Feed",
     "remember": "Saving a memory",
     "recall": "Recalling memories",
     "forget": "Forgetting a memory",
     "ask_user": "Waiting for you",
+    "saved_login": "Waiting for you",
     "terminate": "Wrapping up",
 }
 
@@ -54,6 +62,7 @@ _TOOL_LABELS = {
 _READ_ONLY_TOOLS = {
     "web_search",
     "web_fetch",
+    "weather",
     "recall",
     "remember",
     "forget",
@@ -63,6 +72,7 @@ _READ_ONLY_TOOLS = {
     "terminate",
     "read_emails",
     "send_email",
+    "saved_login",
     # looks at this computer's screen land in screenshots/; they are not the agent's work
     "computer_screen",
     "computer_act",
@@ -84,12 +94,12 @@ class WebUI:
         show_thinking: bool = False,
         workspace: Path | None = None,
         exclude: tuple[Path, ...] = (),
-        unattended: bool = False,
     ):
         self.bus = bus
         self.get_timeline = get_timeline
         self.approval_timeout = approval_timeout
-        self.unattended = unattended
+        # the conversations with a run under way
+        self.running: set[str] = set()
         self.show_thinking = show_thinking
         self.workspace = workspace
         # directories inside the workspace that are nanoMuse's own (the data dir, when
@@ -106,6 +116,8 @@ class WebUI:
         # artifact events already shown in the current run: path -> event id
         self._artifacts: dict[str, dict[str, str]] = {}
         self.pending_approvals: dict[str, asyncio.Future[ApprovalDecision]] = {}
+        #: the questions behind those cards, whole: what a yes given elsewhere is checked against
+        self.asked: dict[str, ApprovalRequest] = {}
         self.pending_questions: dict[str, asyncio.Future[str]] = {}  # thread -> future
         self.status: dict[str, dict[str, Any]] = {}
         # streaming state per thread
@@ -121,15 +133,32 @@ class WebUI:
         # Events emitted meanwhile are tagged so the Feed can show what happened while you
         # were away.
         self.background: dict[str, str] = {}
+        # threads that used a tool which is there only when asked: what is said there from then
+        # on is marked, and nothing takes it up by itself (nanomuse.server.events.learnable)
+        self.kept: set[str] = set()
+        # threads the person is on the phone in: what Puck answers there is said, not only shown
+        self.on_call: set[str] = set()
+        self._asked: dict[str, str] = {}  # thread -> id of the message its run answers
         # threads on *Use nanoMuse Cloud this time* → the model id; the turn's reply and a
         # failure of it carry it as `model_used`
         self.model_once: dict[str, str] = {}
         # called with every persisted event; the service decides what deserves a push
         self.on_event: Callable[[dict[str, Any]], None] | None = None
+        # called with a card that waited and does no longer: answered, expired or stopped
+        self.on_settled: Callable[[dict[str, Any]], None] | None = None
+        #: Face ID, a passkey or the PIN for what cannot be undone (nanomuse/confirm.py)
+        self.confirm: Confirm | None = None
+        self._told: set[str] = set()  # cards whose chat was told that a plain yes is not enough
+        #: whether a conversation was given that address by the person or by a public source
+        self.knows: Callable[[str, str], bool] = lambda thread, url: False
+        #: whether the person reads German, for the words a card brings along
+        self.german: Callable[[], bool] = lambda: False
         # the browser as the user sees it: recent frames per thread (id -> jpeg) and the
         # card of the current run, which is updated in place frame after frame
         self.browser_frames: dict[str, OrderedDict[str, bytes]] = {}
         self._browser_card: dict[str, str] = {}
+        # pictures that show what a person typed; gone when they hand the page back
+        self._private_frames: dict[str, set[str]] = {}
         # the hands on this computer: the card of the current task, updated step by step
         self._hands_card: dict[str, str] = {}
 
@@ -137,6 +166,7 @@ class WebUI:
     def begin_run(self, thread: str, background: str | None = None, model_used: str = "") -> None:
         """Called by the service before each agent run in ``thread``. ``model_used`` names
         the model of a turn running on *Use Puck Server this time*."""
+        self.running.add(thread)
         self.reply_shown.discard(thread)
         if model_used:
             self.model_once[thread] = model_used
@@ -146,12 +176,15 @@ class WebUI:
         self._step_text.pop(thread, None)
         self._artifacts[thread] = {}
         self._browser_card.pop(thread, None)
+        self._asked[thread] = self._last_asked(thread)
         if background:
             self.background[thread] = background
         else:
             self.background.pop(thread, None)
 
     def end_run(self, thread: str) -> None:
+        self.running.discard(thread)
+        self._asked.pop(thread, None)
         self.background.pop(thread, None)
         self.model_once.pop(thread, None)
         self._ws_before.pop(thread, None)
@@ -173,6 +206,8 @@ class WebUI:
         frames = self.browser_frames.setdefault(thread, OrderedDict())
         fid = new_id("f")
         frames[fid] = frame.jpeg
+        if frame.private:
+            self._private_frames.setdefault(thread, set()).add(fid)
         while len(frames) > _FRAMES_KEPT:
             frames.popitem(last=False)
         fields = {
@@ -283,6 +318,10 @@ class WebUI:
         """A hold went on or off (:mod:`nanomuse.agent.holds`): one *hold* card per hold in
         the chat, updated in place when it goes off, and the live frame for every client."""
         thread = str(event.get("thread") or self.thread())
+        if event.get("tool") == "browser" and event.get("status") == "off":
+            frames = self.browser_frames.setdefault(thread, OrderedDict())
+            for fid in self._private_frames.pop(thread, ()):
+                frames.pop(fid, None)
         timeline = self.get_timeline(thread)
         if timeline.get(str(event.get("id"))) is None:
             self.emit({**event, "thread": thread})
@@ -343,6 +382,25 @@ class WebUI:
         )
         seen[rel] = ev["id"]
 
+    def _last_asked(self, thread: str) -> str:
+        events = reversed(self.get_timeline(thread).events)
+        return next((str(e["id"]) for e in events if e.get("type") == "user"), "")
+
+    def stays_here(self, thread: str = "") -> None:
+        """A tool that is there only when asked is used in ``thread``: mark the question that
+        led to it and everything after it. A background run's own words are no part of it."""
+        thread = thread or self.thread()
+        if thread in self.kept:
+            return
+        self.kept.add(thread)  # until a pause ends it (MuseService._end_what_stays)
+        timeline = self.get_timeline(thread)
+        first = self._asked.get(thread) or self._last_asked(thread)
+        ids = [e["id"] for e in timeline.events]
+        for event in timeline.events[ids.index(first) if first in ids else 0 :]:
+            if event.get("source") != "background":
+                event["stays_here"] = True
+        timeline.save()
+
     def emit(self, event: dict[str, Any], persist: bool = True) -> dict[str, Any]:
         thread = event.get("thread") or self.thread()
         event["thread"] = thread
@@ -355,6 +413,19 @@ class WebUI:
         ):
             event["source"] = "background"
             event["about"] = self.background[thread]
+        if thread in self.kept and event.get("source") != "background":
+            event["stays_here"] = True
+        if (
+            thread in self.on_call
+            and event.get("type") == "assistant"
+            and not event.get("source")
+            and thread not in self.background
+        ):
+            event.setdefault("via", "call")
+        if event.get("type") == "assistant" and (
+            seen := self.pictures(thread, event.get("text", ""))
+        ):
+            event["pictures"] = seen
         if persist:
             event = self.get_timeline(thread).add(event)
         else:
@@ -368,10 +439,38 @@ class WebUI:
                 logger.warning("event hook failed: {}", exc)
         return event
 
+    def pictures(self, thread: str, text: str) -> list[str]:
+        """The addresses of a reply the apps may load a picture from without being asked."""
+        return known_pictures(text, lambda url: self.knows(thread, url))
+
     def patch(self, thread: str, event_id: str, **fields: Any) -> None:
+        if "text" in fields:
+            before = self.get_timeline(thread).get(event_id)
+            if before is not None and before.get("type") == "assistant":
+                seen = self.pictures(thread, fields["text"])
+                if seen or "pictures" in before:
+                    fields["pictures"] = seen
         ev = self.get_timeline(thread).update(event_id, **fields)
         if ev is not None:
             self.bus.publish({"kind": "update", "event": ev})
+            if self.on_settled is not None and "status" in fields and ev.get("type") in CARDS:
+                if fields["status"] not in ("pending", "on"):
+                    self.on_settled(ev)
+
+    def card(self, event_id: str) -> dict[str, Any] | None:
+        """The card with that id, in whichever chat it stands, answered or not."""
+        for _, timeline in self._all_timelines():
+            if (ev := timeline.get(event_id)) is not None:
+                return ev
+        return None
+
+    def cut_stream(self, thread: str) -> str:
+        """The reply being written in ``thread`` is broken off; the id its bubble has."""
+        sid = self._stream_ids.pop(thread, None)
+        self._stream_buf.pop(thread, None)
+        if sid is not None:
+            self.bus.publish({"kind": "stream_end", "thread": thread, "id": sid})
+        return sid or new_id("a")
 
     def set_status(self, state: str, detail: str = "", thread: str | None = None) -> None:
         thread = thread or self.thread()
@@ -469,6 +568,11 @@ class WebUI:
         # the model's own words for the step ("打开携程网站") head the pill and the status
         # line; the technical summary stays underneath for the trace
         step = call.step
+        if call.name == "saved_login":
+            # which website and why is between the person's device and the guard; a chat's
+            # steps pass through the relay
+            signing_in = args.get("action") in ("fill", "code")
+            summary, args, step = "", {}, "Signing in" if signing_in else ""
         ev = self.emit(
             {
                 "type": "tool",
@@ -494,6 +598,8 @@ class WebUI:
             else ("blocked" if "Sentinel blocked" in (result.error or "") else "error")
         )
         preview = (result.output or result.error or "")[:600]
+        if call.name == "saved_login":
+            preview = ""  # it can name entries of the vault
         if eid:
             self.patch(thread, eid, status=status, output=preview)
         if result.ok and call.name not in _READ_ONLY_TOOLS:
@@ -546,15 +652,17 @@ class WebUI:
         self.emit({"type": "notice", "level": "warn", "text": message})
 
     async def ask_approval(self, request: ApprovalRequest) -> ApprovalDecision:
-        if self.unattended:
-            return ApprovalDecision(approved=False, reason=UNATTENDED_APPROVAL)
         thread = self.thread()
+        # as in on_tool_start: this card reaches every device, over the relay too
+        args = {} if request.tool == "saved_login" else request.args
         approval_id = new_id("ap")
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[ApprovalDecision] = loop.create_future()
+        wait_s = request.wait_s or self.approval_timeout
         # registered before the card goes out, so whoever reacts to the event (push badge)
         # already counts it
         self.pending_approvals[approval_id] = fut
+        self.asked[approval_id] = request
         ev = self.emit(
             {
                 "id": approval_id,
@@ -567,50 +675,118 @@ class WebUI:
                 "egress_target": request.egress_target,
                 "purpose": request.purpose,
                 "target": request.target,
-                "grant_key": request.grant_key,
-                "grant_target": wire_grant_target(request.tool, request.target, request.args),
-                "grant_options": list(request.grant_options),
-                "args": _preview_args(request.args),
+                "kind": request.kind.value,
+                # what a yes covers: this step, or this kind of step for the task
+                "covers": request.covers,
+                **({"by_hand": True} if request.by_hand else {}),
+                **({"amount": request.amount} if request.amount else {}),
+                "timeout": int(wait_s),
+                "grant_target": wire_grant_target(request.tool, request.target, args),
+                "grant_options": ["once"],  # for a screen of an earlier version
+                "args": _preview_args(args),
+                # a mail whole: the other values are cut, and a yes needs all of its words
+                **_mail_of(request, self.german()),
                 "status": "pending",
             }
         )
         self.set_status("waiting", f"Needs your approval: {request.summary}", thread)
+        ended = "expired"
+        by_hand = self.wants_hand(approval_id)
+        if by_hand:
+            self.say_hand("waiting", approval_id, thread)
         try:
-            decision = await asyncio.wait_for(fut, timeout=self.approval_timeout)
+            decision = await asyncio.wait_for(fut, timeout=wait_s)
+            ended = (
+                "confirmed" if decision.by_hand else "allowed" if decision.approved else "refused"
+            )
         except TimeoutError:
             decision = ApprovalDecision(approved=False, reason="no answer (timed out)")
             self.patch(thread, ev["id"], status="expired")
         finally:
             self.pending_approvals.pop(approval_id, None)
-        self.set_status("working", "", thread)
+            self.asked.pop(approval_id, None)
+            self._told.discard(approval_id)
+            if self.confirm is not None:
+                self.confirm.forget(approval_id)
+            if by_hand:
+                self.say_hand(ended, approval_id, thread)
+        # a question of a background run waits beside it, and may outlast it
+        over = request.wait_s is not None and thread not in self.running
+        self.set_status("idle" if over else "working", "", thread)
         return decision
 
-    def set_unattended(self, enabled: bool) -> None:
-        self.unattended = enabled
-        if enabled:
-            for approval_id in list(self.pending_approvals):
-                self.resolve_approval(approval_id, False, reason=UNATTENDED_APPROVAL)
-            for question in list(self.pending_questions.values()):
-                if not question.done():
-                    question.set_result("")
+    def say_hand(self, state: str, approval_id: str, thread: str) -> None:
+        """How a question stands that waits for such a yes: for a call, and for a device that
+        shows the dialog while another one answers."""
+        self.bus.publish({"kind": "confirm", "state": state, "id": approval_id, "thread": thread})
+
+    def wants_hand(self, approval_id: str) -> bool:
+        """Whether a yes to this question takes Face ID, a passkey or the PIN."""
+        if self.confirm is None or not self.confirm.active:
+            return False
+        request = self.asked.get(approval_id)
+        if request is not None:
+            return request.by_hand
+        # a question of another device, answered here
+        return bool((self.card(approval_id) or {}).get("by_hand"))
+
+    def waiting_by_hand(self, thread: str | None = None) -> list[str]:
+        """The questions that wait for such a yes, in one chat or in all of them. A call reads
+        this to say aloud which step it is while the app shows how to confirm it."""
+        chats = [t for t in self._all_timelines() if thread in (None, t[0])]
+        return [i for i in self.asked if self.wants_hand(i) and any(tl.get(i) for _, tl in chats)]
+
+    def check_hand(self, approval_id: str, ticket: Ticket | None) -> bool:
+        """Before any yes counts: True when it was given by hand, False when it need not be, and
+        :class:`ConfirmNeeded` when it should have been."""
+        if not self.wants_hand(approval_id):
+            return False
+        assert self.confirm is not None
+        if self.confirm.spend(approval_id, ticket):
+            return True
+        words = (
+            "Kaufen und endgültiges Löschen gibst du mit Face ID, Passkey oder PIN frei. Öffne "
+            "dafür Puck in der aktuellen App oder im Browser. Die Frage wartet weiter."
+            if self.german()
+            else "Buying and deleting for good take Face ID, a passkey or your PIN. Open Puck in "
+            "the current app or in the browser for that. The question keeps waiting."
+        )
+        if self.confirm.damaged:
+            words = self.confirm.damaged_words(self.german())
+        card = self.card(approval_id)
+        if card is not None and approval_id not in self._told:
+            self._told.add(approval_id)
+            self.emit(
+                {
+                    "type": "notice",
+                    "level": "info",
+                    "text": words,
+                    "code": "confirm",
+                    "thread": card.get("thread") or MAIN_THREAD,
+                }
+            )
+        raise ConfirmNeeded(words)
 
     def resolve_approval(
         self,
         approval_id: str,
         approved: bool,
-        scope: str = "once",
         reason: str = "",
         *,
         remember_reason: bool = False,
+        on: str = "",
+        ticket: Ticket | None = None,
     ) -> bool:
+        """The one place where a question asked here is answered."""
         fut = self.pending_approvals.get(approval_id)
         if fut is None or fut.done():
             return False
+        by_hand = approved and self.check_hand(approval_id, ticket)
         decision = ApprovalDecision(
             approved=approved,
-            scope=scope,  # type: ignore[arg-type]
             reason=reason,
             remember_reason=remember_reason and not approved,
+            by_hand=by_hand,
         )
         for tl_thread, tl in self._all_timelines():
             if tl.get(approval_id) is not None:
@@ -618,8 +794,9 @@ class WebUI:
                     tl_thread,
                     approval_id,
                     status="approved" if approved else "denied",
-                    scope=scope if approved else None,
                     decided_ts=now_iso(),
+                    decided_on=on or None,
+                    **({"confirmed": True} if by_hand else {}),
                     decline_reason=reason if decision.remember_reason and reason else None,
                 )
                 break
@@ -627,8 +804,6 @@ class WebUI:
         return True
 
     async def ask_user(self, question: str) -> str:
-        if self.unattended:
-            return ""
         thread = self.thread()
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[str] = loop.create_future()
@@ -670,6 +845,17 @@ class WebUI:
         except Exception as exc:  # noqa: BLE001  pragma: no cover
             logger.warning("timeline provider failed: {}", exc)
             return []
+
+
+def _mail_of(request: ApprovalRequest, german: bool) -> dict[str, Any]:
+    whole = request.whole
+    if whole is None or whole.what != "mail":
+        return {}
+    keys = {"to", "cc", "bcc", "sender", "account", "subject", "text", "answers", "before", "adds"}
+    said = whole.model_dump(include=keys)
+    said["attached"] = [ask_note.cut(one, german) for one in whole.attached]
+    said["rest"] = {k: ask_note.cut(v, german) for k, v in whole.rest.items()}
+    return {"mail": said}
 
 
 def _preview_args(args: dict[str, Any], limit: int = 400) -> dict[str, Any]:

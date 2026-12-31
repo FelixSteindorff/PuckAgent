@@ -1,8 +1,9 @@
 import { ArrowLeft } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { useStore } from "../store";
 import { MuseRoundButton } from "./MuseHeader";
+import { focusLost } from "./useLayer";
 
 /**
  * Muse's page bar, the way the Android app draws it on every screen reached from the drawer or
@@ -26,6 +27,13 @@ export function PageBar({
 }) {
   const { setTab } = useStore();
   const t = useT();
+  // a page inside a page (a section of the settings, one skill): the row that opened it is gone
+  // and the focus with it, so it starts at the new title
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shown = typeof title === "string" ? title : "";
+  useEffect(() => {
+    if (focusLost()) heading.current?.focus({ preventScroll: true });
+  }, [shown]);
   return (
     <header className="safe-top shrink-0">
       <div className="relative flex h-14 items-center justify-center px-3">
@@ -34,7 +42,7 @@ export function PageBar({
             <ArrowLeft size={20} />
           </MuseRoundButton>
         </div>
-        <h1 className="max-w-[calc(100%-128px)] truncate text-[17px] font-semibold leading-[22px]">{title}</h1>
+        <h1 ref={heading} tabIndex={-1} className="outline-none max-w-[calc(100%-128px)] truncate text-[17px] font-semibold leading-[22px]">{title}</h1>
         {actions && <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-2">{actions}</div>}
       </div>
       {description && <p className="px-5 pb-2 text-[13px] leading-[18px] text-muted">{description}</p>}

@@ -18,11 +18,12 @@ import builtins  # ``list`` is a method name below; the class body needs the typ
 import re
 import sqlite3
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from nanomuse.goals.store import next_check_in, parse_check_in
+from nanomuse.goals.store import next_check_in, parse_check_in, put_right
 
 KINDS = ("remind", "task")
 STATUSES = ("active", "paused", "done", "cancelled")
@@ -338,6 +339,20 @@ class ReminderStore:
         )
         self._conn.commit()
         return self.get(reminder_id)
+
+    def put_right(self, last: Callable[[str], str]) -> int:
+        """Correct the times of repeating items that an earlier build or another time zone got
+        wrong; see :func:`nanomuse.goals.store.put_right`. A one-off is a moment somebody named
+        and stays. ``last`` gives the occurrence that ran last for an id."""
+        changed = 0
+        for item in self.list("active"):
+            if item.repeat and (at := put_right(item.repeat, item.next_at, last(item.id))):
+                self._conn.execute(
+                    "UPDATE reminders SET next_at = ? WHERE id = ?", (_iso(at), item.id)
+                )
+                changed += 1
+        self._conn.commit()
+        return changed
 
     # ------------------------------------------------------------------ read
     def get(self, reminder_id: str) -> Reminder | None:

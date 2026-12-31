@@ -8,6 +8,7 @@ import { MuseSheet } from "../screens/MuseSheet";
 import { useStore, waitingCount, type Tab } from "../store";
 import { cx } from "../util";
 import { Avatar } from "./Avatar";
+import { puckLabel } from "./PuckVersion";
 import { useMenuKeys } from "./useMenuKeys";
 
 /** Where a bug goes, with what the page knows filled in. */
@@ -74,7 +75,7 @@ export function Sidebar() {
   return (
     <div className="flex h-full shrink-0">
       {/* the rail */}
-      <aside className="relative flex h-full w-[76px] shrink-0 flex-col items-center border-r border-border bg-surface/70">
+      <div className="relative flex h-full w-[76px] shrink-0 flex-col items-center border-r border-border bg-surface/70">
         <div className="titlebar-room" />
         <button
           type="button"
@@ -87,7 +88,8 @@ export function Sidebar() {
         </button>
         <span className="mt-1.5 max-w-[68px] truncate px-1 text-[11px] font-semibold leading-tight">{name}</span>
 
-        <nav className="mt-3 flex w-full flex-1 flex-col items-center gap-0.5 overflow-y-auto overflow-x-hidden px-2">
+        <nav aria-label={t("Main navigation")} className="flex min-h-0 w-full flex-1 flex-col">
+        <div className="mt-3 flex w-full flex-1 flex-col items-center gap-0.5 overflow-y-auto overflow-x-hidden px-2">
           {rail.map((item) => {
             const active = state.tab === item.id;
             return (
@@ -107,7 +109,7 @@ export function Sidebar() {
               </button>
             );
           })}
-        </nav>
+        </div>
 
         <div className="flex w-full flex-col items-center gap-0.5 px-2 pb-3 pt-2">
           <button
@@ -133,7 +135,7 @@ export function Sidebar() {
               <div role="menu" className="absolute bottom-0 left-[68px] z-30 w-[232px] rounded-2xl border border-border bg-surface p-1.5 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.3)]">
                 <a
                   role="menuitem"
-                  href={bugReportUrl(state.version)}
+                  href={bugReportUrl(state.build === undefined ? state.version : `${state.version}+${state.build}`)}
                   target="_blank"
                   rel="noreferrer"
                   onClick={() => setMenuOpen(false)}
@@ -155,13 +157,14 @@ export function Sidebar() {
                   <span className="flex-1">{t("Developer tools")}</span>
                   <span className="text-[11.5px] font-normal text-muted">{developer ? t("On") : t("Off")}</span>
                 </button>
-                {state.version && <div className="px-2.5 pb-1 pt-1.5 text-[11.5px] text-muted">Puck {state.version}</div>}
+                {state.version && <div className="px-2.5 pb-1 pt-1.5 text-[11.5px] text-muted">{puckLabel({ version: state.version, build: state.build }, t)}</div>}
               </div>
             )}
           </div>
         </div>
+        </nav>
         <MuseSheet open={activityOpen} onClose={() => setActivityOpen(false)} />
-      </aside>
+      </div>
 
       {/* the chats, beside the rail while the chat is open */}
       {state.tab === "chat" && (

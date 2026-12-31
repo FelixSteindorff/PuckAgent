@@ -30,6 +30,7 @@ from nanomuse.llm.base import (
     says_no_tools,
     split_think,
 )
+from nanomuse.llm.manners import fit, learn, wants_thoughts
 from nanomuse.llm.retry import (
     inline_error,
     inline_error_label,
@@ -154,6 +155,7 @@ class OpenAIChatLLM(BaseLLM):
         # where the call sits (relay 0.31: the X-NanoMuse-* headers, to the relay only) and
         # the vendor's own session header, when it has one
         call = begin_call(self.settings.base_url)
+        on_delta = call.measured.heard(on_delta)
         extra_headers = dict(call.headers)
         if self.session_header:
             extra_headers[self.session_header] = session_id(self._session_fallback)
@@ -195,13 +197,31 @@ class OpenAIChatLLM(BaseLLM):
         wire = messages if with_images or not has_images(messages) else without_images(messages)
         out = []
         for m in wire:
-            d = m.to_openai(include_reasoning=self.settings.pass_reasoning)
+            d = m.to_openai(
+                include_reasoning=self.settings.pass_reasoning
+                or wants_thoughts(self.settings.base_url)
+            )
             if with_images and m.images:
                 d["content"] = content_parts(m)
             out.append(d)
         return out
 
     async def _send(
+        self,
+        params: dict[str, Any],
+        on_delta: DeltaCallback | None,
+        on_reasoning_delta: DeltaCallback | None = None,
+    ) -> LLMResponse:
+        url = str(self.client.base_url)
+        for _ in range(3):  # one refusal each for the fields a place may not take
+            try:
+                return await self._send_as_is(fit(params, url), on_delta, on_reasoning_delta)
+            except openai.BadRequestError as e:
+                if not learn(fit(params, url), url, 400, str(e)):
+                    raise
+        return await self._send_as_is(fit(params, url), on_delta, on_reasoning_delta)
+
+    async def _send_as_is(
         self,
         params: dict[str, Any],
         on_delta: DeltaCallback | None,

@@ -16,7 +16,7 @@ import pytest
 from nanomuse.phone import PhoneLink
 from nanomuse.phone.link import DeviceError
 from nanomuse.schema import RiskLevel
-from nanomuse.tools.browser import _ANNOTATE_JS, Browser, BrowserFrame
+from nanomuse.tools.browser import _ANNOTATE_JS, _LABEL_JS, Browser, BrowserFrame
 from nanomuse.tools.browser_backends import (
     PROFILES,
     BrowserBackend,
@@ -65,7 +65,7 @@ class FakeBackend(BrowserBackend):
 
     async def evaluate(self, js: str, arg: Any = None) -> Any:
         self.calls.append(("evaluate", arg))
-        if js is _ANNOTATE_JS or "data-om-idx" in js and "maxElements" in js:
+        if js is _ANNOTATE_JS:
             return ELEMENTS[: int(arg)]
         if "getBoundingClientRect" in js and "scrollIntoView" in js and "index" not in js:
             # the centre of an element
@@ -77,7 +77,7 @@ class FakeBackend(BrowserBackend):
             return arg["index"] != 2  # the button is not a field
         if "innerText" in js and "body" in js:
             return "Example Domain  This domain is for use in illustrative examples."
-        if "innerText" in js:
+        if js is _LABEL_JS:
             return ELEMENTS[int(arg)]["text"] if int(arg) < 3 else ""
         return None
 
@@ -358,7 +358,7 @@ async def test_user_actions_are_reported_to_the_model_once(tmp_path: Path):
     await tool.user_action("handed_back", "main")
     res = await tool.execute(action="extract")
     assert "the user took over the browser" in res.output
-    assert "clicked at (640, 225); typed 6 characters; used the page in the app" in res.output
+    assert "clicked at (640, 225); typed into the page; used the page in the app" in res.output
     # said once
     res = await tool.execute(action="extract")
     assert "took over" not in res.output

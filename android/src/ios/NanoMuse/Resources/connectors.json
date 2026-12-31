@@ -73,7 +73,39 @@
         "clientIdRequired": true,
         "clientSecretRequired": true,
         "issuer": "https://app.asana.com",
-        "developer": "https://app.asana.com/0/my-apps"
+        "developer": "https://app.asana.com/0/my-apps",
+        "setup": {
+          "link": {
+            "read": "https://app.asana.com/0/my-apps",
+            "write": "https://app.asana.com/0/my-apps"
+          },
+          "steps": {
+            "en": [
+              "Open the page below and sign in to Asana.",
+              "Press “Create new app”, enter a name, choose “MCP app” as the type and create it.",
+              "Copy the “Client ID” and the “Client secret” into the fields here.",
+              "In the menu, open “OAuth” and add the redirect address from here.",
+              "Open “Manage distribution”, choose your workspace or “Any workspace” and save. Without this step Asana refuses the sign-in.",
+              "Come back here and sign in."
+            ],
+            "zh": [
+              "打开下面的页面并登录 Asana。",
+              "按“Create new app”，输入名称，类型选“MCP app”，然后创建。",
+              "把“Client ID”和“Client secret”复制到这里。",
+              "在菜单里打开“OAuth”，添加这里的回调地址。",
+              "打开“Manage distribution”，选择你的工作区或“Any workspace”并保存。少了这一步 Asana 会拒绝登录。",
+              "回到这里登录。"
+            ],
+            "de": [
+              "Öffne die Seite unten und melde dich bei Asana an.",
+              "Drücke auf „Create new app“, gib einen Namen ein, wähle als Art „MCP app“ und lege sie an.",
+              "Kopiere „Client ID“ und „Client secret“ in die Felder hier.",
+              "Öffne im Menü „OAuth“ und trage die Rücksprungadresse von hier ein.",
+              "Öffne „Manage distribution“, wähle deinen Workspace oder „Any workspace“ und speichere. Ohne diesen Schritt lehnt Asana die Anmeldung ab.",
+              "Komm hierher zurück und melde dich an."
+            ]
+          }
+        }
       },
       "docs": "https://developers.asana.com/docs/integrating-with-asanas-mcp-server",
       "icon": "asana",
@@ -159,7 +191,37 @@
       "auth": {
         "kind": "oauth",
         "clientIdRequired": true,
-        "developer": "https://developers.hubspot.com/"
+        "clientSecretRequired": true,
+        "developer": "https://app.hubspot.com/",
+        "setup": {
+          "link": {
+            "read": "https://app.hubspot.com/",
+            "write": "https://app.hubspot.com/"
+          },
+          "steps": {
+            "en": [
+              "Open the page below and sign in to HubSpot.",
+              "In the menu, open “Development”, then “MCP Connectors”.",
+              "Press “Create MCP connector”, enter a name and paste the redirect address from here.",
+              "Copy the “Client ID” and the “Client secret” into the fields here.",
+              "Come back here and sign in."
+            ],
+            "zh": [
+              "打开下面的页面并登录 HubSpot。",
+              "在菜单里打开“Development”，再打开“MCP Connectors”。",
+              "按“Create MCP connector”，输入名称并粘贴这里的回调地址。",
+              "把“Client ID”和“Client secret”复制到这里。",
+              "回到这里登录。"
+            ],
+            "de": [
+              "Öffne die Seite unten und melde dich bei HubSpot an.",
+              "Öffne im Menü „Development“ und dort „MCP Connectors“.",
+              "Drücke auf „Create MCP connector“, gib einen Namen ein und füge die Rücksprungadresse von hier ein.",
+              "Kopiere „Client ID“ und „Client secret“ in die Felder hier.",
+              "Komm hierher zurück und melde dich an."
+            ]
+          }
+        }
       },
       "docs": "https://developers.hubspot.com/mcp",
       "icon": "hubspot",
@@ -260,7 +322,101 @@
       "auth": {
         "kind": "oauth",
         "clientIdRequired": true,
-        "developer": "https://api.slack.com/apps"
+        "clientSecretRequired": true,
+        "developer": "https://api.slack.com/apps",
+        "setup": {
+          "httpsOnly": true,
+          "link": {
+            "read": "https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22Puck%22%7D%2C%22oauth_config%22%3A%7B%22redirect_urls%22%3A%5B%22{callback}%22%5D%2C%22scopes%22%3A%7B%22user%22%3A%5B%22search%3Aread.public%22%2C%22search%3Aread.private%22%2C%22search%3Aread.mpim%22%2C%22search%3Aread.im%22%2C%22search%3Aread.files%22%2C%22search%3Aread.users%22%2C%22files%3Aread%22%2C%22emoji%3Aread%22%2C%22channels%3Ahistory%22%2C%22groups%3Ahistory%22%2C%22mpim%3Ahistory%22%2C%22im%3Ahistory%22%2C%22channels%3Aread%22%2C%22groups%3Aread%22%2C%22mpim%3Aread%22%2C%22im%3Aread%22%2C%22reactions%3Aread%22%2C%22pins%3Aread%22%2C%22canvases%3Aread%22%2C%22users%3Aread%22%2C%22users%3Aread.email%22%2C%22lists%3Aread%22%2C%22todos%3Aread%22%5D%7D%7D%2C%22settings%22%3A%7B%22org_deploy_enabled%22%3Afalse%2C%22socket_mode_enabled%22%3Afalse%2C%22token_rotation_enabled%22%3Atrue%7D%7D",
+            "write": "https://api.slack.com/apps?new_app=1&manifest_json=%7B%22display_information%22%3A%7B%22name%22%3A%22Puck%22%7D%2C%22oauth_config%22%3A%7B%22redirect_urls%22%3A%5B%22{callback}%22%5D%2C%22scopes%22%3A%7B%22user%22%3A%5B%22search%3Aread.public%22%2C%22search%3Aread.private%22%2C%22search%3Aread.mpim%22%2C%22search%3Aread.im%22%2C%22search%3Aread.files%22%2C%22search%3Aread.users%22%2C%22files%3Aread%22%2C%22emoji%3Aread%22%2C%22channels%3Ahistory%22%2C%22groups%3Ahistory%22%2C%22mpim%3Ahistory%22%2C%22im%3Ahistory%22%2C%22channels%3Aread%22%2C%22groups%3Aread%22%2C%22mpim%3Aread%22%2C%22im%3Aread%22%2C%22reactions%3Aread%22%2C%22pins%3Aread%22%2C%22canvases%3Aread%22%2C%22users%3Aread%22%2C%22users%3Aread.email%22%2C%22lists%3Aread%22%2C%22todos%3Aread%22%2C%22chat%3Awrite%22%2C%22channels%3Awrite%22%2C%22groups%3Awrite%22%2C%22im%3Awrite%22%2C%22mpim%3Awrite%22%2C%22reactions%3Awrite%22%2C%22pins%3Awrite%22%2C%22canvases%3Awrite%22%2C%22lists%3Awrite%22%2C%22todos%3Awrite%22%2C%22files%3Awrite%22%5D%7D%7D%2C%22settings%22%3A%7B%22org_deploy_enabled%22%3Afalse%2C%22socket_mode_enabled%22%3Afalse%2C%22token_rotation_enabled%22%3Atrue%7D%7D"
+          },
+          "steps": {
+            "en": [
+              "Open the page below and sign in to Slack. The redirect address and the permissions are already filled in.",
+              "Choose your workspace, press “Next” and then “Create”.",
+              "In the menu, open “Agents” and turn on “Slack Model Context Protocol (MCP) Server”.",
+              "Open “Basic Information”. Under “App Credentials”, copy the “Client ID” and the “Client Secret” into the fields here.",
+              "Come back here and sign in. In a workspace run by others, an administrator may have to approve the app first."
+            ],
+            "zh": [
+              "打开下面的页面并登录 Slack。回调地址和权限都已填好。",
+              "选择你的工作区，按“Next”，再按“Create”。",
+              "在菜单里打开“Agents”，开启“Slack Model Context Protocol (MCP) Server”。",
+              "打开“Basic Information”，在“App Credentials”下把“Client ID”和“Client Secret”复制到这里。",
+              "回到这里登录。如果工作区由别人管理，可能要先由管理员批准这个应用。"
+            ],
+            "de": [
+              "Öffne die Seite unten und melde dich bei Slack an. Rücksprungadresse und Rechte sind schon ausgefüllt.",
+              "Wähle deinen Workspace, drücke auf „Next“ und dann auf „Create“.",
+              "Öffne im Menü „Agents“ und schalte „Slack Model Context Protocol (MCP) Server“ ein.",
+              "Öffne „Basic Information“. Kopiere unter „App Credentials“ die „Client ID“ und das „Client Secret“ in die Felder hier.",
+              "Komm hierher zurück und melde dich an. Verwaltet jemand anderes den Workspace, muss die App dort eventuell erst freigegeben werden."
+            ]
+          }
+        },
+        "scopes": {
+          "read": [
+            "search:read.public",
+            "search:read.private",
+            "search:read.mpim",
+            "search:read.im",
+            "search:read.files",
+            "search:read.users",
+            "files:read",
+            "emoji:read",
+            "channels:history",
+            "groups:history",
+            "mpim:history",
+            "im:history",
+            "channels:read",
+            "groups:read",
+            "mpim:read",
+            "im:read",
+            "reactions:read",
+            "pins:read",
+            "canvases:read",
+            "users:read",
+            "users:read.email",
+            "lists:read",
+            "todos:read"
+          ],
+          "write": [
+            "search:read.public",
+            "search:read.private",
+            "search:read.mpim",
+            "search:read.im",
+            "search:read.files",
+            "search:read.users",
+            "files:read",
+            "emoji:read",
+            "channels:history",
+            "groups:history",
+            "mpim:history",
+            "im:history",
+            "channels:read",
+            "groups:read",
+            "mpim:read",
+            "im:read",
+            "reactions:read",
+            "pins:read",
+            "canvases:read",
+            "users:read",
+            "users:read.email",
+            "lists:read",
+            "todos:read",
+            "chat:write",
+            "channels:write",
+            "groups:write",
+            "im:write",
+            "mpim:write",
+            "reactions:write",
+            "pins:write",
+            "canvases:write",
+            "lists:write",
+            "todos:write",
+            "files:write"
+          ]
+        }
       },
       "docs": "https://docs.slack.dev/ai/mcp-server/",
       "color": "#4A154B",
@@ -278,7 +434,39 @@
       "auth": {
         "kind": "oauth",
         "clientIdRequired": true,
-        "developer": "https://discord.com/developers/applications"
+        "developer": "https://discord.com/developers/applications",
+        "setup": {
+          "link": {
+            "read": "https://discord.com/developers/applications",
+            "write": "https://discord.com/developers/applications"
+          },
+          "steps": {
+            "en": [
+              "Open the page below and sign in to Discord.",
+              "Press “New Application”, enter a name and create it.",
+              "In the menu, open “OAuth2”.",
+              "Under “Redirects”, press “Add Redirect”, paste the redirect address from here and save the changes.",
+              "On the same page, copy the “Client ID”. Press “Reset Secret” to see the “Client Secret” and copy it too.",
+              "Come back here and sign in. Discord decides for each application whether it may read messages."
+            ],
+            "zh": [
+              "打开下面的页面并登录 Discord。",
+              "按“New Application”，输入名称并创建。",
+              "在菜单里打开“OAuth2”。",
+              "在“Redirects”下按“Add Redirect”，粘贴这里的回调地址并保存。",
+              "在同一页复制“Client ID”。按“Reset Secret”查看“Client Secret”，也复制过来。",
+              "回到这里登录。应用能否读取消息由 Discord 决定。"
+            ],
+            "de": [
+              "Öffne die Seite unten und melde dich bei Discord an.",
+              "Drücke auf „New Application“, gib einen Namen ein und lege sie an.",
+              "Öffne im Menü „OAuth2“.",
+              "Drücke unter „Redirects“ auf „Add Redirect“, füge die Rücksprungadresse von hier ein und speichere.",
+              "Kopiere auf derselben Seite die „Client ID“. „Reset Secret“ zeigt dir das „Client Secret“, kopiere es ebenfalls.",
+              "Komm hierher zurück und melde dich an. Ob eine Anwendung Nachrichten lesen darf, entscheidet Discord für jede einzeln."
+            ]
+          }
+        }
       },
       "docs": "https://discord.com/developers/docs/intro",
       "icon": "discord",
@@ -297,7 +485,59 @@
       "auth": {
         "kind": "oauth",
         "clientIdRequired": true,
-        "developer": "https://github.com/settings/developers"
+        "clientSecretRequired": true,
+        "developer": "https://github.com/settings/apps/new",
+        "setup": {
+          "link": {
+            "read": "https://github.com/settings/apps/new?name={name}&url={origin}&callback_urls[]={callback}&public=false&webhook_active=false&actions=read&contents=read&issues=read&pull_requests=read&discussions=read",
+            "write": "https://github.com/settings/apps/new?name={name}&url={origin}&callback_urls[]={callback}&public=false&webhook_active=false&actions=read&contents=write&issues=write&pull_requests=write&discussions=write"
+          },
+          "steps": {
+            "en": [
+              "Open the page below and sign in to GitHub. The name, the redirect address and the permissions are already filled in.",
+              "At the end of that page, press “Create GitHub App”.",
+              "The next page shows the “Client ID” near the top. Copy it into the field here.",
+              "Under “Client secrets”, press “Generate a new client secret” and copy it here at once. GitHub shows it only this time.",
+              "In the menu of the app, open “Install App”, install it for your account and choose the repositories Puck may see.",
+              "Come back here and sign in."
+            ],
+            "zh": [
+              "打开下面的页面并登录 GitHub。名称、回调地址和权限都已填好。",
+              "在页面末尾按“Create GitHub App”。",
+              "下一页靠上的位置有“Client ID”，把它复制到这里。",
+              "在“Client secrets”下按“Generate a new client secret”，马上复制到这里，GitHub 只显示这一次。",
+              "在应用的菜单里打开“Install App”，安装到你的账户，并选择 Puck 可以看到的仓库。",
+              "回到这里登录。"
+            ],
+            "de": [
+              "Öffne die Seite unten und melde dich bei GitHub an. Name, Rücksprungadresse und Rechte sind schon ausgefüllt.",
+              "Drücke am Ende der Seite auf „Create GitHub App“.",
+              "Auf der nächsten Seite steht weit oben die „Client ID“. Kopiere sie in das Feld hier.",
+              "Drücke unter „Client secrets“ auf „Generate a new client secret“ und kopiere das Secret sofort hierher. GitHub zeigt es nur dieses eine Mal.",
+              "Öffne im Menü der App „Install App“, installiere sie für dein Konto und wähle die Repositorys, die Puck sehen darf.",
+              "Komm hierher zurück und melde dich an."
+            ]
+          }
+        },
+        "scopes": {
+          "read": [
+            "read:org",
+            "read:user",
+            "user:email",
+            "read:packages",
+            "read:project"
+          ],
+          "write": [
+            "repo",
+            "read:org",
+            "read:user",
+            "user:email",
+            "read:packages",
+            "project",
+            "gist",
+            "notifications"
+          ]
+        }
       },
       "docs": "https://github.com/github/github-mcp-server",
       "icon": "github",
@@ -414,9 +654,10 @@
       "category": "dev",
       "url": "https://mcp.render.com/mcp",
       "auth": {
-        "kind": "oauth",
-        "clientIdRequired": true,
-        "developer": "https://dashboard.render.com/"
+        "kind": "key",
+        "header": "Authorization",
+        "prefix": "Bearer ",
+        "where": "Account Settings → API Keys"
       },
       "docs": "https://render.com/docs/mcp-server",
       "icon": "render",
@@ -486,9 +727,10 @@
       "category": "dev",
       "url": "https://mcp.bitrise.io/mcp",
       "auth": {
-        "kind": "oauth",
-        "clientIdRequired": true,
-        "developer": "https://app.bitrise.io/"
+        "kind": "key",
+        "header": "Authorization",
+        "prefix": "Bearer ",
+        "where": "Account settings → Security → Personal access tokens"
       },
       "docs": "https://docs.bitrise.io/",
       "icon": "bitrise",
@@ -588,9 +830,42 @@
       "auth": {
         "kind": "oauth",
         "clientIdRequired": true,
-        "developer": "https://developer.pagerduty.com/"
+        "clientSecretRequired": true,
+        "developer": "https://app.pagerduty.com/",
+        "setup": {
+          "link": {
+            "read": "https://app.pagerduty.com/",
+            "write": "https://app.pagerduty.com/"
+          },
+          "steps": {
+            "en": [
+              "Open the page below and sign in to PagerDuty.",
+              "In the menu, open “Integrations”, then “App Registration”, and press “New App”.",
+              "Enter a name and a description, choose “OAuth 2.0” and continue.",
+              "Paste the redirect address from here and choose the permissions. The ones ending in “.read” are enough for reading.",
+              "Register the app and copy the “Client ID” and the “Client Secret” into the fields here.",
+              "Come back here and sign in."
+            ],
+            "zh": [
+              "打开下面的页面并登录 PagerDuty。",
+              "在菜单里打开“Integrations”，再打开“App Registration”，按“New App”。",
+              "输入名称和说明，选择“OAuth 2.0”并继续。",
+              "粘贴这里的回调地址并选择权限。只读的话，选以“.read”结尾的就够了。",
+              "注册应用，把“Client ID”和“Client Secret”复制到这里。",
+              "回到这里登录。"
+            ],
+            "de": [
+              "Öffne die Seite unten und melde dich bei PagerDuty an.",
+              "Öffne im Menü „Integrations“ und dort „App Registration“, dann drücke auf „New App“.",
+              "Gib Namen und Beschreibung ein, wähle „OAuth 2.0“ und geh weiter.",
+              "Füge die Rücksprungadresse von hier ein und wähle die Rechte. Zum Lesen reichen die, die auf „.read“ enden.",
+              "Registriere die App und kopiere „Client ID“ und „Client Secret“ in die Felder hier.",
+              "Komm hierher zurück und melde dich an."
+            ]
+          }
+        }
       },
-      "docs": "https://developer.pagerduty.com/docs/mcp-server",
+      "docs": "https://support.pagerduty.com/main/docs/pagerduty-mcp-server-integration-guide",
       "icon": "pagerduty",
       "color": "#06AC38",
       "about": {
@@ -1055,7 +1330,40 @@
       "auth": {
         "kind": "oauth",
         "clientIdRequired": true,
-        "developer": "https://app.box.com/developers/console"
+        "clientSecretRequired": true,
+        "developer": "https://app.box.com/master",
+        "setup": {
+          "link": {
+            "read": "https://app.box.com/master",
+            "write": "https://app.box.com/master"
+          },
+          "steps": {
+            "en": [
+              "Open the page below and sign in to Box as an administrator.",
+              "In the menu, open “Integrations” and search for “Box MCP server”.",
+              "Open “Configure”. Under “Additional Configuration”, press “Add Integration Credentials”, enter a name and save.",
+              "Open the new entry and copy the “Client ID” and the “Client Secret” into the fields here.",
+              "Enter the redirect address from here there, choose the access scopes and save.",
+              "Come back here and sign in."
+            ],
+            "zh": [
+              "打开下面的页面，以管理员身份登录 Box。",
+              "在菜单里打开“Integrations”，搜索“Box MCP server”。",
+              "打开“Configure”，在“Additional Configuration”下按“Add Integration Credentials”，输入名称并保存。",
+              "展开新条目，把“Client ID”和“Client Secret”复制到这里。",
+              "在那里填入这里的回调地址，选择访问范围并保存。",
+              "回到这里登录。"
+            ],
+            "de": [
+              "Öffne die Seite unten und melde dich bei Box als Administrator an.",
+              "Öffne im Menü „Integrations“ und suche nach „Box MCP server“.",
+              "Öffne „Configure“. Drücke unter „Additional Configuration“ auf „Add Integration Credentials“, gib einen Namen ein und speichere.",
+              "Klappe den neuen Eintrag auf und kopiere „Client ID“ und „Client Secret“ in die Felder hier.",
+              "Trage dort die Rücksprungadresse von hier ein, wähle die Zugriffsrechte und speichere.",
+              "Komm hierher zurück und melde dich an."
+            ]
+          }
+        }
       },
       "docs": "https://developer.box.com/guides/box-mcp/remote/",
       "icon": "box",

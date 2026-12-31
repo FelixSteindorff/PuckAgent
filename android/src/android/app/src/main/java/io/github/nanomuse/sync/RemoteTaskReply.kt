@@ -7,12 +7,16 @@ import org.json.JSONObject
 class RemoteTaskReply(private val deviceId: String) {
     var blocks: List<AssistantBlock> = emptyList()
         private set
+    /** What the answering device named with its finished text (`pictures`). */
+    var pictures: Set<String> = emptySet()
+        private set
     private var finished = false
     private var serial = 0
     val text: String get() = blocks.filter { it.isText }.joinToString("\n\n") { it.content }
 
     fun event(body: JSONObject) {
         if (finished) return
+        pictures = pictures + SyncJson.pictures(body)
         when (body.optString("stage")) {
             "text" -> body.optString("text").takeIf { it.isNotBlank() }?.let(::setText)
             "tool" -> {
@@ -41,6 +45,11 @@ class RemoteTaskReply(private val deviceId: String) {
         val last = blocks.lastOrNull()
         blocks = if (last?.isText == true) blocks.dropLast(1) + last.copy(content = text)
         else blocks + AssistantBlock(id = "$deviceId:text-${serial++}", kind = "text", content = text)
+    }
+
+    /** The result of the call brings the list once more, and may bring it alone. */
+    fun result(body: JSONObject) {
+        pictures = pictures + SyncJson.pictures(body)
     }
 
     fun finish(text: String, failed: Boolean = false, stopped: Boolean = false): Boolean {

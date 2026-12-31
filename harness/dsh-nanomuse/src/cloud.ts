@@ -43,10 +43,12 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import type { ApprovalOutcome, ApprovalRequestEvent } from '@deepseek-ai/dsh-user-approval/types'
 import z from '@deepseek-ai/schemastery'
 import { mountGuarded } from './admit.ts'
-import { isLoginHandOver, isSafetyLevel, UNATTENDED_QUESTION, UNATTENDED_APPROVAL, UNATTENDED_HANDS_CAPABILITY, UNATTENDED_HANDS_PREFIX, UNATTENDED_POLICY_REVISION, unattendedScreenInput, type SafetyLevel } from './safety-level.ts'
+import { isLoginHandOver, isSafetyLevel, LOCAL_LEVELS, localLevel, UNATTENDED_QUESTION, UNATTENDED_APPROVAL, UNATTENDED_HANDS_CAPABILITY, UNATTENDED_HANDS_PREFIX, UNATTENDED_POLICY_REVISION, unattendedScreenInput, type SafetyLevel } from './safety-level.ts'
 import { grantTarget } from './approval-grants.ts'
 import { brief, REMOTE_ACTIONS, run as runAction, type RemoteAction } from './actions.ts'
 import { CODING_ACTIONS, CodingService, codingBrief, GATED_CODING_ACTIONS } from './coding.ts'
+import { RELEASE, RELEASE_ID } from './release.ts'
+import { newestOf, type Builds } from './versions.ts'
 import { helloLlm, HubClient, HubError, type Caller, type HubDevice, type IncomingCall } from './hub.ts'
 import { ProfileStore, type Profile } from './profile.ts'
 import { DocsSync, type LocalDocsAdapter } from './docs-sync.ts'
@@ -63,7 +65,7 @@ import { DeviceConversations, type DeviceConversation } from './device-conversat
 import { Turns, aggregateWork, type WorkItem } from './work.ts'
 import { SCREEN_RUN_IDLE_MS, ScreenRuns, Trajectory, type ScreenRun, type StepAction, type TrajectoryView } from './trajectory.ts'
 import { describeCall } from './steps.ts'
-import { clearedDescendants, forAccount, migrate, RemoteStore, SyncEngine, SyncRelay, type LocalMediaAttachment, type RemoteLine, type SessionInfo, type SessionLine, type SyncState } from './sync.ts'
+import { clearedDescendants, forAccount, migrate, RemoteStore, SyncEngine, SyncRelay, type LocalMediaAttachment, type RemoteLine, type SessionInfo, type SessionLine, type SyncState, type Vote } from './sync.ts'
 import { AvatarMotion, ANIMATED, type MotionMood, type MotionView } from './motion.ts'
 import { OwnClip, isOwnClipMood, type OwnClipMood, type OwnClipView } from './own-clip.ts'
 import { OwnTurns } from './record.ts'
@@ -128,7 +130,7 @@ export function relayMediaEnabled(baseURL: string, model?: Pick<RelayModel, 'kin
 /** The bundle's version alone, `0.1.41`: what the update check compares with the latest release. */
 export const BUNDLE_VERSION = process.env.NANOMUSE_VERSION ?? '0.0.0'
 /** What this device reports as its software. */
-export const VERSION = `dsh-nanomuse ${BUNDLE_VERSION}`
+export const VERSION = `dsh-nanomuse ${RELEASE_ID}`
 /** The hub actions this computer answers whatever the remote-control switch says (`docs/hub.md`). */
 export const ACTIONS = ['info', 'notify']
 /** Incoming actions worth a toast — the ones that act or look, not a folder listing. */
@@ -306,7 +308,6 @@ export interface LiveState {
   /** Questions the agent asked before a step, open right now (C2); the stage answers them too. */
   approvals: PendingApproval[]
   safetyLevel: SafetyLevel
-  safetyUnattendedNeedsOptIn: boolean
   approvalRefusals: Omit<ApprovalRefusal, 'owner' | 'sessionId'>[]
   /** Pauses of the hands that are on (C1). */
   holds: Hold[]
@@ -618,7 +619,7 @@ function cleanState(value: unknown): State {
     ...(typeof raw.deviceName === 'string' && raw.deviceName ? { deviceName: raw.deviceName } : {}),
     ...(Number.isInteger(raw.doorPort) && (raw.doorPort as number) > 0 && (raw.doorPort as number) < 65536 ? { doorPort: raw.doorPort } : {}),
     ...(typeof raw.handsModel === 'string' && raw.handsModel ? { handsModel: raw.handsModel } : {}),
-    ...(isSafetyLevel(raw.safetyLevel) ? { safetyLevel: raw.safetyLevel } : {}),
+    ...(isSafetyLevel(raw.safetyLevel) ? { safetyLevel: localLevel(raw.safetyLevel) } : {}),
     ...(raw.unattendedPolicyRevision === UNATTENDED_POLICY_REVISION ? { unattendedPolicyRevision: UNATTENDED_POLICY_REVISION } : {}),
     ...(Array.isArray(raw.approvalRefusals) ? { approvalRefusals: raw.approvalRefusals.filter(isApprovalRefusal).slice(-MAX_APPROVAL_REFUSALS) } : {}),
     // a grant 0.1.37 kept for the "app" "Done. Screen now:" (the mis-read head line) names nothing — dropped
@@ -1587,6 +1588,16 @@ export default class NanomuseCloud extends Service {
   }
 
   // ---- the update check (B5) -------------------------------------------------------
+
+  /**
+   * The newest build for each kind of device, as far as this app and the account's servers know:
+   * the server is usually the first to be updated, and an older app cannot know of its successor.
+   */
+  private async newestBuilds(): Promise<Builds> {
+    const servers = this.hub.devices.filter((d) => d.online && d.actions.includes('chat.send'))
+    const told = await Promise.all(servers.map((d) => this.hub.call(d.id, 'info', {}, { timeoutMs: 5000 }).catch(() => undefined)))
+    return told.reduce<Builds>((all, body) => newestOf(all, (body?.release as { builds?: Builds } | undefined)?.builds), RELEASE.builds ?? {})
+  }
 
   /**
    * The newest release against what runs here; cached a day unless `force`, an hour when
@@ -3408,7 +3419,6 @@ export default class NanomuseCloud extends Service {
       notices: this.notices,
       approvals: this.approvalDesk.list(),
       safetyLevel: this.safetyLevel,
-      safetyUnattendedNeedsOptIn: this.isUnattended() && !this.unattendedFirstUse,
       approvalRefusals: this.currentApprovalRefusals().map(({ id, tool, reason, at }) => ({ id, tool, reason, at })),
       holds: this.holdDesk.list(),
       grants: this.state.grants ?? [],
@@ -3910,12 +3920,13 @@ export default class NanomuseCloud extends Service {
   /**
    * A clip drawn here goes to the account for its other devices (relay 0.29): the file by its
    * hash, then the profile's `clips` with this mood added to what the account already lists.
-   * Signed out, or on a relay that keeps no files, nothing is sent; the clip stays here.
+   * It travels whether or not the relay keeps a record of the turns. Signed out, or on a relay
+   * that knows no files, nothing is sent; the clip stays here.
    */
   private async shareClip(mood: MotionMood, bytes: Uint8Array): Promise<void> {
     const token = await this.token()
     const face = this.faceId()
-    if (!token || !this.state.account || !face || !this.state.account.contribute?.record?.on) return
+    if (!token || !this.state.account || !face || !this.state.account.contribute?.record) return
     const sha256 = createHash('sha256').update(bytes).digest('hex')
     if (!(await this.relay.hasBlob(token, sha256))) await this.relay.putBlob(token, sha256, 'video/mp4', bytes)
     // the face may have moved on while the clip was drawn: then it is not this face's clip any more
@@ -5346,6 +5357,12 @@ export default class NanomuseCloud extends Service {
     if (!['up', 'down', ''].includes(vote)) return false
     const reason = String(body.reason ?? '')
     if (reason && !['wrong', 'unhelpful', 'unsafe', 'slow', 'other'].includes(reason)) return false
+    // the reply itself carries the mark, on every device; the runtime learns from it there
+    const mid = String(body.mid ?? '').slice(0, 80)
+    const messageId = String(body.message ?? '').slice(0, 200)
+    if (mid || messageId) {
+      void this.sync?.vote(sessionId, { mid, message: messageId }, vote as Vote, reason).catch((error: unknown) => this.ctx.logger.warn('nanomuse: thumb not kept: %s', message(error)))
+    }
     this.events.add('turn.feedback', { vote: vote || 'none', ...(reason ? { reason } : {}), turn_no: turnNo }, where)
     return true
   }
@@ -5644,13 +5661,19 @@ export default class NanomuseCloud extends Service {
         if (!this.asks.answer(String(body.id ?? ''), answer)) return send(res, 404, { error: { code: 'not_found', message: 'that question is no longer waiting' } })
         return send(res, 204)
       }
+      if (req.method === 'GET' && route === '/versions') return send(res, 200, { builds: await this.newestBuilds() })
       if (req.method === 'GET' && route === '/update') return send(res, 200, await this.update(url.searchParams.get('force') === '1'))
       if (req.method === 'GET' && route === '/approvals') return send(res, 200, { approvals: this.approvalDesk.list() })
       if (req.method === 'POST' && route === '/safety-level') {
         const body = await json(req)
-        if (!isSafetyLevel(body.level)) return send(res, 400, { error: { code: 'bad_safety_level', message: 'Invalid safety level' } })
-        await this.setSafetyLevel(body.level)
+        if (!LOCAL_LEVELS.some((level) => level === body.level)) return send(res, 400, { error: { code: 'bad_safety_level', message: 'Invalid safety level' } })
+        await this.setSafetyLevel(localLevel(body.level))
         return send(res, 204)
+      }
+      if (req.method === 'GET' && route === '/feedback') {
+        const sessionId = url.searchParams.get('session') ?? ''
+        const allowed = sessionId && this.scheduleSessionAccess('nanomuse-feed')(sessionId)
+        return send(res, 200, { votes: allowed ? this.sync?.votesIn(sessionId) ?? {} : {} })
       }
       if (req.method === 'POST' && route === '/feedback') {
         const body = await json(req)
@@ -5757,22 +5780,21 @@ export default class NanomuseCloud extends Service {
         const body = await json(req)
         return send(res, 200, await this.serialize(() => this.removeProvider(String(body.id ?? ''))))
       }
-      if (req.method === 'GET' && route === '/model-roles') {
+      if (req.method === 'GET' && route === '/server-models') {
         const token = await this.token()
-        // signed out, or a relay without the choice: the section stays away
+        // signed out, or a relay without a runtime behind it: the section stays away
         if (!token) return send(res, 200, { on: false })
         try {
-          return send(res, 200, await this.relay.modelRoles(token))
+          return send(res, 200, await this.relay.modelsPage(token))
         } catch (error: unknown) {
           if (error instanceof RelayError && (error.status === 404 || error.status === 405)) return send(res, 200, { on: false })
           throw error
         }
       }
-      if (req.method === 'POST' && route === '/model-roles') {
+      if (req.method === 'POST' && route === '/server-models') {
         const token = await this.token()
         if (!token) throw new RelayError(401, 'signed_out', 'Sign in first')
-        const body = await json(req)
-        return send(res, 200, await this.relay.modelRoles(token, { role: String(body.role ?? ''), source: String(body.source ?? ''), model: String(body.model ?? '') }))
+        return send(res, 200, await this.relay.modelsPage(token, await json(req, 32 * 1024)))
       }
       if (req.method === 'GET' && route === '/providers/sync/state') {
         return send(res, 200, await this.providerSync.refreshState())

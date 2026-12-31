@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import sqlite3
+import sys
 import tomllib
 from collections.abc import Coroutine
 from datetime import datetime
@@ -21,7 +22,7 @@ from rich.markup import escape as rich_escape
 from rich.prompt import Prompt
 from rich.table import Table
 
-from nanomuse import __version__
+from nanomuse import __version__, release
 from nanomuse.channels.cli import channels_app
 from nanomuse.chatgpt_cli import chatgpt_app
 from nanomuse.config import (
@@ -67,7 +68,12 @@ config_app = typer.Typer(help="Configuration helpers.", no_args_is_help=True)
 phone_app = typer.Typer(
     help="The phone: traces of what the GUI operator saw and did.", no_args_is_help=True
 )
+confirm_app = typer.Typer(
+    help="Face ID, passkey or PIN for buying and deleting for good: the way out when all are lost.",
+    no_args_is_help=True,
+)
 app.add_typer(goals_app, name="goals")
+app.add_typer(confirm_app, name="confirm")
 app.add_typer(reminders_app, name="reminders")
 app.add_typer(triggers_app, name="triggers")
 app.add_typer(memory_app, name="memory")
@@ -86,7 +92,7 @@ console = Console()
 
 def _version_flag(value: bool) -> None:
     if value:
-        console.print(f"nanomuse {__version__}")
+        console.print(f"nanomuse {__version__}, build {release.BUILD}")
         raise typer.Exit()
 
 
@@ -111,7 +117,10 @@ def _root(
 
 ConfigOpt = Annotated[Path | None, typer.Option("--config", "-c", help="Path to config.toml")]
 AutoOpt = Annotated[
-    bool, typer.Option("--auto", help="Sentinel auto mode: approve everything (unattended)")
+    bool,
+    typer.Option(
+        "--auto", help="Decide independently: ask only before sending, buying, deleting for good"
+    ),
 ]
 ThinkOpt = Annotated[bool, typer.Option("--show-thinking", help="Show the model's reasoning")]
 
@@ -197,7 +206,8 @@ def _banner(settings: Settings) -> None:
     )
     if settings.sentinel.mode == "auto":
         console.print(
-            "[bold red]⚠ auto mode: the Sentinel will approve every action without asking.[/bold red]"
+            "[bold]Independent: Puck decides by itself and asks only before it sends, buys or "
+            "deletes for good.[/bold]"
         )
 
 
@@ -289,14 +299,9 @@ async def _slash(cmd: str, muse) -> bool:  # noqa: ANN001
     elif name == "permissions":
         grants = muse.sentinel.active_grants()
         if not grants:
-            console.print("[dim]no standing permissions[/dim]")
+            console.print("[dim]no device may use this computer without asking[/dim]")
         for g in grants:
-            until = {
-                "conversation": "this conversation",
-                "session": "until restart",
-                "always": "always",
-            }.get(g.scope, f"until {_local_time(g.to_dict()['expires_at'] or '')}")
-            console.print(f"  [cyan]{g.key}[/cyan]  {until}")
+            console.print(f"  [cyan]{g.key}[/cyan]")
     elif name == "revoke":
         if muse.sentinel.revoke(arg.strip()):
             console.print(f"[dim]revoked {arg.strip()}[/dim]")
@@ -342,8 +347,9 @@ def daemon(
     interval: Annotated[int, typer.Option(help="Seconds between passes")] = 3600,
     once: Annotated[bool, typer.Option("--once", help="Run one pass and exit")] = False,
 ) -> None:
-    """Keep advancing active goals in the background (Sentinel auto mode)."""
-    settings = _settings(config, auto=True)
+    """Keep advancing active goals in the background, at the level the settings name. Nobody
+    can answer here, so a step that needs a yes is left out and reported."""
+    settings = _settings(config)
 
     async def _loop() -> None:
         from nanomuse.app import NanoMuseApp
@@ -410,6 +416,17 @@ def serve(
             "folder you can write to, or set server.token in config.toml."
         )
         raise typer.Exit(1) from exc
+
+
+@app.command(hidden=True)
+def helper() -> None:
+    """Carry out steps for a Puck server on this computer. Puck's app starts it and talks with it
+    over standard input and output (nanomuse/helper/__main__.py)."""
+    from nanomuse.helper.__main__ import main
+
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)  # a command still running holds nothing up
 
 
 # ============================================================================ goals
@@ -1389,8 +1406,10 @@ def memory_clear(
 # ============================================================================ skills
 def _skills(config: Path | None):  # noqa: ANN202
     from nanomuse.skills import SkillLibrary
+    from nanomuse.skills.optional import settle
 
     s = _settings(config)
+    settle(s)
     return s, SkillLibrary(s.skills, own_dir=s.skills_dir)
 
 
@@ -1509,7 +1528,7 @@ def _set_skill(name: str, enabled: bool, config: Path | None) -> None:
         console.print(f"[red]no skill named '{name}'[/red]")
         raise typer.Exit(1)
     data = load_app_settings(s.data_dir)
-    data["skills"] = {"disabled": list(s.skills.disabled)}
+    data["skills"] = lib.choices()
     save_app_settings(s.data_dir, data)
     console.print(f"[green]{name} is {'on' if enabled else 'off'}[/green]")
 
@@ -1599,6 +1618,18 @@ def _local_time(ts: str) -> str:
         return ts[11:19]
 
 
+@confirm_app.command("reset")
+def confirm_reset(config: ConfigOpt = None) -> None:
+    """End the setup when PIN, passkeys and paired apps are all lost. It takes this machine: no
+    app and no key of Puck can do it. Restart Puck afterwards."""
+    from nanomuse.confirm import request_reset
+
+    if request_reset(_settings(config).data_dir):
+        console.print("Done. Restart Puck now; then a plain yes in the app is enough again.")
+    else:
+        console.print("Nothing is set up here.")
+
+
 @app.command()
 def audit(
     config: ConfigOpt = None,
@@ -1615,6 +1646,38 @@ def audit(
             console.print_json(json.dumps(e, ensure_ascii=False))
     else:
         _print_audit(entries)
+
+
+@app.command()
+def usage(
+    config: ConfigOpt = None,
+    days: Annotated[float, typer.Option("--days", min=0, help="How far back; 0 for all")] = 7,
+    as_json: Annotated[bool, typer.Option("--json", help="The single calls as JSON lines")] = False,
+) -> None:
+    """Tokens, the share read from the cache and the times, per model and kind of call."""
+    from nanomuse.llm import usage_log
+
+    lines = usage_log.read(_settings(config).data_dir / usage_log.FILE, days)
+    if as_json:
+        for line in lines:
+            typer.echo(json.dumps(line, ensure_ascii=False))
+        return
+    if not lines:
+        typer.echo("No model calls were recorded in this time.")
+    # sentences, not a table: a screen reader reads them in one go
+    for e in usage_log.summary(lines):
+        said = [f"{e['calls']:,} {'call' if e['calls'] == 1 else 'calls'}"]
+        cached = e["cached_percent"]
+        said.append(
+            f"{e['in']:,} tokens in, "
+            + ("cache not reported" if cached is None else f"{cached} percent from the cache")
+        )
+        said.append(f"{e['out']:,} tokens out")
+        if e["first_word_s"] is not None:
+            said.append(f"first word after {e['first_word_s']} seconds")
+        if e["total_s"] is not None:
+            said.append(f"whole answer after {e['total_s']} seconds")
+        typer.echo(f"{e['model']}, {e['kind']}: {'; '.join(said)}.")
 
 
 # ============================================================================ config
@@ -1794,7 +1857,7 @@ def phone_trace(
 @app.command()
 def version() -> None:
     """Print the version."""
-    console.print(f"nanomuse {__version__}")
+    console.print(f"nanomuse {__version__}, build {release.BUILD}")
 
 
 @app.command("watch-stdio", hidden=True)
@@ -1958,6 +2021,17 @@ async def _doctor(settings: Settings, check_model: bool) -> None:
                 if settings.sandbox.mode == "bwrap"
                 else "commands run unboxed; on Linux, `apt install bubblewrap` gives each one its own namespace"
             ),
+        )
+
+    from nanomuse import fence
+
+    way = fence.state()
+    if way.state != "none":
+        near = f", released: {', '.join(way.may_reach)}" if way.may_reach else ""
+        line(
+            {"on": not way.ignored, "failed": False}.get(way.state),
+            f"commands and the home network: {way.state}{near}",
+            fence.notice(),
         )
 
     if app_ is None:

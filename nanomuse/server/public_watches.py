@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from nanomuse.server import public_feed, public_sources
 from nanomuse.server.context_sources import ContextSample, preview
-from nanomuse.server.events import MAIN_THREAD
+from nanomuse.server.events import MAIN_THREAD, learnable
 from nanomuse.server.preparations import Source, fingerprint
 from nanomuse.server.waiting import personal_message
 from nanomuse.server.watch_discovery import (
@@ -165,6 +165,37 @@ def observe_text(state: dict[str, Any], text: str, *, turn: str, now: datetime) 
     return True
 
 
+def take_over(state: dict[str, Any], given: list[Any]) -> list[str]:
+    """What a phone followed itself before the server did it. One word for each entry:
+    ``taken``, ``known`` (here already, whatever became of it here), ``full`` or ``invalid``.
+    Asked twice, the second time everything is known."""
+    rows = state.setdefault("watches", {})
+    said = []
+    for item in given:
+        try:
+            kind, status = str(item["kind"]), str(item["status"])
+            row = _row(kind, normalize_watch(kind, str(item["target"])[:512]), status)
+        except (KeyError, TypeError, ValueError):
+            said.append("invalid")
+            continue
+        if item.get("origin") in ("chat", "recurring", "connected"):
+            row["origin"] = item["origin"]
+        if status not in ("active", "paused", "suggested") or (
+            kind == "scholar_profile" and status == "active"
+        ):
+            said.append("invalid")
+        elif row["id"] in rows:
+            said.append("known")
+        elif not _capacity(rows, row):
+            said.append("full")
+        else:
+            rows[row["id"]] = row
+            said.append("taken")
+    if "taken" in said:
+        state["generation"] = uuid.uuid4().hex
+    return said
+
+
 async def refresh_row(
     row: dict[str, Any], now: datetime, redact: Callable[[str], str] | None = None
 ) -> None:
@@ -312,6 +343,41 @@ class PublicWatches:
         self.service.wake()
         return self.view()
 
+    def act(self, body: dict[str, Any]) -> dict[str, Any]:
+        """One change from a phone of the account (``/v1/me/watches``): the view afterwards,
+        with ``error`` when it was refused, or ``results`` for a list it hands over."""
+        if body.get("op") == "take_over":
+            given = body.get("watches")
+            if not isinstance(given, list) or len(given) > 600:
+                raise ValueError("watches is a list")
+            scope = self.service._chat_followup_scope()
+            if not scope:
+                raise ValueError("The current chat account is still changing.")
+            state = self._load(scope)
+            results = take_over(state, given)
+            if "taken" in results:
+                self._save(scope, state)
+                self.owner.next_poll = 0
+                self.service.wake()
+            return {**self.view(), "results": results}
+        if body.get("op") != "edit":
+            raise ValueError("unknown op")
+        target, on = str(body.get("target") or ""), body.get("enabled")
+        if len(target) > 512:
+            raise ValueError("The target is too long.")
+        try:
+            view = self.configure(
+                str(body.get("revision") or ""),
+                enabled=on if isinstance(on, bool) else None,
+                kind=str(body.get("kind") or ""),
+                target=target,
+                watch_id=str(body.get("watch_id") or ""),
+                action=str(body.get("action") or ""),
+            )
+        except ValueError as exc:
+            return {**self.view(), "error": str(exc)}
+        return {**view, "error": ""}
+
     def observe_connected(
         self, scope: str, samples: Iterable[ContextSample], now: datetime
     ) -> None:
@@ -338,7 +404,7 @@ class PublicWatches:
             return
         cutoff = max(state.get("discover_after", 0), (now - timedelta(days=30)).timestamp())
         edited = False
-        for event in self.service.threads[MAIN_THREAD].timeline.events[-120:]:
+        for event in learnable(self.service.threads[MAIN_THREAD].timeline.events[-120:]):
             if not personal_message(event) or not event.get("id") or not event.get("text"):
                 continue
             try:

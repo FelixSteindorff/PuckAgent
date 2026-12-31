@@ -111,16 +111,19 @@ output_usd_per_million = 0
 # Sentinel: the gatekeeper between the agent and the world.
 # ------------------------------------------------------------------------------
 [sentinel]
-# ask    : safe/moderate actions run freely, sensitive ones need your approval (default)
-# strict : moderate AND sensitive actions need approval
-# auto   : skip routine approvals, with the existing warnings and private-data checks
-# unattended_local : skip routine approvals for locally requested tasks
+# How often Puck asks. The app has the same choice; what is chosen there goes before this line.
+# strict : cautious, asks before it changes anything or gives something out
+# ask    : balanced, asks for commands, screens and changing what was there before (default)
+# auto   : independent, decides for itself and reports afterwards
+# Sending, publishing, buying and deleting for good are asked about every time, at every level.
 mode = "ask"
-always_ask_tools = ["send_email", "shell"]
+# For experts, by tool name (globs). A tool in always_ask_tools asks every time, one in
+# always_allow_tools only for the things that are asked about every time.
+always_ask_tools = []
 always_allow_tools = []
 deny_tools = []
-# Once the agent has read private data (email, memories, files outside the
-# workspace) it may only reach these hosts without asking.
+# Once the agent has read private data (email, memories, files outside the workspace), passing
+# something on to another host than these is a question of its own, at every level.
 egress_allowlist = [
   "duckduckgo.com", "*.duckduckgo.com",
   "wikipedia.org", "*.wikipedia.org",
@@ -225,13 +228,26 @@ provider = "duckduckgo"               # duckduckgo | brave | tavily | serply | y
 # base_url = "http://127.0.0.1:8080"    # searxng
 # fallback = false                      # a failed search fails instead of going to DuckDuckGo
 
+[connectors.weather]
+# The weather tool: forecasts from Open-Meteo, official warnings for Germany (Bright Sky, with
+# the data of the German Weather Service) and the USA (National Weather Service). No key.
+enabled = true
+units = "auto"                        # auto | metric | imperial
+# Each address may be a server of your own; "" leaves that country's warnings out.
+# forecast_url = "https://api.open-meteo.com"
+# geocoding_url = "https://geocoding-api.open-meteo.com"
+# warnings_de_url = "https://api.brightsky.dev"
+# warnings_us_url = "https://api.weather.gov"
+
 [skills]
 # How a job is done, written down once: folders with a SKILL.md (the Agent Skills format).
-# Eleven are built in; yours go in <data_dir>/skills (or `dir`), and a folder with the same
+# Twelve are built in; yours go in <data_dir>/skills (or `dir`), and a folder with the same
 # name as a built-in replaces it. In chat, "/trip-plan Kyoto in November" runs one.
 enabled = true
 # dir = "~/my-skills"
 # disabled = ["inbox-triage"]        # built-in skills to leave out of the model's list
+# on = ["amap"]                      # the five for services in China are off until you want
+#                                    # them: amap, feishu, kuaidi100, tencent-meeting, train-tickets
 
 [sandbox]
 # Linux + bubblewrap (apt install bubblewrap): every shell / python_execute call runs in its
@@ -245,6 +261,12 @@ mode = "auto"
 # share_read_only = ["~/.nvm"]        # e.g. node and the Feishu CLI (lark-cli), see docs/showcase.md
 # share = ["~/.lark-cli"]             # and its login
 
+# [network]
+# Only in the server's container (server/docker-compose.yml): keep the agent's commands and
+# connector programs out of the home network, but for the addresses named. Read at the start.
+# guard_commands = true
+# commands_may_reach = ["192.168.1.20:8123", "192.168.1.0/28"]
+
 [triggers]
 # Work that starts when something happens (set in chat or under Upcoming): a mail trigger
 # has the inbox looked at this often; a webhook refuses deliveries closer together than this.
@@ -253,7 +275,8 @@ hook_min_seconds = 10
 
 [browser]
 enabled = false          # pip install "nanomuse[browser]" && playwright install chromium
-headless = true
+captcha_help = false     # for people who cannot see a captcha: the agent tries one when asked (docs/browser.md)
+headless = true          # false: with a window, on a virtual screen (Xvfb) where there is no desktop
 timeout_ms = 30000
 
 # ------------------------------------------------------------------------------
@@ -301,6 +324,17 @@ settle_s = 0.6           # pause after each action before the next screenshot
 # model = ""                        # empty → the catalogue's default (wan2.2-i2v-flash)
 # base_url = ""
 # api_key = "{{vault:VIDEO_API_KEY}}"
+#
+# [listen]                          # recognising speech, any service with /v1/audio/transcriptions
+# model = ""                        # empty → off
+# base_url = ""
+# api_key = ""
+#
+# [speak]                           # reading aloud, any service with /v1/audio/speech
+# model = ""
+# base_url = ""
+# api_key = ""
+# voice = ""                        # empty → the service's own choice
 
 # ------------------------------------------------------------------------------
 # MCP servers: reuse the ecosystem instead of writing connectors.
@@ -316,6 +350,13 @@ settle_s = 0.6           # pause after each action before the next screenshot
 # url = "http://localhost:8000/mcp"
 # risk = "sensitive"
 # reads_private_data = true
+#
+# Something very personal, an archive of old conversations say: only when you ask in the chat.
+# [[mcp.servers]]
+# name = "archive"
+# url = "http://localhost:8100/mcp"
+# risk = "safe"
+# only_when_asked = true           # docs/configuration.md, "Only when you ask"
 #
 # 高德地图 (Amap): places, routes, weather, distance; twelve tools, no browser, no phone.
 # Get a key at https://console.amap.com (Web 服务), keep it in the vault

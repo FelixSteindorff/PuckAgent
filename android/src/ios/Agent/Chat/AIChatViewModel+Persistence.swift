@@ -305,6 +305,7 @@ extension AIChatViewModel {
                     // range so compact-marker resolution can map raw[i] back
                     // to this merged UI row even when i is mid-stream.
                     let continuation = raw.toChatMessage(mediaResolver: resolver, showThinking: showThinking)
+                    continuation.nmAnswer(of: raw, in: assistant) // nanoMuse: a thumb belongs to this row
                     let textParts = raw.parts.compactMap { if case .text(let s) = $0 { return s }; return nil }
                     let textBlockSummary = continuation.blocks.enumerated().compactMap { (i, b) -> String? in
                         guard b.kind == .text else { return nil }
@@ -348,6 +349,7 @@ extension AIChatViewModel {
                     msg.sourceSortOrder = raw.sortOrder
                     msg.lastSourceSortOrder = raw.sortOrder
                     msg.nmFromDevice = nmOrigin // nanoMuse: C8 caption
+                    msg.nmAnswer(of: raw) // nanoMuse: a thumb belongs to this row
                     // nanoMuse: a remote reply landing inside this phone's turn (by time) is shown
                     // there but does not take the turn over — later local rows and tool results
                     // keep folding into the local assistant message.
@@ -371,7 +373,9 @@ extension AIChatViewModel {
             }
             currentAssistant = nil
             let msg = raw.toChatMessage(mediaResolver: resolver, showThinking: showThinking)
+            msg.nmVoice = NanoMuseVoiceNote(raw) // nanoMuse: a voice message, which may have no words yet
             if msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               msg.nmVoice == nil, // nanoMuse:
                msg.attachments.isEmpty,
                msg.blocks.isEmpty {
                 continue

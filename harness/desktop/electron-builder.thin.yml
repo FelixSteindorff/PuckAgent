@@ -1,0 +1,56 @@
+# electron-builder: the thin desktop app (docs/desktop-thin.md, src/thin/). A program
+# beside the one of electron-builder.yml: own id, name, command and data folder, no dsh, no agent. The helper that carries out
+# steps on this computer comes from scripts/desktop-app/build-helper.py.
+# `npm run dist:thin` here, or release/linux-preview.sh, which also installs it for one user.
+appId: io.github.felixsteindorff.puck.preview
+productName: Puck
+copyright: GPL-3.0-or-later · the nanoMuse community
+directories:
+  output: dist/thin
+  buildResources: resources
+extraMetadata:
+  name: puck-preview
+  productName: Puck
+  description: "The Puck on your own server, in a window of its own."
+  main: out/thin/main.js
+  desktopName: puck-preview.desktop
+# file by file: what the thin app loads and nothing else. tests/thin.test.mjs compares the list with
+# the imports. The packages of package.json belong to the other app.
+files:
+  - package.json
+  - out/thin/**
+  - out/accessibility.js
+  - out/autostart.js
+  - out/installed.js
+  - out/log-rotate.js
+  - out/navigation.js
+  - out/private-json.js
+  - out/window-permissions.js
+  - resources/thin/**
+  - resources/logo.png
+  - resources/app-icon.png
+  - "!node_modules/**"
+extraResources:
+  - from: ../../nanomuse/version.json
+    to: version.json
+  - from: helper
+    to: helper
+electronLanguages: [en-US, de, zh-CN]
+asar: true
+# the program is this app and nothing else: no Node on the command line, no code beside the archive
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+npmRebuild: false
+nodeGypRebuild: false
+publish: null
+linux:
+  target:
+    - target: tar.gz
+  executableName: puck-preview
+  artifactName: Puck-Preview-${version}-linux-${arch}.${ext}
+  category: Utility
+  icon: resources/icons
+  synopsis: the Puck on your own server, in a window of its own

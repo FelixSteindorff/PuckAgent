@@ -4,6 +4,8 @@ dist/
 # staged by scripts/prepare-dsh.mjs and scripts/desktop-app/build-runtime.py --target
 dsh/
 runtime/
+# scripts/desktop-app/build-helper.py
+helper/
 # the macOS helper app, built by mac/computer-use/build.sh
 mac/computer-use/build/
 *.log

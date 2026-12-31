@@ -13,7 +13,8 @@ import asyncio
 import json
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,78 @@ GOAL_SHADOW_UNKNOWN_NOTICE = (
 
 def new_id(prefix: str = "e") -> str:
     return f"{prefix}_{uuid.uuid4().hex[:10]}"
+
+
+def learnable(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What Puck may take up by itself, for the Feed, ideas, interests and check-ins: all but
+    what stays in its conversation (an MCP server's ``only_when_asked``)."""
+    return [e for e in events if not e.get("stays_here")]
+
+
+#: after this long without a word between the person and Puck, what stayed in the conversation
+#: is over: the next message begins an ordinary part
+PAUSE = timedelta(minutes=60)
+
+
+def _between_them(event: dict[str, Any]) -> bool:
+    """A step of what the person and Puck do together: their message, the reply, a tool. What
+    came by itself or from a task of another device is none."""
+    return (
+        event.get("type") in ("user", "assistant", "tool")
+        and not event.get("source")
+        and event.get("via", "call") == "call"  # said on a call is between them too
+    )
+
+
+def _time(event: dict[str, Any]) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(event.get("ts") or "")).astimezone()
+    except ValueError:
+        return None
+
+
+def stays_open(events: Sequence[dict[str, Any]]) -> bool:
+    """Whether the conversation is in a part that stays in it: its latest message says so."""
+    for event in reversed(events):
+        if event.get("type") in ("user", "assistant") and event.get("source") != "background":
+            return bool(event.get("stays_here"))
+    return False
+
+
+def pause_over(events: Sequence[dict[str, Any]], now: datetime | None = None) -> bool:
+    """Whether the person and Puck have been silent for :data:`PAUSE` after ``events``."""
+    now = now or datetime.now().astimezone()
+    for event in reversed(events):
+        if _between_them(event) and (at := _time(event)) is not None:
+            return now - at >= PAUSE
+    return True
+
+
+def join_stays(events: list[dict[str, Any]], new: dict[str, Any], marked: bool, busy: bool) -> None:
+    """Give a message that came from another device its place among the parts that stay here.
+    ``marked``: that device says it belongs to one. ``busy``: such a part is being worked on,
+    so no pause ends it."""
+    at = next(i for i, e in enumerate(events) if e is new)
+    if not marked:
+        ends = new["type"] == "user" and not busy and pause_over(events[:at], _time(new))
+        if stays_open(events[:at]) and not ends:
+            new["stays_here"] = True
+        return
+    new["stays_here"] = True
+    if new["type"] == "assistant":
+        # the question was on its way before the tool was used, so it came without the mark
+        for event in reversed(events[:at]):
+            if event.get("source") != "background":
+                event["stays_here"] = True
+                if event.get("type") == "user":
+                    break
+    for i in range(at + 1, len(events)):
+        event = events[i]
+        if event.get("source") == "background":
+            continue
+        if event.get("type") == "user" and pause_over(events[:i], _time(event)):
+            break
+        event["stays_here"] = True
 
 
 # how long a timeline waits for the next event before writing itself: a turn produces
@@ -206,6 +279,8 @@ class EventBus:
 
     def __init__(self) -> None:
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+        #: told in the moment, before anything else happens: for the call that is on
+        self.listeners: list[Callable[[dict[str, Any]], None]] = []
 
     def subscribe(self) -> asyncio.Queue[dict[str, Any]]:
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=1000)
@@ -225,6 +300,11 @@ class EventBus:
         return len(self._subscribers)
 
     def publish(self, message: dict[str, Any]) -> None:
+        for listener in list(self.listeners):
+            try:
+                listener(message)
+            except Exception:  # noqa: BLE001 - the chat goes on whatever a call makes of it
+                logger.exception("a listener on the event bus failed")
         for q in list(self._subscribers):
             try:
                 q.put_nowait(message)

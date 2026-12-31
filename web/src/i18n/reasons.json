@@ -1,0 +1,30 @@
+{
+  "about": "How the server words what it asks: the fixed part of each sentence is found with `like` and said as `say`, whose translations stand in the dictionaries beside this file. A part listed in `words` is such a sentence itself. scripts/reasons_json.py makes the iPhone's copy from both; `like` keeps to what JavaScript, Python and Swift read alike.",
+  "shapes": [
+    { "like": "^'([^']+)' is in always_ask_tools$", "say": "{tool} is on your always-ask list", "parts": ["tool"] },
+    { "like": "^'([^']+)' is in always_allow_tools$", "say": "{tool} is on your always-allow list", "parts": ["tool"] },
+    { "like": "^'([^']+)' is in sentinel\\.deny_tools$", "say": "{tool} is switched off in your settings", "parts": ["tool"] },
+    { "like": "^private data was read earlier in this conversation and '([^']+)' can send data to (.+), which is not on sentinel\\.egress_allowlist$", "say": "private data was read earlier in this conversation, and {tool} could send it to {target}, which is not on your allowed list", "parts": ["tool", "target"], "words": ["target"] },
+    { "like": "^command looks dangerous: (.+)$", "say": "command looks dangerous: {what}", "parts": ["what"], "words": ["what"] },
+    { "like": "^code (.+)$", "say": "the script {what}", "parts": ["what"], "words": ["what"] },
+    { "like": "^the same call already ran in this conversation: (.+)$", "say": "the same step already ran in this conversation: {step}", "parts": ["step"] },
+    { "like": "^the same call may already have run in this conversation, its outcome is unknown: (.+)$", "say": "the same step may already have run in this conversation, and how it ended is not known: {step}", "parts": ["step"] },
+    { "like": "^Your earlier reason for declining this permission: (.+)$", "say": "your reason when you said no before: {reason}", "parts": ["reason"] },
+    { "like": "^the words under the cursor say: (.+)$", "say": "the button says: {words}", "parts": ["words"] },
+    { "like": "^this step touches (.+); paying, transferring, sending or deleting is not undone by pressing back$", "say": "this step touches {words}. Paying, transferring, sending or deleting is not undone by going back", "parts": ["words"] },
+    { "like": "^(.+) is a command to the machine, not an application$", "say": "{name} is a command to the computer, not an app", "parts": ["name"] },
+    { "like": "^not in the address book: (.+)$", "say": "not in your contacts: {who}", "parts": ["who"] },
+    { "like": "^(.+) is not in the address book$", "say": "not in your contacts: {who}", "parts": ["who"] },
+    { "like": "^(.+) asks whether it may do this$", "say": "{name} asks whether it may do this", "parts": ["name"] },
+    { "like": "^asked by another device \\((.+)\\)$", "say": "asked by another device ({name})", "parts": ["name"] }
+  ],
+  "labels": [
+    { "like": "^Working on your goal: (.*)$", "say": "Working on your goal: {title}", "parts": ["title"] },
+    { "like": "^Check-in: (.*)$", "say": "Check-in: {title}", "parts": ["title"] },
+    { "like": "^Reminder: (.*)$", "say": "Reminder: {title}", "parts": ["title"] },
+    { "like": "^Routine: (.*)$", "say": "Routine: {title}", "parts": ["title"] },
+    { "like": "^New mail: (.*)$", "say": "New mail: {title}", "parts": ["title"] },
+    { "like": "^Coming up: (.*)$", "say": "Coming up: {title}", "parts": ["title"] },
+    { "like": "^Webhook: (.*)$", "say": "Webhook: {title}", "parts": ["title"] }
+  ]
+}

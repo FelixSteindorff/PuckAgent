@@ -24,7 +24,7 @@ Meta 的 Muse 提供了这类智能体的一种产品形态。以下列出 nanoM
 
 目前支持按计划检查目标、在 App 关闭后执行例程，以及每天早上生成动态。`nanomuse/triggers/` 已提供四种触发条件：新邮件、即将开始的日历事件、webhook（其他程序发送的事件通知）和账号下的设备上线。后续希望智能体能在定时任务之外发现有用信息，并判断是否值得提醒你。
 
-- 模块：`nanomuse/goals/`、`nanomuse/triggers/`、`nanomuse/nudges.py`，手机的 `io.github.nanomuse.feed` 和 `goals`。
+- 模块：`nanomuse/goals/`、`nanomuse/triggers/`，手机的 `io.github.nanomuse.feed` 和 `goals`。
 - 相关文档：[every-device.md](every-device.md)，介绍提醒如何到达你当前使用的设备。
 - 首项任务已完成：`nanomuse/triggers/store.py` 已加入第四种触发器 `device`，通过 hub 的 `devices` 消息识别设备上线，沿用其他触发器的接口。`arrivals()` 用首条设备列表建立初始状态，仅在设备真正由离线变为在线时触发；`MuseService.device_came_online` 执行匹配任务，并生成「设备上线：…」动态。此功能受 hub 开关控制，测试见 `tests/test_triggers.py` 和 `tests/test_server.py`。下一步是在定时计划之外发现值得提醒的事项。
 
@@ -65,7 +65,7 @@ App 提供英文和中文。Android 还沿用了上游的十五种其他语言�
 ## 后续计划 {#next}
 
 - 公开评测集。把收集到的屏幕操作失败案例整理为固定的手机和电脑任务，以展示站的模拟手机为测试环境，见 [showcase.md](showcase.md) 和 `demo/mobilegym/`。每次发布提供可比较的结果。
-- 自有屏幕操作模型。使用用户通过「数据控制」自愿贡献的轨迹训练，见 [privacy.md](privacy.md)，再用评测集衡量效果。目标是规模较小、开放模型权重、擅长中文 App 的模型。
+- 自有屏幕操作模型。使用公开数据集中的轨迹训练，Puck 不向用户收集轨迹，见 [privacy.md](privacy.md)，再用评测集衡量效果。目标是规模较小、开放模型权重、擅长中文 App 的模型。
 - 记忆来源记录。每条事实标注写入模型、时间和确定程度，使错误可追溯，不确定的信息也能明确标示。
 - 可分享的技能。目前技能只是 `nanomuse/skills/` 中的文件夹。后续希望支持通过链接安装和分享，并清楚声明执行风险。
 - 支持更多设备。浏览器扩展可在已登录的浏览器中操作，手表可提供快捷入口，汽车和家庭设备也可接入。这些设备都作为现有 hub 的新客户端，见 [hub.md](hub.md)。

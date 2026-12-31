@@ -794,7 +794,7 @@ export const harnessGerman: Record<string, Record<string, string>> = {
   'feedback': {
     'action.like': 'Gute Antwort',
     'action.likeActive': 'Bewertung entfernen',
-    'action.dislike': 'Keine gute Antwort',
+    'action.dislike': 'Schlechte Antwort',
     'action.dislikeActive': 'Bewertung entfernen',
     'dialog.title': 'Rückmeldung senden',
     'dialog.categories': 'Art der Rückmeldung',

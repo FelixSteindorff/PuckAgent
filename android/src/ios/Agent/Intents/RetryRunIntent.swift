@@ -89,7 +89,7 @@ struct RetryRunIntent: AppIntent {
                     source: "RetryRunIntent.eager.earlyReturnNoUserMessages")
             }
             return .result(
-                value: SendPromptResult(sessionId: session.id, modelName: "N/A", status: "Error", isNewSession: false),
+                value: SendPromptResult(sessionId: session.id, status: "Error", isNewSession: false),
                 dialog: IntentDialog(stringLiteral: AppLocalized("No user messages found in this session."))
             )
         }
@@ -151,28 +151,14 @@ struct RetryRunIntent: AppIntent {
 
         let sid = vm.sessionId ?? session.id
 
-        // Resolve model name
-        var modelName = vm.selectedModel.displayName
-        let store = ProviderConfigStore.shared
-        if let binding = store.binding(for: sid) {
-            switch binding.primarySource {
-            case .group(_, let resolvedEntryId):
-                if let entry = store.entry(for: resolvedEntryId) {
-                    modelName = entry.model.displayName
-                }
-            case .directEntry(let modelEntryId, _):
-                if let entry = store.entry(for: modelEntryId) {
-                    modelName = entry.model.displayName
-                }
-            }
-        }
+        // nanoMuse: the server answers and does not say with which model, so none is named here.
 
         // Notification: retry started. See the note in SendPromptIntent.
         if sendCompletionNotification {
             ShortcutNotification.post(
                 id: "shortcut-retry-\(sid)",
                 title: AppLocalized("Puck: Retrying"),
-                body: "\(modelName): \(promptPreview)\(targetMessage.content.count > 50 ? "…" : "")",
+                body: "\(promptPreview)\(targetMessage.content.count > 50 ? "…" : "")",
                 sessionId: sid
             )
         }
@@ -193,14 +179,13 @@ struct RetryRunIntent: AppIntent {
                 ShortcutNotification.post(
                     id: "shortcut-retry-done-\(sid)",
                     title: AppLocalized("Puck: Retry Done"),
-                    body: "\(modelName): \(String(responseText.prefix(200)))",
+                    body: String(responseText.prefix(200)),
                     sessionId: sid
                 )
             }
 
             let result = SendPromptResult(
                 sessionId: sid,
-                modelName: modelName,
                 status: "Completed",
                 isNewSession: false,
                 prompt: targetMessage.content,
@@ -210,7 +195,6 @@ struct RetryRunIntent: AppIntent {
         }
 
         // Async mode
-        let capturedModelName = modelName
         let capturedSid = sid
         let capturedPendingId = pendingId
         let capturedSendCompletionNotification = sendCompletionNotification
@@ -228,7 +212,7 @@ struct RetryRunIntent: AppIntent {
                 ShortcutNotification.post(
                     id: "shortcut-retry-done-\(capturedSid)",
                     title: AppLocalized("Puck: Retry Done"),
-                    body: "\(capturedModelName): \(summary)",
+                    body: summary,
                     sessionId: capturedSid
                 )
             }
@@ -236,7 +220,6 @@ struct RetryRunIntent: AppIntent {
 
         let result = SendPromptResult(
             sessionId: sid,
-            modelName: modelName,
             status: "Retrying",
             isNewSession: false,
             prompt: targetMessage.content

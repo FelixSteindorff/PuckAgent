@@ -2,7 +2,8 @@
  *
  * The server (nanomuse/server/push.py) sends {title, body, tag, url, badge, kind}. If the
  * app is on screen the card is already there, so nothing is shown; the badge is kept in
- * step either way. Tapping a notification focuses the app on the right chat.
+ * step either way. Tapping a notification focuses the app on the right chat. A push of the kind
+ * "settled" says that the question under that tag was answered or has run out: it goes.
  */
 
 self.addEventListener("install", () => self.skipWaiting());
@@ -28,6 +29,10 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
       await setBadge(data.badge);
+      if (data.kind === "settled") {
+        for (const note of await self.registration.getNotifications({ tag: data.tag })) note.close();
+        return;
+      }
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const onScreen = windows.some((c) => c.visibilityState === "visible");
       if (onScreen && data.kind !== "test") return;

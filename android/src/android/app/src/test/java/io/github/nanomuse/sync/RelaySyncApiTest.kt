@@ -48,7 +48,8 @@ class RelaySyncApiTest {
                     "conversations":[{"cid":"c1","kind":"side","title":"Trip","device":"d1","device_name":"Pixel 8","created_at":1738000000,"updated_at":1738000100,"deleted":false,"seq":1201}],
                     "messages":[{"mid":"m1","cid":"c1","seq":1202,"device":"d1","role":"user","text":"hi","truncated":false,
                                  "attachments":[{"name":"a.pdf","mime":"application/pdf","size":1234}],"created_at":1738000050,"deleted":false},
-                                {"mid":"m2","cid":"c1","seq":1203,"device":"d1","role":"assistant","text":null,"deleted":true,"created_at":1738000060}]}""",
+                                {"mid":"m2","cid":"c1","seq":1203,"device":"d1","role":"assistant","text":null,"deleted":true,"created_at":1738000060,
+                                 "pictures":["https://a.example/1.png",7,null]}]}""",
             ),
         )
         val ch = api.changes(1200, 500)
@@ -61,6 +62,8 @@ class RelaySyncApiTest {
         assertEquals(listOf(Attachment("a.pdf", "application/pdf", 1234)), ch.messages[0].attachments)
         assertEquals("", ch.messages[1].text)
         assertTrue(ch.messages[1].deleted)
+        assertEquals("a reply without a list names none", emptyList<String>(), ch.messages[0].pictures)
+        assertEquals(listOf("https://a.example/1.png"), ch.messages[1].pictures)
     }
 
     @Test fun `a push body carries the device, the chats and the messages`() {

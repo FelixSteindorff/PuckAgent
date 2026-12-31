@@ -17,6 +17,8 @@ import { settingsBus } from './bus.ts'
 import { CODING_SECTION, codingNav } from './CodingPanel.tsx'
 import { DATA_SECTION } from './panels.ts'
 import { IconDevices, IconGlobe, IconLaptop, IconPencil, IconPhone, IconRefresh } from './icons.tsx'
+import { deviceVersion, outdatedText, useBuilds } from './PuckVersion.tsx'
+import type { Builds } from '../versions.ts'
 import { useLive, type LiveDevice } from './live.ts'
 import { MoreButton } from './ui.tsx'
 import { DeviceConversationPanel } from './DeviceConversationPanel.tsx'
@@ -78,14 +80,15 @@ function openCoding(deviceId: string): void {
 }
 
 /** OS · version, whichever the relay knows. */
-function osLine(d: Pick<LiveDevice, 'os' | 'version'> | undefined): string {
-  return d ? [d.os, d.version].filter(Boolean).join(' · ') : ''
+function osLine(t: Translate, d: Pick<LiveDevice, 'os' | 'version'> | undefined): string {
+  return d ? [d.os, deviceVersion(t, d)].filter(Boolean).join(' · ') : ''
 }
 
 export function makeDevicesPanel(t: Translate) {
   return function DevicesPanel(): ReactNode {
     const live = useLive()
     const hub = live.hub
+    const builds = useBuilds()
     const [renaming, setRenaming] = useState(false)
     const [name, setName] = useState(hub.deviceName)
     const [busy, setBusy] = useState(false)
@@ -134,7 +137,7 @@ export function makeDevicesPanel(t: Translate) {
                 : h('div', { className: 'nm-dv-name-row' },
                     h('span', { className: 'nm-dv-name' }, hub.deviceName || t('thisComputer')),
                     h('button', { type: 'button', className: 'nm-icon-btn nm-icon-btn-sm', title: t('rename'), 'aria-label': t('rename'), onClick: () => { setName(hub.deviceName); setRenaming(true) } }, h(IconPencil, { size: 14 }))),
-              h('span', { className: 'nm-dv-sub' }, h(Dot, { on: hub.connected }), ' ', [stateLine, osLine(self)].filter(Boolean).join(' · ')),
+              h('span', { className: 'nm-dv-sub' }, h(Dot, { on: hub.connected }), ' ', [stateLine, osLine(t, self)].filter(Boolean).join(' · ')),
               h(Chips, { items: capabilities(t, ownActions), coding: t('capCoding'), onCoding: () => openCoding('') }))),
           h('div', { className: 'nm-dv-rows' },
             h('div', { className: 'nm-row' },
@@ -163,7 +166,7 @@ export function makeDevicesPanel(t: Translate) {
         others.length === 0
           ? h(EmptyDevices, { t, signedIn, connected: hub.connected })
           : h('div', { className: 'nm-dv-grid' },
-              others.map((d) => h(DeviceCard, { key: d.id, t, device: d, connected: hub.connected, busy, onForget: () => run(() => call('devices/forget', { device_id: d.id })) }))),
+              others.map((d) => h(DeviceCard, { key: d.id, t, device: d, builds, connected: hub.connected, busy, onForget: () => run(() => call('devices/forget', { device_id: d.id })) }))),
         signedIn ? h(DeviceConversationPanel, { key: live.cloud.announcementScope || live.cloud.hint, t, connected: hub.connected, devices: others }) : null,
         error ? h('div', { style: errorStyle }, error) : null,
         h('p', { className: 'nm-lead', style: { fontSize: 13 } }, t('devicesHint')),
@@ -173,18 +176,20 @@ export function makeDevicesPanel(t: Translate) {
 }
 
 /** One of the other devices: the same anatomy; *Forget* behind the dots. */
-function DeviceCard({ t, device: d, connected, busy, onForget }: { t: Translate; device: LiveDevice; connected: boolean; busy: boolean; onForget(): void }): ReactNode {
+function DeviceCard({ t, device: d, builds, connected, busy, onForget }: { t: Translate; device: LiveDevice; builds: Builds | undefined; connected: boolean; busy: boolean; onForget(): void }): ReactNode {
   const chips = capabilities(t, d.actions)
   // the hub's own verdict on reach, kept as a chip when the device said nothing finer
   if (chips.length === 0 && d.online) chips.push(d.controllable ? t('deviceReachable') : t('deviceNotReachable'))
   const takesTasks = d.online && d.actions.includes('task')
+  const old = outdatedText(t, d, builds)
   return h('div', { className: 'nm-dv-card' },
     h('div', { className: 'nm-dv-top' },
       h(Glyph, { kind: d.kind, online: d.online }),
       h('div', { className: 'nm-dv-main' },
         h('span', { className: 'nm-dv-name' }, d.name),
         // the glyph says phone or computer; the line says when and what it runs
-        h('span', { className: 'nm-dv-sub', title: osLine(d) }, h(Dot, { on: d.online }), ' ', [connected ? presence(t, d) : t('devicePresenceUnknown'), osLine(d)].filter(Boolean).join(' · ')),
+        h('span', { className: 'nm-dv-sub', title: osLine(t, d) }, h(Dot, { on: d.online }), ' ', [connected ? presence(t, d) : t('devicePresenceUnknown'), osLine(t, d)].filter(Boolean).join(' · ')),
+        old ? h('span', { className: 'nm-row-title nm-wrap' }, old) : null,
         h(Chips, { items: chips, coding: t('capCoding'), ...(d.online && d.kind === 'computer' ? { onCoding: () => openCoding(d.id) } : {}) }),
         takesTasks ? h('span', { className: 'nm-dv-hint' }, t('deviceMentionHint', { name: d.name })) : null),
       connected && !d.online ? h(MoreButton, { label: t('deviceMore', { name: d.name }), size: 28, items: [{ id: 'forget', label: t('forgetDevice'), danger: true, onSelect: () => { if (!busy) onForget() } }] }) : null))

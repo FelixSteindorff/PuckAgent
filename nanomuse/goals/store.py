@@ -22,10 +22,13 @@ import json
 import re
 import sqlite3
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from nanomuse.clock import at_local
 
 if TYPE_CHECKING:
     from nanomuse.goals.evaluation import Contract
@@ -79,28 +82,82 @@ def parse_check_in(spec: str) -> tuple[str, int | None, int, int] | None:
     return cadence, anchor, hour, minute
 
 
-def next_check_in(spec: str, after: datetime | None = None) -> datetime | None:
-    """The first check-in strictly after ``after`` (local time; default now)."""
+def _falls_on(cadence: str, anchor: int | None, day: date) -> bool:
+    return (
+        cadence == "daily"
+        or (cadence == "weekdays" and day.weekday() < 5)
+        or (cadence == "weekly" and day.weekday() == anchor)
+        or (cadence == "monthly" and day.day == (anchor or 1))
+    )
+
+
+def next_check_in(
+    spec: str, after: datetime | None = None, weekday: int | None = None
+) -> datetime | None:
+    """The first check-in strictly after ``after`` (local time; default now). ``weekday`` is the
+    day of a "weekly" that names none; else it is the one of ``after``."""
     parsed = parse_check_in(spec)
     if parsed is None:
         return None
     cadence, anchor, hour, minute = parsed
     now = (after or datetime.now()).astimezone()
     if cadence == "weekly" and anchor is None:
-        anchor = now.weekday()  # "weekly" alone: same weekday as today
+        anchor = now.weekday() if weekday is None else weekday
     day = now.date()
     for _ in range(62):  # two months is enough to hit any monthly anchor
-        candidate = datetime(day.year, day.month, day.day, hour, minute, tzinfo=now.tzinfo)
-        fits = (
-            cadence == "daily"
-            or (cadence == "weekdays" and day.weekday() < 5)
-            or (cadence == "weekly" and day.weekday() == anchor)
-            or (cadence == "monthly" and day.day == (anchor or 1))
-        )
-        if fits and candidate > now:
+        candidate = at_local(day, hour, minute)
+        if _falls_on(cadence, anchor, day) and candidate > now:
             return candidate
         day += timedelta(days=1)
     return None
+
+
+def _clock_change(day: date) -> timedelta:
+    """By how much the clocks change on ``day``; nothing on nearly every day."""
+    begins, ends = at_local(day, 0, 0), at_local(day + timedelta(days=1), 0, 0)
+    return (begins.utcoffset() or timedelta()) - (ends.utcoffset() or timedelta())
+
+
+def put_right(
+    spec: str, planned: str, last: str = "", now: datetime | None = None
+) -> datetime | None:
+    """The time a repeating item should have instead of ``planned`` (ISO), or None when that one
+    is right, or is due already.
+
+    Up to 1.1.0, build 31 the next time was worked out with the offset of the day before it, an
+    hour off when the clocks changed in between; a server that has moved to another time zone
+    leaves such times behind as well. ``last`` is the occurrence that ran last (ISO): its day has
+    had its turn.
+    """
+    parsed = parse_check_in(spec)
+    try:
+        at = datetime.fromisoformat(planned).astimezone()
+    except ValueError:
+        return None
+    now = (now or datetime.now()).astimezone()
+    if parsed is None or at <= now:
+        return None
+    cadence, anchor, hour, minute = parsed
+    weekday = at.weekday()
+    if cadence == "weekly" and anchor is None:
+        anchor = weekday
+    try:
+        ran = datetime.fromisoformat(last).astimezone()
+    except ValueError:
+        ran = None
+    right = at_local(at.date(), hour, minute)
+    if _falls_on(cadence, anchor, at.date()):
+        if at == right:
+            shift = _clock_change(at.date())
+            if not shift or ran is None or ran.date() != at.date() or abs(at - ran) != abs(shift):
+                return None
+            # it ran an hour too early on the day of the change; this would be the second time
+        elif right <= now and (ran is None or ran.date() != at.date()):
+            return None  # late today rather than not at all
+    after = now
+    if ran is not None and ran.date() >= now.date():
+        after = at_local(ran.date() + timedelta(days=1), 0, 0) - timedelta(seconds=1)
+    return next_check_in(spec, after, weekday)
 
 
 def parse_due(value: str) -> date | None:
@@ -571,6 +628,24 @@ class GoalStore:
             (now_iso,),
         ).fetchall()
         return [g for g in (self.get(r["id"]) for r in rows) if g]
+
+    def put_right(self, last: Callable[[str], str]) -> int:
+        """Correct reminder times an earlier build or another time zone got wrong; see
+        :func:`put_right`. ``last`` gives the occurrence that ran last for a goal's id."""
+        rows = self._conn.execute(
+            "SELECT id, check_in, next_check_in FROM goals WHERE check_in != '' "
+            "AND next_check_in != ''"
+        ).fetchall()
+        changed = 0
+        for row in rows:
+            if at := put_right(row["check_in"], row["next_check_in"], last(row["id"])):
+                stamp = at.astimezone(UTC).isoformat(timespec="seconds")
+                self._conn.execute(
+                    "UPDATE goals SET next_check_in = ? WHERE id = ?", (stamp, row["id"])
+                )
+                changed += 1
+        self._conn.commit()
+        return changed
 
     def mark_checked_in(
         self,

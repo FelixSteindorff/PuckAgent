@@ -577,8 +577,11 @@ struct BackupRestoreView: View {
                     // credential-free "share copy", and those must keep
                     // restoring. Says why nothing arrived instead of implying
                     // the restore misbehaved.
-                    Text("This backup was created without API keys, so restored providers have no credentials — enter each API key or sign in again before use.")
+                    // nanoMuse: a key is entered on the page Models
+                    Text(AppLocalized("This backup has no API keys. Set its providers up again under Models."))
                 }
+                // nanoMuse: the server keeps the providers
+                Text(AppLocalized("Your server gets the providers it does not have yet, as soon as it can be reached. How each one stands is listed under Models, in Old providers on this iPhone."))
             }
         }
     }

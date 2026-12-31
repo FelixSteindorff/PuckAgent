@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from nanomuse.contacts import OWN, ContactBook
+from nanomuse.permissions import Kind
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.tools.base import BaseTool, CallAssessment
 
@@ -50,6 +51,8 @@ class Contacts(BaseTool):
             # the book changes under `add` and `remove` (the latter cannot be read back);
             # looking people up is a read
             risk=RiskLevel.MODERATE if action in ("add", "remove") else RiskLevel.SAFE,
+            kind=Kind.DESTROY if action == "remove" else None,
+            loses=action == "remove",
             reads_private_data=action in ("search", "get", "list"),
             summary=f"contacts {action}" + (f" {str(what)[:60]!r}" if what else ""),
         )

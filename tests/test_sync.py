@@ -27,6 +27,7 @@ from nanomuse.server.events import MAIN_THREAD
 from nanomuse.server.service import MuseService
 from nanomuse.sync import engine as engine_mod
 from nanomuse.sync.mention import parse_mention, system_note
+from tests.noted import words
 
 DEVICES = [
     {"id": "pc-self", "name": "Desk", "kind": "computer", "online": True},
@@ -99,6 +100,8 @@ class FakeSyncRelay:
         self.seq = 0
         self.convs: dict[str, dict[str, Any]] = {}
         self.msgs: dict[str, dict[str, Any]] = {}
+        self.votes: dict[str, dict[str, Any]] = {}
+        self.recordings: list[dict[str, Any]] = []
         self.pushes: list[dict[str, Any]] = []
         self.pulls: list[dict[str, Any]] = []
         self.working_calls: list[dict[str, Any]] = []
@@ -163,6 +166,27 @@ class FakeSyncRelay:
         }
         return mid
 
+    async def push_feedback(self, device: str, votes: list[dict[str, Any]]) -> dict[str, Any]:
+        self._check("push_feedback")
+        rejected = []
+        for v in votes:
+            row = self.msgs.get(v["mid"])
+            if row is None:
+                rejected.append({"mid": v["mid"], "reason": "unknown_mid"})
+            else:
+                self.votes[v["mid"]] = {**v, "cid": row["cid"], "seq": self._next()}
+        return {"cursor": self.seq, "accepted": len(votes) - len(rejected), "rejected": rejected}
+
+    async def push_recordings(self, device: str, recordings: list[dict[str, str]]) -> None:
+        self._check("push_recordings")
+        for r in recordings:
+            row = self.msgs.get(r["mid"])
+            for a in row["attachments"] if row else []:
+                a.pop("sha256", None)
+                a["gone"] = True
+            if row:
+                self.recordings.append({"mid": r["mid"], "cid": row["cid"], "seq": self._next()})
+
     def tombstone_conversation(self, cid: str) -> None:
         self.convs[cid].update(deleted=True, title="", seq=self._next())
         for mid in [m for m, v in self.msgs.items() if v["cid"] == cid]:
@@ -211,6 +235,7 @@ class FakeSyncRelay:
                 "skipped": len(msgs) - len(kept),
                 "conversations": [dict(c) for c in convs if c["cid"] in parents],
                 "messages": [dict(m) for m in kept],
+                "feedback": [dict(v) for v in self.votes.values()],
             }
         rows = [("c", c) for c in convs if c["seq"] > since] + [
             ("m", m) for m in msgs if m["seq"] > since
@@ -229,6 +254,8 @@ class FakeSyncRelay:
             "more": more,
             "conversations": conversations,
             "messages": [dict(r) for k, r in rows if k == "m"],
+            "feedback": [dict(v) for v in self.votes.values() if v["seq"] > since],
+            "recordings": [r for r in self.recordings if r["seq"] > since],
         }
 
     async def working(
@@ -434,6 +461,12 @@ def test_a_finished_turn_is_pushed_as_the_main_conversation(synced) -> None:
 
 def test_the_second_main_adopts_the_accounts_id(synced) -> None:
     client, service, llm, relay = synced
+    # nothing of ours is on the relay yet: what the start pushed is taken back
+    wait_for(lambda: settled(service))
+    relay.convs.clear()
+    service.sync.state["cids"].clear()
+    service.sync.state["titles"].clear()
+    before = len(relay.pushes)
     # another device pushed the account's main chat already, with a message in it
     theirs = str(uuid.uuid4())
     relay.add_conversation(theirs, "main", "Main chat")
@@ -446,11 +479,86 @@ def test_the_second_main_adopts_the_accounts_id(synced) -> None:
     assert sum(1 for c in relay.convs.values() if c["kind"] == "main") == 1
     assert service.sync.cid_of(MAIN_THREAD) == theirs
     assert {m["cid"] for m in relay.msgs.values()} == {theirs}
-    assert len(relay.pushes) >= 2
+    first, second = relay.pushes[before : before + 2]
+    assert first["messages"][0]["cid"] != theirs == second["messages"][0]["cid"]
     # and the phone's message is in our main chat after a pull
     client.post("/api/sync/pull")
     texts = [e["text"] for e in _events(client, MAIN_THREAD) if e["type"] == "user"]
     assert "from the phone" in texts and "desk question" in texts
+
+
+@pytest.mark.parametrize("refused", [True, False])
+async def test_what_is_written_during_a_push_goes_up_without_another_message(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, refused: bool
+) -> None:
+    """Also when that push is refused with ``main_exists``: nothing waits for the next message."""
+    monkeypatch.setattr(engine_mod, "PUSH_DELAY_S", 0.01)
+    service = _signed_in(settings, monkeypatch)
+    relay = FakeSyncRelay()
+    engine = service.sync
+    engine.client = relay  # type: ignore[assignment]
+    if refused:
+        relay.add_conversation("theirs", "main", "Main chat")
+    on_the_wire, go_on = asyncio.Event(), asyncio.Event()
+    answer = relay.push
+
+    async def slow(*args: Any) -> dict[str, Any]:
+        out = await answer(*args)
+        if not on_the_wire.is_set():
+            on_the_wire.set()
+            await go_on.wait()
+        return out
+
+    monkeypatch.setattr(relay, "push", slow)
+    main = service.threads[MAIN_THREAD]
+    try:
+        main.timeline.add({"type": "user", "text": "question"})
+        engine.message_sent(main)
+        await asyncio.wait_for(on_the_wire.wait(), 5)
+        main.timeline.add({"type": "assistant", "final": True, "text": "answer"})
+        engine.turn_finished(main)
+        go_on.set()
+        async with asyncio.timeout(5):
+            while {m["text"] for m in relay.msgs.values()} != {"question", "answer"}:
+                await asyncio.sleep(0.01)
+    finally:
+        await engine.stop()
+    assert len(relay.convs) == 1 and len(relay.msgs) == 2
+
+
+async def test_side_chats_turned_on_during_a_pull_are_asked_for_all_the_same(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = _signed_in(settings, monkeypatch, side_chats=False)
+    relay = FakeSyncRelay()
+    relay.add_conversation("theirs", "side", "Phone side")
+    relay.add_message("theirs", "user", "from the phone")
+    engine = service.sync
+    engine.client = relay  # type: ignore[assignment]
+    engine.state["cursor"] = relay.seq
+    on_the_wire, go_on = asyncio.Event(), asyncio.Event()
+    answer = relay.changes
+
+    async def slow(*args: Any, **kw: Any) -> dict[str, Any]:
+        out = await answer(*args, **kw)
+        if not on_the_wire.is_set():
+            on_the_wire.set()
+            await go_on.wait()
+        return out
+
+    monkeypatch.setattr(relay, "changes", slow)
+    try:
+        engine.pull_soon()
+        await asyncio.wait_for(on_the_wire.wait(), 5)
+        engine.set_side_chats(True)
+        go_on.set()
+        async with asyncio.timeout(5):
+            while engine.thread_of("theirs") is None:
+                await asyncio.sleep(0.01)
+    finally:
+        await engine.stop()
+    assert [p["scope"] for p in relay.pulls[:2]] == ["main", "all"]
+    assert relay.pulls[1]["since"] == 0
 
 
 # ----------------------------------------------------------------------------- pull
@@ -485,7 +593,7 @@ def test_pull_makes_threads_and_history_and_tombstones_remove(synced) -> None:
     llm.script.append(LLMResponse(content="Changed to 8", finish_reason="stop"))
     client.post(f"/api/threads/{t['id']}/send", json={"text": "make it 8"})
     wait_for(lambda: any(m["text"] == "Changed to 8" for m in relay.msgs.values()))
-    seen = [m.content for m in llm.calls[-1]["messages"] if m.role.value == "user"]
+    seen = [words(m) for m in llm.calls[-1]["messages"] if m.role.value == "user"]
     assert "book a table" in seen and "make it 8" in seen
     # the new turn synced back into the same conversation
     assert {m["cid"] for m in relay.msgs.values()} == {cid}
@@ -634,7 +742,7 @@ def test_a_mention_hands_the_turn_to_the_device(synced, monkeypatch: pytest.Monk
         and ev["to_device_name"] == "Pixel 8"
     )
     wait_for(lambda: llm.calls)
-    user = [m.content for m in llm.calls[0]["messages"] if m.role.value == "user"][-1]
+    user = [words(m) for m in llm.calls[0]["messages"] if m.role.value == "user"][-1]
     assert user.startswith("[" + system_note("Pixel 8", "phone-1")) and user.endswith(
         "what is on the screen?"
     )
@@ -944,6 +1052,8 @@ def test_turning_side_chats_on_pulls_once_from_zero_and_pushes_them(main_only) -
     theirs = str(uuid.uuid4())
     relay.add_conversation(theirs, "side", "Phone side")
     relay.add_message(theirs, "user", "from the phone's side chat")
+    # the new chat's push brings a pull of its own, still for the main scope
+    wait_for(lambda: settled(service))
     client.post("/api/sync/pull")
     assert "Phone side" not in [t["title"] for t in client.get("/api/threads").json()]
     cursor_before = service.sync.cursor
@@ -1809,3 +1919,147 @@ async def test_side_opt_in_blocks_stale_reuploads_but_not_brand_new_chats(
         assert engine.thread_of("gone") is None
     finally:
         await engine.stop()
+
+
+# ----------------------------------------------------------------------------- feedback
+def _rated(service: MuseService) -> list[tuple[str, str]]:
+    return [(e.kind, e.text) for e in service._interest_events("")[0] if e.kind != "asked"]
+
+
+def test_a_thumb_from_the_phone_lands_on_the_reply_and_is_learned_from(synced) -> None:
+    client, service, llm, relay = synced
+    llm.script.append(LLMResponse(content="Try the new audio drama.", finish_reason="stop"))
+    client.post(f"/api/threads/{MAIN_THREAD}/send", json={"text": "What could I listen to?"})
+    wait_for(lambda: len(relay.msgs) == 2)
+    mid = next(m["mid"] for m in relay.msgs.values() if m["role"] == "assistant")
+    pull = lambda: client.portal.call(service.sync.pull)  # type: ignore[union-attr]  # noqa: E731
+
+    def vote(value: str, reason: str = "") -> dict[str, Any]:
+        client.portal.call(  # type: ignore[union-attr]
+            relay.push_feedback, "phone-1", [{"mid": mid, "vote": value, "reason": reason}]
+        )
+        pull()
+        return next(e for e in _events(client, MAIN_THREAD) if e.get("mid") == mid)
+
+    assert vote("up")["feedback"] == "up"
+    assert _rated(service) == [("liked", "What could I listen to? / Try the new audio drama.")]
+    changed = vote("down", "wrong")
+    assert (changed["feedback"], changed["feedback_reason"]) == ("down", "wrong")
+    assert _rated(service)[0][0] == "disliked" and "[reason: wrong]" in _rated(service)[0][1]
+    # the same again is no news for what is learned
+    assert vote("down", "wrong")["feedback_at"] == changed["feedback_at"]
+    assert vote("")["feedback"] == "" and _rated(service) == []
+    assert sum(e["type"] == "assistant" for e in _events(client, MAIN_THREAD)) == 1
+
+
+def test_a_thumb_here_reaches_the_other_devices_after_an_outage_too(synced) -> None:
+    client, service, llm, relay = synced
+    llm.script.append(LLMResponse(content="Hello", finish_reason="stop"))
+    client.post(f"/api/threads/{MAIN_THREAD}/send", json={"text": "Good morning to you"})
+    wait_for(lambda: len(relay.msgs) == 2)
+    reply = next(e for e in _events(client, MAIN_THREAD) if e["type"] == "assistant")
+    url = f"/api/threads/{MAIN_THREAD}/feedback"
+    relay.fail = CloudError(503, "offline", "no network")
+    client.portal.call(asyncio.sleep, 0)  # type: ignore[union-attr]
+    body = {"event": reply["id"], "vote": "down", "reason": "slow"}
+    assert client.post(url, json=body).is_success
+    wait_for(lambda: relay.fail is None)
+    kept = json.loads(service.sync.path.read_text("utf-8"))["votes"]
+    assert kept.get(reply["mid"], {}).get("vote") == "down" or relay.votes
+    client.portal.call(service.sync.push)  # type: ignore[union-attr]
+    assert relay.votes[reply["mid"]]["vote"] == "down"
+    assert relay.votes[reply["mid"]]["reason"] == "slow"
+    assert not service.sync.state["votes"]
+
+
+def test_what_the_relay_does_not_know_waits_an_hour(synced) -> None:
+    client, service, _, relay = synced
+    main = service.threads[MAIN_THREAD]
+    private = main.timeline.add(
+        {"type": "assistant", "final": True, "source": "connected_context", "text": "Local"}
+    )
+    service.sync.vote(main, private)
+    assert "mid" not in private and not service.sync.state["votes"]
+    now = int(time.time())
+    service.sync.state["votes"] = {
+        "gone-long-ago": {"vote": "up", "reason": "", "at": now - 7200},
+        "still-on-its-way": {"vote": "up", "reason": "", "at": now},
+    }
+    client.portal.call(service.sync.push)  # type: ignore[union-attr]
+    assert list(service.sync.state["votes"]) == ["still-on-its-way"]
+
+
+def test_what_stays_in_a_chat_is_marked_on_the_way_to_the_other_devices(settings) -> None:
+    service = MuseService(settings, llm=MockLLM([]))
+    side = service.create_thread("Mine")
+    service.ui.emit({"type": "user", "text": "look it up", "thread": side.id})
+    service.ui.stays_here(side.id)
+    service.ui.emit({"type": "assistant", "text": "found", "final": True, "thread": side.id})
+    wires = [wire for _, wire in service.sync._unsynced(side, "c1")]
+    assert [(m["text"], m.get("stays_here")) for m in wires] == [
+        ("look it up", True),
+        ("found", True),
+    ]
+
+
+def test_a_marked_message_of_another_device_is_shown_and_not_learned_from(synced) -> None:
+    client, service, _, relay = synced
+    wait_for(lambda: settled(service))
+    cid = str(uuid.uuid4())
+    relay.add_conversation(cid, "side", "Elsewhere")
+    now = int(time.time())
+    relay.add_message(cid, "user", "slow trains are the best", created_at=now - 40)
+    relay.add_message(cid, "assistant", "They are.", created_at=now - 30)
+    # the question was on its way before the tool was used, so only the reply has the mark
+    relay.add_message(cid, "user", "what did I once write", created_at=now - 20)
+    reply = relay.add_message(cid, "assistant", "This and that.", created_at=now - 10)
+    relay.msgs[reply]["stays_here"] = True
+    client.post("/api/sync/pull")
+    thread = next(t for t in service.threads.values() if t.title == "Elsewhere")
+    assert len(thread.timeline.events) == 4 and thread.id in service.ui.kept
+    assert [e.text for e in service._interest_events("")[0]] == ["slow trains are the best"]
+    assert thread.agent.stays_from() is not None
+
+
+def test_a_pause_ends_what_stays_on_the_other_devices_too(synced) -> None:
+    client, service, llm, relay = synced
+    wait_for(lambda: settled(service))
+    cid = str(uuid.uuid4())
+    relay.add_conversation(cid, "side", "Elsewhere")
+    now = int(time.time())
+    hour = 3600
+
+    def add(role: str, text: str, ago: int, stays: bool = False) -> None:
+        mid = relay.add_message(cid, role, text, created_at=now - ago)
+        if stays:
+            relay.msgs[mid]["stays_here"] = True
+
+    add("user", "slow trains are the best", 6 * hour)
+    add("assistant", "They are.", 6 * hour - 10)
+    add("user", "what did I once write", 5 * hour)
+    add("assistant", "The violet lighthouse.", 5 * hour - 10, stays=True)
+    client.post("/api/sync/pull")
+    thread = next(t for t in service.threads.values() if t.title == "Elsewhere")
+    assert thread.id in service.ui.kept
+    # not marked there, but too soon after it to be anything else
+    add("user", "was it really violet", 5 * hour - 60)
+    client.post("/api/sync/pull")
+    assert thread.id in service.ui.kept
+    add("user", "green tea is good in the morning", 2 * hour)
+    add("assistant", "It is.", 2 * hour - 10)
+    client.post("/api/sync/pull")
+    assert thread.id not in service.ui.kept
+    said = ["slow trains are the best", "green tea is good in the morning"]
+    assert sorted(e.text for e in service._interest_events("")[0]) == sorted(said)
+    # one that was held up on its way finds its place, and reopens nothing
+    add("user", "and where did it stand", 5 * hour - 30, stays=True)
+    client.post("/api/sync/pull")
+    assert thread.id not in service.ui.kept
+    llm.script.append(LLMResponse(content="Sure.", finish_reason="stop"))
+    client.post(f"/api/threads/{thread.id}/send", json={"text": "Which tea then?"})
+    wait_for(lambda: not thread.busy and any(m.content == "Sure." for m in thread.agent.messages))
+    told = "\n".join(str(m.content) for m in llm.calls[-1]["messages"])
+    assert "violet" not in told and "where did it stand" not in told and "once write" not in told
+    assert "slow trains" in told and "green tea" in told and "no longer have it" in told
+    learned = sorted(e.text for e in service._interest_events("")[0])
+    assert learned == sorted([*said, "Which tea then?"])

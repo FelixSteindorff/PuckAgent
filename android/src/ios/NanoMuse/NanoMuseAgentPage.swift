@@ -126,7 +126,7 @@ struct NanoMuseAgentPage: View {
             Text(name).font(.system(size: NanoMuseHeaderMetrics.capped(nameSize, base: 24), weight: .bold))
             HStack(spacing: 6) {
                 Circle().fill(Color.green).frame(width: 8, height: 8)
-                Text(flow.statusLine ?? NanoMuseAvatarStudioModel.shared.headerStatus ?? NanoMuseAvatarMotion.shared.statusLine ?? AppLocalized("online"))
+                Text(flow.statusLine ?? NanoMuseAvatarStudioModel.shared.headerStatus ?? AppLocalized("online"))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
         }
@@ -372,62 +372,14 @@ struct NanoMuseActivityPane: View {
 // MARK: - Approvals
 
 struct NanoMuseApprovalsPane: View {
-    @ObservedObject private var manager = OffloadPermissionManager.shared
-    /// The "always" answers given to other devices' tasks (NanoMuseRemoteApproval.swift).
-    @ObservedObject private var remote = NanoMuseRemoteApprovals.shared
+    @ObservedObject private var server = NanoMuseServerPlan.shared
 
-    private var always: [OffloadCommandInfo] {
-        OffloadPermissionManager.allCommands.filter { $0.showInSettings && manager.permissionLevel(for: $0.name) == .bypass }
-    }
+    private var level: PuckAskLevel? { server.plan.safety_level.flatMap(PuckAskLevel.init(rawValue:)) }
 
     var body: some View {
         VStack(spacing: 0) {
-            if always.isEmpty && remote.grants.isEmpty {
-                NanoMuseEmptyNote(text: AppLocalized("No standing approvals. When you answer \"always allow\" to a risky step, it is listed here and can be revoked."))
-            }
-            if !remote.grants.isEmpty {
-                NanoMuseSectionLabel(text: AppLocalized("Always allowed on other devices"))
-                ForEach(remote.grants) { grant in
-                    HStack(spacing: 14) {
-                        Image(systemName: "checkmark.shield")
-                            .font(.system(size: 15))
-                            .foregroundStyle(NanoMuseTones.action)
-                            .frame(width: 36, height: 36)
-                            .background(NanoMuseTones.fill, in: Circle())
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(grant.deviceName).font(.body.weight(.medium))
-                            Text(grant.preview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer()
-                        Button(AppLocalized("Revoke")) { remote.revoke(grant.id) }
-                            .font(.footnote.weight(.medium))
-                            .tint(NanoMuseTones.action)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                }
-            }
-            if !always.isEmpty {
-                NanoMuseSectionLabel(text: AppLocalized("Always allowed"))
-                ForEach(always, id: \.name) { cmd in
-                    HStack(spacing: 14) {
-                        Image(systemName: "checkmark.shield")
-                            .font(.system(size: 15))
-                            .foregroundStyle(NanoMuseTones.action)
-                            .frame(width: 36, height: 36)
-                            .background(NanoMuseTones.fill, in: Circle())
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(cmd.displayLabel).font(.body.weight(.medium))
-                            Text(String(format: AppLocalized("Always allowed · %@"), cmd.description)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer()
-                        Button(AppLocalized("Revoke")) { manager.setPermissionLevel(.askOnce, for: cmd.name) }
-                            .font(.footnote.weight(.medium))
-                            .tint(NanoMuseTones.action)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                }
+            if let level {
+                NanoMuseEmptyNote(text: AppLocalized("How often should Puck ask?") + " " + level.title + ". " + level.detail)
             }
             NavigationLink { OffloadPermissionSettingsView() } label: {
                 HStack {

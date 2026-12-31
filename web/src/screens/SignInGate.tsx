@@ -1,7 +1,6 @@
 import { Cloud, Hand, MonitorSmartphone, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { BrandMark } from "../components/BrandMark";
-import { CommunityNotice } from "../components/CommunityNotice";
 import { PRIVACY_URL } from "../components/DataControls";
 import { SignIn } from "../components/SignIn";
 import { useT } from "../i18n";
@@ -26,9 +25,9 @@ export function SignInGate() {
   const perks = (
     <ul className="grid grid-cols-2 gap-2 text-[12.5px] wide:grid-cols-1 wide:gap-1.5 wide:text-[13.5px]">
       <Perk icon={<MonitorSmartphone size={15} />} text={t("Every device of yours, one Puck")} />
-      <Perk icon={<Cloud size={15} />} text={t("A model with a free allowance, or your own key")} />
+      <Perk icon={<Cloud size={15} />} text={t("Your own models, or those the server offers")} />
       <Perk icon={<Hand size={15} />} text={t("It uses your phone and computers for you")} />
-      <Perk icon={<ShieldCheck size={15} />} text={t("Keys in your vault; nothing you say is kept on the relay")} />
+      <Perk icon={<ShieldCheck size={15} />} text={t("Keys in your vault, which the model cannot read")} />
     </ul>
   );
   return (
@@ -43,10 +42,9 @@ export function SignInGate() {
             <BrandMark size={88} className="drop-shadow-[0_20px_40px_rgba(0,100,212,0.28)]" />
             <h1 className="mt-6 text-[28px] font-bold tracking-tight wide:text-[34px]">{t("Sign in to {name}", { name })}</h1>
             <p className="mt-2 max-w-sm text-[14.5px] leading-relaxed text-muted wide:max-w-md wide:text-[15.5px]">
-              {t("One free account. It is what lets your phone and computers work as one and brings a model to start with.")}
+              {t("The account is what lets your phone and computers work as one. It lives on your own Puck Server, or on one somebody lets you use.")}
             </p>
             <div className="mt-7 hidden w-full wide:block">{perks}</div>
-            <CommunityNotice compact className="mt-6 hidden w-full wide:block" />
           </div>
 
           {/* the form */}
@@ -69,7 +67,6 @@ export function SignInGate() {
             </button>
             <p className="mt-2 text-center text-[11.5px] leading-relaxed text-muted">{t("You can sign in later under Connections, for sync and your devices.")}</p>
             <div className="mt-6 wide:hidden">{perks}</div>
-            <CommunityNotice compact className="mt-6 wide:hidden" />
             <p className="mt-4 text-center text-[11.5px] leading-relaxed text-muted wide:mt-5">
               {t("The relay keeps an account id, a masked identifier, usage counts and your agent's name and look; what else, and what is yours to switch off, is in the")}{" "}
               <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline decoration-dotted underline-offset-2 hover:text-fg">

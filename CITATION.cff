@@ -1,14 +1,22 @@
 cff-version: 1.2.0
-message: "If you use nanoMuse in your work, please cite the paper (preferred-citation below)."
-title: "nanoMuse: an open-source personal agent for every device you own"
+message: "Puck is a modified version of nanoMuse. If you use it in your work, please cite the nanoMuse paper (preferred-citation below)."
+title: "Puck: a personal agent on your own server, based on nanoMuse"
 type: software
 authors:
+  - name: "Felix Steindorff and the Puck contributors"
   - name: "nanoMuse Contributors"
-repository-code: "https://github.com/nano-muse/nanoMuse"
-url: "https://nanomuse.cn/"
+repository-code: "https://github.com/FelixSteindorff/PuckAgent"
 license: GPL-3.0-or-later
-version: 1.0.12
-date-released: 2026-12-23
+version: 1.1.0
+date-released: 2026-12-30
+references:
+  - type: software
+    title: "nanoMuse: an open-source personal agent for every device you own"
+    authors:
+      - name: "nanoMuse Contributors"
+    version: 1.0.12
+    repository-code: "https://github.com/nano-muse/nanoMuse"
+    url: "https://nanomuse.cn/"
 keywords:
   - personal agent
   - AI assistant

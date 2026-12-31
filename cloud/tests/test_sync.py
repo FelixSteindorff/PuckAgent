@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 
 import pytest
@@ -526,7 +527,14 @@ async def test_scope_main_delivers_the_main_conversation_only():
         headers=auth(key),
     )
     r = await client.get("/v1/sync/changes?scope=main", headers=auth(key))
-    assert r.status_code == 200 and r.json() == {"cursor": 2, "more": False, "conversations": [], "messages": []}
+    assert r.status_code == 200 and r.json() == {
+        "cursor": 2,
+        "more": False,
+        "conversations": [],
+        "messages": [],
+        "feedback": [],
+        "recordings": [],
+    }
     main, m1 = uid(), uid()
     await client.post(
         "/v1/sync/changes",
@@ -902,7 +910,6 @@ async def test_media_sync_is_on_by_default_isolates_accounts_and_cleans_up(tmp_p
     """Multi-device media/screenshot sync: default ON, only verifies blobs owned by this
     account, respects the media_enabled toggle without deleting chats, and cleans sync
     blob_refs when a conversation is deleted."""
-    import hashlib
 
     app, client, sender, up, cloud, settings = make(media_dir=str(tmp_path / "blobs"))
     key_a = await signed_in(client, sender, "13800138111", "pixel")
@@ -996,3 +1003,233 @@ def test_the_runtime_hears_when_a_phone_takes_notifications(ws_client):
         assert desk.receive_json() == {"type": "push"}
         ws_client.post("/v1/me/push/phone/remove", headers=auth(key), json={"token": "ab" * 32})
         assert desk.receive_json() == {"type": "push"}
+
+
+async def test_a_thumb_belongs_to_the_reply_on_every_device():
+    app, client, sender, up, cloud, settings = make()
+    key = await signed_in(client, sender)
+    cid, side, asked, reply, other = uid(), uid(), uid(), uid(), uid()
+    await client.post(
+        "/v1/sync/changes",
+        headers=auth(key),
+        json={
+            "device": "pc-1",
+            "conversations": [conv(cid, "main"), conv(side)],
+            "messages": [msg(asked, cid), msg(reply, cid, "assistant", "Hi"), msg(other, side, "assistant", "Yes")],
+        },
+    )
+
+    async def vote(*items, status=200):
+        r = await client.post("/v1/sync/feedback", headers=auth(key), json={"device": "phone-1", "feedback": list(items)})
+        assert r.status_code == status, r.text
+        return r.json()
+
+    async def pull(query):
+        return (await client.get(f"/v1/sync/changes?{query}", headers=auth(key))).json()
+
+    before = (await pull("since=0"))["cursor"]
+    out = await vote({"mid": reply.upper(), "vote": "down", "reason": "wrong", "at": 1738000100})
+    assert (out["accepted"], out["cursor"]) == (1, before + 1)
+    page = await pull(f"since={before}")
+    # the message itself does not come again: a client that knows no feedback has nothing to do
+    assert page["messages"] == [] and page["cursor"] == before + 1
+    assert page["feedback"] == [{"mid": reply, "cid": cid, "vote": "down", "reason": "wrong", "at": 1738000100, "seq": before + 1}]
+
+    # said again: nothing new. Said earlier, but delivered late: the later one stands
+    assert (await vote({"mid": reply, "vote": "down", "reason": "wrong", "at": 1738000200}))["accepted"] == 0
+    assert (await vote({"mid": reply, "vote": "up", "at": 1738000000}))["accepted"] == 0
+    assert (await vote({"mid": reply, "vote": "", "at": 1738000300}))["accepted"] == 1
+    assert (await pull(f"since={before}"))["feedback"][0]["vote"] == ""
+    # a reason only goes with a thumb down
+    await vote({"mid": reply, "vote": "up", "reason": "slow"}, {"mid": other, "vote": "up"})
+    for query in ("since=0", "since=0&tail=10"):
+        assert [(f["mid"], f["vote"], f["reason"]) for f in (await pull(query))["feedback"]] == [(reply, "up", ""), (other, "up", "")]
+    assert [f["mid"] for f in (await pull("since=0&scope=main"))["feedback"]] == [reply]
+    # one page at a time: nothing is skipped
+    seen, since = [], 0
+    while True:
+        page = await pull(f"since={since}&limit=1")
+        seen += [f["mid"] for f in page["feedback"]]
+        since = page["cursor"]
+        if not page["more"]:
+            break
+    assert seen == [reply, other]
+
+    refused = await vote(
+        {"mid": "x", "vote": "up"},
+        {"mid": uid(), "vote": "up"},
+        {"mid": asked, "vote": "up"},
+        {"mid": reply, "vote": "great"},
+        {"mid": reply, "vote": "down", "reason": "I did not like the part about my sister"},
+    )
+    assert [r["reason"] for r in refused["rejected"]] == ["bad_mid", "unknown_mid", "not_a_reply", "bad_vote", "bad_vote"]
+    await vote(*({"mid": reply, "vote": "up"} for _ in range(101)), status=413)
+    # with the message goes what was said about it
+    await client.post("/v1/sync/changes", headers=auth(key), json={"messages": [msg(reply, cid, deleted=True)]})
+    assert [f["mid"] for f in (await pull("since=0"))["feedback"]] == [other]
+    # and nobody rates another account's messages
+    stranger = await signed_in(client, sender, "13900139000", "iphone")
+    r = await client.post("/v1/sync/feedback", headers=auth(stranger), json={"feedback": [{"mid": other, "vote": "down"}]})
+    assert r.json()["rejected"][0]["reason"] == "unknown_mid"
+
+
+async def test_a_message_that_stays_in_its_chat_says_so_to_the_other_devices():
+    app, client, sender, up, cloud, settings = make()
+    key = await signed_in(client, sender)
+    cid, plain, marked = uid(), uid(), uid()
+    body = {"device": "d1", "conversations": [conv(cid)], "messages": [msg(plain, cid), msg(marked, cid, stays_here=True)]}
+    assert (await client.post("/v1/sync/changes", json=body, headers=auth(key))).json()["accepted"] == 3
+    out = (await client.get("/v1/sync/changes", headers=auth(key))).json()
+    by = {m["mid"]: m for m in out["messages"]}
+    assert "stays_here" not in by[plain] and by[marked]["stays_here"] is True
+
+
+async def test_a_recording_goes_and_its_words_stay(tmp_path):
+    app, client, sender, up, cloud, settings = make(media_dir=str(tmp_path / "blobs"))
+    key = await signed_in(client, sender)
+    cid, spoken, also, typed = uid(), uid(), uid(), uid()
+    sound = b"RIFF an invented recording"
+    sha = hashlib.sha256(sound).hexdigest()
+
+    async def put(owner=key):
+        r = await client.put(f"/v1/blobs/{sha}", headers={**auth(owner), "Content-Type": "audio/wav"}, content=sound)
+        assert r.status_code == 200, r.text
+
+    async def there(owner=key):
+        return (await client.head(f"/v1/blobs/{sha}", headers=auth(owner))).status_code == 200
+
+    async def gone(*rows, status=200, owner=key):
+        r = await client.post("/v1/sync/recordings", headers=auth(owner), json={"device": "pc-1", "recordings": list(rows)})
+        assert r.status_code == status, r.text
+        return r.json()
+
+    async def pull(query):
+        return (await client.get(f"/v1/sync/changes?{query}", headers=auth(key))).json()
+
+    def voice(mid):
+        entry = {"name": "v.wav", "mime": "audio/wav", "size": len(sound), "sha256": sha, "voice": True, "seconds": 2.34}
+        return msg(mid, cid, text="What is on tomorrow?", attachments=[entry])
+
+    await put()
+    await client.post(
+        "/v1/sync/changes",
+        headers=auth(key),
+        json={"device": "pc-1", "conversations": [conv(cid, "main")], "messages": [voice(spoken), voice(also), msg(typed, cid)]},
+    )
+    page = await pull("since=0")
+    assert page["messages"][0]["attachments"] == [
+        {"name": "v.wav", "mime": "audio/wav", "size": len(sound), "voice": True, "seconds": 2.3, "sha256": sha}
+    ]
+    before = page["cursor"]
+
+    # another message still has the same file, so it stays for that one
+    assert await gone({"mid": spoken.upper(), "sha256": sha}) == {"cursor": before + 1, "accepted": 1}
+    assert await there()
+    page = await pull(f"since={before}")
+    assert page["messages"] == [] and page["recordings"] == [{"mid": spoken, "cid": cid, "seq": before + 1}]
+    assert (await gone({"mid": spoken}))["accepted"] == 0  # said twice
+
+    path = cloud.media.path(sha)
+    assert path.exists()
+    assert (await gone({"mid": also}, {"mid": typed}, {"mid": uid(), "sha256": "nothex"}))["accepted"] == 1
+    assert not await there() and not path.exists()
+    for query in ("since=0", "since=0&tail=10"):
+        rows = {m["mid"]: m for m in (await pull(query))["messages"]}
+        assert rows[also]["text"] == "What is on tomorrow?"
+        assert rows[also]["attachments"] == [
+            {"name": "v.wav", "mime": "audio/wav", "size": len(sound), "voice": True, "seconds": 2.3, "gone": True}
+        ]
+
+    # a recording no message on the relay knows, and one of another account
+    await put()
+    stranger = await signed_in(client, sender, "13900139000", "iphone")
+    await gone({"sha256": sha}, owner=stranger)
+    assert await there()
+    await gone({"mid": uid(), "sha256": sha})
+    assert not await there()
+    await gone(*({"mid": spoken} for _ in range(201)), status=413)
+
+    # with the chats kept off the relay the file goes by its name
+    await put()
+    await put(stranger)
+    await client.put("/v1/sync/state", headers=auth(key), json={"enabled": False})
+    await gone({"sha256": sha}, status=409)
+    assert (await client.delete(f"/v1/blobs/{sha}", headers=auth(key))).status_code == 204
+    assert not await there() and await there(stranger)
+    assert (await client.delete(f"/v1/blobs/{sha}", headers=auth(key))).status_code == 204
+    assert (await client.delete("/v1/blobs/nothex", headers=auth(key))).status_code == 400
+
+
+async def test_a_title_the_runtime_made_never_takes_a_persons_name():
+    """0.40: `title_auto` counts only while the chat is called what the runtime saw, and a
+    person's name replaces it even when that name was on its way for a while."""
+    app, client, sender, up, cloud, settings = make()
+    key = await signed_in(client, sender)
+
+    async def push(device: str, **row) -> dict:
+        body = {"device": device, "conversations": [conv(cid, **row)]}
+        await client.post("/v1/sync/changes", json=body, headers=auth(key))
+        return (await client.get("/v1/sync/changes", headers=auth(key))).json()["conversations"][0]
+
+    cid = uid()
+    row = await push("phone", title="", updated_at=1738000300)
+    assert "title_auto" not in row
+    row = await push("server", title="A trip", title_auto=True, instead_of="Side chat", updated_at=1738000200)
+    assert row["title"] == "A trip" and row["title_auto"] is True and row["updated_at"] == 1738000300
+    # a header without a name, as the iPhone sends one, takes none away
+    row = await push("phone", title="", updated_at=1738000400)
+    assert row["title"] == "A trip" and row["title_auto"] is True
+    # renamed offline before the title was made, sent afterwards
+    row = await push("phone", title="Rome", updated_at=1738000100)
+    assert row["title"] == "Rome" and "title_auto" not in row
+    row = await push("server", title="Another", title_auto=True, instead_of="Side chat", updated_at=1738000900)
+    assert row["title"] == "Rome" and "title_auto" not in row
+
+
+# -- 0.41: the pictures that load by themselves -------------------------------------------------
+
+
+def test_only_the_accounts_server_says_which_pictures_load(ws_client):
+    cat, side = "https://pics.example/cat.png", uid()
+    keys = {
+        d: ws_sign_up(ws_client, SYNC_ACCOUNT, device_id=d, device_kind=k)
+        for d, k in (("nas-1", "computer"), ("pc-1", "computer"), ("phone-1", "phone"))
+    }
+    offers = {"nas-1": ["chat.send", "info"], "pc-1": ["info"], "phone-1": ["chat.send"]}
+    for name, key in keys.items():
+        frame = hello("phone" if name == "phone-1" else "computer", name, name)
+        frame["device"]["actions"] = offers[name]
+        with connect(ws_client, key) as ws:
+            ws.send_json(frame)
+            assert ws.receive_json()["type"] == "welcome"
+
+    def push(key: str, device: str, pictures: object = (cat,), role: str = "assistant") -> tuple[dict, dict]:
+        mid, fid = uid(), f"{device}:{uid()}"
+        given = list(pictures) if isinstance(pictures, tuple) else pictures
+        head = {"Authorization": f"Bearer {keys[key]}"}
+        body = {"device": device, "conversations": [conv(side)], "messages": [msg(mid, side, role, f"![cat]({cat})", pictures=given)]}
+        assert ws_client.post("/v1/sync/changes", json=body, headers=head).json()["rejected"] == []
+        entries = [{"id": fid, "kind": "post", "title": "Cat", "text": f"![cat]({cat})", "pictures": given}]
+        assert ws_client.post("/v1/sync/feed", json={"device": device, "entries": entries}, headers=head).json()["accepted"] == 1
+        rows = ws_client.get("/v1/sync/changes?since=0", headers=head).json()["messages"]
+        feed = ws_client.get("/v1/sync/feed?since=0", headers=head).json()["entries"]
+        return next(r for r in rows if r["mid"] == mid), next(r for r in feed if r["id"] == fid)
+
+    for row in push("nas-1", "nas-1"):
+        assert row["pictures"] == [cat]
+    # another computer, a phone that claims to be one, and a key that names the server's id
+    for key, device in (("pc-1", "pc-1"), ("phone-1", "phone-1"), ("pc-1", "nas-1"), ("phone-1", "nas-1")):
+        for row in push(key, device):
+            assert "pictures" not in row and row["text"]
+    # nothing but whole web addresses, and not on what the person wrote
+    kept = push("nas-1", "nas-1", (cat, cat, "javascript:x", "data:image/png,x", "https://a b", 7, "https://x.example/" + "a" * 4000))
+    assert [r["pictures"] for r in kept] == [[cat], [cat]]
+    assert len(push("nas-1", "nas-1", tuple(f"https://x.example/{i}" for i in range(90)))[0]["pictures"]) == 50
+    assert "pictures" not in push("nas-1", "nas-1", "https://x.example/")[0]
+    assert "pictures" not in push("nas-1", "nas-1", role="user")[0]
+    # they go with the text
+    head = {"Authorization": f"Bearer {keys['nas-1']}"}
+    assert ws_client.delete(f"/v1/sync/conversations/{side}", headers=head).status_code == 200
+    ws_client.post("/v1/sync/feed", json={"device": "nas-1", "entries": [{"id": kept[1]["id"], "deleted": True}]}, headers=head)
+    left = [r for r in ws_client.get("/v1/sync/feed?since=0", headers=head).json()["entries"] if r["id"] == kept[1]["id"]]
+    assert left[0]["deleted"] and "pictures" not in left[0]

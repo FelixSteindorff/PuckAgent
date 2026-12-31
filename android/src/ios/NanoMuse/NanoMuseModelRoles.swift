@@ -4,7 +4,7 @@
 //
 //  *Models for all devices* at the top of Settings › Models: one model for the chat, one for what
 //  runs in the background, kept by the account's always-on runtime (`/v1/me/models/roles` on the
-//  relay). Not shown on a relay without it.
+//  relay). Shown only when the server does not have the page `NanoMuseServerModels.swift` shows.
 //
 
 import SwiftUI
@@ -194,5 +194,44 @@ private struct NanoMuseModelRolePicker: View {
                 }
             }
         }
+    }
+}
+
+/// A row of a picker that is not a model: a title, what it means right now, a tick when selected.
+struct NanoMuseChoiceRow: View {
+    let title: String
+    let subtitle: String?
+    let selected: Bool
+    let onPick: () -> Void
+
+    var body: some View {
+        Button(action: onPick) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                    }
+                }
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(NanoMuseTones.action)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // VoiceOver says "selected" for the chosen row instead of reading the tick's symbol name
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

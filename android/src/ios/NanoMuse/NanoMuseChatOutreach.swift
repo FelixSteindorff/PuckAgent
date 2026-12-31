@@ -29,45 +29,6 @@ enum NanoMuseOutreachJournal {
               ORDER BY sort_order DESC LIMIT 1) WHERE role='assistant' AND part_flags=1 AND error_info IS NULL AND created_at<=CAST(? AS REAL)))
         """
 
-    /// Return only row IDs. A synced public notice consists of the exact publisher title and
-    /// citation on separate lines. Matching both also distinguishes new items at an unchanged URL.
-    static func matchingPublicNotices(db: OpaquePointer?, session: String, item: NanoMuseWatchItem) -> [String] {
-        let sql = """
-        SELECT id, parts_json FROM (SELECT id, role, part_flags, parts_json FROM messages WHERE session_id=?
-          ORDER BY sort_order DESC LIMIT 32) WHERE role='assistant' AND part_flags=1 AND length(CAST(parts_json AS BLOB))<=12000
-        """
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        guard let db, sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
-        sqlite3_bind_text(stmt, 1, (session as NSString).utf8String, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-        var matched = [String]()
-        func unescape(_ text: String) -> String {
-            text.replacingOccurrences(of: #"\\([\\*_`<>|\[\]{}()#+.!~-])"#, with: "$1", options: .regularExpression)
-        }
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let id = sqlite3_column_text(stmt, 0), let raw = sqlite3_column_text(stmt, 1),
-                  let parts = try? JSONDecoder().decode([ContentPart].self, from: Data(String(cString: raw).utf8)),
-                  parts.count == 1, case .text(let value) = parts.first else { continue }
-            let lines = value.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            guard lines.count >= 2, lines.contains(item.url), lines.contains(where: { unescape($0) == item.text }) else { continue }
-            matched.append(String(cString: id))
-        }
-        return matched
-    }
-
-    static func readyForPublicReview(db: OpaquePointer?, owner: String, session: String, day: String, at: Date) -> Bool {
-        guard let db, sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS nm_outreach_day(owner TEXT PRIMARY KEY, day TEXT NOT NULL)", nil, nil, nil) == SQLITE_OK else { return false }
-        var stmt: OpaquePointer?
-        let sql = readySQL + " AND NOT EXISTS (SELECT 1 FROM nm_outreach_day WHERE owner=? AND day>=?)"
-        defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return false }
-        let values = [session, "1", session, session, String(at.addingTimeInterval(-15 * 60).timeIntervalSince1970), owner, day]
-        for (i, value) in values.enumerated() {
-            sqlite3_bind_text(stmt, Int32(i + 1), (value as NSString).utf8String, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-        }
-        return sqlite3_step(stmt) == SQLITE_ROW
-    }
-
     static func write(db: OpaquePointer?, owner: String, session: String, day: String, at: Date,
                       allowEmpty: Bool = false, candidate: () -> Candidate?, dirty: (String) -> Void) -> Result {
         guard let db, sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return .later }

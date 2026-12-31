@@ -14,7 +14,7 @@ final class NanoMuseSharedPlanTests: XCTestCase {
         let text = "# Plan\nFirst **line**\nsecond line\n\n- one\n2) two\n\n| A | B |\n|---|---|\n| 1 | 2 |\n---\n> said\n\n```swift\nlet a = 1\n\nlet b = 2\n```"
         let parts = NanoMuseMessagePart.split(text)
         XCTAssertEqual(parts.map(\.kind), [.heading, .text, .item, .item, .item, .item, .text, .code])
-        XCTAssertEqual(parts.map(\.text), ["Plan", "First line second line", "one", "2. two", "A, B", "1, 2", "said", "let a = 1\n\nlet b = 2"])
+        XCTAssertEqual(parts.map(\.text), ["Plan", "First line second line", "one", "2. two", AppLocalized("Table") + ": A, B", "1, B: 2", "said", "let a = 1\n\nlet b = 2"])
         XCTAssertEqual(NanoMuseMessagePart.split("```\nopen").map(\.text), ["open"], "a reply still being written")
         XCTAssertTrue(NanoMuseMessagePart.split(" \n\n").isEmpty)
     }

@@ -183,9 +183,9 @@ class Providers:
                 "chat": hub.chat_models[0] if hub.chat_models else "",
                 "hands": hub.gui_models[0] if hub.gui_models else "",
             },
-            "note": "Your account's model, with a free allowance.",
-            "note_zh": "你账号里的模型，自带一份免费额度。",
-            "note_de": "Das Modell deines Kontos, mit einem kostenlosen Guthaben.",
+            "note": "The models this server offers.",
+            "note_zh": "这台服务器提供的模型。",
+            "note_de": "Die Modelle, die dieser Server anbietet.",
             "verified": "",
             "user_capabilities": False,
             "configured": configured,
@@ -452,6 +452,14 @@ class ChatGPTSignIn:
 
     async def models(self) -> list[str]:
         return await self.shared()[2].ids()
+
+    async def listed(self) -> list[str]:
+        """The models OpenAI names itself; empty when it did not answer."""
+        return await self.shared()[2].listed()
+
+    def about(self) -> dict[str, list[str]]:
+        """What the last answer said of each model (``llm/effort.py``)."""
+        return self.shared()[2].about
 
     async def close(self) -> None:
         await self.cancel()

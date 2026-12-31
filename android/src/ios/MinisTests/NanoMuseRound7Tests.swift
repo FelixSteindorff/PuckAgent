@@ -53,7 +53,7 @@ final class NanoMuseRound7Tests: XCTestCase {
         XCTAssertEqual(refusal?.isAllowance, true)
         let sentence = NanoMuseCloud.describe(refusal!.cloudError)
         XCTAssertTrue(sentence.lowercased().contains("paused"))
-        XCTAssertFalse(sentence.lowercased().hasPrefix("the free allowance is used up"))
+        XCTAssertFalse(sentence.lowercased().contains("limit"))
         let busy = NanoMuseRelayRefusal.parse(status: 429, body: body("provider_busy", #","retry_after":90"#))
         XCTAssertEqual(busy?.retryAfterS, 90)
         XCTAssertTrue(NanoMuseCloud.describe(busy!.cloudError).contains(NanoMuseProviderReach.duration(90)))
@@ -107,7 +107,7 @@ final class NanoMuseRound7Tests: XCTestCase {
         XCTAssertNil(NanoMuseRelayRefusal.fromCanonical("Rate limited"))
     }
 
-    func testGuidanceComesFirstAndTheCatalogueOnlyWithoutIt() throws {
+    func testTheRelaysListOfProvidersIsRead() throws {
         let guidance = try XCTUnwrap(NanoMuseGuidance.parse(json: """
         {"region":"global","docs":"https://example.invalid/own-key",
          "providers":[{"id":"zeta","name":"Zeta","protocol":"openai","base_url":"https://api.zeta.invalid/v1","key_url":"https://zeta.invalid/keys","auth":["key"],"regions":["global"],"covers":["chat","vision"]},
@@ -118,23 +118,11 @@ final class NanoMuseRound7Tests: XCTestCase {
          "local":[{"id":"ollama","name":"Ollama","protocol":"openai","base_url":"http://localhost:11434/v1","auth":["none"],"regions":["global"]}],
          "caveats":{"chatgpt":"Honest line.","chatgpt_zh":"诚实的一句。"}}
         """))
-        let catalogue = NanoMuseCatalogue.bundled
-        let ways = NanoMuseWays.resolve(guidance: guidance, catalogue: catalogue, mainland: false)
-        XCTAssertTrue(ways.fromRelay)
-        XCTAssertEqual(ways.vendors.map(\.id), ["zeta", "openai"], "the relay's order, not the catalogue's")
-        XCTAssertEqual(ways.signIns.map(\.name), ["ChatGPT"], "plans for this client only; an orphan is left out")
-        XCTAssertEqual(ways.signIns.first?.covers, ["chat", "vision"])
-        XCTAssertEqual(ways.locals.map(\.id), ["ollama"])
-        XCTAssertEqual(ways.docs, "https://example.invalid/own-key")
-        XCTAssertEqual(ways.chatgptCaveat, "Honest line.")
-        XCTAssertEqual(NanoMuseWays.resolve(guidance: guidance, catalogue: catalogue, mainland: false, chinese: true).chatgptCaveat, "诚实的一句。")
-
-        let fallback = NanoMuseWays.resolve(guidance: nil, catalogue: catalogue, mainland: true)
-        XCTAssertFalse(fallback.fromRelay)
-        if !catalogue.isEmpty {
-            XCTAssertEqual(fallback.vendors.first?.id, NanoMuseCatalogue.bailian, "mainland China hears about Bailian first")
-            XCTAssertEqual(NanoMuseWays.resolve(guidance: nil, catalogue: catalogue, mainland: false).vendors.first?.id, NanoMuseCatalogue.openrouter)
-        }
+        XCTAssertEqual(guidance.providers.map(\.id), ["zeta", "openai"], "the relay's order, not the catalogue's")
+        XCTAssertEqual(guidance.local.map(\.id), ["ollama"])
+        XCTAssertEqual(guidance.docs, "https://example.invalid/own-key")
+        XCTAssertEqual(guidance.caveat(chinese: false), "Honest line.")
+        XCTAssertEqual(guidance.caveat(chinese: true), "诚实的一句。")
         XCTAssertNil(NanoMuseGuidance.parse(json: #"{"region":"global","providers":[]}"#), "no providers is no guidance")
     }
 }

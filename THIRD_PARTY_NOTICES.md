@@ -12,6 +12,10 @@ The iOS layout follows nanoMuse's own components. No Remodex relay, SDK or daemo
 
 nanoMuse is licensed under the GNU General Public License, version 3 or later ([LICENSE](LICENSE), [NOTICE](NOTICE)). It stands on other people's work; this file says whose, and on what terms. Three lists: what the phone apps are built from, what our own runtime, relay, desktop and web code include, and projects we learned from without taking code.
 
+## The Tresor (`tresor/`)
+
+The image downloads [Bitwarden CLI](https://github.com/bitwarden/clients/releases/tag/cli-v2026.11.2) 2026.11.2, the `bw-oss` build (**GPL-3.0**), while it is built on the user's machine; it is neither in this repository nor in an image we publish. The guard uses [publicsuffixlist](https://github.com/ko-zu/psl) (**MPL-2.0**, with the Public Suffix List, **MPL-2.0**), [idna](https://github.com/kjd/idna) (**BSD-3-Clause**) and [cryptography](https://github.com/pyca/cryptography) (**Apache-2.0 or BSD-3-Clause**).
+
 ## The phone apps (`android/`: Android and iOS)
 
 The Android public-source reader runs its bundled rules with Mozilla Rhino 1.7.15.1 (MPL-2.0). The phone feed readers include sax-js, with its license in [sax-LICENSE.md](android/src/shared/public-watches/vendor/sax-LICENSE.md). [Rhino source and license](https://github.com/mozilla/rhino)
@@ -71,7 +75,7 @@ Test-only: JUnit 4.13.2 (**EPL-1.0**), MockWebServer 4.12.0 (**Apache-2.0**), ko
 | [cppjieba](https://github.com/yanyiwu/cppjieba) and its dictionaries | `android/src/ios/Vendor/cppjieba`, `Resources/jieba.dict.utf8`, `Resources/hmm_model.utf8` | **MIT** | Chinese word segmentation |
 | `cl100k_base` vocabulary (OpenAI [tiktoken](https://github.com/openai/tiktoken)) | `android/src/ios/Shared/cl100k_base.tiktoken`, read by `BPETokenizer.swift` | **MIT** | Token counting |
 | models.dev registry snapshot | `android/src/ios/Resources/models-dev-api.json` | **MIT** ([models.dev](https://models.dev)) | |
-| Swift packages: SwiftAnthropic (**MIT**), swift-cmark (**BSD-2-Clause**), SwiftMath (**MIT**), RealTimeCutVADLibrary (**MIT**) and the Apache-2.0 Swift Server packages they pull in | `Minis.xcodeproj`, pinned in `Package.resolved` | as listed | Versions in upstream's inventory |
+| Swift packages: SwiftAnthropic (**MIT**), swift-cmark (**BSD-2-Clause**), SwiftMath (**MIT**), RealTimeCutVADLibrary (**MIT**), WebRTC built by stasel/WebRTC (**BSD-3-Clause**, calls with Puck) and the Apache-2.0 Swift Server packages they pull in | `Minis.xcodeproj`, pinned in `Package.resolved` | as listed | Versions in upstream's inventory |
 
 ### Names and marks
 

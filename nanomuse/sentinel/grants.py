@@ -1,17 +1,13 @@
-"""Approval grants: capabilities the user handed out, bound to a tool and a target.
+"""What the person said yes or no to.
 
-Muse treats an approval as a strict capability, not a conversational "yes": it is bound to
-the connector or destination it was given for, and it has a lifetime. Same here. A grant
-key looks like ``web_fetch:example.com``, ``send_email:alice@example.com`` or ``shell:git``;
-a bare tool name means the whole tool.
+An answer holds for the task under way and one kind of step (:mod:`nanomuse.permissions`); it is
+kept in memory and nowhere else. The kinds that are asked about every time are not kept at all.
 
-Scopes:
-
-* ``once``         – this one call; nothing is stored
-* ``conversation`` – until that conversation is cleared (``task`` meant this up to 0.1.30)
-* ``session``      – until the process exits
-* ``24h``      – for a day (persisted)
-* ``always``   – until revoked (persisted)
+Earlier versions also kept standing permissions ("always for example.com"). They are retired at
+the first start: Puck asks again rather than go by an answer nobody can see any more. One sort
+stays, because it is about a device and not about a step: another computer or phone of the same
+account that may use this one without asking. No new ones are made; the page lists what is left
+and takes it back.
 """
 
 from __future__ import annotations
@@ -19,29 +15,20 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections import OrderedDict
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from nanomuse.logger import logger
+from nanomuse.permissions import Kind
 from nanomuse.schema import STEP_KEY
 
-GrantScope = Literal["once", "conversation", "session", "24h", "always"]
-SCOPES: tuple[str, ...] = ("once", "conversation", "session", "24h", "always")
-# The middle scope was "task" (one agent run) up to 0.1.30; clients that still say so mean
-# the conversation, which is the scope the phone has always had.
-LEGACY_SCOPES: dict[str, str] = {"task": "conversation"}
-PERSISTED_SCOPES = ("24h", "always")
-DAY = 24 * 3600.0
-
-
-def normalize_scope(scope: str | None) -> str:
-    """The scope under its current name; unknown or missing scopes are ``once``."""
-    if not scope:
-        return "once"
-    scope = LEGACY_SCOPES.get(scope, scope)
-    return scope if scope in SCOPES else "once"
+#: another device of the account operating this computer; the target is its id
+REMOTE_CONTROL = "remote_control"
+#: how many tasks' answers are remembered
+KEEP_TASKS = 200
 
 
 @dataclass
@@ -51,27 +38,10 @@ class Grant:
     target: str | None
     scope: str
     granted_at: float
-    expires_at: float | None = None
-    conversation_id: str | None = None
 
-    def active(self, now: float, conversation_id: str | None) -> bool:
-        if self.scope == "conversation":
-            return self.conversation_id is not None and self.conversation_id == conversation_id
-        if self.expires_at is not None and now >= self.expires_at:
-            return False
-        return True
-
-    def to_dict(self) -> dict:
-        d = asdict(self)
-        d["granted_at"] = _iso(self.granted_at)
-        d["expires_at"] = _iso(self.expires_at) if self.expires_at else None
-        return d
-
-
-def _iso(ts: float | None) -> str | None:
-    if ts is None:
-        return None
-    return datetime.fromtimestamp(ts, UTC).isoformat(timespec="seconds")
+    def to_dict(self) -> dict[str, Any]:
+        at = datetime.fromtimestamp(self.granted_at, UTC).isoformat(timespec="seconds")
+        return {**asdict(self), "granted_at": at, "expires_at": None}
 
 
 def grant_key(tool: str, target: str | None) -> str:
@@ -122,14 +92,38 @@ def normalize_wire_grant_target(value: Any) -> dict[str, Any] | None:
 
 
 class GrantStore:
-    """In-memory grants plus a JSON file for the ones that outlive the process."""
-
     def __init__(self, path: Path | None = None):
         self.path = path
         self._grants: list[Grant] = []
+        self._answers: OrderedDict[str, dict[tuple[Kind, str], bool]] = OrderedDict()
+        #: how many standing permissions of an earlier version were retired at this start
+        self.retired = 0
         self._load()
 
-    # ------------------------------------------------------------------ persistence
+    # ------------------------------------------------------------------ this task
+    def answer(self, task: str, kind: Kind, place: str, yes: bool) -> None:
+        answers = self._answers.setdefault(task, {})
+        self._answers.move_to_end(task)
+        answers[(kind, place)] = yes
+        while len(self._answers) > KEEP_TASKS:
+            self._answers.popitem(last=False)
+
+    def answered(self, task: str, kind: Kind, place: str = "") -> bool | None:
+        """Yes, no, or None where nobody was asked in this task."""
+        return self._answers.get(task, {}).get((kind, place))
+
+    def ask_again(self, task: str) -> None:
+        """The person wrote something new: a no may have become a yes, so it is asked anew."""
+        answers = self._answers.get(task)
+        if answers:
+            self._answers[task] = {key: yes for key, yes in answers.items() if yes}
+
+    def carry_over(self, task: str, new: str) -> None:
+        """A part of ``task`` goes on by itself, and its answers hold there too."""
+        for (kind, place), yes in dict(self._answers.get(task, {})).items():
+            self.answer(new, kind, place, yes)
+
+    # ------------------------------------------------------------------ devices, from before
     def _load(self) -> None:
         if not self.path or not self.path.exists():
             return
@@ -137,126 +131,43 @@ class GrantStore:
             data = json.loads(self.path.read_text("utf-8"))
         except (OSError, json.JSONDecodeError):
             return
-        now = time.time()
-        if isinstance(data, list):
-            # v1 file: a list of tool names that were "always allowed"
-            self._grants = [
-                Grant(key=t, tool=t, target=None, scope="always", granted_at=now) for t in data
-            ]
-            return
-        for item in data.get("grants", []):
+        items = data.get("grants", []) if isinstance(data, dict) else data
+        for item in items if isinstance(items, list) else []:
+            target = item.get("target") if isinstance(item, dict) else None
+            if (
+                isinstance(item, dict)
+                and item.get("tool") == REMOTE_CONTROL
+                and item.get("scope") == "always"
+                and target
+            ):
+                try:
+                    at = float(item.get("granted_at") or time.time())
+                except (TypeError, ValueError):
+                    at = time.time()
+                key = grant_key(REMOTE_CONTROL, str(target))
+                self._grants.append(Grant(key, REMOTE_CONTROL, str(target), "always", at))
+            else:
+                self.retired += 1
+        if self.retired:
             try:
-                g = Grant(
-                    key=str(item["key"]),
-                    tool=str(item.get("tool") or str(item["key"]).split(":", 1)[0]),
-                    target=item.get("target"),
-                    scope=str(item.get("scope", "always")),
-                    granted_at=float(item.get("granted_at") or now),
-                    expires_at=(float(item["expires_at"]) if item.get("expires_at") else None),
-                )
-            except (KeyError, TypeError, ValueError):
-                continue
-            if g.scope in PERSISTED_SCOPES and g.active(now, None):
-                self._grants.append(g)
+                self.path.replace(self.path.with_suffix(".old.json"))
+                self._save()
+            except OSError as exc:
+                logger.warning("could not put the earlier standing permissions aside: {}", exc)
+            logger.info("{} standing permissions of an earlier version retired", self.retired)
 
     def _save(self) -> None:
         if not self.path:
             return
-        keep = [
-            {
-                "key": g.key,
-                "tool": g.tool,
-                "target": g.target,
-                "scope": g.scope,
-                "granted_at": g.granted_at,
-                "expires_at": g.expires_at,
-            }
-            for g in self._grants
-            if g.scope in PERSISTED_SCOPES
-        ]
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({"version": 2, "grants": keep}, indent=1), "utf-8")
+        rows = [asdict(g) for g in self._grants]
+        self.path.write_text(json.dumps({"version": 2, "grants": rows}, indent=1), "utf-8")
 
-    # ------------------------------------------------------------------ queries
-    def _exact(self, key: str, now: float, conversation_id: str | None) -> Grant | None:
-        for g in self._grants:
-            if g.key == key and g.active(now, conversation_id):
-                return g
-        return None
+    def match(self, key: str) -> Grant | None:
+        return next((g for g in self._grants if g.key == key), None)
 
-    def match(
-        self, key: str, conversation_id: str | None = None, *, target_only: bool = False
-    ) -> Grant | None:
-        """The grant covering ``key``, if any.
-
-        A grant for the whole tool covers every target. A call with several targets
-        (``shell:git,head`` – a pipeline; ``send_email:a@x,b@y`` – two recipients) is covered
-        only when every single target is.
-        """
-        tool, _, target = key.partition(":")
-        if target_only and not target:
-            return None
-        now = time.time()
-        found = self._exact(key, now, conversation_id)
-        if found is not None:
-            return found
-        if target:
-            if not target_only and (toolwide := self._exact(tool, now, conversation_id)):
-                return toolwide
-            parts = [p for p in target.split(",") if p]
-            if len(parts) > 1:
-                grants = [self._exact(grant_key(tool, p), now, conversation_id) for p in parts]
-                if all(grants):
-                    return grants[0]
-        return None
-
-    def active(self, conversation_id: str | None = None) -> list[Grant]:
-        now = time.time()
-        return [
-            g for g in self._grants if g.active(now, conversation_id) or g.scope == "conversation"
-        ]
-
-    # ------------------------------------------------------------------ mutations
-    def add(
-        self, tool: str, target: str | None, scope: str, conversation_id: str | None = None
-    ) -> Grant | None:
-        """Store a grant. Several targets (``git,head``) become one grant each, so
-        approving a pipeline also covers its programs on their own — and vice versa."""
-        scope = normalize_scope(scope)
-        if scope == "once":
-            return None
-        if scope == "conversation" and not conversation_id:
-            logger.debug("conversation-scoped grant requested outside one; treating as once")
-            return None
-        now = time.time()
-        targets: list[str | None] = [p for p in target.split(",") if p] if target else [None]
-        first: Grant | None = None
-        persist_changed = scope in PERSISTED_SCOPES
-        for t in targets:
-            grant = Grant(
-                key=grant_key(tool, t),
-                tool=tool,
-                target=t,
-                scope=scope,
-                granted_at=now,
-                expires_at=now + DAY if scope == "24h" else None,
-                conversation_id=conversation_id if scope == "conversation" else None,
-            )
-            # A conversation's answer replaces only its own grant. Another chat may
-            # have approved the same tool too; neither decision revokes the other.
-            replaced = [
-                g
-                for g in self._grants
-                if g.key == grant.key and g.conversation_id == grant.conversation_id
-            ]
-            persist_changed |= any(g.scope in PERSISTED_SCOPES for g in replaced)
-            self._grants = [g for g in self._grants if g not in replaced]
-            self._grants.append(grant)
-            first = first or grant
-        # Replacing a durable grant with a session grant must remove it from disk too.
-        if persist_changed:
-            self._save()
-        return first
+    def active(self) -> list[Grant]:
+        return list(self._grants)
 
     def revoke(self, key: str) -> bool:
         before = len(self._grants)
@@ -266,38 +177,17 @@ class GrantStore:
             return True
         return False
 
-    def end_conversation(self, conversation_id: str) -> None:
-        """The conversation is over (deleted, cleared, or the run that stood in for one
-        ended): its grants go with it."""
-        self._grants = [
-            g
-            for g in self._grants
-            if not (g.scope == "conversation" and g.conversation_id == conversation_id)
-        ]
-
     def clear(self) -> None:
         self._grants.clear()
+        self._answers.clear()
         self._save()
-
-    def purge_expired(self) -> None:
-        now = time.time()
-        self._grants = [
-            g
-            for g in self._grants
-            if g.scope == "conversation" or g.expires_at is None or now < g.expires_at
-        ]
 
 
 __all__ = [
-    "DAY",
-    "LEGACY_SCOPES",
-    "PERSISTED_SCOPES",
-    "SCOPES",
+    "REMOTE_CONTROL",
     "Grant",
-    "GrantScope",
     "GrantStore",
     "grant_key",
     "normalize_wire_grant_target",
-    "normalize_scope",
     "wire_grant_target",
 ]

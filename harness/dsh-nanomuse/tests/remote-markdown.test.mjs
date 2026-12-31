@@ -60,7 +60,7 @@ function mount({ ensureStyles, h, createRoot, renderRemoteBubbles, DeviceConvers
     const bound = document.querySelector('#devices article')
     function elements(root) {
       const text = (selector) => root?.querySelector(selector)?.textContent
-      return [text('h1,h2,h3,h4,h5,h6'), text('ul li strong'), text('tbody td:last-child'),
+      return [text(':is(h1,h2,h3,h4,h5,h6):not(.nm-chat-heading)'), text('ul li strong'), text('tbody td:last-child'),
         text('pre code')?.trimEnd(), !!root?.querySelector('hr'), !!root?.querySelector('img')]
     }
     const result = {

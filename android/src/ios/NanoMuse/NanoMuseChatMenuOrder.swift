@@ -11,15 +11,11 @@ enum NanoMuseChatMenuItem: String, CaseIterable, Identifiable {
     case newChat
     case rename
     case model
-    case thinking
-    case compactNow
     case readReplies
-    case autoCompact
     case clearChat
     case terminal
     case browser
     case files
-    case tokenUsage
     case coding
     case routines
     case systemFiles
@@ -27,28 +23,16 @@ enum NanoMuseChatMenuItem: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// What sets up the phone's own agent loop changes nothing while the account's server answers.
-    var works: Bool {
-        switch self {
-        case .model, .thinking, .compactNow, .autoCompact, .tokenUsage: return !NanoMuseServerChat.thinks
-        default: return true
-        }
-    }
-
     var label: String {
         switch self {
         case .newChat: return AppLocalized("New Chat")
         case .rename: return AppLocalized("Rename chat")
-        case .model: return AppLocalized("Model")
-        case .thinking: return AppLocalized("Thinking Intensity")
-        case .compactNow: return AppLocalized("Compact messages")
+        case .model: return NanoMuseModelsPage.say("chatModel")
         case .readReplies: return AppLocalized("Read replies")
-        case .autoCompact: return AppLocalized("Auto-compact context")
         case .clearChat: return AppLocalized("Clear Chat")
         case .terminal: return AppLocalized("Open Terminal")
         case .browser: return AppLocalized("Open Browser")
         case .files: return AppLocalized("Browse Chat Files")
-        case .tokenUsage: return AppLocalized("Token Usage")
         case .coding: return AppLocalized("Coding agents")
         case .routines: return AppLocalized("All routines")
         case .systemFiles: return AppLocalized("System files")
@@ -61,15 +45,11 @@ enum NanoMuseChatMenuItem: String, CaseIterable, Identifiable {
         case .newChat: return "square.and.pencil"
         case .rename: return "pencil"
         case .model: return "cpu"
-        case .thinking: return "lightbulb"
-        case .compactNow: return "arrow.down.right.and.arrow.up.left"
         case .readReplies: return "speaker.wave.2"
-        case .autoCompact: return "arrow.triangle.2.circlepath"
         case .clearChat: return "trash"
         case .terminal: return "terminal"
         case .browser: return "safari"
         case .files: return "folder"
-        case .tokenUsage: return "chart.bar"
         case .coding: return "chevron.left.forwardslash.chevron.right"
         case .routines: return "clock"
         case .systemFiles: return "doc.text"

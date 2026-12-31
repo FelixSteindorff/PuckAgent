@@ -262,67 +262,28 @@ struct NanoMuseGuidance: Equatable, Sendable {
     }
 }
 
-/// What the ways-on card lists, resolved once: the relay's guidance when it sent one, else
-/// the bundled catalogue ordered for the region (docs/parity.md, item 33).
-struct NanoMuseWays: Equatable, Sendable {
-    /// One plan: the vendor to open the form on, how it signs in, what the sign-in covers, its brand.
-    struct SignIn: Equatable, Sendable, Identifiable {
-        var vendor: NanoMuseVendor
-        var auth: String
-        var covers: Set<String>
-        var name: String
-        var id: String { vendor.id + ":" + auth }
-    }
+// MARK: - The catalogue entry of an instance
 
-    /// The vendors with a key, the region's lead first.
-    var vendors: [NanoMuseVendor]
-    /// The plans this phone signs in with.
-    var signIns: [SignIn]
-    /// The servers a person runs on a computer of their own.
-    var locals: [NanoMuseVendor]
-    /// Where the guide is; empty when neither the relay nor the catalogue named one.
-    var docs: String
-    /// The honest line about the ChatGPT sign-in; empty when the relay sent none (the app has its own).
-    var chatgptCaveat: String
-    /// True when the list came from the relay.
-    var fromRelay: Bool
-
-    /// The guidance first — its providers in the relay's order, its plans that name this
-    /// client, its local servers — and the catalogue only when the relay sent none. A plan
-    /// whose provider the bundled catalogue knows opens that vendor's form; one it does not
-    /// is still listed with the relay's own entry, so a new vendor on the relay shows before
-    /// the app is updated; one nobody knows is left out rather than shown with no form to open.
-    static func resolve(guidance: NanoMuseGuidance?, catalogue: [NanoMuseVendor], mainland: Bool, chinese: Bool = false, geminiSignIn: Bool = NanoMuseGeminiSignIn.isAvailable) -> NanoMuseWays {
-        guard let guidance else {
-            let signIns = NanoMuseCatalogue.signIns(catalogue, mainland: mainland).compactMap { v -> SignIn? in
-                guard let auth = v.signIn else { return nil }
-                if auth == NanoMuseCatalogue.authGemini && !geminiSignIn { return nil }
-                return SignIn(vendor: v, auth: auth, covers: v.capabilitiesFor(auth), name: NanoMuseCatalogue.planName(auth: auth, vendor: v, chinese: chinese))
-            }
-            return NanoMuseWays(
-                vendors: NanoMuseCatalogue.ordered(catalogue, mainland: mainland),
-                signIns: signIns,
-                locals: catalogue.filter { $0.local },
-                docs: "",
-                chatgptCaveat: "",
-                fromRelay: false
-            )
+extension NanoMuseCatalogue {
+    /// The vendor an instance was made from: by the endpoint's host for an OpenAI-shaped one
+    /// (`dashscope.aliyuncs.com` → Bailian), by the protocol for upstream's own types
+    /// (OpenRouter, Anthropic, Gemini, xAI, Kimi); nil for the relay and for a host the
+    /// catalogue does not list.
+    @MainActor
+    static func vendor(for inst: ProviderInstance) -> NanoMuseVendor? {
+        if inst.id == NanoMuseCloud.instance?.id { return nil }
+        let list = bundled + (NanoMuseAllowance.storedGuidance().map { $0.providers + $0.local } ?? [])
+        switch inst.providerType {
+        case .openRouter: return list.first { $0.id == openrouter }
+        case .anthropic: return list.first { $0.protocolName == "anthropic" }
+        case .gemini: return list.first { $0.protocolName == "gemini" }
+        case .xAI: return list.first { $0.protocolName == "xai" }
+        case .kimiCode: return list.first { $0.auth.contains(authKimi) }
+        default: break
         }
-        let known = guidance.providers + guidance.local + catalogue
-        let signIns = guidance.plans
-            .filter { $0.clients.isEmpty || $0.clients.contains(NanoMuseGuidance.client) }
-            .filter { geminiSignIn || $0.auth != NanoMuseCatalogue.authGemini }
-            .compactMap { plan -> SignIn? in
-                guard let vendor = catalogue.first(where: { $0.id == plan.provider }) ?? known.first(where: { $0.id == plan.provider }) else { return nil }
-                return SignIn(vendor: vendor, auth: plan.auth, covers: plan.covers.isEmpty ? vendor.capabilitiesFor(plan.auth) : plan.covers, name: plan.name)
-            }
-        return NanoMuseWays(
-            vendors: guidance.providers.filter { !$0.local && $0.id != NanoMuseCatalogue.custom },
-            signIns: signIns,
-            locals: guidance.local,
-            docs: guidance.docs,
-            chatgptCaveat: guidance.caveat(chinese: chinese),
-            fromRelay: true
-        )
+        guard let host = NanoMuseHosts.hostOf(inst.customBaseURL ?? "") else { return nil }
+        return list.first { v in
+            [v.baseURL, v.baseURLGlobal ?? ""].compactMap(NanoMuseHosts.hostOf).contains(host)
+        }
     }
 }

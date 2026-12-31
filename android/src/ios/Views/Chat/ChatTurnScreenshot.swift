@@ -23,6 +23,7 @@ struct ChatScreenshotPreviewSheet: View {
             ScrollView(.vertical, showsIndicators: true) {
                 Image(uiImage: image)
                     .resizable()
+                    .accessibilityLabel(Text(AppLocalized("Picture of the message"))) // nanoMuse: as above
                     .scaledToFit()
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .shadow(color: Color(UIColor { $0.userInterfaceStyle == .dark ? .clear : UIColor(white: 0, alpha: 0.35) }), radius: 12, y: 4)
@@ -52,11 +53,13 @@ struct ChatScreenshotPreviewSheet: View {
                             shareImage(image)
                         } label: {
                             Image(systemName: "square.and.arrow.up")
+                                .accessibilityLabel(Text(AppLocalized("Share"))) // nanoMuse: as above
                         }
                         Button {
                             saveImageToPhotos(image)
                         } label: {
                             Image(systemName: "square.and.arrow.down")
+                                .accessibilityLabel(Text(AppLocalized("Save to Photos"))) // nanoMuse: as above
                         }
                     }
                 }
@@ -195,6 +198,7 @@ struct ChatScreenshotPreviewSheet: View {
 
     private func flashToast(_ message: String) {
         withAnimation(.easeOut(duration: 0.2)) { toast = message }
+        NanoMuseVoiceOver.say(message) // nanoMuse: it is gone before anybody finds it
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
             withAnimation(.easeIn(duration: 0.25)) { toast = nil }
         }

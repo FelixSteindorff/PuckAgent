@@ -309,7 +309,7 @@ async def test_retry_rechecks_target_after_approval(settings: Settings, change: 
                     target.write_text("keep", encoding="utf-8")
             return decision
 
-    settings.sentinel.mode = "strict"
+    settings.sentinel.always_ask_tools = ["files"]
     ui = ReplacingUI()
     files = FlakySandboxFiles(workspace=ws, fail_times=1)
     script = [

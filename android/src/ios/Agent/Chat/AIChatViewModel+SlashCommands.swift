@@ -34,9 +34,8 @@ extension AIChatViewModel {
 
     static let availableSlashCommands: [SlashCommand] = [
         SlashCommand(id: "clear", icon: "trash", title: "Clear", subtitle: "Clear all messages in this session"),
-        SlashCommand(id: "compact", icon: "arrow.down.right.and.arrow.up.left", title: "Compact", subtitle: "Compress conversation history into summary"),
         SlashCommand(id: "memory", icon: "brain.head.profile", title: "Memory", subtitle: "Toggle memory writes on/off (reads unaffected)"),
-        SlashCommand(id: "thinking", icon: "lightbulb", title: "Thinking", subtitle: "Toggle deep thinking mode on/off"),
+        // nanoMuse: no "thinking": how much a model thinks is set on the server, under Models
     ]
 
     /// Show slash menu without replacing existing input text.
@@ -398,8 +397,6 @@ extension AIChatViewModel {
         showSlashMenu = false
         slashMenuSelectedIndex = -1
         switch cmd.id {
-        case "compact":
-            compactAll()
         case "memory":
             memoryEnabled.toggle()
             if let sid = sessionId {

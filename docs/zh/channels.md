@@ -1,6 +1,6 @@
 # 聊天入口
 
-在一台常开的电脑上运行 `nanomuse serve`，就能通过这个 Python 运行时接入飞书 / Lark、钉钉、企业微信或 [Telegram](#telegram) 机器人。Android、iPhone 和桌面客户端都不托管机器人，公共或自建的中继服务器也不托管。
+在一台常开的电脑上运行 `nanomuse serve`，就能通过这个 Python 运行时接入 [Telegram](#telegram)、飞书 / Lark、钉钉或企业微信机器人。Android、iPhone 和桌面客户端都不托管机器人，公共或自建的中继服务器也不托管。
 
 运行时主动连接聊天平台，不需要公网地址。Telegram 使用长轮询，无需额外安装依赖。其他平台按需安装对应的 SDK：
 
@@ -34,13 +34,23 @@ Docker 镜像已包含全部 SDK。未安装对应 SDK 时，应用会显示安�
 
 ## 接入自己的客户端 {#connecting-your-own-client}
 
-调用[运行时 API](app.md#api) 时，保持 `server.auth = true`，使用运行时的 Bearer 令牌，不要用 nanoMuse Cloud 的密钥。`POST /api/threads/{id}/send` 将消息加入队列，通过 `GET /api/threads/{id}/events` 或[实时事件](app.md#websocket)读取回复。用户做出审批决定后，用 `POST /api/approvals/{id}` 的 `approved` 字段提交。Webhook 只确认触发任务，`nanomuse mcp` 提供工具，两者都不返回聊天回复。
+调用[运行时 API](app.md#api) 时，保持 `server.auth = true`，使用运行时的 Bearer 令牌，不要用 Puck Server 的密钥。`POST /api/threads/{id}/send` 将消息加入队列，通过 `GET /api/threads/{id}/events` 或[实时事件](app.md#websocket)读取回复。用户做出审批决定后，用 `POST /api/approvals/{id}` 的 `approved` 字段提交。Webhook 只确认触发任务，`nanomuse mcp` 提供工具，两者都不返回聊天回复。
 
-远程访问可用 Tailscale，或用支持 `/ws` WebSocket 升级的 TLS 反向代理。连接后十秒内发送认证帧，不要把令牌放进网址。可参考[网页客户端代码](https://github.com/nano-muse/nanoMuse/blob/main/web/src/api.ts)。
+远程访问可用 Tailscale，或用支持 `/ws` WebSocket 升级的 TLS 反向代理。连接后十秒内发送认证帧，不要把令牌放进网址。可参考[网页客户端代码](https://github.com/FelixSteindorff/PuckAgent/blob/main/web/src/api.ts)。
 
 ## 配置各聊天软件 {#setting-up-each-app}
 
 下面使用的是 2026 年各厂商控制台的名称，厂商之后可能调整位置或名称。
+
+### Telegram {#telegram}
+
+1. 给「@BotFather」发送 `/newbot`。在运行时的网页上打开「设置 → 聊天入口 → Telegram」，填入机器人令牌，开启并保存。
+2. 私聊机器人，默认会收到配对码。在「聊天入口」批准配对，或运行 `nanomuse channels approve <code>`，再发送问题。如需接收后台任务结果，打开「推送到这里」。
+3. 群聊需要先添加机器人。BotFather 的「Group Privacy」默认开启，此时机器人只会收到 @ 它的消息和对它自己消息的回复，与 *mention* 策略一致。
+4. 如果运行 Puck 的电脑无法访问 `api.telegram.org`，设置「代理」，格式为 `socks5://…` 或 `http://…`。
+
+Puck 开始准备回复时，Telegram 就会显示「正在输入」。等待你回答或审批时，提示会暂停。
+回复先发送，再随文字生成不断编辑原消息。超过 Telegram 的 4096 字符限制时会拆分为多条。审批消息包含两个可直接点击的按钮。
 
 ### 飞书 / Lark {#feishu-lark}
 
@@ -51,10 +61,10 @@ Docker 镜像已包含全部 SDK。未安装对应 SDK 时，应用会显示安�
 1. 选择「创建企业自建应用」→「添加应用能力」→「机器人」。
 2. 在「权限管理」中添加 `im:message`、`im:message.p2p_msg:readonly`、`im:message.group_at_msg:readonly` 和 `im:resource`，最后一项用于图片和文件。
 3. 在「事件与回调」中，将事件订阅方式设为「长连接」，添加 `im.message.receive_v1`；将回调方式也设为「长连接」，添加 `card.action.trigger`，用于处理审批按钮。
-4. 在「凭证与基础信息」中，将「App ID」和「App Secret」复制到 nanoMuse，选择 *feishu* 或 *lark*。如果没有在厂商控制台设置「Encrypt Key」和「Verification Token」，这两项留空。
+4. 在「凭证与基础信息」中，将「App ID」和「App Secret」复制到 Puck，选择 *feishu* 或 *lark*。如果没有在厂商控制台设置「Encrypt Key」和「Verification Token」，这两项留空。
 5. 进入「版本管理与发布」，创建版本并发布。
 
-回复以交互卡片发送，正文支持 Markdown 排版。文字生成过程中，应用会约每秒更新一次原卡片。你的消息上出现 👍，表示 nanoMuse 正在处理。在群聊中，只有 @ 机器人时才会收到回答。
+回复以交互卡片发送，正文支持 Markdown 排版。文字生成过程中，应用会约每秒更新一次原卡片。你的消息上出现 👍，表示 Puck 正在处理。在群聊中，只有 @ 机器人时才会收到回答。
 
 ### 钉钉 {#dingtalk}
 
@@ -75,37 +85,27 @@ Docker 镜像已包含全部 SDK。未安装对应 SDK 时，应用会显示安�
 进入企业微信管理后台 → 安全与管理 → 智能机器人：
 
 1. 点击「创建机器人」，选择「API 模式」，连接方式选择「长连接」。
-2. 将「Bot ID」和「Secret」复制到 nanoMuse。
+2. 将「Bot ID」和「Secret」复制到 Puck。
 3. 将机器人加入需要接收消息的聊天，或让用户在通讯录中找到它。
 
 运行时会将长连接使用的主机 `openws.work.weixin.qq.com` 加入 `NO_PROXY`（不经过代理的地址列表），因为企业 HTTPS 代理通常无法转发这种连接。回复会通过同一条 socket 连接逐段发送，主动推送的消息采用 Markdown 格式。
 
 运行时最多保留 1,000 个企业微信聊天的回复帧，即用于向该聊天继续发送回复的数据。如果某个聊天的回复帧已被清理，下一条等待发送的回复会一次完整发出，不再逐段更新。该聊天收到新消息后，会重新获得回复帧。
 
-### Telegram {#telegram}
-
-1. 给「@BotFather」发送 `/newbot`。在运行时的网页上打开「设置 → 聊天入口 → Telegram」，填入机器人令牌，开启并保存。
-2. 私聊机器人，默认会收到配对码。在「聊天入口」批准配对，或运行 `nanomuse channels approve <code>`，再发送问题。如需接收后台任务结果，打开「推送到这里」。
-3. 群聊需要先添加机器人。BotFather 的「Group Privacy」默认开启，此时机器人只会收到 @ 它的消息和对它自己消息的回复，与 *mention* 策略一致。
-4. 如果运行 nanoMuse 的电脑无法访问 `api.telegram.org`，设置「代理」，格式为 `socks5://…` 或 `http://…`。
-
-nanoMuse 开始准备回复时，Telegram 就会显示「正在输入」。等待你回答或审批时，提示会暂停。
-回复先发送，再随文字生成不断编辑原消息。超过 Telegram 的 4096 字符限制时会拆分为多条。审批消息包含两个可直接点击的按钮。
-
 ## 配对：决定谁能与机器人对话 {#pairing-who-may-talk-to-the-bot}
 
-任何找到机器人的人都能给它发消息，但只有你允许的人才能让 nanoMuse 处理消息。
+任何找到机器人的人都能给它发消息，但只有你允许的人才能让 Puck 处理消息。
 
-* 陌生人第一次私聊时，只会收到一个**配对码**，原消息不会交给 nanoMuse。配对码由六位字母和数字组成，不含容易混淆的 0/O/1/I，十分钟内有效。你可以在设置 → 聊天入口中批准，或运行 `nanomuse channels approve <code>`。对方会收到通知，此后发送的消息才会交给智能体。
+* 陌生人第一次私聊时，只会收到一个**配对码**，原消息不会交给 Puck。配对码由六位字母和数字组成，不含容易混淆的 0/O/1/I，十分钟内有效。你可以在设置 → 聊天入口中批准，或运行 `nanomuse channels approve <code>`。对方会收到通知，此后发送的消息才会交给智能体。
 * **免配对的 ID**（`allow_from`）：填入聊天平台的用户 id，这些用户无需配对码。单独填 `*` 会允许所有人，仅适合其他人无法访问的机器人。
 * **群聊**：未获准的用户会被忽略，群内不会发送配对码。获准用户的消息在 `group_policy = "mention"` 时需要 @ 机器人，设为 `"open"` 则每条消息都会回答。每个群拥有独立对话，每条消息都附带发送者姓名。
 * 在应用中「移除」已配对聊天，或从 `pairing.json` 删除该配对后，对方下次发消息时需要重新获取配对码。
 
 配对关系和配对码保存在 `<data_dir>/channels/pairing.json`。这是数据目录，不是工作区，因此智能体自己的文件工具无法修改哪些人可以与它对话。
 
-## 聊天如何对应到 nanoMuse 对话 {#how-a-chat-maps-to-the-muse}
+## 聊天如何对应到 Puck 对话 {#how-a-chat-maps-to-the-muse}
 
-每个聊天对应智能体的一段独立对话，id 为 `channel-<app>-<chat id>`，在应用抽屉中的标题类似「飞书 · Ann」或「Telegram · Team」。聊天软件收到的消息与 nanoMuse 应用中输入的消息使用同一个处理入口，因此记忆、目标、哨兵（Sentinel，检查操作风险和权限的组件）及技能等能力相同。照片、文件、语音等附件会保存在工作区的 `attachments/` 目录，并附在消息上。
+每个聊天对应智能体的一段独立对话，id 为 `channel-<app>-<chat id>`，在应用抽屉中的标题类似「飞书 · Ann」或「Telegram · Team」。聊天软件收到的消息与 Puck 应用中输入的消息使用同一个处理入口，因此记忆、目标、哨兵（Sentinel，检查操作风险和权限的组件）及技能等能力相同。照片、文件、语音等附件会保存在工作区的 `attachments/` 目录，并附在消息上。
 
 要在其他设备上查看可同步的聊天，请让运行时和设备在同一台中继服务器上登录同一账号，开启对话同步和旁聊同步。机器人收到的消息仍由这台运行时处理。更换中继服务器不会迁移账号。
 
@@ -113,9 +113,9 @@ nanoMuse 开始准备回复时，Telegram 就会显示「正在输入」。等�
 
 * 平台允许编辑消息时，回复会随模型输出逐段显示。
 * 工具执行期间，同一条消息中会显示简短的斜体状态，例如「正在搜索网页」或「正在运行命令」，随后被回复文字替换。
-* 哨兵要求你确认的**审批**会发送到聊天中。飞书和 Telegram 使用带「允许」「拒绝」按钮的卡片；钉钉和企业微信发送文字，让你回复关键词。`allow`、`yes`、`ok`、`允许`、`同意` 表示允许一次；`deny`、`no`、`拒绝`、`不行` 表示拒绝。效果与在 nanoMuse 应用中点击审批卡片相同。
+* 哨兵要求你确认的**审批**会发送到聊天中。飞书和 Telegram 使用带「允许」「拒绝」按钮的卡片；钉钉和企业微信发送文字，让你回复关键词。`allow`、`yes`、`ok`、`允许`、`同意` 表示允许一次；`deny`、`no`、`拒绝`、`不行` 表示拒绝。效果与在 Puck 应用中点击审批卡片相同。
 * 任务生成的文件会在运行结束后发送，对应内部的构件事件。
-* nanoMuse 提出的**问题**也会发送到聊天中，你的下一条消息会作为回答。
+* Puck 提出的**问题**也会发送到聊天中，你的下一条消息会作为回答。
 
 状态文字的语言由 `agent.language` 决定：`zh` 使用中文，`en` 使用英文，`auto` 同时提供两种语言。
 
@@ -126,7 +126,7 @@ nanoMuse 开始准备回复时，Telegram 就会显示「正在输入」。等�
 ## 安全 {#security}
 
 * 密钥存入保险库，API 不会返回原文，配置文件只保存占位符。日志包含厂商错误信息，不包含连接凭据。
-* 只有已配对或在允许名单中的用户能让 nanoMuse 处理消息。陌生人私聊只会收到配对码，在群聊中则不会得到回应。审批卡片也只接受已配对用户的按钮操作。
+* 只有已配对或在允许名单中的用户能让 Puck 处理消息。陌生人私聊只会收到配对码，在群聊中则不会得到回应。审批卡片也只接受已配对用户的按钮操作。
 * 从聊天入口作出的审批仅限本次，记录的理由会注明「来自飞书」等来源，不会保存为长期授权。
 * 聊天入口的数据保存在智能体无法访问的数据目录中。
 * 所有连接都由运行时主动向外建立，不需要开放接收端口，也不需要公网 URL。
@@ -135,7 +135,7 @@ nanoMuse 开始准备回复时，Telegram 就会显示「正在输入」。等�
 
 | 你看到的情况 | 原因及处理方法 |
 |---|---|
-| 「未安装」 | 运行 nanoMuse 的电脑缺少 SDK。运行页面显示的命令，例如 `pip install 'nanomuse[feishu]'`，再开启聊天入口 |
+| 「未安装」 | 运行 Puck 的电脑缺少 SDK。运行页面显示的命令，例如 `pip install 'nanomuse[feishu]'`，再开启聊天入口 |
 | 「还缺设置」 | 某个必填字段为空，卡片会指出具体字段 |
 | 「出错」，并显示厂商错误信息 | 凭据未通过验证，或无法连接厂商。修正后关闭再开启入口，或再次点击「保存」 |
 | 群里的机器人不回答 | 群策略为 *mention*，但消息没有 @ 机器人；或者发送者尚未配对，群内不会显示配对码 |

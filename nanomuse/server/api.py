@@ -3,7 +3,9 @@
     GET  /api/state                      snapshot: profile, status, threads, goals, settings
     GET  /api/threads                    list threads          POST /api/threads {title}
     GET  /api/threads/{id}/events        timeline (?limit&before)
-    POST /api/threads/{id}/send {text}   queue a message (non-blocking)
+    POST /api/threads/{id}/send {text}   queue a message (non-blocking); {voice, files} a voice message
+    POST /api/threads/{id}/voice/{event}/again   DELETE /api/threads/{id}/voice/{event}   its recording
+    POST /api/voice/speak {text, part}   one piece of a text as a WAV file
     POST /api/approvals/{id} {approved, scope, reason}
     DELETE /api/approvals                 forget every granted permission
     DELETE /api/approvals/grants/{key}    revoke one (key = "tool" or "tool:target")
@@ -18,6 +20,7 @@
     GET  /api/activity                   audit tail + approvals granted
     GET  /api/feed                        what happened without you asking
     GET  /api/feed/posts                  posts written for you, and your feed instructions
+    PUT  /api/feed/posts/{id}/liked       {liked}: a like, or none, on every device
     PUT  /api/feed/instructions           what you want to read there
     POST /api/feed/posts/refresh          write a new batch now
     GET  /api/upcoming                    next background pass and the goals in line
@@ -47,7 +50,7 @@
     POST /api/onboarded
     GET  /api/firstrun (?lang=en|zh|de)      the first conversation: phase, chips, the three opening lines
     POST /api/firstrun/start {lang}  POST /api/firstrun/pick {name}  POST /api/firstrun/dismiss
-    GET  /api/nudges (?refresh=1)         when the app may ask for a star: the relay's policy, read once a day
+    GET  /api/nudges                      for a page from before build 26: never ask for a star
     GET|PUT /api/sync/state {enabled}     conversations synced between the account's devices: the switch, the cursor, the relay's counts
     POST /api/sync/delete                 delete what the relay stores for the account (the switch stays)
     POST /api/sync/pull                   pull the other devices' changes now
@@ -57,6 +60,7 @@
     POST /api/avatar/start|choose|cancel {session, index?}   draw (or redraw) the four, pick one, stop
     POST /api/avatar/moods                the poses of the current face drawn again
     WS   /ws                              live events; the first frame is {"kind": "auth", "token": …}
+    WS   /ws/notices                      notifications for a desktop window (notices.py); the same first frame
 
 All endpoints require ``Authorization: Bearer <token>`` unless ``server.auth = false``.
 The token is printed (with a QR code, in the link's ``#fragment``) by ``nanomuse serve``.
@@ -73,10 +77,11 @@ import contextlib
 import mimetypes
 import os
 import secrets
+import sqlite3
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import IO, TYPE_CHECKING, Any, Literal
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -84,11 +89,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import Base64Bytes, BaseModel, Field, ValidationError
 
+from nanomuse import apart
 from nanomuse.avatar.studio import StudioError
 from nanomuse.bridge.server import BridgeError
 from nanomuse.cloud import CloudError
 from nanomuse.coding.service import CodingError
 from nanomuse.config import Settings
+from nanomuse.confirm import ConfirmError, ConfirmNeeded
+from nanomuse.connector_check import ConnectFailed
+from nanomuse.connectors import SignInFailed
 from nanomuse.fences import MAX_NAME
 from nanomuse.hub.client import HubError
 from nanomuse.hub.provider_sync import CHATGPT_SHARE_KEY
@@ -97,12 +106,18 @@ from nanomuse.llm.chatgpt_proxy import bearer_check, build_router
 from nanomuse.llm.vision import file_mime
 from nanomuse.logger import logger
 from nanomuse.server import data_export, tickets
+from nanomuse.server.call_link import CallRefused, note_refusal
 from nanomuse.server.channels_api import install_channels
 from nanomuse.server.events import MAIN_THREAD
 from nanomuse.server.model_roles import build_router as build_model_router
+from nanomuse.server.sent import SentConflict
 from nanomuse.server.service import MuseService, goal_to_dict
 from nanomuse.server.spaces import scan_spaces, valid_space_name
 from nanomuse.server.update import UpdateCheck
+from nanomuse.social.atproto import METADATA as BLUESKY_METADATA
+from nanomuse.speech.client import SpeechError
+from nanomuse.tresor import TresorError, sealed_message
+from nanomuse.workspace import open_checked
 
 if TYPE_CHECKING:
     from starlette.types import Scope
@@ -132,6 +147,21 @@ LEGACY_TOKEN_MESSAGE = (
 
 
 # ----------------------------------------------------------------------------- request models
+class OpenFileResponse(FileResponse):
+    """An open file, sent by what was opened: whatever stands at its path by now, a link to
+    another file included, does not matter. Linux only, like the separation that needs it."""
+
+    def __init__(self, file: IO[bytes], **options: Any) -> None:
+        super().__init__(f"/proc/self/fd/{file.fileno()}", **options)
+        self._file = file
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._file.close()
+
+
 class SendBody(BaseModel):
     text: str = Field("", max_length=20_000)
     # workspace paths from POST /api/files/upload; a message may be attachments alone
@@ -142,6 +172,39 @@ class SendBody(BaseModel):
     # "cloud": *Use nanoMuse Cloud this time*; this one turn runs on the account's recommended
     # chat model, the next is back on the configured model. 401 `signed_out` when signed out.
     via: str = Field("", max_length=20)
+    # the id the page gave this message. The same id again answers with the first one's event
+    # and runs nothing; without it (an older page, a script) every request is a new message.
+    mid: str = Field("", max_length=64)
+    # the one file is a recording the person made just now, so long: its words are the message
+    voice: bool = False
+    seconds: float = Field(0, ge=0, le=86_400)
+
+
+class SpeakBody(BaseModel):
+    text: str = Field(..., min_length=1, max_length=20_000)
+    part: int = Field(0, ge=0)
+    language: str = Field("", max_length=20)
+    # to try a voice before it is saved
+    voice: str | None = Field(None, max_length=120)
+    speed: float | None = Field(None, ge=0.25, le=4)
+
+
+class CallBody(BaseModel):
+    thread: str = MAIN_THREAD
+    #: the device's offer, as WebRTC describes a connection
+    sdp: str = Field(..., min_length=1, max_length=40_000)
+    language: str = Field("", max_length=20)
+    #: only the person hears it: headphones
+    private: bool = False
+
+
+class DuringCallBody(BaseModel):
+    sdp: str = Field("", max_length=40_000)
+    private: bool = False
+    away: bool = False
+    confirming: bool = False
+    card: str = Field("", max_length=80)
+    seen: str = Field("", max_length=80)
 
 
 class ThreadBody(BaseModel):
@@ -195,6 +258,26 @@ class FeedInstructionsBody(BaseModel):
     on_change: bool | None = None
     daily: bool | None = None
     time: str | None = None
+    # the look around for new finds (nanomuse/server/discovery.py)
+    discover: bool | None = None
+
+
+class FeedTold(BaseModel):
+    title: str = Field(default="", max_length=300)
+    url: str = Field(default="", max_length=4000)
+    at: str = Field(default="", max_length=40)
+
+
+class FeedToldBody(BaseModel):
+    """Stories somebody else has reported: plain addresses, or a title and an address.
+    ``feed`` takes over the posts that are in the Feed now as well."""
+
+    items: list[str | FeedTold] = Field(default_factory=list, max_length=5000)
+    feed: bool = False
+
+
+class FeedLikeBody(BaseModel):
+    liked: bool
 
 
 class FeedRefreshBody(BaseModel):
@@ -321,6 +404,8 @@ class SentinelReviewBody(BaseModel):
 class SettingsBody(BaseModel):
     profile: dict[str, Any] | None = None
     sentinel_mode: str | None = None
+    notify_mail_text: bool | None = None
+    voice_keep_days: int | None = None  # 0, 7, 30, 365 or -1 (always)
     sentinel_review: SentinelReviewBody | None = None
     show_thinking: bool | None = None
     language: str | None = None
@@ -455,6 +540,8 @@ class MailboxBody(BaseModel):
 
 class BrowserBody(BaseModel):
     enabled: bool
+    # help with captchas for people who do not see them; left as it is when absent
+    captcha_help: bool | None = None
 
 
 class CalendarFeedBody(BaseModel):
@@ -505,6 +592,10 @@ class MCPBody(BaseModel):
     risk: str = "moderate"
     egress: bool = True
     reads_private_data: bool = False
+    # its tools only return public content: links from it may be opened, the Feed looks there
+    public_source: bool = False
+    # its tools are there only when a person asks in the chat; what they return stays there
+    only_when_asked: bool = False
     # on the account's other devices too; left out: as the person shares model providers
     share: bool | None = None
 
@@ -520,6 +611,14 @@ class ConnectorBody(BaseModel):
     key: str = Field(default="", max_length=10_000, repr=False)
     client_id: str = Field(default="", max_length=500)
     client_secret: str = Field(default="", max_length=2_000, repr=False)
+    # how far a sign-in may go; left out, it reads only
+    access: Literal["", "read", "write"] = ""
+    # begun in a window that opens the vendor's page in the browser: the return there gets a code
+    window: bool = False
+
+
+class SignInCodeBody(BaseModel):
+    code: str = Field(min_length=1, max_length=40, repr=False)
 
 
 class SecretBody(BaseModel):
@@ -551,6 +650,29 @@ class BrowserControlBody(BaseModel):
     url: str | None = Field(default=None, max_length=2000)
 
 
+class BrowserPageBody(BaseModel):
+    """What the person did with a control of the page (docs/browser.md). ``text`` may be a
+    password: it goes to the page and is not kept, logged or answered."""
+
+    action: str = Field(pattern="^(fill|click|select|key|back|reload|navigate)$")
+    ref: str = Field(default="", max_length=60)
+    text: str = Field(default="", max_length=4000, repr=False)
+    values: list[int] = Field(default_factory=list, max_length=500)
+    key: str = Field(default="", max_length=20)
+    enter: bool = False
+    url: str = Field(default="", max_length=2000)
+
+
+class CaptchaListenBody(BaseModel):
+    another: bool = False
+
+
+class CaptchaAnswerBody(BaseModel):
+    """What the person heard. It goes into the captcha's field and nowhere else."""
+
+    text: str = Field(min_length=1, max_length=200, repr=False)
+
+
 class HoldBody(BaseModel):
     """The user takes the browser, the computer or the phone over for a chat (contract C1)."""
 
@@ -575,7 +697,6 @@ class CloudCodeBody(BaseModel):
 class CloudVerifyBody(BaseModel):
     identifier: str = Field(default="", max_length=200)
     code: str = Field(min_length=4, max_length=12)
-    invite: str = Field(default="", max_length=32)
 
 
 class CloudModelBody(BaseModel):
@@ -601,10 +722,6 @@ class CloudModelsBody(BaseModel):
     on: bool = True
 
 
-class CloudContributeBody(BaseModel):
-    on: bool = False
-
-
 class SyncStateBody(BaseModel):
     enabled: bool | None = None
     # C9: include side chats on this device by default
@@ -625,6 +742,10 @@ class CloudPasswordBody(BaseModel):
 
 class CloudSignOutAllBody(BaseModel):
     all: bool = False
+
+
+class ComputerKeyBody(BaseModel):
+    name: str = Field(default="", max_length=200)
 
 
 class CodingSendBody(BaseModel):
@@ -825,10 +946,41 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.post("/api/threads/{thread_id}/send", dependencies=dep)
     async def send_message(thread_id: str, body: SendBody) -> dict[str, Any]:
+        if body.mid:
+            try:
+                known = svc.sent(body.mid)
+                if known["state"] == "unknown":
+                    _thread_or_404(thread_id)
+                sent = svc.send_once(
+                    body.mid,
+                    thread_id,
+                    body.text,
+                    body.files,
+                    body.language,
+                    body.via,
+                    body.voice,
+                    body.seconds,
+                )
+            except SentConflict as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except (ValueError, PermissionError) as exc:
+                raise HTTPException(400, str(exc)) from exc
+            except CloudError as exc:
+                raise _cloud_http(exc) from exc
+            except (sqlite3.Error, OSError) as exc:
+                raise HTTPException(503, "Could not save the message") from exc
+            chat = svc.threads.get(sent["thread"])
+            return {**sent, "thread": chat.meta() if chat else None}
         thread = _thread_or_404(thread_id)
         try:
             event = svc.send(
-                thread.id, body.text, files=body.files, language=body.language, via=body.via
+                thread.id,
+                body.text,
+                files=body.files,
+                language=body.language,
+                via=body.via,
+                voice=body.voice,
+                seconds=body.seconds,
             )
         except (ValueError, PermissionError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -836,15 +988,119 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             raise _cloud_http(exc) from exc
         return {"event": event, "thread": thread.meta()}
 
+    @app.post("/api/threads/{thread_id}/voice/{event_id}/again", dependencies=dep)
+    async def hear_again(thread_id: str, event_id: str) -> dict[str, Any]:
+        """The words of a voice message once more, after it was not understood."""
+        try:
+            return {"event": svc.voice.again(thread_id, event_id)}
+        except KeyError as exc:
+            raise HTTPException(404, "the recording is not here any more") from exc
+
+    @app.delete("/api/threads/{thread_id}/voice/{event_id}", dependencies=dep)
+    async def delete_recording(thread_id: str, event_id: str) -> dict[str, Any]:
+        """The recording goes, on every device; its words stay."""
+        try:
+            svc.voice.forget_by_id(thread_id, event_id)
+        except KeyError as exc:
+            raise HTTPException(404, "the recording is not here any more") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ calls
+    @app.get("/api/calls", dependencies=dep)
+    async def calls_possible() -> dict[str, Any]:
+        """Whether a call can be made, and what is missing when not."""
+        missing = await svc.call_link.missing()
+        return {"on": not missing, "missing": missing}
+
+    @app.post("/api/calls", dependencies=dep)
+    async def begin_call(body: CallBody, request: Request) -> dict[str, Any]:
+        """A device calls: its offer, and the answer. What happens is on the socket (``call``)."""
+        try:
+            return await svc.call_link.begin(
+                body.thread, body.sdp, body.language, body.private, request.url.hostname or ""
+            )
+        except KeyError as exc:
+            note_refusal("begin", exc)
+            raise HTTPException(404, "no such chat") from exc
+        except ValueError as exc:
+            note_refusal("begin", exc)
+            raise HTTPException(409, str(exc)) from exc
+        except CallRefused as exc:
+            note_refusal("begin", exc)
+            raise HTTPException(503, {"code": exc.code}) from exc
+
+    @app.post("/api/calls/{call_id}/{what}", dependencies=dep)
+    async def during_call(
+        call_id: str, what: str, body: DuringCallBody, request: Request
+    ) -> dict[str, Any]:
+        """``offer`` after a lost connection, ``output`` (headphones or not, whether the page shows
+        what confirms a step), ``yes`` to the
+        question ``card``, ``hang-up``."""
+        link = svc.call_link
+        try:
+            if what == "offer":
+                return {"sdp": await link.again(call_id, body.sdp, request.url.hostname or "")}
+            call = link.call(call_id)
+        except KeyError as exc:
+            raise HTTPException(404, "the call is over") from exc
+        except CallRefused as exc:
+            note_refusal("again", exc)
+            raise HTTPException(503, {"code": exc.code}) from exc
+        if what == "output":
+            call.output(body.private, body.away, body.confirming)
+        elif what == "yes":
+            try:
+                taken = call.yes(body.card, body.seen)
+            except ConfirmNeeded as exc:
+                raise HTTPException(403, {"code": exc.code, "message": str(exc)}) from exc
+            if not taken:
+                raise HTTPException(409, "this question is not open for a yes here")
+        elif what == "hang-up":
+            call.hang_up()
+        else:
+            raise HTTPException(404, "unknown")
+        return {"ok": True}
+
+    @app.post("/api/voice/speak", dependencies=dep)
+    async def speak(body: SpeakBody) -> Response:
+        """One piece of a text as a WAV file. ``X-Parts`` says how many there are."""
+        try:
+            sound, parts = await svc.voice.speak(
+                body.text, body.part, body.language, body.voice, body.speed
+            )
+        except SpeechError as exc:
+            code = 409 if exc.code in ("none", "key") else 502
+            raise HTTPException(code, {"code": exc.code, "message": exc.detail}) from exc
+        headers = {"X-Parts": str(parts), "Cache-Control": "no-store"}
+        return Response(sound, media_type="audio/wav", headers=headers)
+
+    @app.get("/api/messages/{mid}", dependencies=dep)
+    async def message_state(mid: str) -> dict[str, Any]:
+        """What became of a message the page sent under ``mid``; asked before it sends again."""
+        try:
+            return svc.sent(mid)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except (sqlite3.Error, OSError) as exc:
+            raise HTTPException(503, "Could not read the message") from exc
+
     # ------------------------------------------------------------------ approvals
     @app.post("/api/approvals/{approval_id}", dependencies=dep)
-    async def decide_approval(approval_id: str, body: ApprovalBody) -> dict[str, Any]:
+    async def decide_approval(approval_id: str, body: ApprovalBody) -> Any:
+        try:
+            return await _decide_approval(approval_id, body)
+        except ConfirmNeeded as exc:
+            return JSONResponse({"detail": str(exc), "code": exc.code}, 403)
+
+    async def _decide_approval(approval_id: str, body: ApprovalBody) -> dict[str, Any]:
         if approval_id in svc.hub.remote_approvals:
             # a card raised by another device's run, shown in its side chat here
             if not await svc.hub.decide_remote(approval_id, body.approved, reason=body.reason):
                 raise HTTPException(502, "the device did not take the answer")
             return {"ok": True}
-        if not svc.decide(approval_id, body.approved, body.scope, body.reason, user_entered=True):
+        if not svc.decide(approval_id, body.approved, body.reason, user_entered=True, on="web"):
             raise HTTPException(404, "no pending approval with that id")
         return {"ok": True}
 
@@ -1227,7 +1483,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     async def change_rooms(body: dict[str, Any]) -> dict[str, Any]:
         """One change, the same ``op`` the other devices send (docs/cloud.md)."""
         try:
-            changed = svc.shared_plan.apply(body)["id"]
+            changed = svc.shared_plan.apply({"device": "web", **body})["id"]
         except KeyError as exc:
             raise HTTPException(410, str(exc.args[0])) from exc
         except ValueError as exc:
@@ -1397,6 +1653,20 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     async def put_model_role(body: ModelRoleBody) -> dict[str, Any]:
         try:
             return svc.roles.choose(body.role, body.source, body.model)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/models/page", dependencies=dep)
+    async def models_page(standin: str = "", call: str = "") -> dict[str, Any]:
+        """The page *Models*: every provider and every task, for the whole server."""
+        return svc.models_page.opened(standin=standin == "1", call=call == "1")
+
+    @app.post("/api/models/page", dependencies=dep)
+    async def change_models_page(body: dict[str, Any]) -> dict[str, Any]:
+        """One change (``op``); the page afterwards, with ``error`` when it was refused."""
+        try:
+            knows = {k: body.get(k) is True for k in ("standin", "call")}
+            return await svc.models_page.act({**body, **knows})
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -1611,9 +1881,8 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.get("/api/cloud/config", dependencies=dep)
     async def cloud_config() -> dict[str, Any]:
-        """The relay's public figures — the allowance a new account gets, the invite bonus,
-        whether sign-up is open, the repository to star — so the app prints the relay's
-        numbers, not its own (relay 0.15). An older relay or no relay: ``{}``."""
+        """The relay's public figures — the limit of a new account, whether sign-up is
+        open, the links — so the app prints the relay's numbers, not its own (relay 0.15). An older relay or no relay: ``{}``."""
         try:
             return await svc.hub.cloud.config()
         except CloudError:
@@ -1627,34 +1896,33 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             raise _cloud_http(exc) from exc
         return {"ok": True}
 
-    def _with_nudges(data: dict[str, Any]) -> dict[str, Any]:
-        """A sign-in or an account read answers with the relay's ``/v1/me``, which carries
-        the nudges policy (contract C1): that copy is today's, no separate fetch needed."""
-        svc.nudges.take(data.get("nudges"))
-        return data
-
     @app.post("/api/cloud/verify", dependencies=dep)
     async def cloud_verify(body: CloudVerifyBody) -> dict[str, Any]:
         try:
-            return _with_nudges(
-                await svc.hub.verify(body.identifier, body.code, invite=body.invite)
-            )
+            return await svc.hub.verify(body.identifier, body.code)
         except CloudError as exc:
             raise _cloud_http(exc) from exc
 
     @app.post("/api/cloud/login", dependencies=dep)
     async def cloud_login(body: CloudLoginBody) -> dict[str, Any]:
         try:
-            return _with_nudges(await svc.hub.login(body.identifier, body.password))
+            return await svc.hub.login(body.identifier, body.password)
         except CloudError as exc:
             raise _cloud_http(exc) from exc
 
     @app.get("/api/nudges", dependencies=dep)
-    async def nudges(refresh: bool = False) -> dict[str, Any]:
-        """When the app may ask for a star on GitHub (contract C1): the relay's policy, read
-        at most once a day (``?refresh=1`` asks now), the last good copy or the built-in
-        defaults otherwise. The web keeps its own ledger of asks shown."""
-        return await svc.nudges.refresh(force=refresh)
+    async def nudges() -> dict[str, Any]:
+        """A page from before build 26 asks here when to ask for a star on GitHub: never."""
+        moments = {"signed_in": False, "tasks": [], "new_look": False}
+        moments |= {"exhausted": False, "days_used": [], "goal_done": False}
+        star = {"enabled": False, "moments": moments, "max_asks": 0}
+        return {
+            "policy": {"version": 1, "star": star},
+            "fetched_at": None,
+            "source": "default",
+            "stale": False,
+            "error": None,
+        }
 
     @app.post("/api/cloud/password", dependencies=dep)
     async def cloud_password(body: CloudPasswordBody) -> dict[str, Any]:
@@ -1677,6 +1945,17 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             return {"sessions": await svc.hub.sessions()}
         except CloudError as exc:
             raise _cloud_http(exc) from exc
+
+    @app.post("/api/computer/key", dependencies=dep)
+    async def computer_key(body: ComputerKeyBody) -> dict[str, Any]:
+        """A key for the helper on the computer that asks: Puck's app fetches it when the person
+        switches *Puck may use this computer* on, and again before it ends."""
+        try:
+            issued = await svc.hub.helpers.key(body.name.strip()[:60] or "computer")
+        except CloudError as exc:
+            raise _cloud_http(exc) from exc
+        svc.app.audit.record("computer_key", name=body.name.strip()[:60])
+        return issued
 
     @app.post("/api/cloud/sign-out-all", dependencies=dep)
     async def cloud_sign_out_all(body: CloudSignOutAllBody) -> dict[str, Any]:
@@ -1709,7 +1988,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     @app.get("/api/cloud/me", dependencies=dep)
     async def cloud_me() -> dict[str, Any]:
         try:
-            return _with_nudges(await svc.hub.me())
+            return await svc.hub.me()
         except CloudError as exc:
             raise _cloud_http(exc) from exc
 
@@ -1724,11 +2003,11 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             raise _cloud_http(exc) from exc
 
     @app.post("/api/cloud/contribute", dependencies=dep)
-    async def cloud_contribute(body: CloudContributeBody) -> dict[str, Any]:
-        """Data controls: turn "Help improve Puck's AI models" on or off for the account
-        (the relay keeps the text of chat turns only while it is on)."""
+    async def cloud_contribute() -> dict[str, Any]:
+        """For a page or an app from before build 26: nothing is collected to train models any
+        more, so whatever it asks for, the answer is off."""
         try:
-            return await svc.hub.set_contribute(body.on)
+            return await svc.hub.stop_contributing()
         except CloudError as exc:
             raise _cloud_http(exc) from exc
 
@@ -1944,7 +2223,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.put("/api/connections/browser", dependencies=dep)
     async def put_browser(body: BrowserBody) -> dict[str, Any]:
-        return conn.set_browser(body.enabled)
+        return conn.set_browser(body.enabled, body.captcha_help)
 
     @app.put("/api/connections/calendar", dependencies=dep)
     async def put_calendar(body: CalendarBody) -> dict[str, Any]:
@@ -2112,24 +2391,32 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             raise HTTPException(502, str(exc)) from exc
 
     @app.get("/api/connectors", dependencies=dep)
-    async def connectors_list() -> dict[str, Any]:
-        return conn.connectors_view()
+    async def connectors_list(request: Request) -> dict[str, Any]:
+        return await conn.connectors_list(request.headers.get("host", ""))
 
     @app.post("/api/connectors/{connector_id}", dependencies=dep)
     async def connect_service(
         connector_id: str, body: ConnectorBody, request: Request, response: Response
     ) -> dict[str, Any]:
         # only the browser that starts a sign-in can finish it
-        session = request.cookies.get(SIGN_IN_COOKIE) or secrets.token_urlsafe(24)
+        if body.window:
+            session = conn.handovers.begin()
+        else:
+            session = request.cookies.get(SIGN_IN_COOKIE) or secrets.token_urlsafe(24)
+            if conn.handovers.waits(session):  # that one belongs to a sign-in from a window
+                session = secrets.token_urlsafe(24)
         origin = request.headers.get("origin", "")
         try:
             out = await conn.connect_service(
-                connector_id, **body.model_dump(), origin=origin, session=session
+                connector_id, **body.model_dump(exclude={"window"}), origin=origin, session=session
             )
         except KeyError as exc:
             raise HTTPException(404, "no such connector") from exc
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        except (SignInFailed, ConnectFailed) as exc:
+            logger.warning("connector {}: {} {}", connector_id, exc.reason, exc)
+            raise HTTPException(502, exc.text) from exc
         except RuntimeError as exc:
             raise HTTPException(502, str(exc)) from exc
         except Exception as exc:  # noqa: BLE001 - whatever the vendor's sign-in answered
@@ -2147,19 +2434,49 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             )
         return out
 
+    @app.post("/api/connectors/sign-in/code", dependencies=dep)
+    async def connector_code(body: SignInCodeBody, request: Request) -> dict[str, Any]:
+        """The window that began a sign-in enters the code the browser shows at its end."""
+        try:
+            session = request.cookies.get(SIGN_IN_COOKIE, "")
+            return {"connected": await conn.finish_elsewhere(body.code, session)}
+        except SignInFailed as exc:
+            logger.warning("connector sign-in: {} {}", exc.reason, exc)
+            raise HTTPException(400, exc.text) from exc
+        except Exception as exc:  # noqa: BLE001 - the person sees that it failed and retries
+            logger.warning("connector sign-in: {}", exc)
+            raise HTTPException(502, SignInFailed("other").text) from exc
+
+    @app.get(BLUESKY_METADATA, include_in_schema=False)
+    async def bluesky_metadata(request: Request) -> dict[str, Any]:
+        """Who this Puck is, for Bluesky's sign-in server: a name, addresses and a public key.
+        Without the app's token, and only at an address somebody signed in from."""
+        said = svc.app.sign_ins.social.metadata(request.headers.get("host", "").lower())
+        if said is None:
+            raise HTTPException(404)
+        return said
+
     @app.get("/api/connectors/oauth/callback", include_in_schema=False)
     @app.get("/api/connectors/oauth/{issuer}/callback", include_in_schema=False)
     async def connector_callback(request: Request, issuer: str = "") -> RedirectResponse:
         """The vendor sends the browser back here. Without the app's token, so it takes the
         cookie of the browser that started and the state only the vendor was given."""
         session = request.cookies.get(SIGN_IN_COOKIE)
-        done = ""
-        if session:
+        if shown := conn.returned_elsewhere(str(request.url), session or ""):
+            # the vendor's code leaves the address bar, and no cache keeps ours
+            return RedirectResponse(shown, 303, headers={"Cache-Control": "no-store"})
+        if not session:
+            conn.sign_in_failure = SignInFailed("session")
+        else:
             try:
                 done = await conn.finish_sign_in(str(request.url), session)
+                return RedirectResponse(f"/?connector={quote(done)}#connections", 303)
+            except SignInFailed as exc:
+                logger.warning("connector sign-in: {} {}", exc.reason, exc)
             except Exception as exc:  # noqa: BLE001 - the person sees that it failed and retries
                 logger.warning("connector sign-in: {}", exc)
-        return RedirectResponse(f"/?connector={quote(done) if done else 'failed'}#connections", 303)
+                conn.sign_in_failure = SignInFailed("other")
+        return RedirectResponse("/?connector=failed#connections", 303)
 
     @app.get("/api/vault", dependencies=dep)
     async def vault_names() -> list[str]:
@@ -2226,7 +2543,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
         return Response(
             content=jpeg,
             media_type="image/jpeg",
-            headers={"Cache-Control": "private, max-age=86400, immutable"},
+            headers={"Cache-Control": "private, no-store"},
         )
 
     @app.post("/api/browser/{thread_id}/control", dependencies=dep)
@@ -2240,6 +2557,88 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             raise HTTPException(400, str(exc)) from exc
         except Exception as exc:  # noqa: BLE001 - playwright raises many error types
             raise HTTPException(502, f"browser error: {str(exc).splitlines()[0][:200]}") from exc
+
+    async def _browser_call(call: Awaitable[dict[str, Any]]) -> dict[str, Any]:
+        try:
+            return await call
+        except LookupError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - playwright raises many error types
+            # the first line only: what follows can quote the call
+            raise HTTPException(502, f"browser error: {str(exc).splitlines()[0][:200]}") from None
+
+    @app.get("/api/browser/{thread_id}/page", dependencies=dep)
+    async def browser_page(thread_id: str) -> dict[str, Any]:
+        _thread_or_404(thread_id)
+        return await _browser_call(svc.browser_page(thread_id))
+
+    @app.post("/api/browser/{thread_id}/page", dependencies=dep)
+    async def browser_page_action(thread_id: str, body: BrowserPageBody) -> dict[str, Any]:
+        _thread_or_404(thread_id)
+        return await _browser_call(svc.browser_page_action(thread_id, body.model_dump()))
+
+    @app.post("/api/browser/{thread_id}/captcha", dependencies=dep)
+    async def browser_captcha(thread_id: str) -> dict[str, Any]:
+        """The button of the person who has the page: help me with this captcha."""
+        _thread_or_404(thread_id)
+        return await _browser_call(svc.browser_captcha(thread_id))
+
+    @app.post("/api/browser/{thread_id}/captcha/listen", dependencies=dep)
+    async def browser_captcha_listen(
+        thread_id: str, body: CaptchaListenBody, response: Response
+    ) -> dict[str, Any]:
+        """The captcha's recording for the person who has the page, never stored."""
+        _thread_or_404(thread_id)
+        response.headers["Cache-Control"] = "private, no-store"
+        return await _browser_call(svc.browser_captcha_listen(thread_id, body.another))
+
+    @app.post("/api/browser/{thread_id}/captcha/answer", dependencies=dep)
+    async def browser_captcha_answer(thread_id: str, body: CaptchaAnswerBody) -> dict[str, Any]:
+        _thread_or_404(thread_id)
+        return await _browser_call(svc.browser_captcha_answer(thread_id, body.text))
+
+    @app.get("/api/browser-sites", dependencies=dep)
+    async def browser_sites() -> dict[str, Any]:
+        return await _browser_call(svc.browser_sites())
+
+    @app.delete("/api/browser-sites/{site}", dependencies=dep)
+    async def browser_sign_out(site: str) -> dict[str, Any]:
+        return await _browser_call(svc.browser_sign_out(site))
+
+    # ------------------------------------------------------------------ the password vault
+    @app.get("/api/tresor", dependencies=dep)
+    async def tresor_view() -> dict[str, Any]:
+        try:
+            return await svc.tresor_view()
+        except TresorError as exc:
+            return {"available": True, "error": exc.code}
+
+    @app.post("/api/tresor", dependencies=dep)
+    async def tresor_person(body: dict[str, Any]) -> dict[str, Any]:
+        """A message the person's browser sealed for the guard, and its sealed answer. This key
+        lets anybody send one; it takes the guard's own pairing to have it obeyed."""
+        if svc.tresor is None:
+            raise HTTPException(404, "no password vault")
+        try:
+            return await svc.tresor.person(sealed_message(body))
+        except TresorError as exc:
+            raise HTTPException(409, exc.code) from exc
+
+    # ------------------------------------------------------------------ confirming by hand
+    @app.get("/api/confirm", dependencies=dep)
+    async def confirm_view() -> dict[str, Any]:
+        return await svc.confirm.view()
+
+    @app.post("/api/confirm", dependencies=dep)
+    async def confirm_person(body: dict[str, Any]) -> dict[str, str]:
+        """A message a person's device sealed for this server, and its sealed answer. This key
+        lets anybody send one; it takes a proof to have a step or a change confirmed."""
+        try:
+            return await svc.confirm.person(sealed_message(body))
+        except (ConfirmError, TresorError) as exc:
+            raise HTTPException(409, exc.code) from exc
 
     # ------------------------------------------------------------------ the CLI bridge
     # Not behind the app token: a command the agent runs holds a call token instead, minted
@@ -2353,6 +2752,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
                 followup_push=body.followup_push,
                 chat_followups=body.chat_followups,
                 on_change=body.on_change,
+                discover=body.discover,
             )
             return svc.feed_view(data)
         except ValueError as exc:
@@ -2377,10 +2777,32 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
         check_feed_revision(revision)
         return svc.feed_view(data)
 
+    @app.post("/api/feed/discovery", dependencies=dep)
+    async def feed_look() -> dict[str, Any]:
+        """Look around for new finds now. The answer comes at once; the `feed_posts` frame says
+        when the round is over."""
+        try:
+            return svc.discovery.look_now()
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/feed/discovery/told", dependencies=dep)
+    async def feed_told(body: FeedToldBody) -> dict[str, int]:
+        """What another writer has reported already and must not come again."""
+        items = [i if isinstance(i, str) else i.model_dump() for i in body.items]
+        return {"adopted": svc.discovery.adopt(items, feed=body.feed)}
+
     @app.put("/api/feed/posts/{post_id}/handled", dependencies=dep)
     async def feed_handled(post_id: str) -> dict[str, bool]:
         if not svc.handle_preparation(post_id):
             raise HTTPException(404, "no such preparation")
+        return {"ok": True}
+
+    @app.put("/api/feed/posts/{post_id}/liked", dependencies=dep)
+    async def feed_like(post_id: str, body: FeedLikeBody) -> dict[str, bool]:
+        """A like, or none, on a post of this device or another's; it shows on every device."""
+        if not svc.set_feed_like(post_id, body.liked):
+            raise HTTPException(404, "no such post")
         return {"ok": True}
 
     @app.delete("/api/feed/posts/{post_id}", dependencies=dep)
@@ -2416,11 +2838,14 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.post("/api/files/upload", dependencies=dep)
     async def upload_file(
-        request: Request, name: str = Query(..., min_length=1, max_length=255)
+        request: Request,
+        name: str = Query(..., min_length=1, max_length=255),
+        voice: bool = Query(False),
     ) -> dict[str, Any]:
         """A file to attach to a message: the bytes as the request body (no multipart),
         the file name in ``name``. Lands in ``attachments/<date>/`` in the workspace;
-        the reply is what to put in ``files`` when sending."""
+        the reply is what to put in ``files`` when sending. ``voice``: a voice message's
+        recording, kept beside the files."""
         limit = svc.settings.server.max_upload_mb * 1024 * 1024
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > limit:
@@ -2439,7 +2864,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
         if total == 0:
             raise HTTPException(400, "empty file")
         try:
-            return svc.save_upload(name, b"".join(chunks)).model_dump()
+            return svc.save_upload(name, b"".join(chunks), voice=voice).model_dump()
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -2496,9 +2921,14 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
                 headers["Cache-Control"] = "private, no-store"
         # ``filename=`` lets Starlette write the Content-Disposition header itself, which
         # encodes a name that is not ASCII (报告.txt) instead of failing on it.
-        return FileResponse(
-            target, media_type=media, headers=headers, filename=target.name if download else None
-        )
+        save_as = target.name if download else None
+        if apart.on():
+            try:
+                file = await asyncio.to_thread(open_checked, target)
+            except OSError as exc:
+                raise HTTPException(404, "no such file") from exc
+            return OpenFileResponse(file, media_type=media, headers=headers, filename=save_as)
+        return FileResponse(target, media_type=media, headers=headers, filename=save_as)
 
     # ------------------------------------------------------------------ websocket
     @app.websocket("/ws")
@@ -2507,14 +2937,17 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             # ``?token=`` lands in access logs: taken until 0.1.32, refused now. The socket is
             # accepted for a moment so the client reads why (an older app sees 4401 either way).
             await ws.accept()
-            await ws.send_json(
-                {"kind": "error", "code": "legacy_token", "message": LEGACY_TOKEN_MESSAGE}
-            )
-            await ws.close(code=4401, reason="legacy_token")
+            with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+                await ws.send_json(
+                    {"kind": "error", "code": "legacy_token", "message": LEGACY_TOKEN_MESSAGE}
+                )
+                await ws.close(code=4401, reason="legacy_token")
             return
         await ws.accept()
         if svc.token and not await _ws_first_frame_auth(ws, svc.token):
-            await ws.close(code=4401)
+            # who left before signing in cannot be told any more
+            with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+                await ws.close(code=4401)
             return
         queue = svc.bus.subscribe()
         conn_id = f"ws-{uuid.uuid4().hex[:8]}"
@@ -2550,6 +2983,30 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             if pump_task is not None:
                 pump_task.cancel()
                 await asyncio.gather(pump_task, return_exceptions=True)
+
+    @app.websocket("/ws/notices")
+    async def notices(ws: WebSocket) -> None:
+        """What a subscribed browser would get as Web Push, for a window without a push service."""
+        await ws.accept()
+        if svc.token and not await _ws_first_frame_auth(ws, svc.token):
+            with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+                await ws.close(code=4401)
+            return
+        serving = asyncio.create_task(
+            svc.push.notices.serve(ws.send_json, svc.bus, lambda: svc.rooms.badge()["waiting"])
+        )
+        try:
+            while True:  # nothing is expected; this is how a closed window is noticed
+                await ws.receive()
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            serving.cancel()
+            # not `gather`: cancelled while it waits, it raises an error of its own, which
+            # nobody up there takes for the end they asked for
+            await asyncio.wait({serving})
+            if not serving.cancelled():
+                serving.exception()  # it could not send any more
 
     # ------------------------------------------------------------------ static SPA
     if STATIC_DIR.is_dir():
@@ -2652,12 +3109,34 @@ async def _handle_ws_message(
                 logger.debug("device result for no pending request: {}", data.get("id"))
         elif kind == "send":
             files = data.get("files")
+            thread = str(data.get("thread") or MAIN_THREAD)
+            text = str(data.get("text", ""))[:20_000]
+            attached = [str(f) for f in files][:10] if isinstance(files, list) else None
+            language = str(data.get("language") or "")[:20]
+            via = str(data.get("via") or "")[:20]
+            mid = str(data.get("mid") or "")
+            voice = data.get("voice") is True
+            seconds = float(s) if isinstance(s := data.get("seconds"), int | float) else 0.0
+            if mid:
+                try:
+                    sent = svc.send_once(mid, thread, text, attached, language, via, voice, seconds)
+                except (ValueError, PermissionError) as exc:
+                    await reply({"kind": "error", "error": str(exc), "mid": mid})
+                    return
+                except (sqlite3.Error, OSError):
+                    # no receipt: the client asks, or sends the same id again
+                    await reply({"kind": "error", "error": "Could not save the message"})
+                    return
+                await reply({"kind": "sent", "mid": mid, "event": sent["event"]})
+                return
             svc.send(
-                str(data.get("thread") or MAIN_THREAD),
-                str(data.get("text", ""))[:20_000],
-                files=[str(f) for f in files][:10] if isinstance(files, list) else None,
-                language=str(data.get("language") or "")[:20],
-                via=str(data.get("via") or "")[:20],
+                thread,
+                text,
+                files=attached,
+                language=language,
+                via=via,
+                voice=voice,
+                seconds=seconds,
             )
         elif kind == "approval":
             approval_id = str(data.get("id", ""))
@@ -2672,9 +3151,9 @@ async def _handle_ws_message(
             ok = svc.decide(
                 approval_id,
                 bool(data.get("approved")),
-                str(data.get("scope", "once")),
                 str(data.get("reason", "")),
                 user_entered=True,
+                on="web",
             )
             if not ok:
                 await reply({"kind": "error", "error": "no pending approval with that id"})
@@ -2684,6 +3163,8 @@ async def _handle_ws_message(
             pass  # a client that sends its token first even though the runtime has none
         else:
             await reply({"kind": "error", "error": f"unknown message kind: {kind}"})
+    except ConfirmNeeded as exc:
+        await reply({"kind": "error", "error": str(exc), "code": exc.code})
     except (ValueError, PermissionError) as exc:
         await reply({"kind": "error", "error": str(exc)})
     except CloudError as exc:

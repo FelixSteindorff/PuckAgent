@@ -90,7 +90,7 @@ inspect_apk() {
 if [ $publish_only = 0 ]; then
   gradle_file="$NM_GRADLE_DIR/app/build.gradle.kts"
   grep -q "versionName = \"$version\"" "$gradle_file" || {
-    echo "build.gradle.kts does not carry versionName \"$version\" — set VERSION_NAME in scripts/rebrand.py and run it" >&2
+    echo "build.gradle.kts does not carry versionName \"$version\" — run scripts/version.py sync" >&2
     exit 1
   }
 

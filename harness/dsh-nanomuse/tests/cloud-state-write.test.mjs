@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import NanomuseCloud, { confirmTicket, LLM_ROW, TOKEN_REF } from '../lib/cloud.js'
+import { localLevel } from '../src/safety-level.ts'
 
 process.env.NANOMUSE_PY = join(tmpdir(), 'nanomuse-runtime-that-does-not-exist')
 
@@ -127,7 +128,6 @@ test('safety levels persist and unattended approvals stop before any interactive
     await svc.setSafetyLevel('unattended')
     assert.equal(await waiting, 'rejected')
     assert.equal(await remote, 'deny')
-    assert.equal((await svc.readState()).safetyLevel, 'unattended')
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).safetyLevel, 'unattended')
     for (const toolName of ['shell', 'write_file', 'mcp__calendar__add', 'mcp__nanomuse__computer_act', 'delegate']) {
       assert.equal(await svc.approvalForLevel({ ...request, toolName }, ask), 'rejected')
@@ -145,8 +145,20 @@ test('safety levels persist and unattended approvals stop before any interactive
   } finally { await done() }
 })
 
-test('an existing unattended choice stays limited until the local user opts in again', async () => {
-  const { svc, statePath, done } = await make({ safetyLevel: 'unattended' })
+test('an unattended choice of an earlier version is balanced, and cannot be made again', async () => {
+  const { svc, done } = await make({ safetyLevel: 'unattended', unattendedPolicyRevision: 1 })
+  try {
+    assert.equal(svc.safetyLevel, 'balanced')
+    let asked = 0
+    const request = { agent: { session: { id: 'session-1' } }, toolName: 'shell', callId: 'tool-1' }
+    assert.equal(await svc.approvalForLevel(request, async () => { asked++; return 'rejected' }), 'rejected')
+    assert.equal(asked, 1, 'it asks again')
+  } finally { await done() }
+  assert.deepEqual(['cautious', 'balanced', 'independent', 'unattended', undefined].map(localLevel), ['cautious', 'balanced', 'balanced', 'balanced', 'balanced'])
+})
+
+test('a screen step of a quiet run is signed once, for a local turn only', async () => {
+  const { svc, statePath, done } = await make()
   svc.sessionStateLoaded = true
   const session = { id: 'session-1' }
   const name = 'mcp__nanomuse__computer_act'
@@ -159,10 +171,7 @@ test('an existing unattended choice stays limited until the local user opts in a
   try {
     svc.provenance.observe(session.id, { type: 'user/message', data: { source: { kind: 'user' } } })
     svc.provenance.observe(session.id, { type: 'user/message', data: { source: { kind: 'tool-registry' } } })
-    assert.equal(svc.live().safetyUnattendedNeedsOptIn, true)
-    assert.equal((await svc.dispatchScreenStep(ctx, exec, () => assert.fail('legacy mode must not send input'))).isError, true)
     await svc.setSafetyLevel('unattended')
-    assert.equal(svc.live().safetyUnattendedNeedsOptIn, false)
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).unattendedPolicyRevision, 1)
     assert.equal(await svc.dispatchScreenStep(ctx, exec, async () => {
       assert.match(exec.arguments.confirmed, /^local-unattended:[a-f0-9]{32}$/)
@@ -425,7 +434,8 @@ test('only missing sign-in or verification can pause a direct unattended chat, w
 })
 
 test('ordinary input can run once, while a protected step cannot request approval or retry under an old app grant', async () => {
-  const { svc, done } = await make({ safetyLevel: 'unattended', unattendedPolicyRevision: 1 })
+  const { svc, done } = await make()
+  await svc.setSafetyLevel('unattended')
   const before = process.env.NANOMUSE_MCP_CONFIRM
   process.env.NANOMUSE_MCP_CONFIRM = 'desktop-test-secret'
   svc.sessionStateLoaded = true

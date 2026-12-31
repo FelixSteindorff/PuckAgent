@@ -553,12 +553,16 @@ private struct MarkdownFilePreview: View {
 private struct HTMLFilePreview: UIViewRepresentable {
     let url: URL
 
+    // nanoMuse: a page from the phone's own files loads nothing from other sites
+    func makeCoordinator() -> PuckOwnPage { PuckOwnPage() }
+
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.setURLSchemeHandler(BrowserUseManager.sharedMinisSchemeHandler, forURLScheme: "minis")
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        webView.navigationDelegate = context.coordinator // nanoMuse: as above
+        PuckOwnPage.shut(webView, for: url, then: { webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) })
         return webView
     }
 

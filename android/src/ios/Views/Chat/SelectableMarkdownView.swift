@@ -1058,7 +1058,7 @@ fileprivate final class MarkdownNSRenderer {
 
     // MARK: Media Attachments (inline .image nodes rendered as block-level attachments)
 
-    private func renderImageAttachment(source: String) -> NSAttributedString {
+    private func renderImageAttachment(source: String, name: String) -> NSAttributedString { // nanoMuse: with its description, which stands there while it is not loaded
         let attachment: ImageAttachment
         if let cached = imageAttachmentCache[source] {
             AppLogger(category: "AttachHotPath").info("[IMG][RENDER] REUSE src=\(ImageAttachment.shortSrc(source)) ptr=\(ObjectIdentifier(cached).hashValue & 0xFFFFFF) loaded=\(cached.loadedImage != nil)")
@@ -1082,12 +1082,13 @@ fileprivate final class MarkdownNSRenderer {
             attachment = ImageAttachment(source: source, theme: theme, messageId: messageId)
             imageAttachmentCache[source] = attachment
         }
+        attachment.name = name // nanoMuse:
         let result = NSMutableAttributedString(attachment: attachment)
         result.addAttribute(.font, value: theme.baseFont, range: NSRange(location: 0, length: result.length))
         return result
     }
 
-    private func renderVideoAttachment(source: String) -> NSAttributedString {
+    private func renderVideoAttachment(source: String, name: String) -> NSAttributedString { // nanoMuse: with its description
         let attachment: VideoAttachment
         if let cached = videoAttachmentCache[source] {
             attachment = cached
@@ -1095,6 +1096,7 @@ fileprivate final class MarkdownNSRenderer {
             attachment = VideoAttachment(source: source, theme: theme)
             videoAttachmentCache[source] = attachment
         }
+        (attachment.name, attachment.messageId) = (name, messageId) // nanoMuse:
         let result = NSMutableAttributedString(attachment: attachment)
         result.addAttribute(.font, value: theme.baseFont, range: NSRange(location: 0, length: result.length))
         return result
@@ -1273,14 +1275,14 @@ fileprivate final class MarkdownNSRenderer {
             if nativeAudioExts.contains(ext) {
                 return renderAudioAttachment(source: source)
             } else if nativeVideoExts.contains(ext) {
-                return renderVideoAttachment(source: source)
+                return renderVideoAttachment(source: source, name: altText)
             } else if nativeImageExts.contains(ext) || ext.isEmpty {
                 imgLogger.info("[MinisImage][InlineParse] routing to IMAGE attachment src=\(source)")
-                return renderImageAttachment(source: source)
+                return renderImageAttachment(source: source, name: altText)
             } else {
                 // Unknown extension — render as image attachment (best guess)
                 imgLogger.info("[MinisImage][InlineParse] unknown ext=\(ext), routing to IMAGE attachment (best guess) src=\(source)")
-                return renderImageAttachment(source: source)
+                return renderImageAttachment(source: source, name: altText)
             }
 
         case .html(let html):
@@ -3652,12 +3654,23 @@ final class ImageAttachment: NSTextAttachment {
     fileprivate var attachmentBoundsCallCount: Int = 0
     fileprivate var makeViewCallCount: Int = 0
 
+    // nanoMuse: a picture from another site waits for the person (PuckPictures)
+    var name = ""
+    private var held: PuckHeldBack?
+    var nmOffer: PuckPictures.Offer? { loadedImage == nil ? PuckPictures.shared.offer(source, name: name, in: messageId) : nil }
+    private func nmLookAgain() {
+        needsViewRebuild = true
+        onLoad?()
+        NotificationCenter.default.post(name: .minisAttachmentSizeChanged, object: source)
+    }
+
     init(source: String, theme: SelectableMarkdownTheme, messageId: UUID? = nil) {
         self.source = source
         self.theme = theme
         self.messageId = messageId
         super.init(data: nil, ofType: nil)
         self.image = Self.transparentImage
+        held = PuckHeldBack(source, now: { [weak self] in self?.nmOffer }, change: { [weak self] in self?.nmLookAgain() }) // nanoMuse:
         AppLogger(category: "AttachHotPath").info("[IMG][CTOR] src=\(Self.shortSrc(source)) ptr=\(ObjectIdentifier(self).hashValue & 0xFFFFFF)")
     }
 
@@ -3755,6 +3768,7 @@ final class ImageAttachment: NSTextAttachment {
             AppLogger(category: "AttachHotPath").info("[IMG][BOUNDS] #\(cnt) src=\(Self.shortSrc(self.source)) ptr=\(ObjectIdentifier(self).hashValue & 0xFFFFFF) rawW=\(String(format: "%.1f", rawWidth)) bucketW=\(String(format: "%.0f", width)) hasImg=\(self.loadedImage != nil)")
         }
 
+        if let offer = nmOffer { return PuckOfferView.bounds(offer, width: width) } // nanoMuse: not loaded, see PuckPictures
         if let img = loadedImage {
             // [T-md-image-shadow-clip] Inset the displayed image by
             // shadowInset per side so the drop shadow renders INSIDE the
@@ -3878,6 +3892,8 @@ final class ImageAttachment: NSTextAttachment {
     private func adoptLoaded(_ image: UIImage, fingerprint: String, canonicalSrc: String, via: String) {
         loadedImage = image
         loadedFingerprint = fingerprint
+        if held?.ever == true { needsViewRebuild = true } // nanoMuse: the button goes
+        PuckPictures.shared.ended(source, loaded: true) // nanoMuse: said to a person who asked for it
         isLoading = false
         fileNotFound = false
         imgLogger.info("[MinisImage][Adopt] via=\(via) src=\(canonicalSrc) size=\(Int(image.size.width))x\(Int(image.size.height))")
@@ -3910,6 +3926,7 @@ final class ImageAttachment: NSTextAttachment {
             adoptLoaded(cached, fingerprint: fpKey, canonicalSrc: canonicalSrc, via: "memory-cache")
             return
         }
+        if nmOffer != nil { return } // nanoMuse: no request before the person asks for it
 
         guard loadedImage == nil, !isLoading else {
             imgLogger.info("[MinisImage][Load] skip src=\(self.source) alreadyLoaded=\(self.loadedImage != nil) isLoading=\(self.isLoading) — the in-flight completion or the next render's cache check will adopt")
@@ -4063,6 +4080,11 @@ final class ImageAttachment: NSTextAttachment {
                         // Failure still signals: views waiting on this load
                         // must get a pass to render their file-not-found state
                         // instead of a placeholder that never resolves.
+                        if self.nmOffer != nil { // nanoMuse: the description and why it is not there
+                            PuckPictures.shared.ended(self.source, loaded: false)
+                            self.nmLookAgain()
+                            return
+                        }
                         self.onLoad?()
                     }
                 }
@@ -4078,6 +4100,9 @@ final class ImageAttachment: NSTextAttachment {
         // UIImageView subview is being rebuilt and we have a leak in the
         // updateAttachmentViews reuse path.
         AppLogger(category: "AttachHotPath").info("[IMG][MAKEVIEW] #\(self.makeViewCallCount) src=\(Self.shortSrc(self.source)) ptr=\(ObjectIdentifier(self).hashValue & 0xFFFFFF) hasImg=\(self.loadedImage != nil) width=\(String(format: "%.0f", width))")
+        let offer = nmOffer // nanoMuse:
+        held?.show(offer) // nanoMuse:
+        if let offer { return PuckOfferView(offer, width: width) } // nanoMuse:
         if let img = loadedImage {
             imgLogger.info("[MinisImage][MakeView] rendering LOADED image src=\(self.source) imgSize=\(img.size.width)x\(img.size.height) containerWidth=\(width)")
             return makeImageView(img, width: width)
@@ -4236,11 +4261,31 @@ final class VideoAttachment: NSTextAttachment {
     private var resolvedURL: URL?
     var onLoad: (() -> Void)?
 
+    // nanoMuse: the first frame of a video from another site is a request like a picture's (PuckPictures)
+    var name = ""
+    var messageId: UUID?
+    var needsViewRebuild = false
+    private var held: PuckHeldBack?
+    var nmOffer: PuckPictures.Offer? { thumbnail == nil ? PuckPictures.shared.offer(source, .video, name: name, in: messageId) : nil }
+    private func nmLookAgain() {
+        needsViewRebuild = true
+        onLoad?()
+        NotificationCenter.default.post(name: .minisAttachmentSizeChanged, object: source)
+    }
+    /// The first frame is there or could not be had.
+    @MainActor private func nmEnded() {
+        guard PuckPictures.isForeign(source) else { return }
+        if thumbnail == nil { NativeMediaImageCache.shared.recordFailure(source) }
+        PuckPictures.shared.ended(source, loaded: thumbnail != nil)
+        if held?.ever == true || thumbnail == nil { nmLookAgain() }
+    }
+
     init(source: String, theme: SelectableMarkdownTheme) {
         self.source = source
         self.theme = theme
         super.init(data: nil, ofType: nil)
         self.image = Self.transparentImage
+        held = PuckHeldBack(source, now: { [weak self] in self?.nmOffer }, change: { [weak self] in self?.nmLookAgain() }) // nanoMuse:
     }
 
     @available(*, unavailable)
@@ -4254,6 +4299,7 @@ final class VideoAttachment: NSTextAttachment {
 
     override func attachmentBounds(for textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect, glyphPosition position: CGPoint, characterIndex charIndex: Int) -> CGRect {
         let width = min(lineFrag.width, 400)
+        if let offer = nmOffer { return PuckOfferView.bounds(offer, width: width) } // nanoMuse: not loaded, see PuckPictures
         if let thumb = thumbnail {
             let aspect = thumb.size.height / max(thumb.size.width, 1)
             let h = min(width * aspect, NanoMuseWindow.bounds.height / 2)
@@ -4276,6 +4322,7 @@ final class VideoAttachment: NSTextAttachment {
 
     func beginLoadingIfNeeded() {
         guard thumbnail == nil, !isLoading else { return }
+        if nmOffer != nil { return } // nanoMuse: no request before the person asks for it
         isLoading = true
 
         let src = source
@@ -4299,6 +4346,7 @@ final class VideoAttachment: NSTextAttachment {
                     self.thumbnail = cached
                     self.resolvedURL = fileURL
                     self.isLoading = false
+                    self.nmEnded() // nanoMuse:
                     self.onLoad?()
                     // Cell-side height re-measure: attachmentBounds now returns
                     // aspect-fit height instead of the 200pt placeholder, so
@@ -4361,6 +4409,7 @@ final class VideoAttachment: NSTextAttachment {
                 self.thumbnail = thumb
                 self.resolvedURL = fileURL
                 self.isLoading = false
+                self.nmEnded() // nanoMuse:
                 self.onLoad?()
                 if thumb != nil {
                     NotificationCenter.default.post(name: .minisAttachmentSizeChanged, object: src)
@@ -4371,6 +4420,9 @@ final class VideoAttachment: NSTextAttachment {
 
     func makeView(width: CGFloat) -> UIView {
         let maxW = min(width, 400)
+        let offer = nmOffer // nanoMuse:
+        held?.show(offer) // nanoMuse:
+        if let offer { return PuckOfferView(offer, width: width) } // nanoMuse:
         if let thumb = thumbnail {
             return makeThumbnailView(thumb, maxWidth: maxW, totalWidth: width)
         } else {
@@ -4573,6 +4625,7 @@ final class AudioAttachment: NSTextAttachment {
         slider.minimumTrackTintColor = .systemOrange
         slider.frame = CGRect(x: 46, y: 34, width: maxW - 100, height: 22)
         slider.value = 0
+        slider.accessibilityLabel = AppLocalized("Playback position") // nanoMuse:
         bg.addSubview(slider)
 
         // Duration label
@@ -4665,7 +4718,7 @@ private final class InlineAudioController: NSObject {
         // conversation). Auto-play on LLM response is handled by
         // AIChatViewModel.triggerAutoPlayAudio() which only fires once at the end
         // of streaming.
-        if let fileURL {
+        if let fileURL, !PuckPictures.isForeign(fileURL.absoluteString) { // nanoMuse: a sound from another site is asked for when it is played; was `if let fileURL`
             Task.detached(priority: .userInitiated) {
                 guard let p = try? AVAudioPlayer(contentsOf: fileURL) else { return }
                 p.prepareToPlay()
@@ -4700,6 +4753,7 @@ private final class InlineAudioController: NSObject {
                     guard let self, let url = self.fileURL else { return }
                     if activeURL == url {
                         self.slider?.value = Float(time)
+                        self.slider?.accessibilityValue = PuckAudio.place(time, of: GlobalAudioPlayer.shared.duration) // nanoMuse:
                     }
                 }
                 .store(in: &self.cancellables)
@@ -6187,7 +6241,10 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
                         DispatchQueue.main.async { self?.refreshAttachmentViews() }
                     }
                     videoAttach.beginLoadingIfNeeded()
-                    if videoAttach.thumbnail != nil {
+                    if videoAttach.needsViewRebuild { // nanoMuse: the button goes, or comes back
+                        videoAttach.needsViewRebuild = false
+                        stale = true
+                    } else if videoAttach.thumbnail != nil { // nanoMuse: was `if`
                         stale = !existingView.subviews.contains(where: { $0 is UIImageView || ($0.subviews.contains(where: { $0 is UIImageView })) })
                     }
                 } else if let mathAttach = attachment as? MathAttachment {
@@ -7900,6 +7957,7 @@ struct SelectableMarkdownView: UIViewRepresentable {
         attributed.enumerateAttribute(.attachment,
                                       in: NSRange(location: 0, length: attributed.length),
                                       options: []) { value, _, _ in
+            if let video = value as? VideoAttachment, let messageId { video.messageId = messageId } // nanoMuse:
             guard let att = value as? ImageAttachment else { return }
             if let messageId { att.messageId = messageId }
             if let loadedFp = att.loadedFingerprint {

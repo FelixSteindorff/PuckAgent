@@ -1247,7 +1247,7 @@
     <string name="nm_wait_queued">%1$d por delante de ti, %2$d s hasta ahora</string>
     <string name="nm_wait_next">Eres el siguiente, %1$d s hasta ahora</string>
     <string name="nm_fb_up">Buena respuesta</string>
-    <string name="nm_fb_down">No es una buena respuesta</string>
+    <string name="nm_fb_down">Mala respuesta</string>
     <string name="nm_fb_why">¿Qué estuvo mal?</string>
     <string name="nm_fb_reason_wrong">Incorrecta</string>
     <string name="nm_fb_reason_unhelpful">No ayudó</string>
@@ -1575,4 +1575,14 @@
     <string name="nm_storage_clear_chats">No se puede deshacer la eliminación de archivos de los chats seleccionados. Se conservan los mensajes, el texto pegado y los medios que usan otros chats o que no se pueden atribuir a un chat.</string>
     <string name="nm_storage_delete_failed">No se pudieron eliminar algunos elementos. Revisa la lista e inténtalo de nuevo.</string>
     <string name="nm_storage_read_failed">No se pudo leer esta carpeta.</string>
+    <string name="nm_open_address_title">¿Abrir esta dirección?</string>
+    <string name="nm_open_address_open">Abrir</string>
+    <string name="nm_open_address_no_app">Ninguna aplicación de este teléfono abre esta dirección.</string>
+    <string name="nm_own_page_old_webview">Esta página se muestra sin sus scripts, porque no es seguro que se queden en este teléfono. Hace falta Android System WebView 152 o posterior.</string>
+    <string name="nm_picture">Imagen</string>
+    <string name="nm_picture_load">Cargar imagen de %1$s</string>
+    <string name="nm_picture_load_named">Cargar imagen: %1$s, de %2$s</string>
+    <string name="nm_picture_loading">Cargando imagen: %1$s</string>
+    <string name="nm_picture_loaded">Imagen cargada: %1$s</string>
+    <string name="nm_picture_failed">No se pudo cargar la imagen.</string>
 </resources>

@@ -96,7 +96,7 @@ updates:
 
   # the runtime image, the relay, the showcase gateway and its Caddy
   - package-ecosystem: docker
-    directories: ["/", "/cloud", "/demo/showcase/gateway", "/demo/showcase/caddy"]
+    directories: ["/", "/cloud", "/tresor", "/demo/showcase/gateway", "/demo/showcase/caddy"]
     schedule:
       interval: monthly
     labels: ["dependencies"]

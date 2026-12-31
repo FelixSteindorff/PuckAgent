@@ -873,7 +873,7 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
             actions: [],
             intentIdentifiers: []
         )
-        center.setNotificationCategories([category])
+        PuckNotificationCategories.add(category) // Puck: one place, or the buttons of the server's questions would go.
 
         let content = UNMutableNotificationContent()
         if liveActivityPrivacyMode {

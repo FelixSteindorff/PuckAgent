@@ -25,6 +25,8 @@ import { renderApprovalScopes } from './ApprovalScopes.ts'
 import { syncOverlay } from './overlay.ts'
 import { renderFenceCards } from './FenceCards.ts'
 import { renderRemoteBubbles } from './RemoteBubbles.ts'
+import { ChatNodeReader, renderChatHeadings } from './ChatHeadings.ts'
+import { lendChatPicture } from './Pictures.tsx'
 import { createDeviceMentionSource } from './DeviceMentionTrigger.ts'
 import { makeFirstRunIntro } from './FirstRun.tsx'
 import { AllowanceHeadsUp } from './AllowanceWays.tsx'
@@ -500,6 +502,9 @@ export function apply(ctx: ClientContext): void {
   slots.inject('conversation.input.dock', () =>
     slots.register({ name: 'conversation.input.dock', id: 'nanomuse.stopask', order: -8, locale: 'nanomuse', inject: (sessionId: string) => ({ sessionId }) },
       ({ sessionId }: { sessionId?: string }) => h(StopAsk, { t, sessionId })))
+  // Lends the chat's nodes, with their times, to the headings a screen reader jumps between.
+  slots.inject('conversation.input.dock', () =>
+    slots.register({ name: 'conversation.input.dock', id: 'nanomuse.headings', order: 100, locale: 'nanomuse', inject: (sessionId: string) => ({ sessionId }) }, ChatNodeReader))
   // The document editor (IDENTITY / SOUL / MEMORY and Library texts) and ⌘K search, over the frame.
   const DocEditor = makeDocEditor(t, () => { layout.toggleSidebar() })
   slots.inject('shell.overlay', () =>
@@ -721,6 +726,8 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => renderFenceCards(t), 'nanomuse: fence cards')
   // The turns written on the account's other devices, as bubbles in the thread (C8).
   ctx.effect(() => renderRemoteBubbles(t), 'nanomuse: remote bubbles')
+  ctx.effect(() => renderChatHeadings(t), 'nanomuse: chat headings')
+  ctx.effect(() => lendChatPicture(t), 'nanomuse: chat pictures')
 
   // The avatar studio: a sheet over the window, from the look editor or the agent's draw_new_look.
   const AvatarStudio = makeAvatarStudio({ t })

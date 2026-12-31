@@ -151,7 +151,29 @@ export interface SyncChanges {
   skipped?: number
   conversations: WireConversation[]
   messages: WireMessage[]
+  feedback?: WireFeedback[]
 }
+
+export type Vote = 'up' | 'down' | ''
+
+/** The person's thumb on a reply, as every device sees it (relay 0.36). */
+export interface WireFeedback {
+  mid: string
+  cid: string
+  vote: Vote
+  reason: string
+}
+
+/** A thumb the relay has not heard of yet; `at` in Unix seconds. */
+export interface PendingVote {
+  vote: Vote
+  reason: string
+  at: number
+}
+
+/** How long a thumb waits for a reply the relay does not know: the reply may still be on its way there. */
+const VOTE_WAITS_S = 60 * 60
+const MAX_POST_VOTES = 100
 
 export interface PushResult {
   cursor: number
@@ -229,7 +251,22 @@ export class SyncRelay {
       skipped: Number(body.skipped ?? 0),
       conversations: Array.isArray(body.conversations) ? body.conversations.map(toConversation) : [],
       messages: Array.isArray(body.messages) ? body.messages.map(toMessage) : [],
+      feedback: Array.isArray(body.feedback) ? body.feedback.flatMap(toFeedback) : [],
     }
+  }
+
+  /** The person's thumbs on replies; the mids the relay does not know. A relay before 0.36 has no such call and takes none. */
+  async pushFeedback(apiKey: string, device: string, votes: Record<string, PendingVote>): Promise<string[]> {
+    const res = await this.fetchImpl(`${this.origin}/v1/sync/feedback`, {
+      operation: 'SyncRelay.pushFeedback',
+      method: 'POST',
+      headers: { ...this.auth(apiKey), ...JSON_HEADERS },
+      body: JSON.stringify({ device, feedback: Object.entries(votes).map(([mid, v]) => ({ mid, ...v })) }),
+    })
+    if (res.status === 404 || res.status === 405) return []
+    if (!res.ok) await fail(res)
+    const body = (await res.json()) as { rejected?: Array<{ mid?: string; reason?: string }> }
+    return (body.rejected ?? []).filter((r) => r.reason === 'unknown_mid').map((r) => String(r.mid))
   }
 
   /**
@@ -363,6 +400,13 @@ function toAttachments(value: unknown): WireAttachment[] {
     out.push(att)
   }
   return out
+}
+
+function toFeedback(value: unknown): WireFeedback[] {
+  const f = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  const vote = f.vote
+  if (!f.mid || (vote !== 'up' && vote !== 'down' && vote !== '')) return []
+  return [{ mid: String(f.mid), cid: String(f.cid ?? ''), vote, reason: String(f.reason ?? '') }]
 }
 
 function toMessage(value: unknown): WireMessage {
@@ -611,6 +655,10 @@ export interface SyncState {
   toArchive: string[]
   /** Permanently inaccessible local session IDs after an explicit relay tombstone. */
   cleared: Record<string, string>
+  /** mid → the person's thumb on that reply, from whichever device; `line` is the reply's message ID when it was written here. */
+  feedback?: Record<string, { vote: Vote; reason: string; line?: string }>
+  /** mid → a thumb set here that the relay has not heard of yet. */
+  votes?: Record<string, PendingVote>
   /** Relay conversation IDs whose delete call failed offline and should flush on reconnect. */
   pendingDeletes?: string[]
   /** 0.1.36 kept the other devices' chats as mirrors; a state that still has them is migrated (`migrate`). */
@@ -680,7 +728,7 @@ export function migrate(state: SyncState | undefined): SyncState {
  */
 export function forAccount(state: SyncState, accountId: string): SyncState {
   // Do not carry a previous account's `enabled: false` latch or pending deletes onto a newly signed-in account.
-  const next: SyncState = { ...state, accountId, enabled: true, cursor: 0, conversations: {}, pulled: {}, hidden: [], toArchive: [], pendingDeletes: [] }
+  const next: SyncState = { ...state, accountId, enabled: true, cursor: 0, conversations: {}, pulled: {}, hidden: [], toArchive: [], pendingDeletes: [], feedback: {}, votes: {} }
   delete next.sideCursor
   delete next.sideBackfill
   const mainOwner = state.owners[state.mainSession]
@@ -1451,6 +1499,68 @@ export class SyncEngine {
     this.steps.delete(sessionId)
   }
 
+  /**
+   * The person rated a reply here: one from another device by its `mid`, one written here by
+   * its message ID. It shows at once and goes to the other devices, after an outage too.
+   */
+  async vote(sessionId: string, reply: { mid?: string; message?: string }, vote: Vote, reason = ''): Promise<void> {
+    const line = reply.mid ? undefined : reply.message
+    const known = line ? this.state.mids[lineKey(sessionId, line)] ?? this.state.mids[line] : undefined
+    const mid = reply.mid || (known?.startsWith('refused:') ? '' : known) || (line ? deriveMid(this.options.deviceId(), sessionId, line) : '')
+    if (!mid) return
+    const kept = vote === 'down' ? reason : ''
+    this.state.feedback = { ...this.state.feedback, [mid]: { vote, reason: kept, ...(line ? { line: lineKey(sessionId, line) } : {}) } }
+    if (this.syncs(sessionId)) {
+      this.state.votes = { ...this.state.votes, [mid]: { vote, reason: kept, at: Math.floor(Date.now() / 1000) } }
+      this.pushSoon(this.options.pushDelayMs ?? 200)
+    }
+    this.changed()
+    await this.save()
+  }
+
+  /** The thumbs in a session, by the reply's `mid` and, for one written here, by its message ID. */
+  votesIn(sessionId: string): Record<string, { vote: Vote; reason: string }> {
+    const out: Record<string, { vote: Vote; reason: string }> = {}
+    const feedback = this.state.feedback ?? {}
+    if (Object.keys(feedback).length === 0 || !this.owns(sessionId)) return out
+    const prefix = `line:${JSON.stringify([sessionId, '']).slice(0, -3)}`
+    const put = (key: string, mid: string): void => {
+      const known = feedback[mid]
+      if (!known?.vote || !key.startsWith(prefix)) return
+      out[(JSON.parse(key.slice('line:'.length)) as [string, string])[1]] = { vote: known.vote, reason: known.reason }
+    }
+    for (const [mid, { vote, reason, line }] of Object.entries(feedback)) {
+      if (vote && this.state.pulled[mid] === sessionId) out[mid] = { vote, reason }
+      if (line) put(line, mid)
+    }
+    for (const [key, mid] of Object.entries(this.state.mids)) put(key, mid)
+    return out
+  }
+
+  private async sendVotes(token: string, device: string, scope: AccountScope): Promise<void> {
+    const batch = Object.fromEntries(Object.entries(this.state.votes ?? {}).slice(0, MAX_POST_VOTES))
+    if (Object.keys(batch).length === 0) return
+    const unknown = new Set(await this.options.relay.pushFeedback(token, device, batch))
+    if (!this.currentAccount(scope)) return
+    const left = { ...this.state.votes }
+    for (const [mid, sent] of Object.entries(batch)) {
+      const waits = unknown.has(mid) && Date.now() / 1000 - sent.at < VOTE_WAITS_S
+      // voted on again meanwhile: the newer one still has to go
+      if (!waits && left[mid] === sent) delete left[mid]
+    }
+    this.state.votes = left
+    await this.save()
+  }
+
+  /** Whether a thumb pulled from the relay changed anything here; our own unsent one stands. */
+  private applyVote(f: WireFeedback): boolean {
+    const known = this.state.feedback?.[f.mid]
+    if (this.state.votes?.[f.mid] || !this.sessionOf(f.cid)) return false
+    if ((known?.vote ?? '') === f.vote && (known?.reason ?? '') === f.reason) return false
+    this.state.feedback = { ...this.state.feedback, [f.mid]: { ...known, vote: f.vote, reason: f.reason } }
+    return true
+  }
+
   sessionRenamed(sessionId: string): void {
     if (this.creating.has(sessionId) || !this.syncs(sessionId)) return
     this.dirty.add(sessionId)
@@ -1504,7 +1614,7 @@ export class SyncEngine {
     const scope = this.accountScope()
     void this.pullQuietly().then(() => {
       if (!this.currentAccount(scope) || this.explicitlySignedOut || this.paused || !this.enabled || this.pushTimer) return
-      if (this.dirty.size || this.state.pendingDeletes?.length) this.pushSoon(this.options.pushDelayMs ?? PUSH_DELAY_MS)
+      if (this.dirty.size || this.state.pendingDeletes?.length || Object.keys(this.state.votes ?? {}).length) this.pushSoon(this.options.pushDelayMs ?? PUSH_DELAY_MS)
     })
   }
 
@@ -1584,6 +1694,9 @@ export class SyncEngine {
       // what a failed round (the network, the relay) did not take stays dirty for the next push
       if (this.currentAccount(scope)) for (const sid of ids) this.dirty.add(sid)
     }
+    if (!this.currentAccount(scope)) return
+    // after the messages, so the relay knows what is rated
+    await this.sendVotes(token, device, scope)
     if (!this.currentAccount(scope)) return
     if (ids.length > 0) {
       // a very long history: the rest goes after the next debounce
@@ -1838,6 +1951,7 @@ export class SyncEngine {
             if (c.kind === 'main' && c.seq <= out.cursor && !out.conversations.some(row => row.cid === c.cid)) out.conversations.push(c)
           }
           out.messages.push(...extra.messages.filter(m => m.seq <= out.cursor))
+          out.feedback = [...(out.feedback ?? []), ...(extra.feedback ?? [])]
         }
       }
       // The page's conversations first, then its messages, each in seq order: a rename puts
@@ -1860,6 +1974,7 @@ export class SyncEngine {
       if (!this.currentAccount(scope)) return 0
       if (!this.enabled || this.state.sideChats !== sideChats) return 0
       for (const [mid, sid] of kept) this.state.pulled[mid] = sid
+      for (const f of out.feedback ?? []) if (this.applyVote(f)) applied += 1
       const cursor = this.state.cursor
       // The first opt-in may miss new main replies. On repeat opt-in, also
       // replay side updates and tombstones from the last all-chat cursor.

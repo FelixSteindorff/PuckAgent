@@ -53,3 +53,11 @@ def test_staging_preserves_relative_framework_and_library_links(
     assert (
         target / "_internal/Python.framework/Resources/Info.plist"
     ).read_bytes() == b"framework metadata"
+
+
+def test_the_bundled_runtime_carries_every_data_file() -> None:
+    """version.json is read at import: a list of folders in the spec once left it out."""
+    spec = (Path(__file__).parent.parent / "scripts/desktop-app/nanomuse_runtime.spec").read_text(
+        encoding="utf-8"
+    )
+    assert 'collect_data_files("nanomuse")' in spec

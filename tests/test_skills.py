@@ -14,7 +14,15 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from nanomuse.cli import app as cli_app
-from nanomuse.config import SandboxSettings, Settings, SkillsSettings, load_app_settings
+from nanomuse.config import (
+    MCPServerSettings,
+    SandboxSettings,
+    Settings,
+    SkillsSettings,
+    apply_app_settings,
+    load_app_settings,
+    save_app_settings,
+)
 from nanomuse.llm import MockLLM
 from nanomuse.sandbox import Sandbox
 from nanomuse.schema import Function, LLMResponse, RiskLevel, ToolCall
@@ -30,8 +38,10 @@ from nanomuse.skills import (
     raw_skill_url,
     render_skill,
 )
-from nanomuse.skills.library import fetch_skill_text, normalise_channel
+from nanomuse.skills.library import OPTIONAL, fetch_skill_text, normalise_channel
+from nanomuse.skills.optional import settle
 from nanomuse.tools.skills_tool import Skills
+from tests.noted import words
 
 APPLE_STYLE = """---
 name: expense-report
@@ -188,6 +198,7 @@ def test_builtin_skills_are_well_formed():
         assert len(s.description) <= 300, f"{s.name}: the index line would be cut"
         assert "Use when" in s.description, f"{s.name}: says when to use it"
         assert (BUILTIN_DIR / s.name / "SKILL.md").exists()
+    lib = SkillLibrary(SkillsSettings(on=list(OPTIONAL)), own_dir=Path("/nonexistent/skills"))
     index = lib.index()
     assert index.count("\n") == len(names) - 1 and "…" not in index
     # every built-in skill says which rung it works on; the screen ones are marked in the index
@@ -262,7 +273,7 @@ def test_library_yours_override_disable_and_expand(tmp_path: Path):
     # disabled: out of the index and of expand, still listed
     assert lib.set_enabled("trip-plan", False).enabled is False
     assert lib.settings.disabled == ["trip-plan"] and "trip-plan" not in lib.index()
-    assert len(lib) == n_builtin and lib.get("trip-plan") is not None
+    assert len(lib) == n_builtin - len(OPTIONAL) and lib.get("trip-plan") is not None
     assert lib.expand("/trip-plan Kyoto") == "/trip-plan Kyoto"
     lib.set_enabled("trip-plan", True)
     # /name rest → the message plus the instructions
@@ -363,11 +374,11 @@ async def test_skills_tool(tmp_path: Path):
     assert b.warnings == ["this replaces one of the built-in skills"]
     assert tool.assess({"action": "remove", "name": "x"}).risk == RiskLevel.SENSITIVE
     r = await tool.execute(action="list")
-    assert r.ok and r.output.startswith("12 skills:\n- amap (built-in)")
+    assert r.ok and r.output.startswith("7 skills:\n- compare-options (built-in)")
     r = await tool.execute(action="use", name="trip-plan")
     assert r.ok and r.output.startswith("# Skill: trip-plan\n") and "## Research" in r.output
     r = await tool.execute(action="use", name="nope")
-    assert not r.ok and "available: amap, compare-options" in r.error
+    assert not r.ok and "available: compare-options" in r.error
     assert not (await tool.execute(action="use")).ok
     r = await tool.execute(
         action="save",
@@ -454,7 +465,7 @@ def test_skills_in_the_app(settings: Settings, tmp_path: Path):
         assert one["body"].startswith("# Trip plan") and one["files"] == []
         assert client.get("/api/skills/nope").status_code == 404
         # the system prompt carries the index, and a slash message the instructions
-        prompt = service.threads["main"].agent.build_system_prompt("hi")
+        prompt = service.threads["main"].agent.build_system_prompt()
         assert "## Skills" in prompt and "- trip-plan: Plan a trip" in prompt
         assert "call `skills` action=use" in prompt
         # write one of yours from the app
@@ -468,7 +479,7 @@ def test_skills_in_the_app(settings: Settings, tmp_path: Path):
         r = client.post("/api/skills/trip-plan/enabled", json={"enabled": False})
         assert r.status_code == 200 and r.json()["enabled"] is False
         assert load_app_settings(settings.data_dir)["skills"]["disabled"] == ["trip-plan"]
-        assert "- trip-plan:" not in service.threads["main"].agent.build_system_prompt("hi")
+        assert "- trip-plan:" not in service.threads["main"].agent.build_system_prompt()
         assert client.post("/api/skills/trip-plan/enabled", json={"enabled": True}).json()[
             "enabled"
         ]
@@ -477,7 +488,7 @@ def test_skills_in_the_app(settings: Settings, tmp_path: Path):
         llm.script.append(LLMResponse(content="On it."))
         client.post("/api/threads/main/send", json={"text": "/expense-report for March"})
         wait_for(lambda: llm.calls)
-        sent = llm.calls[-1]["messages"][-1].content
+        sent = words(llm.calls[-1]["messages"][-1])
         assert sent.startswith(
             "for March\n\n[The user invoked the skill `expense-report`. Follow it.]"
         )
@@ -547,7 +558,7 @@ def test_skills_off(settings: Settings):
     settings.skills.enabled = False
     service = MuseService(settings, llm=MockLLM([]))
     assert "skills" not in service.app.tools
-    assert "## Skills" not in service.threads["main"].agent.build_system_prompt("hi")
+    assert "## Skills" not in service.threads["main"].agent.build_system_prompt()
     assert service.settings_view()["skills"]["enabled"] is False
 
 
@@ -597,3 +608,64 @@ def test_skills_cli(settings: Settings, tmp_path: Path):
     assert runner.invoke(cli_app, ["skills", "remove", "trip-plan", "-c", str(cfg)]).exit_code == 1
     r = runner.invoke(cli_app, ["doctor", "--no-model", "-c", str(cfg)])
     assert re.search(r"skills: \d+ on · \d+ built-in, 1 yours", strip(r.output))
+
+
+# ----------------------------------------------------------------------------- off until wanted
+def test_the_skills_for_services_in_china_are_off_and_out_of_the_prompt(tmp_path: Path):
+    lib = lib_for(tmp_path)
+    assert {s.name for s in lib.all() if not s.enabled} == set(OPTIONAL)
+    assert not any(name in lib.index() for name in OPTIONAL)
+    assert lib.expand("/amap how far") == "/amap how far"
+    # the switch that is there for every skill
+    assert lib.set_enabled("amap", True) and "- amap: " in lib.index()
+    assert lib.choices() == {"disabled": [], "on": ["amap"]}
+    assert lib.set_enabled("amap", False) and "- amap: " not in lib.index()
+    assert lib.choices() == {"disabled": ["amap"], "on": []}
+    # a copy of one's own is one's own
+    lib.save("feishu", "Mine. Use when asked.", "# Mine")
+    assert "- feishu: Mine." in lib.index()
+
+
+@pytest.mark.parametrize(
+    ("file", "text", "on"),
+    [
+        ("audit.jsonl", '{"tool": "skills", "summary": "skills use \'amap\'"}\n', ["amap"]),
+        ("audit.jsonl", '{"tool": "x"}\n{"name": "12306__get-tickets"}\n', ["train-tickets"]),
+        (
+            "threads/t1.session.json",
+            '{"arguments": "{\\"action\\": \\"use\\", \\"name\\": \\"feishu\\"}"}',
+            ["feishu"],
+        ),
+        (
+            "sessions/app.json",
+            '[{"content": "hi [The user invoked the skill `tencent-meeting`. Follow it.]"}]',
+            ["tencent-meeting"],
+        ),
+        # the index of an older prompt and a word in a chat are no use
+        ("sessions/app.json", '[{"content": "- amap: Places. - feishu: skills. amap?"}]', []),
+    ],
+)
+def test_what_was_used_before_stays_on(tmp_path: Path, file: str, text: str, on: list[str]):
+    settings = Settings(data_dir=tmp_path / "data")
+    path = settings.data_dir / file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, "utf-8")
+    save_app_settings(settings.data_dir, {"skills": {"disabled": ["trip-plan"]}, "kept": 1})
+    settle(settings)
+    data = load_app_settings(settings.data_dir)
+    assert data["skills"] == {"disabled": ["trip-plan"], "on": on} and data["kept"] == 1
+    assert settings.skills.on == on
+    # asked once: what happens later does not switch anything
+    path.write_text('{"summary": "skills use \'kuaidi100\'"}', "utf-8")
+    again = Settings(data_dir=tmp_path / "data")
+    apply_app_settings(again, data)
+    settle(again)
+    assert again.skills.on == on
+
+
+def test_a_server_that_was_set_up_counts_as_used(tmp_path: Path):
+    settings = Settings(data_dir=tmp_path / "data")
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    settings.mcp.servers = [MCPServerSettings(name="amap", url="https://mcp.example/mcp")]
+    settle(settings)
+    assert settings.skills.on == ["amap"]

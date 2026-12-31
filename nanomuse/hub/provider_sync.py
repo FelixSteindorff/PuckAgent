@@ -201,10 +201,12 @@ class ProviderSync(AccountSync):
         url = self.share_url()
         if not url or not self.hub.svc.chatgpt.signed_in():
             return None
-        models = await self.hub.svc.chatgpt.models()
         state = self._state()
-        if models == list(BUILTIN_MODELS):  # OpenAI did not answer: what it listed last time
-            models = state.get("chatgpt_models") or models
+        # when OpenAI does not answer: what it listed last time
+        listed = await self.hub.svc.chatgpt.listed()
+        if listed:
+            state["chatgpt_about"] = self.hub.svc.chatgpt.about()
+        models = listed or state.get("chatgpt_models") or list(BUILTIN_MODELS)
         state["chatgpt_models"] = models
         return self._payload(CHATGPT_LABEL, url, self.share_key(), models)
 

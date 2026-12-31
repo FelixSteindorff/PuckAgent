@@ -1247,7 +1247,7 @@
     <string name="nm_wait_queued">Önünüzde %1$d istek var, şimdiye kadar %2$d sn</string>
     <string name="nm_wait_next">Sıradaki sizsiniz, şimdiye kadar %1$d sn</string>
     <string name="nm_fb_up">İyi yanıt</string>
-    <string name="nm_fb_down">İyi bir yanıt değil</string>
+    <string name="nm_fb_down">Kötü yanıt</string>
     <string name="nm_fb_why">Sorun neydi?</string>
     <string name="nm_fb_reason_wrong">Yanlış</string>
     <string name="nm_fb_reason_unhelpful">Yardımcı olmadı</string>
@@ -1575,4 +1575,14 @@
     <string name="nm_storage_clear_chats">Seçili sohbetlerden silinen dosyalar geri alınamaz. Mesajlar, yapıştırılan metinler ve başka sohbetlerde kullanılan veya hangi sohbete ait olduğu belirsiz olan medya korunur.</string>
     <string name="nm_storage_delete_failed">Bazı öğeler silinemedi. Listeyi kontrol edip tekrar deneyin.</string>
     <string name="nm_storage_read_failed">Bu klasör okunamadı.</string>
+    <string name="nm_open_address_title">Bu adres açılsın mı?</string>
+    <string name="nm_open_address_open">Aç</string>
+    <string name="nm_open_address_no_app">Bu telefonda bu adresi açan bir uygulama yok.</string>
+    <string name="nm_own_page_old_webview">Bu sayfa betikleri olmadan çalışıyor, çünkü betiklerin bu telefonda kalacağı kesin değil. Android System WebView 152 veya daha yenisi gerekir.</string>
+    <string name="nm_picture">Resim</string>
+    <string name="nm_picture_load">Resmi yükle, kaynak: %1$s</string>
+    <string name="nm_picture_load_named">Resmi yükle: %1$s, kaynak: %2$s</string>
+    <string name="nm_picture_loading">Resim yükleniyor: %1$s</string>
+    <string name="nm_picture_loaded">Resim yüklendi: %1$s</string>
+    <string name="nm_picture_failed">Resim yüklenemedi.</string>
 </resources>

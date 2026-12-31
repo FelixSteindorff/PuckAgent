@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { cleanName, parseNamingBlock } from '../lib/fences.js'
 import {
   addressMemory, afterTurn, boundTo, builtInSuggestions, currentSuggestions, dismissChooser, dotOf, FIRST_RUN_EMPTY, firstRunNeeded,
-  introLines, pickName, promptAddendum, readFirstRun, stageOf, startConversation,
+  introLines, MAX_AGE_MS, openingOf, pickName, promptAddendum, readFirstRun, settle, stageOf, startConversation,
 } from '../lib/firstrun.js'
 
 // ---- the block (the phone's cases) ------------------------------------------------------
@@ -81,7 +81,9 @@ test('Start binds the chat, marks the setup done and opens with the question', (
 test('a reply without a block leaves the phase alone; the address moves it to the chooser', () => {
   const s = fresh()
   const detour = afterTurn(s, 'It is 22° in Shanghai. So — what should I call you?')
-  assert.equal(detour.state, s)
+  assert.equal(detour.state.phase, s.phase)
+  assert.equal(detour.state.strayed, 1)
+  assert.equal(afterTurn(s, '').state, s)
   assert.equal(detour.showCard, false)
   const named = afterTurn(s, 'Lin it is. What would you like to call me?\n```nanomuse-naming\n{"user_address": "Lin", "suggest": ["Pip", "Wren"]}\n```')
   assert.equal(named.state.phase, 'ask_agent_name')
@@ -120,6 +122,38 @@ test('typing a name ends the ritual in the same turn; picking a chip goes throug
   // a pick outside the chooser is refused
   assert.equal(pickName(fresh(), 'Pip'), null)
   assert.equal(pickName(typed.state, 'Pip'), null)
+})
+
+test('three replies about something else end it, and the last one does not ask again', () => {
+  const asking = afterTurn(fresh(), '```nanomuse-naming\n{"user_address": "Lin"}\n```').state
+  for (let s of [fresh(), asking]) {
+    for (let n = 0; n < 3; n++) {
+      assert.equal(promptAddendum(s, 'en', 'Puck').includes('up again'), n === 2)
+      s = afterTurn(s, 'Sunny, 22 degrees.').state
+    }
+    assert.equal(s.phase, 'done')
+  }
+})
+
+test('a name that is known is not asked for, and a day ends it', () => {
+  const s = fresh()
+  const asking = afterTurn(s, '```nanomuse-naming\n{"user_address": "Lin"}\n```').state
+  assert.equal(settle(s, '', true, 2000), s)
+  assert.equal(settle(s, 'Lin', false, 2000).phase, 'ask_agent_name')
+  assert.equal(settle(s, 'Lin', false, 2000).userAddress, 'Lin')
+  assert.equal(settle(s, 'Lin', true, 2000).phase, 'done')
+  assert.equal(settle(asking, '', false, 2000), asking)
+  assert.equal(settle(asking, '', true, 2000).phase, 'done')
+  const picked = pickName(asking, 'Wren')
+  assert.equal(settle(picked, 'Lin', true, 2000), picked)
+  assert.equal(settle(s, '', false, 1000 + MAX_AGE_MS).phase, 'done')
+  // a file an older version left open
+  assert.equal(settle(readFirstRun({ phase: 'ask_user_name', sessionId: 'sess-1', startedAt: 1000 }), 'Lin', true, 2000).phase, 'done')
+  assert.equal(openingOf(asking), 'agent')
+  assert.ok(introLines('en', 'agent')[2].includes('to call me?'))
+  assert.ok(!introLines('de', 'none')[2].includes('nennen'))
+  const words = promptAddendum(s, 'en', 'Pal', true)
+  assert.ok(words.includes('do not ask for one') && !words.includes('"suggest"'))
 })
 
 test('dismissing the chooser ends the ritual; elsewhere it is a no-op', () => {

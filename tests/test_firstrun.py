@@ -100,11 +100,12 @@ def test_start_binds_and_moves_into_the_opening_once():
     assert over.phase == "done" and over.chosen == "Pip"
 
 
-def test_after_turn_follows_the_block_and_nothing_else():
+def test_after_turn_follows_the_block():
     s = fresh()
-    # a reply without a block changes nothing
+    # a reply without a block leaves the phase where it is, and is counted
     same = firstrun.after_turn(s, "Sunny, 22 degrees. And — what should I call you?")
-    assert same.state is s and same.show_card is False
+    assert same.state.phase == s.phase and same.state.strayed == 1 and same.show_card is False
+    assert firstrun.after_turn(s, "").state is s
     asked = firstrun.after_turn(s, ASK)
     assert asked.state.phase == "ask_agent_name" and asked.show_card is True
     assert asked.address_given == "Lin" and asked.state.user_address == "Lin"
@@ -115,11 +116,45 @@ def test_after_turn_follows_the_block_and_nothing_else():
     assert anon.address_said is True and anon.state.user_address is None
     # a question asked meanwhile keeps the chooser
     waiting = firstrun.after_turn(asked.state, "Paris is the capital. And my name?")
-    assert waiting.state is asked.state and waiting.show_card is True
+    assert waiting.state.phase == "ask_agent_name" and waiting.show_card is True
     # the model took a typed name and already replied as itself: over
     done = firstrun.after_turn(asked.state, NAMED)
     assert done.state.phase == "done" and done.named == "Juno" and done.state.chosen == "Juno"
     assert done.show_card is False and done.state.finished_at > 0
+
+
+def test_three_replies_about_something_else_end_it():
+    for s in (fresh(), firstrun.after_turn(fresh(), ASK).state):
+        for n in range(3):
+            words = firstrun.prompt_addendum(s, "en", "Puck")
+            assert words is not None and ("up again" in words) == (n == 2)
+            out = firstrun.after_turn(s, "Sunny, 22 degrees.")
+            s = out.state
+        assert s.phase == "done" and out.show_card is False and s.finished_at > 0
+    # an answer begins the count anew
+    two = firstrun.after_turn(firstrun.after_turn(fresh(), "One.").state, "Two.").state
+    assert two.strayed == 2 and firstrun.after_turn(two, ASK).state.strayed == 0
+
+
+def test_settle_asks_for_no_name_that_is_known():
+    s = fresh()
+    asking = firstrun.after_turn(s, ASK).state
+    assert firstrun.settle(s, "", False, now=200.0) is s
+    assert firstrun.settle(s, "", True, now=200.0) is s
+    first = firstrun.settle(s, "Lin", False, now=200.0)
+    assert first.phase == "ask_agent_name" and first.user_address == "Lin"
+    assert firstrun.settle(s, "Lin", True, now=200.0).phase == "done"
+    assert firstrun.settle(asking, "", False, now=200.0) is asking
+    assert firstrun.settle(asking, "", True, now=200.0).phase == "done"
+    picked = firstrun.pick_name(asking, "Wren")
+    assert picked is not None and firstrun.settle(picked, "Lin", True, now=200.0) is picked
+    # a day later it is over in every phase, and what is over or not begun stays
+    late = 100.0 + firstrun.MAX_AGE_S
+    assert {firstrun.settle(x, "", False, now=late).phase for x in (s, asking, picked)} == {"done"}
+    for x in (firstrun.FirstRunState(), firstrun.dismiss_chooser(asking)):
+        assert firstrun.settle(x, "Lin", True, now=late) is x
+    words = firstrun.prompt_addendum(s, "en", "Pal", agent_named=True)
+    assert words is not None and "do not ask for one" in words and '"suggest"' not in words
 
 
 def test_pick_and_dismiss():
@@ -245,8 +280,8 @@ def test_the_first_conversation_over_the_api(server, settings: Settings):
     side = service.create_thread("side").agent
     main.prompt_addendum = service._firstrun_addendum_for("main")
     side.prompt_addendum = service._firstrun_addendum_for(side.conversation_id or "")
-    assert "First conversation" in main.build_system_prompt("hi")
-    assert "First conversation" not in side.build_system_prompt("hi")
+    assert "First conversation" in main.build_system_prompt()
+    assert "First conversation" not in side.build_system_prompt()
 
     # … and its reply with the block moves the phase, saves the address and the memory line
     llm.script.append(LLMResponse(content=ASK))
@@ -267,7 +302,7 @@ def test_the_first_conversation_over_the_api(server, settings: Settings):
     picked = client.post("/api/firstrun/pick", json={"name": " Wren "}).json()
     assert picked["phase"] == "named" and picked["chosen"] == "Wren"
     assert service.profile.name == "Wren" and settings.agent.name == "Wren"
-    assert 'named you "Wren"' in main.build_system_prompt("Wren")
+    assert 'named you "Wren"' in main.build_system_prompt()
     assert client.post("/api/firstrun/pick", json={"name": "Pip"}).status_code == 409
     # the model's first reply as itself ends the ritual; the addendum is gone
     llm.script.append(LLMResponse(content="Wren. Here is what I can do…"))
@@ -275,7 +310,7 @@ def test_the_first_conversation_over_the_api(server, settings: Settings):
     wait_idle(service)
     over = client.get("/api/firstrun").json()
     assert over["phase"] == "done" and over["running"] is False
-    assert "First conversation" not in main.build_system_prompt("hi")
+    assert "First conversation" not in main.build_system_prompt()
     # a second Start lands on the finished conversation, not a new one
     assert client.post("/api/firstrun/start", json={}).json()["phase"] == "done"
 
@@ -326,3 +361,72 @@ def test_background_runs_never_hear_the_first_conversation(server):
     assert "First conversation" in system_prompt()
     # a reply without the block left the phase where it was
     assert client.get("/api/firstrun").json()["phase"] == "ask_user_name"
+
+
+def system_prompt(llm: MockLLM) -> str:
+    return str(llm.calls[-1]["messages"][0].content or "")
+
+
+def test_a_file_left_open_with_both_names_known_is_over_at_the_start(settings: Settings):
+    import json
+    import time
+
+    data = settings.data_dir
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "profile.json").write_text(json.dumps({"name": "Pal", "user_name": "Lin"}), "utf-8")
+    old = {"version": 1, "phase": "ask_user_name", "session_id": "main", "lang": "de"}
+    path = data / "firstrun.json"
+    path.write_text(json.dumps({**old, "started_at": time.time() - 60}), "utf-8")
+    service = MuseService(settings, llm=MockLLM([]))
+    assert service.firstrun.state.phase == "done"
+    assert json.loads(path.read_text("utf-8"))["phase"] == "done"
+    assert service._firstrun_addendum_for("main")() == ""
+    # without any name in the profile, two days are enough
+    (data / "profile.json").unlink()
+    path.write_text(json.dumps({**old, "started_at": time.time() - 2 * 86400}), "utf-8")
+    assert MuseService(settings, llm=MockLLM([])).firstrun.state.phase == "done"
+
+
+def test_names_set_in_the_settings_meanwhile(server):
+    client, service, llm = server
+    client.post("/api/firstrun/start", json={"lang": "en"})
+    client.put("/api/settings", json={"profile": {"user_name": "Lin"}})
+    state = client.get("/api/firstrun").json()
+    assert state["phase"] == "ask_agent_name" and state["user_address"] == "Lin"
+    client.put("/api/settings", json={"profile": {"name": "Pal"}})
+    assert client.get("/api/firstrun").json()["running"] is False
+    llm.script.append(LLMResponse(content="Hello Lin."))
+    client.post("/api/threads/main/send", json={"text": "hi"})
+    wait_idle(service)
+    assert "First conversation" not in system_prompt(llm)
+
+
+def test_three_answers_to_something_else_over_the_api(server):
+    client, service, llm = server
+    client.post("/api/firstrun/start", json={"lang": "en"})
+    for n in range(4):
+        llm.script.append(LLMResponse(content=f"Answer {n}."))
+        client.post("/api/threads/main/send", json={"text": f"question {n}"})
+        wait_idle(service)
+        assert ("First conversation" in system_prompt(llm)) == (n < 3)
+    assert client.get("/api/firstrun").json()["phase"] == "done"
+
+
+def test_start_with_names_in_the_profile(server):
+    client, service, llm = server
+    client.put("/api/settings", json={"profile": {"user_name": "Lin"}})
+    started = client.post("/api/firstrun/start", json={"lang": "en"}).json()
+    assert started["phase"] == "ask_agent_name" and "to call me?" in started["intro"][2]
+    service.firstrun.save(firstrun.FirstRunState())
+    client.put("/api/settings", json={"profile": {"name": "Pal"}})
+    started = client.post("/api/firstrun/start", json={"lang": "de"}).json()
+    assert started["phase"] == "done" and "nennen" not in started["intro"][2]
+    # the agent has a name, the person's is wanted: one question, no chooser
+    service.firstrun.save(firstrun.FirstRunState())
+    client.put("/api/settings", json={"profile": {"user_name": ""}})
+    assert client.post("/api/firstrun/start", json={}).json()["phase"] == "ask_user_name"
+    reply = 'Fine.\n```nanomuse-naming\n{"user_address": null}\n```'
+    llm.script.append(LLMResponse(content=reply))
+    client.post("/api/threads/main/send", json={"text": "no name, please"})
+    wait_idle(service)
+    assert client.get("/api/firstrun").json()["phase"] == "done"

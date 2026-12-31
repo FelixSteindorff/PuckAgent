@@ -5,7 +5,7 @@ Each device mirrors its *own* finished Feed entries: the last word of a backgrou
 of the device they came from. Nothing here becomes a chat message, starts a run or sends a
 notification. Approvals, questions and files are left out because they can only be
 answered or opened where they are, and prepared posts because they are checked against
-evidence that stays on their device.
+evidence that stays on their device; only the personal post of the day goes along.
 
 It rides on conversation sync: the same account, the same switch, the same relay pause.
 ``[sync] feed`` and Data controls decide per device whether its Feed takes part."""
@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 from nanomuse.cloud import CloudError
 from nanomuse.logger import logger
 from nanomuse.reminders.store import name_of
+from nanomuse.tools.feed_tools import DAY_AREA
 
 if TYPE_CHECKING:
     from nanomuse.server.service import MuseService
@@ -35,6 +36,11 @@ BACKFILL_DAYS = 30
 BACKFILL_MAX = 200
 #: how many entries of the other devices are kept here
 KEEP = 500
+
+
+def _pictures(item: dict[str, Any]) -> dict[str, Any]:
+    """The addresses in it that load by themselves, where there are any."""
+    return {"pictures": list(item["pictures"])} if item.get("pictures") else {}
 
 
 def _headline(label: str) -> str:
@@ -61,6 +67,8 @@ class FeedSync:
             "own": {},
             # the other devices' entries, by id, as the relay gave them
             "remote": {},
+            # likes set here that the relay has not heard of, by entry id
+            "likes": {},
         }
         self._task: asyncio.Task[None] | None = None
         self._waiting = False
@@ -114,6 +122,7 @@ class FeedSync:
                     "path": None,
                     "quiet": bool(row.get("quiet")),
                     "device_name": row["device_name"],
+                    **_pictures(row),
                 }
             )
         return out
@@ -129,6 +138,7 @@ class FeedSync:
                 "prompt": "",
                 "liked": bool(row.get("liked")),
                 "device_name": row["device_name"],
+                **_pictures(row),
             }
             for row in self._remote("post")
         ]
@@ -158,7 +168,7 @@ class FeedSync:
             if previous:
                 for fid in self._local()[0]:
                     self.state["own"].setdefault(fid, [previous, ""])
-            self.state.update(account_id=account_id, cursor=0, remote={})
+            self.state.update(account_id=account_id, cursor=0, remote={}, likes={})
             self._save()
             self._publish()
         self.soon()
@@ -268,7 +278,7 @@ class FeedSync:
             if row.get("deleted"):
                 self.state["own"][fid] = [self.state["account_id"], ""]
                 self.svc.drop_feed_post(lambda post_id: self._fid(post_id) == fid)
-            elif "liked" in row:
+            elif "liked" in row and fid not in self.state["likes"]:
                 self.svc.like_feed_post(
                     lambda post_id: self._fid(post_id) == fid, bool(row["liked"])
                 )
@@ -277,6 +287,7 @@ class FeedSync:
             return self.state["remote"].pop(fid, None) is not None
         if row.get("kind") not in ("run", "post"):
             return False
+        seen = self.sync.pictures_of(row, str(row.get("text") or ""))
         self.state["remote"][fid] = {
             "id": fid,
             "kind": row["kind"],
@@ -286,8 +297,9 @@ class FeedSync:
             "area": str(row.get("area") or ""),
             "cid": str(row.get("cid") or ""),
             "quiet": bool(row.get("quiet")),
-            "liked": bool(row.get("liked")),
+            "liked": bool(self.state["likes"].get(fid, row.get("liked"))),
             "device_name": str(row.get("device_name") or row.get("device") or ""),
+            **({"pictures": seen} if seen else {}),
         }
         return True
 
@@ -314,6 +326,12 @@ class FeedSync:
                 out.append({"id": fid, "deleted": True})
             elif known[0] == account or not known[1]:
                 del own[fid]
+        # the relay keeps a like apart from the entry, and a new entry starts without one
+        likes = self.state["likes"]
+        for fid in self._liked():
+            if fid in digests and fid not in own:
+                likes.setdefault(fid, True)
+        out += [{"id": fid, "liked": liked} for fid, liked in likes.items()]
         for start in range(0, len(out), BATCH):
             batch = out[start : start + BATCH]
             await self.sync.client.push_feed(self.svc.hub.device_id, batch)
@@ -322,9 +340,50 @@ class FeedSync:
             for entry in batch:
                 if entry.get("deleted"):
                     own.pop(entry["id"], None)
+                elif "kind" not in entry:
+                    # changed again while this was on its way: that goes next time
+                    if likes.get(entry["id"]) == entry["liked"]:
+                        del likes[entry["id"]]
                 else:
                     own[entry["id"]] = [account, digests[entry["id"]]]
             self._save()
+
+    def like(self, fid: str, liked: bool) -> bool:
+        """The person liked another device's post here, or took it back."""
+        row = self.state["remote"].get(fid)
+        if row is None or row["kind"] != "post" or not self.enabled:
+            return False
+        if bool(row.get("liked")) != liked:
+            row["liked"] = liked
+            self._publish()
+            self._queue_like(fid, liked)
+        return True
+
+    def liked_here(self, post_id: str, liked: bool) -> None:
+        """The person liked one of this device's own posts."""
+        fid = self._fid(post_id)
+        known = self.state["own"].get(fid)
+        mine = known is None or (known[0] == self.state["account_id"] and known[1])
+        if self.active and mine and any(self._shared(p) for p in self._posts(fid)):
+            self._queue_like(fid, liked)
+
+    def _queue_like(self, fid: str, liked: bool) -> None:
+        self.state["likes"][fid] = liked
+        self._save()
+        self.soon(0)
+
+    def _posts(self, fid: str) -> list[dict[str, Any]]:
+        posts = self.svc.feed_posts()["posts"]
+        return [p for p in posts if self._fid(str(p.get("id") or "")) == fid]
+
+    def _liked(self) -> set[str]:
+        posts = self.svc.feed_posts()["posts"]
+        return {self._fid(str(p.get("id") or "")) for p in posts if p.get("liked")}
+
+    @staticmethod
+    def _shared(post: dict[str, Any]) -> bool:
+        """Prepared posts stay on their device, the personal post of the day goes along."""
+        return "source_revisions" not in post or post.get("area") == DAY_AREA
 
     async def delete(self, fid: str) -> bool:
         """The person deleted another device's post here: it goes on every device."""
@@ -374,12 +433,13 @@ class FeedSync:
                             "cid": self.sync.cid_of(thread.id) or "",
                             "quiet": item["quiet"],
                             "created_at": _unix(item["ts"]),
+                            **_pictures(item),
                         }
                     )
         for post in self.svc.feed_posts()["posts"]:
             fid = self._fid(str(post.get("id") or ""))
             here.add(fid)
-            if "source_revisions" not in post:
+            if self._shared(post):
                 found.append(
                     {
                         "id": fid,
@@ -388,6 +448,7 @@ class FeedSync:
                         "text": str(post.get("body") or ""),
                         "area": str(post.get("area") or ""),
                         "created_at": _unix(post.get("ts")),
+                        **_pictures(post),
                     }
                 )
         cutoff = time.time() - BACKFILL_DAYS * 86400

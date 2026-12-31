@@ -1,28 +1,27 @@
-// The nanoMuse docs site: VitePress over ../docs. Nothing is copied — the pages under
+// The Puck docs site: VitePress over ../docs. Nothing is copied — the pages under
 // docs/ are the source, and this file only says how they are arranged and where the
 // links that leave docs/ go.
 //
 //   npm run docs:dev      # http://127.0.0.1:5173/<base>
 //   npm run docs:build    # .vitepress/dist, also the dead-link check
-//   DOCS_BASE=/docs/ npm run docs:build   # for nanomuse.cn/docs/
+//   DOCS_BASE=/docs/ npm run docs:build   # for a site with the docs under /docs/
 //
-// DOCS_BASE defaults to /nanoMuse/docs/ — the project pages at nano-muse.github.io keep
-// site/index.html (the redirect to nanomuse.cn) and site/legacy.html at the root, and the
-// docs sit beside them under /docs/.
+// DOCS_BASE defaults to /PuckAgent/docs/ — where the project pages of the repository
+// would have them. Puck does not publish the site; the build checks the links.
 import { posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type DefaultTheme } from 'vitepress'
 
-const REPO = 'https://github.com/nano-muse/nanoMuse'
-const base = process.env.DOCS_BASE ?? '/nanoMuse/docs/'
+const REPO = 'https://github.com/FelixSteindorff/PuckAgent'
+const base = process.env.DOCS_BASE ?? '/PuckAgent/docs/'
 
 // Directories under docs/ that are not pages of the site: task briefs and traces are
 // working notes, the archive is the Python line's record, the release notes and the
-// translated READMEs are read on GitHub. Links into them become GitHub links. The pages
-// in notPages stay in the repository but are not on the site either: the two templates,
-// and calls.md, the record of a feature removed in 0.1.22.
+// German README are read on GitHub. Links into them become GitHub links. The pages
+// in notPages stay in the repository but are not on the site either: the template of the
+// release notes, calls.md, the record of a feature removed in 0.1.22, and desktop-thin.md, a plan.
 const notOnTheSite = ['tasks/', 'archive/', 'traces/', 'briefs/', 'releases/', 'readme/']
-const notPages = ['release-notes-template.md', 'launch-checklist.md', 'calls.md']
+const notPages = ['release-notes-template.md', 'calls.md', 'desktop-thin.md']
 
 // The site's languages: the English pages are docs/*.md, the Chinese ones docs/zh/*.md
 // with the same file names. A page link (`android.md`) stays inside the reader's language;
@@ -79,8 +78,8 @@ const getStarted: DefaultTheme.SidebarItem[] = [
   { text: 'iPhone and iPad', link: '/ios' },
   { text: 'The desktop app', link: '/desktop' },
   { text: 'The web console', link: '/web' },
-  { text: 'One account, all your devices', link: '/trial' },
   { text: 'Your own model key', link: '/own-key' },
+  { text: 'Models', link: '/models' },
   { text: 'Troubleshooting', link: '/troubleshooting' },
 ]
 
@@ -92,7 +91,7 @@ const useIt: DefaultTheme.SidebarItem[] = [
   { text: 'Migrating from another assistant', link: '/migration' },
   { text: 'Memory and goals from the terminal', link: '/cli' },
   { text: 'Connectors', link: '/configuration#connectors' },
-  { text: 'Chat apps: Feishu, DingTalk, WeCom, Telegram', link: '/channels' },
+  { text: 'Chat apps: Telegram, Feishu, DingTalk, WeCom', link: '/channels' },
   { text: 'Coding agents', link: '/coding-agents' },
   { text: 'The avatar studio', link: '/avatar' },
   { text: 'The browser', link: '/browser' },
@@ -101,11 +100,11 @@ const useIt: DefaultTheme.SidebarItem[] = [
 ]
 
 const runIt: DefaultTheme.SidebarItem[] = [
-  { text: 'Run nanoMuse yourself', link: '/self-hosting' },
+  { text: 'Run Puck yourself', link: '/self-hosting' },
   { text: 'The runtime in Docker', link: '/deployment' },
   { text: 'Configuration', link: '/configuration' },
   { text: 'Task budgets', link: '/runtime-budgets' },
-  { text: 'nanoMuse Cloud, the relay', link: '/cloud' },
+  { text: 'Puck Server, the relay', link: '/cloud' },
 ]
 
 const understandIt: DefaultTheme.SidebarItem[] = [
@@ -115,7 +114,7 @@ const understandIt: DefaultTheme.SidebarItem[] = [
   { text: 'What stays on a phone, and whose it is', link: '/sync' },
   { text: 'The hub', link: '/hub' },
   { text: 'Design: how it looks, and why', link: '/design' },
-  { text: 'nanoMuse on DeepSeek Harness', link: '/harness' },
+  { text: 'Puck on DeepSeek Harness', link: '/harness' },
   { text: 'The phone’s own capabilities', link: '/device' },
   { text: 'The app, as designed', link: '/app' },
   { text: 'The local runtime on the phone', link: '/local-runtime' },
@@ -123,7 +122,6 @@ const understandIt: DefaultTheme.SidebarItem[] = [
 ]
 
 const contribute: DefaultTheme.SidebarItem[] = [
-  { text: 'Community', link: '/community' },
   { text: 'Research', link: '/research' },
   { text: 'Contributing', link: `${REPO}/blob/main/CONTRIBUTING.md` },
   { text: 'Goal evaluation tasks', link: '/goal-eval' },
@@ -143,8 +141,8 @@ const zhGetStarted: DefaultTheme.SidebarItem[] = [
   { text: 'iPhone 和 iPad', link: '/zh/ios' },
   { text: '桌面版', link: '/zh/desktop' },
   { text: '网页控制台', link: '/zh/web' },
-  { text: '用一个账号连接设备', link: '/zh/trial' },
   { text: '使用自己的模型密钥', link: '/zh/own-key' },
+  { text: '模型', link: '/zh/models' },
   { text: '故障排查', link: '/zh/troubleshooting' },
 ]
 
@@ -156,7 +154,7 @@ const zhUseIt: DefaultTheme.SidebarItem[] = [
   { text: '从其他助手迁移', link: '/zh/migration' },
   { text: '命令行使用说明', link: '/zh/cli' },
   { text: '连接器', link: '/zh/configuration#connectors' },
-  { text: '聊天入口：飞书、钉钉、企业微信、Telegram', link: '/zh/channels' },
+  { text: '聊天入口：Telegram、飞书、钉钉、企业微信', link: '/zh/channels' },
   { text: '编程助手', link: '/zh/coding-agents' },
   { text: '形象工作室', link: '/zh/avatar' },
   { text: '浏览器', link: '/zh/browser' },
@@ -165,11 +163,11 @@ const zhUseIt: DefaultTheme.SidebarItem[] = [
 ]
 
 const zhRunIt: DefaultTheme.SidebarItem[] = [
-  { text: '自己运行 nanoMuse', link: '/zh/self-hosting' },
+  { text: '自己运行 Puck', link: '/zh/self-hosting' },
   { text: '用 Docker 部署运行时', link: '/zh/deployment' },
   { text: '配置', link: '/zh/configuration' },
   { text: '任务预算', link: '/zh/runtime-budgets' },
-  { text: 'nanoMuse Cloud：中继', link: '/zh/cloud' },
+  { text: 'Puck Server：中继', link: '/zh/cloud' },
 ]
 
 const zhUnderstandIt: DefaultTheme.SidebarItem[] = [
@@ -187,12 +185,10 @@ const zhUnderstandIt: DefaultTheme.SidebarItem[] = [
 ]
 
 const zhContribute: DefaultTheme.SidebarItem[] = [
-  { text: '社区', link: '/zh/community' },
   { text: '研究', link: '/zh/research' },
   { text: '参与贡献（英文）', link: `${REPO}/blob/main/CONTRIBUTING.md` },
   { text: '目标评测任务', link: '/zh/goal-eval' },
   { text: 'AGENTS.md（英文）', link: `${REPO}/blob/main/AGENTS.md` },
-  { text: '中文 README', link: `${REPO}/blob/main/docs/readme/README_zh.md` },
   { text: '路线图', link: '/zh/roadmap' },
   { text: '各客户端的功能对照', link: '/zh/parity' },
   { text: '发布说明', link: `${REPO}/releases` },
@@ -200,7 +196,7 @@ const zhContribute: DefaultTheme.SidebarItem[] = [
 ]
 
 export default defineConfig({
-  title: 'nanoMuse',
+  title: 'Puck',
   description: 'An open-source personal agent for every device you own.',
   lang: 'en',
   base,
@@ -216,11 +212,8 @@ export default defineConfig({
       label: 'English',
       lang: 'en',
       themeConfig: {
-        siteTitle: 'nanoMuse docs',
-        // Home and Try it are the project site and the demo, the same two the homepage's bar has.
+        siteTitle: 'Puck docs',
         nav: [
-          { text: 'Home', link: 'https://nanomuse.cn/' },
-          { text: 'Try it', link: 'https://demo.nanomuse.dev/' },
           { text: 'Get started', link: '/android' },
           { text: 'Run it yourself', link: '/self-hosting' },
           { text: 'Research', link: '/research' },
@@ -236,8 +229,8 @@ export default defineConfig({
         outline: { level: [2, 3], label: 'On this page' },
         editLink: { pattern: `${REPO}/edit/main/docs/:path`, text: 'Edit this page on GitHub' },
         footer: {
-          message: 'GPL-3.0-or-later. nanoMuse is an independent community project, not affiliated with Meta.',
-          copyright: 'The nanoMuse contributors',
+          message: 'GPL-3.0-or-later. Puck is an independent community project, not affiliated with Meta.',
+          copyright: 'The Puck and nanoMuse contributors',
         },
         langMenuLabel: 'Change language',
       },
@@ -246,13 +239,11 @@ export default defineConfig({
       label: '简体中文',
       lang: 'zh-Hans',
       link: '/zh/',
-      title: 'nanoMuse',
+      title: 'Puck',
       description: '开源的个人智能体，面向你的每一台设备。',
       themeConfig: {
-        siteTitle: 'nanoMuse 文档',
+        siteTitle: 'Puck 文档',
         nav: [
-          { text: '首页', link: 'https://nanomuse.cn/' },
-          { text: '试一试', link: 'https://demo.nanomuse.dev/' },
           { text: '上手', link: '/zh/android' },
           { text: '自己部署', link: '/zh/self-hosting' },
           { text: '研究', link: '/zh/research' },
@@ -284,8 +275,8 @@ export default defineConfig({
           code: '404',
         },
         footer: {
-          message: 'GPL-3.0-or-later。nanoMuse 是独立的社区项目，与 Meta 无关。',
-          copyright: 'nanoMuse 贡献者',
+          message: 'GPL-3.0-or-later。Puck 是独立的社区项目，与 Meta 无关。',
+          copyright: 'Puck 与 nanoMuse 贡献者',
         },
       },
     },

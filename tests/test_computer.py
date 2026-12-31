@@ -417,113 +417,6 @@ async def test_a_screen_without_elements_requires_conservative_approval(
         assert any("no element" in warning for warning in assessment.warnings)
 
 
-@pytest.mark.parametrize("run", ["person", "hub", "schedule"])
-async def test_local_unattended_does_not_offer_or_run_unverified_input(
-    settings: Settings, fake_screen, run: str
-) -> None:
-    link = make_link(settings)
-    link.last_screen = Screen.from_device(SCREEN_RAW)
-    hands: FakeHands = link._backend  # type: ignore[assignment]
-    settings.sentinel.mode = "unattended_local"
-    settings.sentinel.always_allow_tools = ["computer_act"]
-    ui = AutoApproveUI()
-    gate = Sentinel(settings.sentinel, AuditLog(settings.data_dir / "audit.jsonl"), ui)
-    act = ComputerAct(
-        link=link, gui=GUISettings(), app_gate=gate.allow_app, unattended=lambda: True
-    )
-    token = gate.begin_task("Read the screen", run=run)
-    try:
-        for args in (
-            '{"action":"click","x":20,"y":20,"label":"Harmless"}',
-            '{"action":"key","keys":["enter"]}',
-            '{"action":"type","text":"draft","submit":true}',
-        ):
-            result = await gate.guard(
-                ToolCall(function=Function(name=act.name, arguments=args)), act
-            )
-            assert result.blocked
-    finally:
-        gate.end_task(token)
-    assert not hands.calls and not ui.requests
-
-
-async def test_local_unattended_opens_new_application_without_a_card(
-    settings: Settings, fake_screen
-) -> None:
-    link = make_link(settings)
-    hands: FakeHands = link._backend  # type: ignore[assignment]
-    settings.sentinel.mode = "unattended_local"
-    ui = AutoApproveUI(approve=False)
-    sentinel = Sentinel(settings.sentinel, AuditLog(settings.data_dir / "audit.jsonl"), ui)
-    act = ComputerAct(link=link, gui=GUISettings(), app_gate=sentinel.allow_app)
-    token = sentinel.begin_task("Open the browser")
-    try:
-        result = await sentinel.guard(
-            ToolCall(
-                function=Function(name=act.name, arguments='{"action":"open_app","app":"Firefox"}')
-            ),
-            act,
-        )
-    finally:
-        sentinel.end_task(token)
-
-    assert result.ok
-    assert hands.calls == [("open", "Firefox")]
-    assert not ui.requests
-    assert not sentinel.active_grants()
-
-
-async def test_local_unattended_allows_screen_hand_over_for_interactive_person_turn(
-    settings: Settings, fake_screen
-) -> None:
-    import asyncio
-
-    from nanomuse.agent.holds import Holds
-
-    link = make_link(settings)
-    settings.sentinel.mode = "unattended_local"
-    ui = AutoApproveUI(approve=False)
-    sentinel = Sentinel(settings.sentinel, AuditLog(settings.data_dir / "audit.jsonl"), ui)
-    events: list[dict[str, Any]] = []
-    holds = Holds(emit=events.append, thread_of=lambda: "t1")
-    act = ComputerAct(
-        link=link,
-        gui=GUISettings(),
-        holds=holds,
-        app_gate=sentinel.allow_app,
-        unattended=lambda: True,
-        can_hand_over=sentinel.allows_interactive_handoff,
-        hand_over_timeout=2.0,
-    )
-
-    token = sentinel.begin_task("Sign in and export report", run="person")
-    try:
-        for reason in ("", "Confirm access", "Sign in and grant permission", "请输入支付验证码"):
-            assert not (await act.execute(action="hand_over", reason=reason)).ok
-        assert not events
-
-        async def finish_hold() -> None:
-            while not holds.active("t1"):
-                await asyncio.sleep(0.01)
-            [hold] = holds.active("t1")
-            holds.done(hold.id)
-
-        finisher = asyncio.create_task(finish_hold())
-        result = await act.execute(action="hand_over", reason="Sign in to account")
-        await finisher
-    finally:
-        sentinel.end_task(token)
-    assert result.ok, result.error
-
-    # A remote/background unattended run does not hang waiting for a local person.
-    token = sentinel.begin_task("Remote check", run="hub")
-    try:
-        blocked = await act.execute(action="hand_over", reason="Sign in to account")
-    finally:
-        sentinel.end_task(token)
-    assert not blocked.ok and "interactive local session" in (blocked.error or "")
-
-
 async def test_computer_tools_execute(settings: Settings, fake_screen) -> None:
     link = make_link(settings)
     hands: FakeHands = link._backend  # type: ignore[assignment]
@@ -575,15 +468,20 @@ async def test_operator_runs_on_the_computer(settings: Settings, fake_screen) ->
         traces_dir=settings.data_dir / "computer-traces",
         dialect=COMPUTER,
     )
+    sentinel.begin_task("write hello in a new text file and save it")
     outcome = await operator.run("write hello in a new text file and save it")
     assert outcome.status == "done" and outcome.message == "Saved the note." and outcome.steps == 5
     assert hands.calls[0] == ("open", "gedit")
     assert hands.calls[1] == ("click", 959.0, 539.5, "left", 1)  # 999-grid → 1920×1080
     assert ("type", "hello from Puck") in hands.calls and ("key", ("ctrl", "s")) in hands.calls
-    # The screenshot-only click has no trusted node, and saving is independently sensitive.
-    assert [r.summary for r in ui.requests] == [
-        'computer_act: click "Click in the document" at (959,539.5) in Firefox (firefox)',
-        "computer_act: press ctrl+s in Firefox (firefox)",
+    # One question for using the screen; a click whose target nothing but a picture shows is
+    # asked about by itself.
+    assert [(r.summary, r.covers) for r in ui.requests] == [
+        ("computer_act: open gedit", "task"),
+        (
+            'computer_act: click "Click in the document" at (959,539.5) in Firefox (firefox)',
+            "once",
+        ),
     ]
     report = outcome.report()
     assert report.startswith("The computer operator finished. (5 steps)")
@@ -632,14 +530,14 @@ def test_hands_switch_adds_the_tools_and_the_card_follows_a_task(
     assert "computer_act" not in service.app.tools
     assert client.get("/api/state").json()["hands"]["available"] is True
     # off, on a computer: the agent is told where the switch is, not left to shrug
-    section = service.app.agent.computer_section()
+    section = service.app.agent.build_system_prompt()
     assert "turned off" in section and "Devices → Hands on this computer" in section
     r = client.put("/api/connections/hands", json={"enabled": True})
     assert r.status_code == 200 and r.json()["enabled"] is True
     assert {"computer_screen", "computer_act", "computer_task"} <= {
         t.name for t in service.app.tools
     }
-    assert "can drive this computer" in service.app.agent.computer_section()
+    assert "can drive this computer" in (service.app.agent.computer_status() or "")
     assert client.put("/api/connections/hands", json={"backend": "nope"}).status_code == 400
     # the body is typed: a switch that is not a boolean, or no object at all, is 422
     assert client.put("/api/connections/hands", json={"enabled": "maybe"}).status_code == 422
@@ -687,7 +585,7 @@ def test_hands_switch_adds_the_tools_and_the_card_follows_a_task(
     # the switch off takes the tools away; Stop with nothing running says so
     client.put("/api/connections/hands", json={"enabled": False})
     assert "computer_act" not in service.app.tools
-    assert "turned off" in service.app.agent.computer_section()
+    assert "turned off" in service.app.agent.build_system_prompt()
     assert client.post("/api/hands/stop").json()["stopped"] is True  # a last action exists
 
 

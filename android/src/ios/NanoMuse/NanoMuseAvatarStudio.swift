@@ -3,14 +3,14 @@
 //  nanoMuse
 //
 //  Describe a face → four candidates → pick one → the moods are posed
-//  from it → saved on this phone and in the account's profile. Pictures
-//  are drawn with a provider key on this phone, or through a self-hosted
-//  relay that explicitly advertises an image model (NanoMuseImageGen).
+//  from it → worn here and on every device of the account. The server
+//  draws (nanomuse/avatar/studio.py, through `/v1/me/avatar`) with the
+//  model chosen on its page *Models*; the phone shows how far it is and
+//  sends the choices, so it may be closed meanwhile. The finished look
+//  comes with the account's profile (NanoMuseProfileSync).
 //  The chat-driven flow (NanoMuseAvatarFlow) drives this same model.
-//  Android: avatar/AvatarStudio.kt, ui/avatar/AvatarStudioScreen.kt.
 //
 
-import Combine // nanoMuse: the header follows the motion clips' progress through this model
 import SwiftUI
 import UIKit
 
@@ -62,40 +62,67 @@ private struct NanoMuseAvatarPreset: Identifiable {
     ]
 }
 
-enum NanoMuseAvatarPrompts {
-    static let candidates = 4
-    static let posedMoods: [NanoMuseMood] = [.working, .waiting, .happy, .error]
+// MARK: - What the server says
 
-    static func candidate(description: String, style: NanoMuseAvatarStyle, index: Int) -> String {
-        let variations = [
-            "variation 1: the most typical, classic colouring",
-            "variation 2: a different breed or colour pattern, lighter tones",
-            "variation 3: a different breed or colour pattern, darker or warmer tones, a small accessory such as a scarf or glasses",
-            "variation 4: a playful take, unusual colouring or a tiny outfit, slight head tilt",
-        ]
-        var subject = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        while let last = subject.last, ".。!！,，".contains(last) { subject.removeLast() }
-        return "A cute character based on: \(subject). \(style.phrase). Full body, standing, facing the viewer, "
-            + "centred, whole figure visible with margin on all sides, big head and small body, friendly expression, "
-            + "pure white background, soft ground shadow only. \(variations[index % 4]). "
-            + "Square composition. No text, no watermark, no border, no props other than what is described, one character only."
+/// The studio on the account's server (`/v1/me/avatar`, relay 0.40).
+struct NanoMuseAvatarServer: Equatable {
+    /// What a new face takes, before anything is drawn.
+    struct Cost: Equatable {
+        var pictures = 0
+        var clips = 0
+        var model = ""
+        /// Drawn with the models of the Puck Server: there is a limit to compare with.
+        var cloud = false
+        var affordable = true
+        var error = ""
     }
 
-    static func mood(_ mood: NanoMuseMood) -> String {
-        let keep = "Keep this exact character: same face, colours, outfit, art style, proportions, framing, "
-            + "camera angle and pure white background. Change only the pose and props described. "
-        switch mood {
-        case .working:
-            return keep + "It now wears over-ear headphones and sits typing on a small open laptop in front of it, focused and content, a faint glow from the screen on its face."
-        case .waiting:
-            return keep + "It now holds a small glowing crystal ball in both hands at chest height and gazes into it with wide curious eyes, waiting for an answer."
-        case .happy:
-            return keep + "It is now celebrating, hugging a big glowing yellow five-pointed star, eyes closed with a wide smile. Same white background; no confetti, no night sky, no extra decoration."
-        case .error:
-            return keep + "It now looks sheepish and apologetic, a small sweat drop beside its head, one hand behind its head, shoulders slightly raised."
-        case .idle:
-            return keep + "No change."
+    struct Session: Equatable {
+        var id = ""
+        var stage = ""
+        var description = ""
+        var style = ""
+        var cost = Cost()
+        var candidates: [Bool] = []
+        var errors: [String] = []
+        var moods = 0
+        var clips = 0
+        var moodsFailed = 0
+        var clipsFailed = 0
+        var message = ""
+
+        /// The server is at work: the phone looks on, and need not be there.
+        var busy: Bool { ["drawing", "posing", "animating"].contains(stage) }
+    }
+
+    var available = false
+    var makesClips = false
+    /// The server wears a drawn face of which it has the pictures.
+    var worn = false
+    var session: Session?
+    /// Why a step was not taken: `no_model`, `no_video`, `no_face`, `busy`, `over`.
+    var error = ""
+
+    static func parse(_ json: [String: Any]) -> NanoMuseAvatarServer {
+        func text(_ row: [String: Any], _ key: String) -> String { row[key] as? String ?? "" }
+        func count(_ row: [String: Any], _ key: String) -> Int { (row[key] as? NSNumber)?.intValue ?? 0 }
+        var out = NanoMuseAvatarServer()
+        out.available = json["available"] as? Bool ?? false
+        out.makesClips = !text(json, "video_model").isEmpty
+        out.worn = json["worn"] as? Bool ?? false
+        out.error = text(json, "error")
+        if let row = json["current"] as? [String: Any] {
+            let cost = row["cost"] as? [String: Any] ?? [:]
+            out.session = Session(
+                id: text(row, "session"), stage: text(row, "stage"), description: text(row, "description"), style: text(row, "style"),
+                cost: Cost(pictures: count(cost, "pictures"), clips: count(cost, "clips"), model: text(cost, "model"),
+                           cloud: cost["cloud"] as? Bool ?? false, affordable: cost["affordable"] as? Bool ?? true, error: text(cost, "error")),
+                candidates: row["candidates"] as? [Bool] ?? [], errors: row["errors"] as? [String] ?? [],
+                moods: count(row, "moods"), clips: count(row, "clips"),
+                moodsFailed: count(row, "moods_failed"), clipsFailed: count(row, "clips_failed"), message: text(row, "message")
+            )
         }
+        return out
     }
 }
 
@@ -105,6 +132,9 @@ enum NanoMuseAvatarPrompts {
 final class NanoMuseAvatarStudioModel: ObservableObject {
     static let shared = NanoMuseAvatarStudioModel()
 
+    typealias Ask = @MainActor ([String: Any]?) async throws -> [String: Any]
+    typealias Picture = @MainActor (String, Int) async throws -> UIImage
+
     struct Candidate: Identifiable, Equatable {
         let id = UUID()
         var image: UIImage?
@@ -112,6 +142,11 @@ final class NanoMuseAvatarStudioModel: ObservableObject {
         var drawing = true
         /// Where the picture is kept, so a persisted options card can show it again.
         var file: URL?
+
+        /// What VoiceOver says of one without a picture.
+        var words: String {
+            image != nil ? "" : drawing ? AppLocalized("Being drawn") : AppLocalized("Did not come through")
+        }
     }
 
     enum Phase: Equatable {
@@ -119,72 +154,103 @@ final class NanoMuseAvatarStudioModel: ObservableObject {
         case drawing
         case pick
         case posing(done: Int, total: Int)
+        case moving(done: Int, total: Int)
         case finished(drawn: Int, total: Int)
     }
+
+    /// Why nothing can be drawn right now.
+    enum Obstacle: Equatable {
+        case signedOut, tooOld, noModel, unreachable
+
+        var words: String {
+            switch self {
+            case .signedOut: return AppLocalized("Sign in to your Puck Server first. It draws the pictures.")
+            case .tooOld: return AppLocalized("Your Puck Server is too old for this. Update it, then avatars are drawn there.")
+            case .noModel: return AppLocalized("No image model is chosen on your server. Choose one under Settings › Models.")
+            case .unreachable: return AppLocalized("Your server cannot be reached right now.")
+            }
+        }
+    }
+
+    static let poses = 4
+    static let clips = 4
 
     @Published var description: String = ""
     @Published var style: NanoMuseAvatarStyle = .muse
     @Published private(set) var phase: Phase = .describe
     @Published private(set) var candidates: [Candidate] = []
     @Published var selected: Int?
-    @Published private(set) var estimate: NanoMuseRelayMedia.Estimate?
-    @Published private(set) var estimateError: String?
+    @Published private(set) var cost: NanoMuseAvatarServer.Cost?
+    /// The server is being asked what a face takes.
     @Published private(set) var estimating = false
     @Published private(set) var lastError: String?
+    @Published private(set) var obstacle: Obstacle?
+    @Published private(set) var makesClips = false
+    /// The server has the drawn face, so its poses and clips can be made again.
+    @Published private(set) var worn = false
+
+    private let ask: Ask
+    private let picture: Picture
+    private let takeFace: @MainActor () async -> Void
+    private let speak: @MainActor (String) -> Void
+    private let pause: UInt64
+    /// The server's session this phone follows, whoever began it.
+    private var session = ""
     /// Which round of candidates is up; files are named after it.
     private var round = 0
-    /// nanoMuse: `headerStatus` reads the motion clips' progress, so their changes are this model's too.
-    private var motionWatch: AnyCancellable?
+    private var following: Task<Void, Never>?
+    /// What another step overtook says something old.
+    private var turn = 0
 
-    private init() {
+    init(ask: @escaping Ask = { try await NanoMuseCloud.avatarStudio($0) },
+         picture: @escaping Picture = { try await NanoMuseCloud.avatarPicture(session: $0, index: $1) },
+         takeFace: @escaping @MainActor () async -> Void = { await NanoMuseProfileSync.shared.takeFace() },
+         speak: @escaping @MainActor (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: NSAttributedString(string: $0, attributes: [.accessibilitySpeechQueueAnnouncement: true])) },
+         pause: UInt64 = 2_000_000_000) {
+        self.ask = ask
+        self.picture = picture
+        self.takeFace = takeFace
+        self.speak = speak
+        self.pause = pause
         description = AppLocalized("A chubby pale-yellow baby dragon with tiny orange horns and small folded wings")
-        motionWatch = NanoMuseAvatarMotion.shared.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
     }
 
     var isBusy: Bool {
         switch phase {
-        case .drawing, .posing: return true
+        case .drawing, .posing, .moving: return true
         default: return false
         }
     }
 
-    /// What the header says while the studio works in the background — and, once the poses are
-    /// done, while the clips are drawn (contract C3: "Animating 2/4…").
+    /// What the header says while the studio is at work (contract C3: "Animating 2/4…").
     var headerStatus: String? {
         switch phase {
         case .drawing: return AppLocalized("Generating options")
         case .posing: return AppLocalized("Finalizing avatar")
-        default: return NanoMuseAvatarMotion.shared.statusLine // nanoMuse: motion clips
+        case .moving(let done, let total): return String(format: AppLocalized("Animating %d/%d…"), min(done + 1, total), total)
+        default: return nil
         }
     }
 
-    var picturesPerFace: Int { NanoMuseAvatarPrompts.candidates + NanoMuseAvatarPrompts.posedMoods.count }
-
-    /// Clips a new face costs from the allowance: one per animated mood when the video model is
-    /// nanoMuse Cloud and animation is on; 0 when they would come from a key of your own, or not at all.
-    var clipsPerFace: Int {
-        NanoMuseMediaModels.videoOnCloud && NanoMuseAvatarMotion.shared.enabled ? NanoMuseAvatarMotion.animated.count : 0
-    }
-
-    /// "A new face is 8 pictures" / "… and 4 short clips" — the cost sheet's first line (Android `nm_face_cost_what`).
+    /// "A new face is 8 pictures" / "… and 4 short clips": the cost sheet's first line (Android `nm_face_cost_what`).
     var costWhat: String {
-        clipsPerFace > 0
-            ? String(format: AppLocalized("A new face is %d pictures and %d short clips"), picturesPerFace, clipsPerFace)
-            : String(format: AppLocalized("A new face is %d pictures"), picturesPerFace)
+        guard let cost, cost.pictures > 0 else { return "" }
+        return cost.clips > 0
+            ? String(format: AppLocalized("A new face is %d pictures and %d short clips"), cost.pictures, cost.clips)
+            : String(format: AppLocalized("A new face is %d pictures"), cost.pictures)
     }
 
-    /// Whether a Bailian key on this phone draws the face.
-    var usesOwnKey: Bool { NanoMuseImageGen.usesOwnKey }
-
-    /// Whether a picture can be drawn at all right now; the reason when not.
-    var cannotDrawReason: String? {
-        if case .unavailable = NanoMuseImageGen.route() {
-            return AppLocalized("No image model found on this provider. Type one below, or check again once the key is in.")
-        }
-        return nil
+    /// The whole line of the cost sheet.
+    var costLine: String {
+        guard let cost else { return "" }
+        if !cost.cloud { return String(format: AppLocalized("%@, drawn with %@ at your provider's prices."), costWhat, cost.model) }
+        if !cost.error.isEmpty { return String(format: AppLocalized("%@. The usage limit could not be checked right now."), costWhat) }
+        return String(format: cost.affordable
+            ? AppLocalized("%@, made with the models of your Puck Server.")
+            : AppLocalized("%@: more than what is left of the limit the operator of this server set."), costWhat)
     }
+
+    var cannotDrawReason: String? { obstacle?.words }
 
     /// Files of the candidates on screen, in order ("" where one failed).
     var candidateFiles: [String] { candidates.map { $0.file?.path ?? "" } }
@@ -216,99 +282,176 @@ final class NanoMuseAvatarStudioModel: ObservableObject {
         }
     }
 
-    // MARK: Cost
+    // MARK: Asking the server
 
-    func refreshEstimate() {
-        guard case .relay = NanoMuseImageGen.route() else { return }
-        estimating = true
-        estimateError = nil
-        Task { @MainActor [self] in
-            defer { estimating = false }
-            do {
-                estimate = try await NanoMuseRelayMedia.estimate(images: picturesPerFace, clips: clipsPerFace)
-            } catch {
-                estimate = nil
-                estimateError = NanoMuseCloud.describe(error)
-            }
-        }
+    /// Looks whether the server can draw, and at a session under way: it may have been begun
+    /// on another device, or before the app was closed.
+    func load() async {
+        _ = await step(nil)
     }
 
-    // MARK: Drawing
-
-    func draw() {
-        let desc = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !desc.isEmpty, !isBusy else { return }
-        lastError = nil
-        selected = nil
-        candidates = Array(repeating: Candidate(), count: NanoMuseAvatarPrompts.candidates)
-        phase = .drawing
-        round += 1
-        let thisRound = round
-        pruneOptionFiles(keepingRound: thisRound)
-        Task { @MainActor [self] in
-            await withTaskGroup(of: (Int, Result<UIImage, Error>).self) { group in
-                for i in 0..<NanoMuseAvatarPrompts.candidates {
-                    let prompt = NanoMuseAvatarPrompts.candidate(description: desc, style: self.style, index: i)
-                    group.addTask { @MainActor in
-                        do {
-                            let image = try await NanoMuseImageGen.generate(prompt: prompt)
-                            return (i, .success(image))
-                        } catch {
-                            return (i, .failure(error))
-                        }
-                    }
-                }
-                for await (i, result) in group {
-                    guard i < self.candidates.count, thisRound == self.round else { continue }
-                    switch result {
-                    case .success(let image):
-                        self.candidates[i] = Candidate(image: image, error: nil, drawing: false, file: self.store(image, round: thisRound, index: i))
-                    case .failure(let error):
-                        self.candidates[i] = Candidate(image: nil, error: NanoMuseCloud.describe(error), drawing: false)
-                    }
-                }
+    /// One step, or a look with nil. The server's answer, nil when there was none.
+    private func step(_ change: [String: Any]?) async -> NanoMuseAvatarServer? {
+        if change != nil { turn += 1 }
+        let mine = turn
+        do {
+            let next = NanoMuseAvatarServer.parse(try await ask(change))
+            guard mine == turn else { return nil }
+            await take(next)
+            return next
+        } catch let error as NanoMuseCloudError {
+            guard mine == turn else { return nil }
+            switch error.status {
+            case 401: obstacle = .signedOut
+            case 404: obstacle = .tooOld
+            case 400: lastError = NanoMuseCloud.describe(error)
+            default:
+                // While the server works, one unanswered look is no news.
+                if change != nil || !isBusy { obstacle = .unreachable }
             }
-            guard thisRound == self.round else { return }
-            if self.candidates.allSatisfy({ $0.image == nil }) {
-                self.lastError = self.candidates.first?.error ?? AppLocalized("The pictures did not come through. Try again in a minute.")
-                self.phase = .describe
+        } catch {
+            guard mine == turn else { return nil }
+            if change != nil || !isBusy { obstacle = .unreachable }
+        }
+        return nil
+    }
+
+    private func take(_ next: NanoMuseAvatarServer) async {
+        obstacle = next.available ? nil : .noModel
+        makesClips = next.makesClips
+        worn = next.worn
+        guard let now = next.session else {
+            if isBusy || phase == .pick { phase = .describe }
+            return
+        }
+        let mine = now.id == session
+        // One of another device, or of before the app was closed, is joined while it runs.
+        guard mine || now.busy || now.stage == "choose" else { return }
+        if !mine {
+            session = now.id
+            candidates = []
+            if !now.description.isEmpty { description = now.description }
+            if let known = NanoMuseAvatarStyle(rawValue: now.style) { style = known }
+        }
+        cost = now.cost
+        switch now.stage {
+        case "drawing", "choose":
+            if candidates.isEmpty {
+                round = ((UserDefaults.standard.object(forKey: Self.roundKey) as? Int) ?? round) + 1
+                UserDefaults.standard.set(round, forKey: Self.roundKey)
+                candidates = now.candidates.map { _ in Candidate() }
+                pruneOptionFiles(keepingRound: round)
+            }
+            await fetch(now)
+            guard session == now.id else { return }
+            if now.stage == "choose" {
+                if phase != .pick {
+                    phase = .pick
+                    speak(AppLocalized("Four takes are ready. Pick one."))
+                }
             } else {
-                self.phase = .pick
+                phase = .drawing
+            }
+        case "posing":
+            phase = .posing(done: min(now.moods + now.moodsFailed, Self.poses), total: Self.poses)
+        case "animating":
+            // The stills are on already: worn here before the clips come.
+            if case .moving = phase {} else { await takeFace() }
+            phase = .moving(done: min(now.clips + now.clipsFailed, Self.clips), total: Self.clips)
+        case "done":
+            guard isBusy else { break }
+            await takeFace()
+            lastError = now.errors.first
+            phase = .finished(drawn: Self.poses - min(now.moodsFailed, Self.poses), total: Self.poses)
+            speak(AppLocalized("The new look is on."))
+        case "failed":
+            guard isBusy else { break }
+            lastError = now.message.isEmpty ? AppLocalized("The pictures did not come through. Try again in a minute.") : now.message
+            phase = .describe
+            speak(lastError ?? "")
+        case "cancelled":
+            if isBusy || phase == .pick { phase = .describe }
+        default:
+            break
+        }
+        follow()
+    }
+
+    private static let roundKey = "nanomuse.avatar.round"
+
+    /// The pictures that are there and not on this phone yet.
+    private func fetch(_ now: NanoMuseAvatarServer.Session) async {
+        for (index, there) in now.candidates.enumerated() where index < candidates.count {
+            if there {
+                guard candidates[index].image == nil else { continue }
+                let image = try? await picture(now.id, index)
+                guard session == now.id, index < candidates.count else { return }
+                if let image {
+                    candidates[index] = Candidate(image: image, error: nil, drawing: false, file: store(image, round: round, index: index))
+                } else if now.stage == "choose" {
+                    candidates[index] = Candidate(image: nil, error: AppLocalized("The picture could not be loaded."), drawing: false)
+                }
+            } else if now.stage == "choose" {
+                candidates[index] = Candidate(image: nil, error: now.errors.first ?? "", drawing: false)
+            } else if candidates[index].image == nil, !candidates[index].drawing {
+                candidates[index] = Candidate()
             }
         }
     }
 
-    /// The chat flow: description and house style in, four candidates drawn. False with the reason when nothing can be drawn.
-    func start(description desc: String, style: NanoMuseAvatarStyle = .muse) -> Bool {
-        if let reason = cannotDrawReason {
-            lastError = reason
+    /// Looks again while the server works, and ends with it.
+    private func follow() {
+        guard following == nil, isBusy else { return }
+        let pause = pause
+        following = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: pause)
+                guard !Task.isCancelled, let self, self.isBusy else { break }
+                await self.load()
+            }
+            self?.following = nil
+        }
+    }
+
+    // MARK: Steps
+
+    /// Asks the server what a new face takes. Nothing is drawn before `draw()`. False with the
+    /// reason in `lastError` when nothing can be drawn.
+    @discardableResult
+    func prepare() async -> Bool {
+        let desc = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !desc.isEmpty, !isBusy, !estimating else { return false }
+        estimating = true
+        defer { estimating = false }
+        lastError = nil
+        cost = nil
+        let next = await step(["op": "begin", "description": String(desc.prefix(200)), "style": style.rawValue])
+        guard let next, next.error.isEmpty, let now = next.session else {
+            if next?.error == "busy" { lastError = AppLocalized("Give me a moment. I'm still drawing the last one.") } else if let reason = cannotDrawReason { lastError = reason }
             return false
         }
-        guard !isBusy else { return false }
-        description = desc
-        self.style = style
-        draw()
-        return phase == .drawing
+        session = now.id
+        cost = now.cost
+        return true
     }
 
-    func retry(_ index: Int) {
-        guard phase == .pick, index < candidates.count else { return }
-        let desc = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        let thisRound = round
-        candidates[index] = Candidate()
-        Task { @MainActor [self] in
-            do {
-                let image = try await NanoMuseImageGen.generate(prompt: NanoMuseAvatarPrompts.candidate(description: desc, style: style, index: index))
-                if index < candidates.count, thisRound == round {
-                    candidates[index] = Candidate(image: image, error: nil, drawing: false, file: store(image, round: thisRound, index: index))
-                }
-            } catch {
-                if index < candidates.count { candidates[index] = Candidate(image: nil, error: NanoMuseCloud.describe(error), drawing: false) }
-            }
-        }
+    /// The yes to the cost: four candidates are drawn.
+    func draw() {
+        guard !isBusy, !session.isEmpty else { return }
+        lastError = nil
+        selected = nil
+        candidates = []
+        phase = .drawing
+        Task { await sent(["op": "start", "session": session]) }
     }
 
-    /// The chat flow picked one by tap or by words.
+    /// Draws again what did not come through; the others stay.
+    func fill() {
+        guard phase == .pick else { return }
+        for index in candidates.indices where candidates[index].image == nil { candidates[index] = Candidate() }
+        Task { await sent(["op": "fill", "session": session]) }
+    }
+
     @discardableResult
     func adopt(index: Int) -> Bool {
         guard phase == .pick, index < candidates.count, candidates[index].image != nil else { return false }
@@ -317,20 +460,49 @@ final class NanoMuseAvatarStudioModel: ObservableObject {
         return true
     }
 
-    /// Wear the chosen picture now and pose the other moods from it.
+    /// The server draws the moods from the chosen picture and puts the look on.
     func adopt() {
-        guard let i = selected, i < candidates.count, let base = candidates[i].image, !isBusy else { return }
-        let desc = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        NanoMuseFaceStore.shared.adopt([.idle: base], description: desc, style: style.rawValue)
-        candidates = []
-        selected = nil
-        poseMoods(from: base)
+        guard phase == .pick, let index = selected, index < candidates.count, candidates[index].image != nil else { return }
+        lastError = nil
+        phase = .posing(done: 0, total: Self.poses)
+        Task {
+            await sent(["op": "choose", "session": session, "index": index])
+            candidates = []
+            selected = nil
+        }
     }
 
-    /// Draw the four poses again for the face that is worn.
-    func redrawMoods() {
-        guard !isBusy, let base = NanoMuseFaceStore.shared.custom[.idle] else { return }
-        poseMoods(from: base)
+    /// The four poses again for the face that is worn, and its clips where the server makes them.
+    func redrawMoods() { again("moods", .posing(done: 0, total: Self.poses)) }
+
+    func redrawClips() { again("clips", .moving(done: 0, total: Self.clips)) }
+
+    private func again(_ op: String, _ next: Phase) {
+        guard !isBusy else { return }
+        lastError = nil
+        session = ""
+        phase = next
+        Task { await sent(["op": op]) }
+    }
+
+    /// A step the screen already shows; it goes back when the server did not take it.
+    private func sent(_ change: [String: Any]) async {
+        let mine = turn + 1
+        let next = await step(change)
+        guard mine == turn else { return }
+        if let next, next.error.isEmpty || next.session?.busy == true { return }
+        if let next {
+            switch next.error {
+            case "no_face": lastError = AppLocalized("Your server does not have this face, so it cannot draw its moods.")
+            case "no_video": lastError = AppLocalized("No video model is chosen on your server. Choose one under Settings › Models.")
+            case "over": lastError = AppLocalized("Another device began a new face. Describe yours again.")
+            default: lastError = cannotDrawReason
+            }
+        } else if lastError == nil {
+            lastError = cannotDrawReason
+        }
+        phase = .describe
+        if let lastError { speak(lastError) }
     }
 
     func reset() {
@@ -339,37 +511,17 @@ final class NanoMuseAvatarStudioModel: ObservableObject {
         phase = .describe
     }
 
+    /// Back to the description; what is being drawn or waits for a choice is given up.
     func backToDescribe() {
-        guard !isBusy else { return }
+        if case .posing = phase { return }
+        if case .moving = phase { return }
+        let given = phase == .drawing || phase == .pick ? session : ""
+        session = ""
         candidates = []
         selected = nil
         phase = .describe
-    }
-
-    private func poseMoods(from base: UIImage) {
-        let moods = NanoMuseAvatarPrompts.posedMoods
-        phase = .posing(done: 0, total: moods.count)
-        Task { @MainActor [self] in
-            var done = 0
-            var drawn = 0
-            for mood in moods {
-                do {
-                    let image = try await NanoMuseImageGen.edit(base, prompt: NanoMuseAvatarPrompts.mood(mood))
-                    NanoMuseFaceStore.shared.put(mood, image: image)
-                    drawn += 1
-                } catch {
-                    self.lastError = NanoMuseCloud.describe(error)
-                }
-                done += 1
-                self.phase = .posing(done: done, total: moods.count)
-            }
-            NanoMuseProfileSync.shared.faceChanged()
-            self.phase = .finished(drawn: drawn, total: moods.count)
-            // nanoMuse: the clips, in the background, once the poses are in (contract C3)
-            NanoMuseAvatarMotion.shared.animateIfEnabled()
-            // nanoMuse: the star ask goes through the policy's gate (contract C1)
-            NanoMuseStar.shared.newLook()
-        }
+        guard !given.isEmpty else { return }
+        Task { _ = await step(["op": "cancel", "session": given]) }
     }
 }
 
@@ -381,23 +533,12 @@ struct NanoMuseAvatarStudioView: View {
 
     @ObservedObject private var studio = NanoMuseAvatarStudioModel.shared
     @ObservedObject private var faces = NanoMuseFaceStore.shared
-    @ObservedObject private var motion = NanoMuseAvatarMotion.shared // nanoMuse: clips
+    @ObservedObject private var motion = NanoMuseAvatarMotion.shared
     @ObservedObject private var own = NanoMuseOwnClip.shared
     @StateObject private var clipPicker = NanoMuseOwnClipPicker()
     @Environment(\.dismiss) private var dismiss
     @State private var askCost = false
     @State private var confirmReset = false
-
-    private var sourceNote: String {
-        switch NanoMuseImageGen.route() {
-        case .ownKey:
-            return AppLocalized("Pictures are drawn with your Bailian key and kept on this phone; the face is shared with your other devices through your account. Each new face is eight pictures: four to choose from and four moods.")
-        case .relay:
-            return AppLocalized("Pictures are drawn through Puck Server and kept on this phone; the face is shared with your other devices through your account. Each new face is eight pictures: four to choose from and four moods.")
-        case .unavailable:
-            return AppLocalized("Until one is set, the avatar cannot be changed and no pictures can be drawn. The agent will say so if you ask.")
-        }
-    }
 
     var body: some View {
         if embedded {
@@ -429,6 +570,15 @@ struct NanoMuseAvatarStudioView: View {
                             ProgressView()
                             Text(String(format: AppLocalized("Posing the moods… %d/%d"), done, total))
                         }
+                        .accessibilityElement(children: .combine)
+                    }
+                case .moving(let done, let total):
+                    Section {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text(String(format: AppLocalized("Animating %d/%d…"), min(done + 1, total), total))
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                 case .finished(let drawn, let total):
                     Section {
@@ -438,7 +588,7 @@ struct NanoMuseAvatarStudioView: View {
                                 : String(format: AppLocalized("%d of %d moods drawn; the rest use the main picture."), drawn, total),
                             systemImage: drawn == total ? "checkmark.circle" : "exclamationmark.circle"
                         )
-                        if drawn < total {
+                        if drawn < total, studio.worn {
                             Button(AppLocalized("Retry")) { studio.redrawMoods() }
                         }
                         Button(AppLocalized("Describe a new face")) { studio.backToDescribe() }
@@ -450,15 +600,10 @@ struct NanoMuseAvatarStudioView: View {
                     }
                 }
                 Section {
-                    Text(sourceNote)
+                    Text(AppLocalized("Your server draws the pictures with the image model chosen there, and goes on when Puck is closed. Every device of your account then shows the new look."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Text(NanoMuseImageGen.providerLine())
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    if studio.usesOwnKey {
-                        NavigationLink(AppLocalized("Image model")) { NanoMuseImageModelPicker() }
-                    }
+                    NavigationLink(AppLocalized("Models")) { NanoMuseModelsView() }
                 }
             }
             .navigationTitle(AppLocalized("Avatar"))
@@ -475,6 +620,7 @@ struct NanoMuseAvatarStudioView: View {
                 Button(AppLocalized("Cancel"), role: .cancel) {}
             }
             .nanoMuseOwnClipHost(clipPicker)
+            .task { await studio.load() }
     }
 
     /// A clip of the person's own as the face (#324 / #1047): choose from Photos or Files, replace, or reset.
@@ -566,15 +712,6 @@ struct NanoMuseAvatarStudioView: View {
                 Spacer()
             }
             .padding(.vertical, 4)
-            // nanoMuse: the clips being drawn, or the last failure, one line (contract C3)
-            if let line = motion.statusLine {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text(line).font(.footnote).foregroundStyle(.secondary)
-                }
-            } else if let note = motion.progress?.error {
-                Text(note).font(.footnote).foregroundStyle(.secondary)
-            }
             if faces.hasCustomFace, !studio.isBusy {
                 HStack(spacing: 10) {
                     ForEach(NanoMuseMood.allCases, id: \.self) { mood in
@@ -582,11 +719,10 @@ struct NanoMuseAvatarStudioView: View {
                             .opacity(faces.custom[mood] == nil ? 0.4 : 1)
                     }
                 }
-                Button(AppLocalized("Redraw the moods")) { studio.redrawMoods() }
-                    .disabled(studio.cannotDrawReason != nil)
-                if motion.progress == nil, NanoMuseMediaModels.videoEndpoint() != nil {
-                    Button(motion.clips.isEmpty ? AppLocalized("Animate the moods") : AppLocalized("Redo the clips")) {
-                        Task { await motion.animateAll(force: true) }
+                if studio.worn, studio.obstacle == nil {
+                    Button(AppLocalized("Redraw the moods")) { studio.redrawMoods() }
+                    if studio.makesClips {
+                        Button(motion.clips.isEmpty ? AppLocalized("Animate the moods") : AppLocalized("Redo the clips")) { studio.redrawClips() }
                     }
                 }
                 Button(AppLocalized("Back to the built-in face"), role: .destructive) { confirmReset = true }
@@ -652,22 +788,23 @@ struct NanoMuseAvatarStudioView: View {
                 }
                 .padding(.vertical, 2)
             }
-            if let reason = studio.cannotDrawReason {
-                Text(reason)
+            if let obstacle = studio.obstacle {
+                Text(obstacle.words)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                if obstacle == .noModel {
+                    NavigationLink(AppLocalized("Choose an image model")) { NanoMuseModelsView() }
+                } else if obstacle == .unreachable {
+                    Button(AppLocalized("Try again")) { Task { await studio.load() } }
+                }
             } else {
                 Button {
-                    if studio.usesOwnKey {
-                        studio.draw()
-                    } else {
-                        studio.refreshEstimate()
-                        askCost = true
-                    }
+                    askCost = true
+                    Task { if !(await studio.prepare()) { askCost = false } }
                 } label: {
                     Label(AppLocalized("Draw four"), systemImage: "paintbrush")
                 }
-                .disabled(studio.description.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(studio.description.trimmingCharacters(in: .whitespaces).isEmpty || studio.estimating)
             }
         } header: {
             Text(AppLocalized("Describe a new face"))
@@ -704,8 +841,7 @@ struct NanoMuseAvatarStudioView: View {
                             } else {
                                 VStack(spacing: 6) {
                                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
-                                    Button(AppLocalized("Retry")) { studio.retry(index) }
-                                        .font(.footnote)
+                                    Text(AppLocalized("Did not come through")).font(.footnote).foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -716,7 +852,11 @@ struct NanoMuseAvatarStudioView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .disabled(candidate.image == nil)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(String(format: AppLocalized("Option %d"), index + 1)))
+                    .accessibilityValue(Text(candidate.words))
+                    .accessibilityAddTraits(studio.selected == index ? [.isButton, .isSelected] : .isButton)
                 }
             }
             .padding(.vertical, 4)
@@ -727,14 +867,10 @@ struct NanoMuseAvatarStudioView: View {
                     Label(AppLocalized("Use this one"), systemImage: "checkmark")
                 }
                 .disabled(studio.selected == nil)
-                Button(AppLocalized("Draw four more")) {
-                    if studio.usesOwnKey {
-                        studio.draw()
-                    } else {
-                        studio.refreshEstimate()
-                        askCost = true
-                    }
+                if studio.candidates.contains(where: { $0.image == nil }) {
+                    Button(AppLocalized("Draw the missing ones again")) { studio.fill() }
                 }
+                Button(AppLocalized("Draw four more")) { askCost = true }
                 Button(AppLocalized("Keep current"), role: .cancel) { studio.backToDescribe() }
             }
         } header: {
@@ -755,98 +891,30 @@ struct NanoMuseFaceCostSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(AppLocalized("Before drawing")).font(.title3.weight(.semibold))
-            let what = studio.costWhat
             if studio.estimating {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text(AppLocalized("Checking today's allowance…")).foregroundStyle(.secondary)
+                    Text(AppLocalized("Asking your server…")).foregroundStyle(.secondary)
                 }
-            } else if let e = studio.estimate {
-                if e.unlimited {
-                    Text(what + ".")
-                } else {
-                    Text(String(format: AppLocalized("%@: about ¥%@ from your allowance."), what, Self.money(e.cny)))
-                    if let left = e.leftCny {
-                        Text(String(format: AppLocalized("You have ¥%@ of the allowance left."), Self.money(left)))
-                            .foregroundStyle(.secondary)
-                    }
-                    if !e.affordable {
-                        Text(AppLocalized("That is more than what is left. Invite a friend for more allowance, or wait for tomorrow's share."))
-                            .foregroundStyle(.red)
-                            .font(.footnote)
-                    }
-                }
+                .accessibilityElement(children: .combine)
             } else {
-                Text(String(format: AppLocalized("%@. Today's allowance could not be checked right now."), what))
-                if let err = studio.estimateError {
-                    Text(err).font(.footnote).foregroundStyle(.secondary)
-                }
+                Text(studio.costLine).foregroundStyle(studio.cost?.affordable == false ? Color.red : Color.primary)
             }
             Spacer(minLength: 0)
             Button {
                 onDraw()
             } label: {
-                Text(studio.estimate?.affordable == false ? AppLocalized("Try anyway") : AppLocalized("Draw it"))
+                Text(studio.cost?.affordable == false ? AppLocalized("Try anyway") : AppLocalized("Draw it"))
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
             }
             .buttonStyle(.borderedProminent)
             .tint(NanoMuseTones.button)
-            .disabled(studio.estimating)
+            .disabled(studio.estimating || studio.cost == nil)
             Button(AppLocalized("Not now")) { dismiss() }
                 .frame(maxWidth: .infinity)
         }
         .padding(22)
-    }
-
-    static func money(_ v: Double) -> String {
-        if v == v.rounded() { return String(format: "%.0f", v) }
-        return String(format: "%.2f", v)
-    }
-}
-
-// MARK: - Image model (own key)
-
-/// Which Bailian instance and model draw the face, when a key is on this phone.
-struct NanoMuseImageModelPicker: View {
-    @State private var instances: [ProviderInstance] = []
-    @State private var instanceId: String = ""
-    @State private var model: String = ""
-
-    var body: some View {
-        Form {
-            Section {
-                Picker(AppLocalized("Provider"), selection: $instanceId) {
-                    ForEach(instances) { inst in Text(inst.label).tag(inst.id) }
-                }
-                .nmOnChange(of: instanceId) { _ in
-                    if let inst = instances.first(where: { $0.id == instanceId }) { model = NanoMuseImageGen.suggestedModel(for: inst) }
-                }
-                if let inst = instances.first(where: { $0.id == instanceId }) {
-                    Picker(AppLocalized("Image model"), selection: $model) {
-                        ForEach(NanoMuseImageGen.availableModels(for: inst), id: \.self) { Text($0).tag($0) }
-                    }
-                }
-            } footer: {
-                Text(AppLocalized("Drawn through Model Studio's native image endpoint with the same key. qwen-image-3.0 is about ¥0.18 a picture."))
-            }
-        }
-        .navigationTitle(AppLocalized("Image model"))
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            instances = NanoMuseImageGen.bailianInstances()
-            if case .ownKey(let k) = NanoMuseImageGen.route() {
-                instanceId = k.instanceId
-                model = k.model
-            } else if let first = instances.first {
-                instanceId = first.id
-                model = NanoMuseImageGen.suggestedModel(for: first)
-            }
-        }
-        .onDisappear {
-            guard !instanceId.isEmpty, !model.isEmpty else { return }
-            NanoMuseImageGen.save(instanceId: instanceId, model: model)
-        }
     }
 }

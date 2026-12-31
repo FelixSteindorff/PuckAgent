@@ -191,7 +191,7 @@ class RiskGateEventsTest {
                 assertNull(TurnFeedback.stopAsk.value)
                 assertNull(TurnFeedback.asking("local-first"))
                 TurnFeedback.vote("local-first", "reply", "up")
-                assertEquals("up", TurnFeedback.votes.value["reply"])
+                assertEquals("up", TurnFeedback.votes.value["reply"]?.vote)
             } finally {
                 TurnFeedback.reset()
             }

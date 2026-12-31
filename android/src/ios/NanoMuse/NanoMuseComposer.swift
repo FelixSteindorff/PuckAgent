@@ -38,9 +38,12 @@ struct NanoMuseComposerPill<Field: View>: View {
     /// Shows a compact expand button above the trailing action when the prompt spans multiple lines.
     var showExpand: Bool = false
     var onExpand: (() -> Void)? = nil
+    /// The chat voice messages are recorded in; without one there is no button for them.
+    var voice: AIChatViewModel? = nil
     @ViewBuilder var field: () -> Field
 
     @State private var showAttachMenu = false
+    @ObservedObject private var server = NanoMuseServerPlan.shared
 
     private let glyph: CGFloat = 44
     /// The send disc's diameter, the size the `arrow.up.circle.fill` glyph had.
@@ -49,8 +52,10 @@ struct NanoMuseComposerPill<Field: View>: View {
     var body: some View {
         // The field has the width to itself; under it plus on the left, mic and send on the right.
         VStack(spacing: 0) {
+            if let voice { NanoMuseVoiceBar(vm: voice, chat: voice.nmSessionKey) }
             HStack(alignment: .top, spacing: 2) {
                 field()
+                    .accessibilitySortPriority(PuckReading.field)
                     .padding(.top, 8)
                     .padding(.leading, 10)
                 if showExpand, let onExpand {
@@ -68,7 +73,12 @@ struct NanoMuseComposerPill<Field: View>: View {
             HStack(spacing: 2) {
                 plusButton
                 Spacer(minLength: 0)
-                if showMicButton, !isProcessing { micButton }
+                if let voice, server.listens {
+                    // Also while Puck works: what is said then goes to it at once, like a written line.
+                    NanoMuseVoiceButton(chat: voice.nmSessionKey).frame(width: glyph, height: glyph)
+                } else if showMicButton, !isProcessing {
+                    micButton
+                }
                 trailingButton
             }
         }

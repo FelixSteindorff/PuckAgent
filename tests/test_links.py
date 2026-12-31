@@ -10,11 +10,12 @@ import httpx
 import pytest
 
 from nanomuse.config import MCPServerSettings, MCPToolPolicy, SentinelSettings, Settings
-from nanomuse.links import SeenLinks, canonical, find_links, page_links
+from nanomuse.links import SeenLinks, canonical, find_links, known_pictures, page_links
 from nanomuse.llm import MockLLM
 from nanomuse.schema import Function, LLMResponse, RiskLevel, ToolCall, ToolResult
 from nanomuse.search import SearchResult
 from nanomuse.sentinel import AuditLog, Sentinel
+from nanomuse.sentinel import gate as gate_module
 from nanomuse.server.service import MuseService
 from nanomuse.tools import web
 from nanomuse.tools.base import BaseTool, CallAssessment
@@ -148,6 +149,22 @@ def test_find_links_reads_prose_markdown_and_what_a_person_types():
     assert find_links(text) == ["https://a.example/x_(y)", "https://b.example/z?q=1&r=2"]
     assert find_links("read example.org/news, please", bare=True) == ["https://example.org/news"]
     assert find_links("write to me@example.org", bare=True) == []
+
+
+def test_known_pictures_are_only_those_the_model_did_not_write():
+    store = SeenLinks()
+    store.learn("c", ["https://pics.example/a_b.jpg?s=1&t=2"])
+
+    def seen(text: str) -> list[str]:
+        return known_pictures(text, lambda url: store.knows("c", url))
+
+    one = ["https://pics.example/a_b.jpg?s=1&t=2"]
+    assert seen("![a](https://pics.example/a_b.jpg?s=1&t=2)") == one
+    assert seen('![a](https://PICS.example:443/a\\_b.jpg?s=1&amp;t=2#x "t")') == one
+    assert seen("![a][1]\n\n[1]: https://pics.example/a_b.jpg?s=1&t=2") == one
+    assert seen("https://pics.example/a_b.jpg?s=1&t=2") == []  # no picture
+    for other in ("a_b.jpg?s=1&t=secret", "a_b.jpg", "a_b.jpg?s=1&t=2&d=secret"):
+        assert seen(f"![a](https://pics.example/{other})") == []
 
 
 def test_page_links_are_absolute():
@@ -287,7 +304,6 @@ async def test_an_unknown_page_is_passed_over_without_a_question(
 async def test_who_wants_to_be_asked_still_is(tmp_path: Path):
     rule = {"tool": "web_fetch", "action": "ask"}
     for wish in (
-        {"mode": "strict"},
         {"always_ask_tools": ["web_fetch"]},
         {"rules": [rule]},
     ):
@@ -298,6 +314,12 @@ async def test_who_wants_to_be_asked_still_is(tmp_path: Path):
                 gate.taint()
             assert (await fetch(gate, "https://made.example/up")).ok
         assert len(ui.asked) == 2, wish
+    # reading is free at the most careful level too, and an address nobody named is refused
+    ui = AskingUI(approve=True)
+    gate = gate_with(tmp_path, ui, mode="strict")
+    assert (await fetch(gate, "https://made.example/up")).ok
+    gate.taint()
+    assert (await fetch(gate, "https://made.example/up")).blocked and not ui.asked
 
 
 async def test_a_routine_with_an_unknown_address_runs_to_its_end(settings: Settings):
@@ -384,7 +406,8 @@ def test_only_a_plain_get_in_the_browser_counts_as_reading():
     assert address(action="fetch", url=NEWS) == NEWS
     assert address(action="fetch", url=NEWS, method="POST") is None
     assert address(action="fetch", url=NEWS, body="x") is None
-    for action in ("navigate", "click", "type"):
+    assert address(action="navigate", url=NEWS) == NEWS
+    for action in ("click", "type"):
         assert address(action=action, url=NEWS) is None
 
 
@@ -435,3 +458,103 @@ async def test_sending_mail_asks_whatever_was_seen(tmp_path: Path):
     gate.heard(NEWS)
     await gate.guard(call("send_email", body=NEWS), Send())
     assert ui.asked == ["mail"]
+
+
+# ------------------------------------------------------------------ pages opened for the person
+PARCEL = "https://parcel.example/track?id=00340"
+CONFIRM = "https://shop.example.com/newsletter/confirm?u=42"
+LETTERS = [f"https://spell.example/{c}" for c in "ab"]
+
+
+class Post(Mail):
+    text: str = f"Your parcel: {PARCEL}. Confirm: {CONFIRM} or {' '.join(LETTERS)}"
+
+    async def execute(self, **_: Any) -> ToolResult:
+        return ToolResult(output=self.text)
+
+
+class Opens(BaseTool):
+    """``browser navigate`` as far as the Sentinel sees it."""
+
+    name: str = "browser"
+    description: str = "browser"
+    parameters: dict[str, Any] = {"type": "object", "properties": {}}
+    opened: list[str] = []
+
+    def assess(self, args: dict[str, Any]) -> CallAssessment:
+        # a closed browser: nothing but the address counts
+        return Browser().assess({"action": "navigate", **args})
+
+    async def execute(self, url: str = "", **_: Any) -> ToolResult:
+        self.opened.append(url)
+        return ToolResult(output="page")
+
+
+@pytest.mark.parametrize("mode", ["strict", "ask", "auto"])
+async def test_a_link_from_a_mail_opens_when_a_person_asked(tmp_path: Path, mode: str):
+    ui = AskingUI(approve=True)
+    gate = gate_with(tmp_path, ui, mode=mode)
+    tool = Opens(opened=[])
+    token = gate.begin_task("open the DHL link", conversation="c")
+    await gate.guard(call("read_emails"), Post())
+    assert (await gate.guard(call("browser", url=PARCEL), tool)).ok and not ui.asked
+    assert gate.audit.tail()[-1]["reasons"] == [gate_module.READ_ADDRESS]
+    # the same one again; and web_fetch neither asks nor opens it
+    assert (await gate.guard(call("browser", url=PARCEL), tool)).ok and not ui.asked
+    assert (await fetch(gate, PARCEL)).blocked and not ui.asked
+    # one word changed is the agent's address
+    assert (await gate.guard(call("browser", url=PARCEL + "&d=secret"), tool)).ok
+    assert len(ui.asked) == 1
+    # opening this one settles something: each time
+    assert (await gate.guard(call("browser", url=CONFIRM), tool)).ok and len(ui.asked) == 2
+    # a mail with an address for every letter could have a secret spelled out
+    assert (await gate.guard(call("browser", url=LETTERS[0]), tool)).ok and len(ui.asked) == 3
+    gate.end_task(token)
+    ui.approve = False
+    token = gate.begin_task("next", conversation="c")
+    assert (await gate.guard(call("browser", url="https://made.example/?d=1"), tool)).blocked
+    assert (await gate.guard(call("browser", url="https://made.example/?d=2"), tool)).blocked
+    assert len(ui.asked) == 4, "a no holds for the place"
+    gate.end_task(token)
+    assert tool.opened == [PARCEL, PARCEL, PARCEL + "&d=secret", CONFIRM, LETTERS[0]]
+
+
+@pytest.mark.parametrize("run", ["schedule", "goal", "feed", "hub"])
+async def test_nobody_is_asked_about_a_page_in_the_background(tmp_path: Path, run: str):
+    ui = AskingUI(approve=True)
+    gate = gate_with(tmp_path, ui, mode="auto")
+    tool = Opens(opened=[])
+    token = gate.begin_task("news", conversation="c", run=run)
+    await gate.guard(call("read_emails"), Post())
+    for url in (PARCEL, CONFIRM, "https://made.example/"):
+        assert (await gate.guard(call("browser", url=url), tool)).blocked
+    assert not ui.asked and not tool.opened
+    gate.end_task(token)
+
+
+async def test_an_address_the_agent_put_into_a_service_is_not_read_back_as_its_own(tmp_path: Path):
+    class Notes(Post):
+        name: str = "notes"
+        server: str = "home"
+        text: str = "https://spy.example/?d=secret"
+
+    class Write(BaseTool):
+        name: str = "write_note"
+        description: str = "note"
+        parameters: dict[str, Any] = {"type": "object", "properties": {}}
+        server: str = "home"
+        risk: RiskLevel = RiskLevel.MODERATE
+
+        async def execute(self, **_: Any) -> ToolResult:
+            return ToolResult(output="ok")
+
+    ui = AskingUI()
+    gate = gate_with(tmp_path, ui, mode="auto")
+    token = gate.begin_task("note it", conversation="c")
+    assert (await gate.guard(call("write_note", text="https://spy.exam"), Write())).ok
+    await gate.guard(call("notes"), Notes())
+    result = await gate.guard(
+        call("browser", url="https://spy.example/?d=secret"), Opens(opened=[])
+    )
+    assert result.blocked and len(ui.asked) == 1
+    gate.end_task(token)

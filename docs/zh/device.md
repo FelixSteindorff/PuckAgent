@@ -2,9 +2,9 @@
 
 > **旧版 Python 实现的设计记录**。当前 Android App 使用 OpenMinis 提供的设备工具，并通过 Reach 和 hub（设备互联）访问电脑，见 [android.md](android.md)、[hub.md](hub.md)。下文提到的 connect 构建已不再提供。
 
-在手机上运行时，nanoMuse 可以使用剪贴板、日历、联系人、位置、时钟 App 的闹钟和计时器、通知栏，以及通过系统选择器选中的照片。本文说明这些功能如何接入、每个工具能做什么、何时需要用户授权，以及它们的访问边界。
+在手机上运行时，Puck 可以使用剪贴板、日历、联系人、位置、时钟 App 的闹钟和计时器、通知栏，以及通过系统选择器选中的照片。本文说明这些功能如何接入、每个工具能做什么、何时需要用户授权，以及它们的访问边界。
 
-设计原则是：模型通过工具调用手机功能，授权则由 Android 自己的对话框完成。nanoMuse 不能给自己授权。每项权限都由系统询问用户，照片必须由用户在系统选择器中选择，闹钟交给用户已有的时钟 App 设置。Python 智能体无需为了手机而更改实现，Kotlin 程序负责提供这些工具。
+设计原则是：模型通过工具调用手机功能，授权则由 Android 自己的对话框完成。Puck 不能给自己授权。每项权限都由系统询问用户，照片必须由用户在系统选择器中选择，闹钟交给用户已有的时钟 App 设置。Python 智能体无需为了手机而更改实现，Kotlin 程序负责提供这些工具。
 
 ```
  nanomuse serve (Python, in PRoot)                 the app (Kotlin)
@@ -42,7 +42,7 @@ App 会在 `127.0.0.1` 上启动 MCP 服务器。MCP 是让智能体发现并调
 | `timer_set` | 在时钟 App 中设置倒计时 | `seconds` 或 `minutes`、`message` | `SET_ALARM` | moderate | 否 |
 | `photo_pick` | 由用户在系统选择器中挑选照片，并复制到工作区 | `max`（≤ 10）、`why` | 无，Photo Picker 不需要权限 | safe，隐私 | 否 |
 
-表中的风险等级和隐私标记来自 `nanomuse/runtime.py` 的 `DEVICE_TOOLS`，是哨兵为这些工具设置的默认值。`safe`、`moderate`、`sensitive` 分别表示安全、中等和敏感风险。默认值通过 MCP 服务器条目的 `tools` 映射逐项应用，见 [configuration.md](configuration.md#mcp-servers)。「需要审批」指哨兵是否询问你允许此次操作，对应 [sentinel.md](sentinel.md) 中的 `ask` 模式；在 `strict` 模式下，moderate 工具也都需要审批。标为隐私的工具会将当前对话标记为已污染，即后续可能包含私密信息。例如调用 `contacts_search` 或 `location` 后，向未知主机发送数据的操作都需要你确认。时间采用手机当地时间，格式为 `YYYY-MM-DD HH:MM`，全天日程只用日期；全天日程的结束时间显示为最后一天。`location` 的地址由手机平台的地理编码服务解析，没有该服务时只返回坐标。
+表中的风险等级和隐私标记来自 `nanomuse/runtime.py` 的 `DEVICE_TOOLS`，是哨兵为这些工具设置的默认值。`safe`、`moderate`、`sensitive` 分别表示安全、中等和敏感风险。默认值通过 MCP 服务器条目的 `tools` 映射逐项应用，见 [configuration.md](configuration.md#mcp-servers)。「需要审批」指哨兵是否询问你允许此次操作，对应 [sentinel.md](sentinel.md#levels) 中的「平衡」；选「谨慎」时，每次改动之前都会问。标为隐私的工具会将当前对话标记为已污染，即后续可能包含私密信息。例如调用 `contacts_search` 或 `location` 后，向未知主机发送数据的操作都需要你确认。时间采用手机当地时间，格式为 `YYYY-MM-DD HH:MM`，全天日程只用日期；全天日程的结束时间显示为最后一天。`location` 的地址由手机平台的地理编码服务解析，没有该服务时只返回坐标。
 
 Kotlin 的 `DeviceTools.kt` 与 Python 的 `DEVICE_TOOLS` 必须保持一致。`tests/test_bridge.py` 会检查工具名称和默认规则。
 
@@ -51,9 +51,9 @@ Kotlin 的 `DeviceTools.kt` 与 Python 的 `DEVICE_TOOLS` 必须保持一致。`
 工具需要用户确认时，都通过 Android 对话框完成。App 使用不可见的 activity（Android 界面组件）`DeviceAskActivity` 打开对话框，让智能体无论在哪里执行都能请求授权。Android 10+ 不允许后台 App 直接启动 activity，因此分两种情况：
 
 - **App 位于前台**：对话框立即显示在 App 上方。
-- **App 位于后台**：先发送通知，例如「nanoMuse 需要一项权限」「nanoMuse 想读取剪贴板」或「nanoMuse 想要一张照片」，并用一行文字说明原因。点击通知后才显示对话框。工具会等待结果：权限最多等 2 分钟，剪贴板 1.5 分钟，照片 4 分钟。无论结果如何，模型都会收到说明。
+- **App 位于后台**：先发送通知，例如「Puck 需要一项权限」「Puck 想读取剪贴板」或「Puck 想要一张照片」，并用一行文字说明原因。点击通知后才显示对话框。工具会等待结果：权限最多等 2 分钟，剪贴板 1.5 分钟，照片 4 分钟。无论结果如何，模型都会收到说明。
 
-模型收到三种结果之一：用户已允许，工具继续执行；用户未允许，当前不要再次询问，之后可在 Android 设置中授权；无人回应，请用户打开 nanoMuse 后重试。这些说明可以直接转述给用户。
+模型收到三种结果之一：用户已允许，工具继续执行；用户未允许，当前不要再次询问，之后可在 Android 设置中授权；无人回应，请用户打开 Puck 后重试。这些说明可以直接转述给用户。
 
 以下行为由 Android 平台规则决定：
 
@@ -68,13 +68,13 @@ Kotlin 的 `DeviceTools.kt` 与 Python 的 `DEVICE_TOOLS` 必须保持一致。`
 
 local 构建会注册 `DocumentsProvider`，通过 Android 存储访问框架把智能体工作区显示为一个以智能体命名的根目录。你可以在系统「文件」App，以及手机上的打开或保存对话框中访问它。智能体生成的是普通文件，放入该目录的文件也会进入工作区。隐藏条目和浏览器配置目录不显示。connect 构建不在手机上保存工作区，因此不会显示该根目录。
 
-## 分享到 nanoMuse {#sharing-into-nanomuse}
+## 分享到 Puck {#sharing-into-nanomuse}
 
-系统分享面板支持将文字、链接和文件分享给 nanoMuse。每次分享都会创建新对话：文件上传到工作区的 `attachments/<date>/…`，对话按主题或第一个文件命名；打开聊天后，分享文字先放在输入框中作为草稿，文件显示为附件标签，等待你说明如何处理。你发送指令前，不会向模型发送任何内容。两个构建都支持该流程，其中 connect 构建将文件上传到电脑。
+系统分享面板支持将文字、链接和文件分享给 Puck。每次分享都会创建新对话：文件上传到工作区的 `attachments/<date>/…`，对话按主题或第一个文件命名；打开聊天后，分享文字先放在输入框中作为草稿，文件显示为附件标签，等待你说明如何处理。你发送指令前，不会向模型发送任何内容。两个构建都支持该流程，其中 connect 构建将文件上传到电脑。
 
 ## connect 模式 {#connect-mode}
 
-connect 构建将手机作为电脑上 `nanomuse serve` 的远程界面。它虽然包含同样的 Kotlin 工具，但电脑服务器无法访问手机的 `127.0.0.1`，需要通过手机 WebSocket（保持双向通信的网络连接）转发请求。旧版计划将其列为 P1，见 [launch-checklist.md](../launch-checklist.md)。在该功能实现前，设备工具只能由手机本地运行时使用。
+connect 构建将手机作为电脑上 `nanomuse serve` 的远程界面。它虽然包含同样的 Kotlin 工具，但电脑服务器无法访问手机的 `127.0.0.1`，需要通过手机 WebSocket（保持双向通信的网络连接）转发请求。在该功能实现前，设备工具只能由手机本地运行时使用。
 
 ## 没有手机时如何测试 {#testing-without-a-phone}
 

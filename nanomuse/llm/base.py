@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
+from nanomuse.llm.usage_log import Measured
 from nanomuse.schema import LLMResponse, Message
 
 DeltaCallback = Callable[[str], None]
@@ -215,13 +216,14 @@ def proxied_http(proxy: str, timeout: float) -> Any:
 class CallContext:
     """What one model call is told about itself before it goes, and what is done after."""
 
-    __slots__ = ("headers", "number", "to_cloud", "where")
+    __slots__ = ("headers", "measured", "number", "to_cloud", "where")
 
     def __init__(self, to_cloud: bool, number: int, headers: dict[str, str], where: dict[str, Any]):
         self.to_cloud = to_cloud
         self.number = number
         self.headers = headers
         self.where = where
+        self.measured = Measured(number)
 
 
 def begin_call(base_url: str | None) -> CallContext:
@@ -245,8 +247,12 @@ def end_call(
     messages: list[dict[str, Any]] | None = None,
 ) -> None:
     """After the answer: a Cloud call's response names the turn the relay kept; any other
-    provider's turn goes up to the record (and, with *Help improve* on, the training view)
-    under an id of our own. The response carries the id either way."""
+    provider's turn goes up to the record under an id of our own. The response carries the id either way."""
+    ctx.measured.done(
+        str(params.get("model") or getattr(settings, "model", "") or ""),
+        response.model,
+        response.usage,
+    )
     if not _upload_turn.get():
         return
     from nanomuse.llm import session
@@ -256,7 +262,7 @@ def end_call(
         return
     from nanomuse.telemetry import telemetry, turn_body
 
-    if not telemetry.ready or not telemetry.upload_turns:
+    if not telemetry.takes_turns:
         return
     import uuid
 

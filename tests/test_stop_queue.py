@@ -11,6 +11,7 @@ from nanomuse.config import Settings
 from nanomuse.llm import MockLLM
 from nanomuse.schema import LLMResponse
 from nanomuse.server.service import MuseService
+from tests.noted import words
 
 
 @pytest.mark.parametrize("action", ["send", "stop_again", "shutdown", "delete", "replace"])
@@ -56,7 +57,7 @@ async def test_inbox_during_stop(settings: Settings, action: str) -> None:
         assert thread.worker is not None and thread.worker is not worker
         await asyncio.wait_for(thread.worker, 3)
         assert len(llm.calls) == 1
-        users = [m.content for m in llm.calls[0]["messages"] if m.role.value == "user"]
+        users = [words(m) for m in llm.calls[0]["messages"] if m.role.value == "user"]
         assert users[-1] == ("Latest task" if action == "stop_again" else "New task")
         assert "Queued before Stop" not in users
         if action == "stop_again":

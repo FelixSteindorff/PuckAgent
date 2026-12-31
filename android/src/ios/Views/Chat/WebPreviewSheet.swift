@@ -63,7 +63,7 @@ final class WebViewHolder: NSObject, ObservableObject {
             // this one was not, which is the whole hazard (same object, same risk, one
             // line apart). Same treatment for both: keep the behaviour, survive removal.
             SafeKVCSetTrue.apply(prefs, key: "allowFileAccessFromFileURLs")
-            SafeKVCSetTrue.apply(prefs, key: "allowUniversalAccessFromFileURLs")
+            // nanoMuse: not allowUniversalAccessFromFileURLs as well, which no page of one's own needs (PuckOwnPage)
         }
 
         webView = WKWebView(frame: .zero, configuration: config)
@@ -166,6 +166,15 @@ final class WebViewHolder: NSObject, ObservableObject {
 
     private func performLoad(url: URL) {
         loadError = nil  // [T-ios-webview-error-ui] clear stale error on (re)load
+        // nanoMuse: a page from the phone's own files loads nothing from other sites
+        if PuckOwnPage.isOwn(url) {
+            return MainActor.assumeIsolated {
+                PuckOwnPage.shut(webView, for: url, then: { [weak self] in
+                    guard let self else { return }
+                    if pendingLocalFile { loadLocalFileBypassingCache(url) } else { webView.load(URLRequest(url: url)) }
+                }, failed: { [weak self] in self?.loadError = WebLoadError(error: $0, failedURL: url) })
+            }
+        }
         if pendingLocalFile {
             loadLocalFileBypassingCache(url)
         } else {
@@ -357,6 +366,8 @@ extension WebViewHolder: WKNavigationDelegate {
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // nanoMuse: and leads to another site only through a link, after a question
+        if PuckOwnPage.isOwn(pendingURL) { return decisionHandler(PuckOwnPage.policy(navigationAction)) }
         if let url = navigationAction.request.url,
            let scheme = url.scheme?.lowercased(),
            !["http", "https", "about", "blob", "file"].contains(scheme) {

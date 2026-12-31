@@ -44,8 +44,6 @@ final class PuckBarsTests: XCTestCase {
 
     func testTheFeedsSettings() async throws { try await reach("feed settings", NanoMuseFeedSettingsSheet { _ in }) }
 
-    func testAnOwnKey() async throws { try await reach("own key", NanoMuseOwnKeySheet { _ in }) }
-
     func testAMessageInParts() async throws {
         try await reach("message", NanoMuseMessageReader(speaker: "Puck", markdown: (0..<60).map { "Line \($0)" }.joined(separator: "\n\n")) {})
     }

@@ -28,9 +28,10 @@ from types import UnionType
 from typing import Any, Literal, Union, get_args, get_origin
 from urllib.parse import urlparse, urlsplit
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 from nanomuse.logger import logger
+from nanomuse.permissions import MODES, RETIRED_MODES
 from nanomuse.private import keep_private
 from nanomuse.schema import RiskLevel
 
@@ -46,6 +47,9 @@ _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 PROTOCOLS: tuple[str, ...] = ("openai", "openai_responses")
 CHATGPT_PROVIDER = "chatgpt"
 GEMINI_OAUTH_PROVIDER = "gemini_oauth"
+#: the providers a person signs in to: no address and no key of their own
+SIGN_INS = (CHATGPT_PROVIDER, GEMINI_OAUTH_PROVIDER)
+OPENAI_ADDRESS = "https://api.openai.com/v1"
 
 
 def check_provider(value: str) -> str:
@@ -83,6 +87,34 @@ def resolve_provider(provider: str, base_url: str | None) -> tuple[str, str | No
         return "openai", base_url
     protocol = catalogue.protocol_provider(entry.protocol) or "openai"
     return protocol, (base_url or entry.base_url or None)
+
+
+def slot_address(provider: str, base_url: str | None) -> str:
+    """The address a slot's requests go to, and so the only one its key belongs to; "" for a
+    sign-in. The plain protocols without an address mean what the client makes of them:
+    ``OPENAI_BASE_URL``, else OpenAI itself."""
+    protocol, url = resolve_provider(provider, base_url)
+    if protocol in SIGN_INS:
+        return ""
+    return (url or os.environ.get("OPENAI_BASE_URL") or OPENAI_ADDRESS).rstrip("/")
+
+
+def same_server(a: str | None, b: str | None) -> bool:
+    """Whether two addresses are one server (scheme, host and port), so that a key given for
+    the one may go to the other. Never true for an empty address."""
+
+    def origin(url: str | None) -> tuple[str, str, int | None] | None:
+        try:
+            parts = urlsplit(url or "")
+            port = parts.port
+        except ValueError:
+            return None
+        if not parts.hostname:
+            return None
+        default = {"http": 80, "https": 443}.get(parts.scheme)
+        return parts.scheme, parts.hostname, port or default
+
+    return origin(a) is not None and origin(a) == origin(b)
 
 
 class LLMSettings(BaseModel):
@@ -168,6 +200,11 @@ class LLMSettings(BaseModel):
         """``base_url``, or the catalogue entry's when ``provider`` names one."""
         return resolve_provider(self.provider, self.base_url)[1]
 
+    @property
+    def address(self) -> str:
+        """Where the slot's requests and its key go; "" for a sign-in (:func:`slot_address`)."""
+        return slot_address(self.provider, self.base_url)
+
 
 class MediaSettings(BaseModel):
     """One of the ``[image]`` / ``[video]`` slots: where pictures or clips come from when it
@@ -206,6 +243,14 @@ class MediaSettings(BaseModel):
 
         entry = catalogue.load().get("openai" if self.provider in PROTOCOLS else self.provider)
         return (entry.base_url or None) if entry else None
+
+
+class SpeakSettings(MediaSettings):
+    """The ``[speak]`` slot: what reads an answer aloud, over ``/audio/speech``. ``voice`` is a
+    name the service knows; ``speed`` is sent only when it is not 1."""
+
+    voice: str = ""
+    speed: float = Field(default=1.0, ge=0.25, le=4.0)
 
 
 class TaskBudgetSettings(BaseModel):
@@ -302,18 +347,24 @@ class ReviewSettings(MediaSettings):
         return self
 
 
-# Keep the original value readable without expanding an existing user's grants.
-UNATTENDED_MODES = ("unattended", "unattended_local")
-SENTINEL_MODES = ("ask", "strict", "auto", *UNATTENDED_MODES)
+SENTINEL_MODES = tuple(MODES)
+#: the default of earlier versions, copied into many config files: the levels cover both now
+_OLD_ALWAYS_ASK = frozenset({"send_email", "shell"})
+
+
+def current_mode(mode: Any) -> Any:
+    """A mode of an earlier version under today's levels: never a freer one."""
+    return "ask" if mode in RETIRED_MODES else mode
 
 
 class SentinelSettings(BaseModel):
-    # ask    : safe/moderate run freely, sensitive actions need approval (default)
-    # strict : moderate *and* sensitive actions need approval
-    # auto   : existing CLI policy, with warnings and private-data checks
-    # unattended_local : skip discretionary approvals for work requested locally
-    mode: Literal["ask", "strict", "auto", "unattended", "unattended_local"] = "ask"
-    always_ask_tools: list[str] = Field(default_factory=lambda: ["send_email", "shell"])
+    # How often Puck asks (nanomuse/permissions.py has the table):
+    # strict : careful; asks before it changes anything
+    # ask    : balanced; asks before commands, overwriting and using a screen (default)
+    # auto   : independent; asks only about the steps that are always asked about
+    mode: Literal["ask", "strict", "auto"] = "ask"
+    # For experts: these ask every time, at every level.
+    always_ask_tools: list[str] = Field(default_factory=list)
     always_allow_tools: list[str] = Field(default_factory=list)
     deny_tools: list[str] = Field(default_factory=list)
     # Domains the agent may reach *without* approval even after it has read private
@@ -338,6 +389,16 @@ class SentinelSettings(BaseModel):
     taint_tracking: bool = True
     review: ReviewSettings = Field(default_factory=ReviewSettings)
 
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _today(cls, v: Any) -> Any:
+        return current_mode(v)
+
+    @field_validator("always_ask_tools")
+    @classmethod
+    def _not_the_old_default(cls, v: list[str]) -> list[str]:
+        return [] if frozenset(v) == _OLD_ALWAYS_ASK else v
+
 
 class MemorySettings(BaseModel):
     enabled: bool = True
@@ -354,7 +415,9 @@ class MemorySettings(BaseModel):
     # gateways, qwen3-embedding:0.6b on Ollama.
     embedding_model: str = ""
     # Empty → the model's endpoint and key (llm.base_url / llm.api_key). Set these to use a
-    # different service for embeddings than for chat — Ollama next to DeepSeek, say.
+    # different service for embeddings than for chat — Ollama next to DeepSeek, say. A key and
+    # an address go together: the model's key never goes to another server, and a key in the
+    # config file without an address is for the server of the config file's model.
     embedding_base_url: str = ""
     embedding_api_key: str = ""
 
@@ -459,11 +522,37 @@ class SearchSettings(BaseModel):
     fallback: bool = True
 
 
+class WeatherSettings(BaseModel):
+    """Who answers ``weather``: Open-Meteo for the forecast and the position of a town, Bright
+    Sky for the warnings of the German Weather Service, the US National Weather Service for
+    those of the USA. None of them wants a key. Each address may be a server of one's own; an
+    empty warning address leaves that country's warnings out."""
+
+    enabled: bool = True
+    forecast_url: str = "https://api.open-meteo.com"
+    geocoding_url: str = "https://geocoding-api.open-meteo.com"
+    warnings_de_url: str = "https://api.brightsky.dev"
+    warnings_us_url: str = "https://api.weather.gov"
+    # auto: imperial where the person's screens are in American English
+    units: Literal["auto", "metric", "imperial"] = "auto"
+
+    @field_validator("forecast_url", "geocoding_url", "warnings_de_url", "warnings_us_url")
+    @classmethod
+    def _an_address(cls, v: str, info: ValidationInfo) -> str:
+        v = v.strip().rstrip("/")
+        if not v and str(info.field_name).startswith("warnings_"):
+            return v
+        if not re.match(r"https?://[^/\s]+", v):
+            raise ValueError("give an address that starts with http:// or https://")
+        return v
+
+
 class ConnectorSettings(BaseModel):
     email: EmailSettings = Field(default_factory=EmailSettings)
     calendar: CalendarSettings = Field(default_factory=CalendarSettings)
     contacts: ContactsSettings = Field(default_factory=ContactsSettings)
     search: SearchSettings = Field(default_factory=SearchSettings)
+    weather: WeatherSettings = Field(default_factory=WeatherSettings)
 
 
 class SkillsSettings(BaseModel):
@@ -475,6 +564,9 @@ class SkillsSettings(BaseModel):
     dir: Path | None = None
     # Built-in skills to leave out (by name).
     disabled: list[str] = Field(default_factory=list)
+    # The ones for services in China (amap, feishu, kuaidi100, tencent-meeting,
+    # train-tickets) are built in but off; name those you want here.
+    on: list[str] = Field(default_factory=list)
 
     @field_validator("dir", mode="before")
     @classmethod
@@ -497,6 +589,16 @@ class SandboxSettings(BaseModel):
     share_read_only: list[Path] = Field(default_factory=list)
 
 
+class NetworkSettings(BaseModel):
+    """What the agent's commands reach in the server's container. Read at the start by
+    nanomuse/fence.py, before anything else; here so that the file is checked like the rest."""
+
+    # Commands stay out of the home network. None: nobody decided yet, and Puck says so.
+    guard_commands: bool | None = None
+    # Addresses there that they may reach all the same: "192.168.1.20:8123", "192.168.1.0/24".
+    commands_may_reach: list[str] = Field(default_factory=list)
+
+
 class TriggerSettings(BaseModel):
     """Triggers start work from the world: new mail, an event about to start, a webhook."""
 
@@ -517,12 +619,17 @@ class BrowserSettings(BaseModel):
     the app's own WebView; elsewhere it needs Playwright and is off until turned on."""
 
     enabled: bool = False
+    # Playwright only. False: the ordinary browser with a window, on the desktop or, where there
+    # is none, on a virtual screen (Xvfb)
     headless: bool = True
     timeout_ms: int = 30_000
     # "auto": Playwright when installed, else the phone's WebView; or "playwright" / "device"
     backend: Literal["auto", "playwright", "device"] = "auto"
     # the starting user agent + viewport: "desktop", "mobile", or "" for the backend's own
     profile: Literal["", "desktop", "mobile"] = ""
+    # help for people who cannot see a captcha: the agent tries one when they ask for it
+    # (docs/browser.md). Off unless somebody turns it on; some sites forbid it
+    captcha_help: bool = False
 
 
 class GUISettings(BaseModel):
@@ -630,6 +737,8 @@ class MCPToolPolicy(BaseModel):
     reads_private_data: bool | None = None
     # What it returns is public (news, a search): opening an address from it does not ask
     public_source: bool | None = None
+    # There only in a run a person started in the chat; see MCPServerSettings
+    only_when_asked: bool | None = None
 
 
 class MCPServerSettings(BaseModel):
@@ -644,8 +753,12 @@ class MCPServerSettings(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict, repr=False)
     # "oauth": signed in to from the connectors catalogue; the token is kept by the runtime
     auth: Literal["", "oauth"] = ""
+    # a service the runtime speaks to itself (nanomuse/social/); connected from the catalogue
+    service: Literal["", "mastodon", "bluesky"] = ""
     # only these of its tools, by their own names; empty for all of them
     only_tools: list[str] = Field(default_factory=list)
+    # "read": of a catalogue service, only the tools that read are there at all
+    access: Literal["", "read"] = ""
     risk: RiskLevel = RiskLevel.MODERATE
     # Whether a call sends data off this machine. Unset, it is read from the address: a
     # `url` on another host does (every argument travels there), a command or a loopback
@@ -654,6 +767,9 @@ class MCPServerSettings(BaseModel):
     reads_private_data: bool = False
     # every tool of the server only returns public content; see MCPToolPolicy
     public_source: bool = False
+    # its tools are there only in a run a person started in the chat, and nothing of a
+    # conversation that used one leaves it by itself; includes `reads_private_data`
+    only_when_asked: bool = False
     # per-tool overrides, by the tool's own name on the server
     tools: dict[str, MCPToolPolicy] = Field(default_factory=dict)
     # seconds the handshake (connect, initialize, the tool list) and one call may take; a
@@ -691,6 +807,11 @@ class MCPServerSettings(BaseModel):
             seen.add(name.lower())
             if not re.fullmatch(r"[ -~]+", value) or value != value.strip():
                 raise ValueError("invalid request header value")
+
+    @property
+    def asks_apart(self) -> bool:
+        """Whether the server, or one of its tools, is there only when a person asks."""
+        return self.only_when_asked or any(t.only_when_asked for t in self.tools.values())
 
     @property
     def remote_host(self) -> str | None:
@@ -817,6 +938,8 @@ class ServerSettings(BaseModel):
     # How long the services (tools, MCP servers, the cloud account) may take before the
     # socket opens anyway; past it the app answers and /api/health names the step still running.
     start_grace: float = 4.0
+    # The voice service for calls (docs/voice.md), such as http://voice:8791. Empty: no calls.
+    voice_url: str = ""
 
 
 class Settings(BaseModel):
@@ -832,10 +955,14 @@ class Settings(BaseModel):
     triggers: TriggerSettings = Field(default_factory=TriggerSettings)
     skills: SkillsSettings = Field(default_factory=SkillsSettings)
     sandbox: SandboxSettings = Field(default_factory=SandboxSettings)
+    network: NetworkSettings = Field(default_factory=NetworkSettings)
     browser: BrowserSettings = Field(default_factory=BrowserSettings)
     gui: GUISettings = Field(default_factory=GUISettings)
     image: MediaSettings = Field(default_factory=MediaSettings)
     video: MediaSettings = Field(default_factory=MediaSettings)
+    # speech (docs/voice.md): what a recording is turned into text with, and what reads aloud
+    listen: MediaSettings = Field(default_factory=MediaSettings)
+    speak: SpeakSettings = Field(default_factory=SpeakSettings)
     hands: HandsSettings = Field(default_factory=HandsSettings)
     cloud: CloudSettings = Field(default_factory=CloudSettings)
     sync: SyncSettings = Field(default_factory=SyncSettings)
@@ -1020,6 +1147,8 @@ def _apply_env_overrides(raw: dict[str, Any]) -> None:
         server["token"] = val
     if val := os.environ.get("NANOMUSE_SHARE_URL"):
         server["share_url"] = val.strip()
+    if val := os.environ.get("NANOMUSE_VOICE_URL"):
+        server["voice_url"] = val.strip()
     # turns the browser tool on (the browser Docker image sets it); it never turns it off, so a
     # mounted config.toml keeps the last word otherwise
     if os.environ.get("NANOMUSE_BROWSER_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"):
@@ -1027,6 +1156,9 @@ def _apply_env_overrides(raw: dict[str, Any]) -> None:
     # on the phone the app's WebView is always there: the browser is on unless turned off
     if os.environ.get("NANOMUSE_DEVICE", "").strip().lower() == "android":
         raw.setdefault("browser", {}).setdefault("enabled", True)
+    # the browser Docker image sets "0": a window on a virtual screen
+    if val := os.environ.get("NANOMUSE_BROWSER_HEADLESS", "").strip().lower():
+        raw.setdefault("browser", {})["headless"] = val in ("1", "true", "yes", "on")
     if val := os.environ.get("NANOMUSE_BROWSER_BACKEND"):
         raw.setdefault("browser", {})["backend"] = val
     # a hosted runtime (nanoMuse Web) is told where its relay is and what to call itself
@@ -1049,8 +1181,8 @@ def _apply_env_overrides(raw: dict[str, Any]) -> None:
     ):
         if (val := os.environ.get(env)) not in (None, ""):
             gui[key] = val
-    # the picture and clip slots (docs/configuration.md)
-    for slot in ("image", "video"):
+    # the picture, clip and speech slots (docs/configuration.md)
+    for slot in ("image", "video", "listen", "speak"):
         for key in ("provider", "model", "base_url", "api_key"):
             if (val := os.environ.get(f"NANOMUSE_{slot.upper()}_{key.upper()}")) not in (None, ""):
                 raw.setdefault(slot, {})[key] = val
@@ -1097,7 +1229,7 @@ def save_app_settings(data_dir: Path, data: dict[str, Any]) -> None:
 
 def apply_app_settings(settings: Settings, data: dict[str, Any]) -> None:
     """Layer app-managed settings over ``settings`` in place."""
-    if (mode := data.get("sentinel_mode")) in SENTINEL_MODES:
+    if (mode := current_mode(data.get("sentinel_mode"))) in SENTINEL_MODES:
         settings.sentinel.mode = mode
     if isinstance(review := data.get("sentinel_review"), dict):
         # Empty slot fields deliberately restore the active execution model. Validate the
@@ -1109,6 +1241,7 @@ def apply_app_settings(settings: Settings, data: dict[str, Any]) -> None:
         except ValueError:
             logger.warning("Invalid sentinel_review app settings ignored")
     if llm := data.get("llm"):
+        home = settings.file_llm or settings.llm.model_copy()
         for key in ("provider", "model", "base_url", "api_key", "tool_mode", "vision"):
             if key in llm and llm[key] not in (None, ""):
                 if key == "provider":
@@ -1122,10 +1255,10 @@ def apply_app_settings(settings: Settings, data: dict[str, Any]) -> None:
                 if key == "vision" and llm[key] not in ("auto", "on", "off"):
                     continue
                 setattr(settings.llm, key, llm[key])
+        if settings.llm.provider in SIGN_INS and not llm.get("base_url"):
+            settings.llm.base_url = None  # the sign-in has no endpoint of its own
         if settings.llm.provider == CHATGPT_PROVIDER:
-            # the sign-in has no endpoint of its own; an empty model there means Codex's default
-            if not llm.get("base_url"):
-                settings.llm.base_url = None
+            # an empty model there means Codex's default
             if "model" in llm and not llm.get("model"):
                 from nanomuse.llm.chatgpt import DEFAULT_MODEL
 
@@ -1136,14 +1269,23 @@ def apply_app_settings(settings: Settings, data: dict[str, Any]) -> None:
                 setattr(settings.llm, key, str(llm[key]).strip())
         if settings.llm.base_url:
             settings.llm.base_url = settings.llm.base_url.rstrip("/")
+        # the file's key and headers were given for the file's server and go to no other one
+        at_home = same_server(settings.llm.address, home.address)
+        settings.llm.extra_headers = dict(home.extra_headers) if at_home else {}
+        if not llm.get("api_key"):
+            settings.llm.api_key = home.api_key if at_home else ""
     if emb := data.get("embeddings"):
         m = settings.memory
+        was = m.embedding_base_url
         if emb.get("mode") in ("auto", "on", "off"):
             m.embeddings = emb["mode"]
         for key in ("model", "base_url", "api_key"):
             # "" is meaningful here: back to the default (the model's endpoint and key)
             if key in emb and emb[key] is not None:
                 setattr(m, f"embedding_{key}", str(emb[key]).strip().rstrip("/"))
+        now = m.embedding_base_url
+        if emb.get("api_key") is None and was != now and not same_server(was, now):
+            m.embedding_api_key = ""  # given for the address of before
     if search := data.get("search"):
         web = settings.connectors.search
         if search.get("provider") in (
@@ -1215,10 +1357,15 @@ def apply_app_settings(settings: Settings, data: dict[str, Any]) -> None:
         if isinstance(skills.get("disabled"), list):
             off = {str(n) for n in skills["disabled"]}
             settings.skills.disabled = sorted(set(settings.skills.disabled) | off)
+        if isinstance(skills.get("on"), list):
+            settings.skills.on = sorted(set(settings.skills.on) | {str(n) for n in skills["on"]})
     if browser := data.get("browser"):
         if "enabled" in browser:
             settings.browser.enabled = bool(browser["enabled"])
+        if "captcha_help" in browser:
+            settings.browser.captcha_help = bool(browser["captcha_help"])
     if gui := data.get("gui"):
+        was_at = settings.gui.endpoint
         if "enabled" in gui:
             settings.gui.enabled = bool(gui["enabled"])
         if gui.get("provider"):
@@ -1231,9 +1378,17 @@ def apply_app_settings(settings: Settings, data: dict[str, Any]) -> None:
             if key in gui and gui[key] is not None:
                 value = str(gui[key]).strip().rstrip("/")
                 setattr(settings.gui, key, value if value or key != "base_url" else None)
-    for slot in ("image", "video"):
+        if gui.get("api_key") is None and was_at != settings.gui.endpoint:
+            settings.gui.api_key = ""  # given for the address of before
+    if (speak := data.get("speak")) and isinstance(speak, dict):
+        settings.speak.voice = str(speak.get("voice") or "").strip()
+        speed = speak.get("speed", 1.0)
+        if isinstance(speed, int | float) and 0.25 <= speed <= 4:
+            settings.speak.speed = float(speed)
+    for slot in ("image", "video", "listen", "speak"):
         if media := data.get(slot):
             target: MediaSettings = getattr(settings, slot)
+            was_at = target.endpoint
             for key in ("provider", "model", "base_url", "api_key"):
                 # "" is meaningful: back to the chat model's host
                 if key in media and media[key] is not None:
@@ -1244,6 +1399,8 @@ def apply_app_settings(settings: Settings, data: dict[str, Any]) -> None:
                         except ValueError:
                             continue
                     setattr(target, key, value if value or key != "base_url" else None)
+            if media.get("api_key") is None and was_at != target.endpoint:
+                target.api_key = ""
     if hands := data.get("hands"):
         if "enabled" in hands:
             settings.hands.enabled = bool(hands["enabled"])
@@ -1384,6 +1541,9 @@ def load_settings(path: str | Path | None = None) -> Settings:
     settings.sandbox.share = [p.expanduser() for p in settings.sandbox.share]
     settings.sandbox.share_read_only = [p.expanduser() for p in settings.sandbox.share_read_only]
     settings.file_llm = settings.llm.model_copy(deep=True)
+    if settings.memory.embedding_api_key and not settings.memory.embedding_base_url:
+        # written for the file's model; the app may choose another one, the key stays here
+        settings.memory.embedding_base_url = settings.llm.address
     apply_app_settings(settings, load_app_settings(settings.data_dir))
     return settings
 
@@ -1398,6 +1558,7 @@ __all__ = [
     "ContactSourceSettings",
     "ContactsSettings",
     "ConnectorSettings",
+    "WeatherSettings",
     "DEFAULT_DATA_DIR",
     "EmailSettings",
     "HandsSettings",

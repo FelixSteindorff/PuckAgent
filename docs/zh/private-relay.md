@@ -1,6 +1,6 @@
 # 在自己的网络里运行中继
 
-默认中继是 `cloud.nanomuse.cn`。它终结 TLS，并且在不关闭相应开关的情况下，会保存
+Puck 没有默认中继，由你或你信任的人运行。中继终结 TLS，并且在不关闭相应开关的情况下，会保存
 [privacy.md](privacy.md) 里描述的账号记录与会话同步。自己运行中继，就是自己来持有这些数据。
 把中继放在私有网络里（Tailscale、WireGuard、家里的局域网），设备之间的 hub 流量也就离开了公网。
 
@@ -16,7 +16,7 @@ Docker 镜像，以及 dsh 插件（中继地址是插件的 `config.baseURL`）
 ## 1. 在私有地址上启动中继
 
 ```sh
-git clone https://github.com/nano-muse/nanoMuse.git && cd nanoMuse
+git clone https://github.com/FelixSteindorff/PuckAgent.git && cd PuckAgent
 sh scripts/self-host.sh --local --bind "$(tailscale ip -4)"
 ```
 
@@ -36,7 +36,7 @@ base_url = "http://100.64.0.5:8787"   # 脚本打印的 PUBLIC_BASE
 NANOMUSE_CLOUD_BASE_URL="http://100.64.0.5:8787" nanomuse serve
 ```
 
-每台电脑都这样做。填了这个地址的运行时不会再连 `cloud.nanomuse.cn`。
+每台电脑都这样做。填了这个地址的运行时不会连接其他中继。
 
 ## 3. 确认设备在你自己的中继上相遇
 
@@ -55,12 +55,11 @@ NANOMUSE_CLOUD_BASE_URL="http://100.64.0.5:8787" nanomuse serve
 
 | 设置 | 作用 |
 |---|---|
-| `RECORD_TURNS` | `1` 开启完整的回合记录，包括截图和图片。`0` 关闭这项记录。 |
+| `RECORD_TURNS` | 默认 `0`，不保留完整的请求和回答。`1` 开启完整的回合记录，包括截图和图片。同步对话的文件不受影响。 |
 | `RECORD_KEEP_DAYS` | 记录保留多久 |
-| `IMPROVE_DEFAULT` | 新账号的"帮助改进 nanoMuse 的模型"开关默认值 |
 | `MEDIA_MAX_GB` | 图片与短片的存储上限 |
 
-使用者在"设置，数据控制"里保留自己的开关；运营者决定默认值与上限。设置 `RECORD_TURNS=0` 不会删除已有记录。对话同步、媒体存储和用于改进模型的样本贡献各有独立的设置。
+使用者在"设置，数据控制"里保留自己的开关；运营者决定默认值与上限。设置 `RECORD_TURNS=0` 不会删除已有记录。对话同步和媒体存储各有独立的设置。Puck 不收集任何内容来训练模型。
 
 ## 5. 还有哪些数据会离开设备
 

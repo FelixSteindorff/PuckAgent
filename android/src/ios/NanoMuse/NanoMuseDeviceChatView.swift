@@ -302,11 +302,12 @@ private struct NanoMuseDeviceChatApproval: View {
             if let previous = NanoMuseDeclineNotes.reason(approval.declineScope) {
                 Text(String(format: AppLocalized("Previous reason: %@"), previous)).font(.footnote)
             }
+            Text(PuckAskLevel.words(covers: approval.covers)).font(.footnote).foregroundStyle(.secondary)
             TextField(AppLocalized("Reason for declining (optional)"), text: $reason)
                 .textFieldStyle(.roundedBorder)
             HStack {
-                Button(AppLocalized("Deny")) { answer(false, reason) }
-                Button(AppLocalized("Allow once")) { answer(true, nil) }
+                Button(AppLocalized("approval.no")) { answer(false, reason) }
+                Button(AppLocalized("approval.yes")) { answer(true, nil) }
             }
             .buttonStyle(.bordered)
         }

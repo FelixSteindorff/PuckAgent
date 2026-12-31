@@ -22,6 +22,9 @@ import { rm } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+/** Version, build, the nanoMuse it rests on and the newest build per kind of device (scripts/version.py). */
+const release = JSON.parse(readFileSync(new URL('../../nanomuse/version.json', import.meta.url), 'utf8'))
+if (release.version !== pkg.version) throw new Error(`package.json says ${pkg.version}, nanomuse/version.json ${release.version}: run python scripts/version.py sync`)
 
 /** The page's frozen module table (PLATFORM_MODULES in the harness's web client). */
 const PLATFORM_MODULES = [
@@ -51,7 +54,7 @@ await build({
   // compares with the latest release and what the device tells the hub. Left to the
   // environment, nothing set it in the packaged app and every install ran as 0.0.0, so every
   // release read as newer (0.1.41).
-  define: { 'process.env.NANOMUSE_VERSION': JSON.stringify(pkg.version) },
+  define: { 'process.env.NANOMUSE_VERSION': JSON.stringify(pkg.version), 'process.env.PUCK_RELEASE': JSON.stringify(JSON.stringify(release)) },
   logLevel: 'warning',
 })
 
@@ -66,7 +69,7 @@ await build({
   sourcemap: true,
   external: PLATFORM_MODULES,
   jsx: 'automatic',
-  define: { 'process.env.NODE_ENV': '"production"', 'process.env.NANOMUSE_VERSION': JSON.stringify(pkg.version) },
+  define: { 'process.env.NODE_ENV': '"production"', 'process.env.NANOMUSE_VERSION': JSON.stringify(pkg.version), 'process.env.PUCK_RELEASE': JSON.stringify(JSON.stringify(release)) },
   banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(pkg.name)}, factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;` },
   footer: { js: 'return module.exports; } });' },
   logLevel: 'warning',

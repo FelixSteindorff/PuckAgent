@@ -1,20 +1,24 @@
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useId, useRef } from "react";
+import { useId, useRef } from "react";
 import { useT } from "../i18n";
 import { useFocusTrap } from "./useFocusTrap";
+import { useEscape } from "./useLayer";
 
 /** Bottom sheet on phones, centered dialog on wide screens. */
 export function Sheet({
   open,
   onClose,
   title,
+  label,
   children,
   footer,
 }: {
   open: boolean;
   onClose: () => void;
   title?: ReactNode;
+  /** the dialog's name for a screen reader when no title is drawn */
+  label?: string;
   children: ReactNode;
   footer?: ReactNode;
 }) {
@@ -23,12 +27,7 @@ export function Sheet({
   // the title names the dialog for a screen reader when there is one
   const titleId = useId();
   useFocusTrap(panel, open);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  useEscape(open, onClose);
 
   if (!open) return null;
   return (
@@ -39,6 +38,7 @@ export function Sheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby={title ? titleId : undefined}
+        aria-label={title ? undefined : label}
         className="sheet-in relative w-full sm:max-w-lg max-h-[92dvh] flex flex-col bg-surface rounded-t-3xl sm:rounded-3xl shadow-2xl border border-border"
       >
         <div className="flex items-center gap-3 px-5 pt-4 pb-2">

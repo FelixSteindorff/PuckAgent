@@ -12,6 +12,7 @@ import asyncio
 import json
 import math
 import time
+from collections.abc import Callable
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import Any
@@ -155,7 +156,18 @@ def _usage(usage: dict[str, Any], *keys: str) -> int | None:
     return None
 
 
+#: called with every reply of a model, for whoever waits to see that work moves on
+replied: ContextVar[Callable[[], None] | None] = ContextVar("replied", default=None)
+
+
 async def ask(llm: BaseLLM, messages: list[Message], **kwargs: Any) -> LLMResponse:
+    response = await _ask(llm, messages, **kwargs)
+    if (beat := replied.get()) is not None:
+        beat()
+    return response
+
+
+async def _ask(llm: BaseLLM, messages: list[Message], **kwargs: Any) -> LLMResponse:
     budget = current()
     if budget is None:
         return await llm.ask(messages, **kwargs)

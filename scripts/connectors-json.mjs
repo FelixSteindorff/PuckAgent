@@ -20,10 +20,14 @@ const phones = [
   resolve(root, 'android/src/ios/NanoMuse/Resources/connectors.json'),
 ]
 
-const { CATALOGUE, CATEGORY_ORDER, SELF_HOSTED } = await import(pathToFileURL(source).href)
-const phone = JSON.stringify({ categories: CATEGORY_ORDER, connectors: CATALOGUE }, null, 2) + '\n'
-// the always-on server also reaches what the person hosts themselves
-const runtime = JSON.stringify({ categories: CATEGORY_ORDER, connectors: CATALOGUE, selfHosted: SELF_HOSTED }, null, 2) + '\n'
+const { BUILT_IN, CATALOGUE, CATEGORY_ORDER, SELF_HOSTED } = await import(pathToFileURL(source).href)
+// a phone that connects by itself asks without the vendor's extra parameters (`params`) or the
+// smaller set of permissions, so what needs them is connected on the server
+const onPhones = CATALOGUE.filter((row) => !row.auth.params)
+const phone = JSON.stringify({ categories: CATEGORY_ORDER, connectors: onPhones }, null, 2) + '\n'
+// the always-on server also reaches what the person hosts themselves, and speaks to some
+// services without an MCP server in between
+const runtime = JSON.stringify({ categories: CATEGORY_ORDER, connectors: CATALOGUE, selfHosted: SELF_HOSTED, builtIn: BUILT_IN }, null, 2) + '\n'
 const targets = [...phones.map((path) => [path, phone]), [resolve(root, 'nanomuse/connectors.json'), runtime]]
 
 let stale = false
@@ -34,7 +38,7 @@ for (const [target, json] of targets) {
     if (current !== json) { stale = true; console.error(`stale: ${target}`) }
   } else {
     writeFileSync(target, json)
-    console.log(`${target}: ${CATALOGUE.length} connectors`)
+    console.log(`${target}: ${JSON.parse(json).connectors.length} connectors`)
   }
 }
 if (stale) {

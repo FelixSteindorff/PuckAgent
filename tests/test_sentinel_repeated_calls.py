@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 import pytest
 
 from nanomuse.config import SentinelRule, SentinelSettings
+from nanomuse.permissions import Kind
 from nanomuse.schema import Function, RiskLevel, ToolCall, ToolResult
 from nanomuse.sentinel import AuditLog, Sentinel
 from nanomuse.tools.base import BaseTool, CallAssessment
@@ -20,7 +21,9 @@ class RecordingUI(HeadlessUI):
         self.requests: list[ApprovalRequest] = []
 
     async def ask_approval(self, request: ApprovalRequest) -> ApprovalDecision:
-        self.requests.append(request)
+        # sending is asked about every time; these tests are about the calls that repeat one
+        if request.warnings:
+            self.requests.append(request)
         return ApprovalDecision(approved=self.approve)
 
 
@@ -33,7 +36,11 @@ class ExampleTool(BaseTool):
     fail: bool = False
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
-        return CallAssessment(risk=self.risk, summary="send message")
+        return CallAssessment(
+            risk=self.risk,
+            summary="send message",
+            kind=Kind.SEND if self.risk == RiskLevel.SENSITIVE else Kind.CHANGE,
+        )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         self.calls.append(kwargs)
@@ -56,7 +63,6 @@ async def test_repeats_ask_even_in_auto_and_require_approval(
 ) -> None:
     gate, ui = setup
     tool = ExampleTool(name=name)
-    gate.grants.add(name, None, "session")
     token = gate.begin_task(conversation="chat")
     try:
         assert (await gate.guard(call(tool, body="one", step="first"), tool)).ok
@@ -65,7 +71,7 @@ async def test_repeats_ask_even_in_auto_and_require_approval(
         assert ui.requests[-1].warnings == [
             "the same call already ran in this conversation: send message"
         ]
-        assert ui.requests[-1].grant_options == ["once"]
+        assert ui.requests[-1].covers == "once"
         assert (await gate.guard(call(tool, body="different"), tool)).ok
         assert len(ui.requests) == 1
         ui.approve = False
@@ -143,7 +149,7 @@ async def test_declined_first_call_is_not_recorded(tmp_path: Path) -> None:
     assert not tool.calls
     ui.approve = True
     assert (await gate.guard(call(tool, body="one"), tool)).ok
-    assert not ui.requests[-1].warnings
+    assert not ui.requests
     assert (await gate.guard(call(tool, body="one"), tool)).ok
     assert ui.requests[-1].warnings == [
         "the same call already ran in this conversation: send message"
@@ -242,8 +248,12 @@ async def test_identical_calls_wait_for_execution_outcome(
                     return ToolResult.fail("did not execute")
             return ToolResult(output="sent")
 
-    ui = RecordingUI()
-    ui.approve = False
+    class FirstOnlyUI(RecordingUI):
+        async def ask_approval(self, request: ApprovalRequest) -> ApprovalDecision:
+            await super().ask_approval(request)
+            return ApprovalDecision(approved=not request.warnings)
+
+    ui = FirstOnlyUI()
     gate = Sentinel(SentinelSettings(mode="auto"), AuditLog(tmp_path / "audit.jsonl"), ui)
     tool = DelayedTool()
     token = gate.begin_task(conversation="chat")
@@ -270,7 +280,7 @@ async def test_identical_calls_wait_for_execution_outcome(
             assert not result.ok
             assert executions == ["same"]
             assert len(ui.requests) == 1
-            assert ui.requests[0].grant_options == ["once"]
+            assert ui.requests[0].covers == "once"
             warning = ui.requests[0].warnings[0]
             assert ("outcome is unknown" in warning) == (first_outcome == "cancel")
     finally:

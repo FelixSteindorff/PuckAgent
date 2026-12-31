@@ -2,12 +2,6 @@ import SwiftUI
 import UIKit
 
 struct AboutView: View {
-    private let appVersion: String = {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "\(version) (\(build))"
-    }()
-
     /// When this binary was built, from the executable's modification date.
     ///
     /// Exists because the version string alone cannot answer "is the fix I
@@ -45,7 +39,8 @@ struct AboutView: View {
                     }
                     Text("Puck")
                         .font(.title2.bold())
-                    Text("Version \(appVersion)")
+                    // nanoMuse: version and build in words, the same on every device
+                    Text(NanoMuseUpdateCheck.installedLine)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Text("Built \(buildDate)")
@@ -61,6 +56,9 @@ struct AboutView: View {
                 .padding(.vertical, 12)
                 .listRowBackground(Color.clear)
             }
+
+            // nanoMuse: the server and the other devices, and what this rests on
+            NanoMuseVersionsSection()
 
             // MARK: - Links
             Section("Links") {

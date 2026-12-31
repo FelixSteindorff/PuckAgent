@@ -209,6 +209,7 @@ struct NanoMuseMuseHeader<Leading: View, Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     @ObservedObject private var appearance = NanoMuseAppearance.shared
+    @Environment(\.puckCallChat) private var callChat
     @ScaledMetric(relativeTo: .subheadline) private var pillArea: CGFloat = NanoMuseHeaderMetrics.pillAreaBase
 
     var body: some View {
@@ -221,7 +222,8 @@ struct NanoMuseMuseHeader<Leading: View, Trailing: View>: View {
                         NanoMuseFaceView(mood: mood, size: disc)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(AppLocalized("About the agent")))
+                    // the name under it opens the same page
+                    .accessibilityHidden(true)
                 } else {
                     Color.clear.frame(height: 10)
                 }
@@ -229,8 +231,10 @@ struct NanoMuseMuseHeader<Leading: View, Trailing: View>: View {
                     NanoMuseNamePill(name: name, status: status, statusColor: statusColor)
                 }
                 .buttonStyle(.plain)
+                .accessibilityHint(Text(AppLocalized("About the agent")))
                 .frame(minHeight: pillAreaHeight, alignment: .top)
-                .padding(.horizontal, 62)
+                // clear of the buttons; under a larger face the name is below them anyway
+                .padding(.horizontal, callChat != nil && (disc ?? 0) < 60 ? 110 : 62)
                 .padding(.top, disc == nil ? 0 : -nmPillOverlap)
                 .zIndex(1)
             }
@@ -241,6 +245,8 @@ struct NanoMuseMuseHeader<Leading: View, Trailing: View>: View {
                 .zIndex(2)
         }
         .accessibilityElement(children: .contain)
+        // Before the page: with the buttons in the strip the group reaches down beside its content.
+        .accessibilitySortPriority(PuckReading.header)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity)
     }
@@ -265,7 +271,6 @@ struct NanoMuseLiveHeader<Leading: View, Trailing: View>: View {
     @ObservedObject private var gate = ConfigConfirmationGate.shared
     @ObservedObject private var studio = NanoMuseAvatarStudioModel.shared
     @ObservedObject private var avatarFlow = NanoMuseAvatarFlow.shared
-    @ObservedObject private var motion = NanoMuseAvatarMotion.shared
     @ObservedObject private var appearance = NanoMuseAppearance.shared
     @ObservedObject private var configStore = ProviderConfigStore.shared
     @StateObject private var moods = NanoMuseMoodModel()
@@ -285,16 +290,8 @@ struct NanoMuseLiveHeader<Leading: View, Trailing: View>: View {
             toolName: info?.toolName ?? "",
             toolTitle: info?.toolStatus ?? "",
             request: vm.messages.last(where: { $0.role == .user })?.content,
-            studio: showStudio ? (avatarFlow.statusLine ?? studio.headerStatus) : nil,
-            motion: showStudio ? motion.statusLine : nil
+            studio: showStudio ? (avatarFlow.statusLine ?? studio.headerStatus) : nil
         )
-    }
-
-    /// Idle, with the Appearance switch on: the model answering, as Android's model rows.
-    private var idleLine: String? {
-        guard appearance.headerModel else { return nil }
-        let line = SessionModelDisplay(store: configStore, draftGroupId: vm.initialGroupId).displayName(for: vm.sessionId)
-        return line.isEmpty ? nil : line
     }
 
     private var mood: NanoMuseMood {
@@ -311,8 +308,8 @@ struct NanoMuseLiveHeader<Leading: View, Trailing: View>: View {
         NanoMuseMuseHeader(
             mood: mood,
             name: name,
-            status: status ?? idleLine,
-            statusColor: status == nil ? .secondary : NanoMuseTones.action,
+            status: status,
+            statusColor: NanoMuseTones.action,
             onFace: onFace,
             onName: onName,
             leading: leading,

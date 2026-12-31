@@ -111,7 +111,69 @@ class SyncEngine(
         ensureAccount()
         // adoption first: a phone that never pulled must not seed a second main chat
         if (cursor() == null || (sideChats() && store.meta(SyncStore.CURSOR_SCOPE) != SyncApi.SCOPE_ALL)) pull()
-        return pushOnce(retry = true)
+        val accepted = pushOnce(retry = true)
+        sendVotes()
+        return accepted
+    }
+
+    // ── the thumbs on replies (relay 0.36) ────────────────────────────────
+
+    suspend fun votes(): ReplyVotes = ReplyVotes.parse(store.meta(SyncStore.VOTES))
+
+    private suspend fun keep(votes: ReplyVotes) = store.putMeta(SyncStore.VOTES, votes.toJson())
+
+    /**
+     * A thumb on a reply of [sessionId], null for one taken back: kept here, and told to the
+     * relay with the next [push]. A bubble that was just streamed has no row's id yet; it is the
+     * chat's last answer as of [at] (milliseconds). Returns the row the thumb is on.
+     */
+    suspend fun vote(sessionId: String, messageId: String, vote: ReplyVote?, at: Long = now()): String? {
+        val rows = chats.messages(sessionId)
+        val row = messageId.takeIf { id -> rows.any { it.id == id } }
+            ?: Transcript.items(rows.filter { it.createdAt <= at }).lastOrNull { it.role == "assistant" }?.messageId
+            ?: return null
+        keep(votes().set(sessionId, row, vote, at / 1000))
+        return row
+    }
+
+    private suspend fun sendVotes() {
+        val waiting = votes().waiting
+        if (waiting.isEmpty()) return
+        val done = mutableMapOf<String, ReplyVotes.Waiting>()
+        val out = mutableListOf<Pair<String, WireVote>>()
+        val known = mutableMapOf<String, Map<String, SyncMessage>>()
+        fun givenUp(w: ReplyVotes.Waiting) = now() / 1000 - w.at >= ReplyVotes.PATIENCE_S
+        for ((row, w) in waiting.entries.sortedBy { it.value.at }) {
+            // another account's reply waits for that account
+            if (store.conversation(w.sessionId)?.mine() == false) continue
+            val m = known.getOrPut(w.sessionId) { store.messages(w.sessionId).associateBy { it.messageId } }[row]
+            if (m?.pushed == true) out += row to WireVote(m.mid, w.vote, w.reason, w.at) else if (givenUp(w)) done[row] = w
+        }
+        for (batch in out.chunked(ReplyVotes.BATCH)) {
+            val unknown = try {
+                api.pushFeedback(deviceId, batch.map { it.second })
+            } catch (e: SyncException) {
+                // a relay from before 0.36: the thumb stays on this phone
+                if (e.status == 404 || e.status == 405) emptySet() else throw e
+            }
+            for ((row, v) in batch) {
+                val w = waiting.getValue(row)
+                if (v.mid !in unknown || givenUp(w)) done[row] = w
+            }
+        }
+        val votes = votes()
+        // voted on again meanwhile: the newer one still has to go
+        if (done.isNotEmpty()) keep(votes.copy(waiting = votes.waiting.filter { (row, w) -> done[row] != w }))
+    }
+
+    private suspend fun applyVotes(list: List<WireVote>) {
+        if (list.isEmpty()) return
+        var votes = votes()
+        for (v in list) {
+            val m = store.messageByMid(v.mid) ?: continue
+            if (store.conversation(m.sessionId)?.mine() == true) votes = votes.heard(m.messageId, ReplyVote(v.vote, v.reason))
+        }
+        keep(votes)
     }
 
     private suspend fun pushOnce(retry: Boolean, missingParents: Set<String> = emptySet()): Int {
@@ -383,6 +445,7 @@ class SyncEngine(
                 }
                 n
             }
+            applyVotes(page.feedback)
             if (sideChats() != (scope == SyncApi.SCOPE_ALL)) break
             if (tail > 0 && replayFrom != null && page.cursor > replayFrom) {
                 cursor = replayFrom
@@ -394,7 +457,7 @@ class SyncEngine(
             store.putMeta(SyncStore.CURSOR, cursor.toString())
             if (scope == SyncApi.SCOPE_ALL) store.putMeta(SyncStore.SIDE_CURSOR, cursor.toString())
             store.putMeta(SyncStore.CURSOR_SCOPE, scope)
-            if (!page.more || (page.conversations.isEmpty() && page.messages.isEmpty())) break
+            if (!page.more || (page.conversations.isEmpty() && page.messages.isEmpty() && page.feedback.isEmpty())) break
         }
         return PullResult(applied, touched, cursor, replied, skipped)
     }
@@ -410,7 +473,7 @@ class SyncEngine(
         val main = api.changes(0L, PAGE, SyncApi.SCOPE_MAIN, TAIL)
         val seen = page.messages.mapTo(mutableSetOf()) { it.mid }
         val extra = main.messages.filter { it.cid == home.cid && it.mid !in seen }
-        return page.copy(messages = extra + page.messages, skipped = (page.skipped - extra.size).coerceAtLeast(0))
+        return page.copy(messages = extra + page.messages, feedback = page.feedback + main.feedback, skipped = (page.skipped - extra.size).coerceAtLeast(0))
     }
 
     private suspend fun applyConversation(c: RemoteConversation, touched: MutableSet<String>): Boolean {
@@ -556,6 +619,7 @@ class SyncEngine(
         // by time among the chat's rows, not at the end (C8)
         val id = chats.insertMessage(conv.sessionId, m.role, m.text, materialized, m.createdAt * 1000)
         store.putMessages(listOf(SyncMessage(id, m.mid, conv.sessionId, pushed = true, device = m.device, deviceName = m.deviceName)))
+        if (m.role == "assistant") store.putPictures(id, conv.sessionId, m.pictures)
         touched += conv.sessionId
         if (m.role == "assistant") replied += conv.sessionId
         return true

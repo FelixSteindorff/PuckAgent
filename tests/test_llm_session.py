@@ -170,6 +170,17 @@ async def test_openai_itself_gets_the_conversation_as_its_prompt_cache_key(wire:
         assert uuid.UUID(session.cache_key(openai_v1, "fallback") or "")
 
 
+async def test_only_openai_itself_gets_the_system_text_as_the_first_item(wire: Wire):
+    asked = [Message.system("Be brief."), Message.user("hi"), Message.assistant("yes")]
+    for url in ("https://api.openai.com/v1", "https://gateway.invalid/v1"):
+        await create_llm(slot(provider="openai_responses", base_url=url)).ask(asked)
+    openai, other = (json.loads(r.content) for r in wire.requests)
+    talk = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "yes"}]
+    assert "instructions" not in openai
+    assert openai["input"] == [{"role": "developer", "content": "Be brief."}, *talk]
+    assert other["instructions"] == "Be brief." and other["input"] == talk
+
+
 @pytest.mark.parametrize("provider", ["openai", "openai_responses"])
 @pytest.mark.parametrize(
     "endpoint", [None, "https://api.openai.com/v1", "https://gateway.invalid/v1"]
@@ -235,6 +246,18 @@ async def test_concurrent_conversations_keep_their_own_cache_keys(wire: Wire, pr
 def test_compatible_or_lookalike_hosts_get_no_automatic_cache_key(endpoint: str):
     with session.conversation("thread-1"):
         assert session.cache_key(endpoint, "fallback") is None
+
+
+def test_the_own_gateway_gets_an_opaque_key_per_conversation():
+    own = "http://127.0.0.1:8787/models/v1/"
+    with session.conversation("my private notes"):
+        first = session.cache_key(own, "fallback")
+        assert first == session.cache_key(own, "another")
+        assert session.cache_key("http://127.0.0.1:8000/v1", "fallback") is None
+        assert session.cache_key("http://192.0.2.5/models/v1", "fallback") is None
+    with session.conversation("thread-2"):
+        assert session.cache_key(own, "fallback") != first
+    assert first and uuid.UUID(first)
 
 
 def test_an_id_that_is_no_header_value_is_sent_as_a_stable_uuid():

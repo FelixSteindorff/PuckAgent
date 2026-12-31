@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from nanomuse.permissions import Kind
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.skills import YOURS, SkillLibrary
 from nanomuse.tools.base import BaseTool, CallAssessment
@@ -46,7 +47,8 @@ class Skills(BaseTool):
             desc = str(args.get("description") or "").strip().replace("\n", " ")
             return CallAssessment(
                 risk=RiskLevel.SENSITIVE,
-                requires_explicit_approval=True,
+                kind=Kind.REPLACE if action == "save" else Kind.DESTROY,
+                standing=action == "save",
                 target=name or None,
                 summary=f"skills {action} {name!r}" + (f": {desc[:100]}" if desc else ""),
                 warnings=(

@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 
-from nanomuse import prompts
+from nanomuse import apart, fence, prompts
 from nanomuse.agent import MuseAgent
 from nanomuse.agent.holds import Holds
 from nanomuse.background import spawn
@@ -20,7 +20,7 @@ from nanomuse.computer.link import ComputerLink
 from nanomuse.config import (
     CHATGPT_PROVIDER,
     PROTOCOLS,
-    UNATTENDED_MODES,
+    SIGN_INS,
     LLMSettings,
     ReviewSettings,
     Settings,
@@ -36,10 +36,11 @@ from nanomuse.goals.shadow import (
     register_live_host,
     unregister_live_host,
 )
-from nanomuse.llm import BaseLLM, catalogue, create_llm
+from nanomuse.llm import BaseLLM, catalogue, create_llm, usage_log
 from nanomuse.llm.catalogue import Provider
 from nanomuse.logger import logger, setup_logging
 from nanomuse.memory import Embedder, Interests, MemoryIndex, MemoryStore
+from nanomuse.memory.embeddings import embedding_target
 from nanomuse.persona_docs import PersonaDocStore
 from nanomuse.phone import PhoneLink
 from nanomuse.phone.operator import AUTO_LANGUAGE, COMPUTER, PhoneOperator
@@ -50,6 +51,7 @@ from nanomuse.search import WebSearchProvider
 from nanomuse.sentinel import AuditLog, Sentinel
 from nanomuse.sentinel.review import ReviewClient, SentinelReviewer
 from nanomuse.skills import SkillLibrary
+from nanomuse.skills.optional import settle
 from nanomuse.tools import (
     AskUser,
     Browser,
@@ -72,15 +74,18 @@ from nanomuse.tools import (
     Terminate,
     ToolCollection,
     Triggers,
+    WeatherTool,
     WebFetch,
     WebSearch,
     playwright_available,
 )
+from nanomuse.tools.browser_captcha import CaptchaTool
 from nanomuse.tools.computer import ComputerAct, ComputerScreen, ComputerTask
 from nanomuse.tools.phone import PhoneAct, PhoneScreen, PhoneTask
 from nanomuse.triggers import TriggerStore
 from nanomuse.ui import UI
 from nanomuse.vault import CredentialVault
+from nanomuse.weather import PLACE_FILE, LastPlace, Weather
 
 
 class NanoMuseApp:
@@ -98,6 +103,13 @@ class NanoMuseApp:
         self.phone = phone
         setup_logging(settings.log_level, settings.data_dir / "logs")
         settings.ensure_dirs()
+        # before anything is read or a command runs: who may see what (only in the container)
+        for problem in apart.prepare(
+            settings.data_dir, settings.agent.workspace, settings.skills_dir
+        ):
+            logger.warning("commands of their own user: {}", problem)
+        if said := fence.notice():
+            logger.warning("commands and the network: {}", said)
         self.session_id = (
             session_id or datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         )
@@ -134,7 +146,9 @@ class NanoMuseApp:
             own_file=settings.contacts_file,
             cache_file=settings.contacts_cache,
         )
+        settle(settings)
         self.skills = SkillLibrary(settings.skills, own_dir=settings.skills_dir)
+        usage_log.keep_in(settings.data_dir)
         self.audit = AuditLog(settings.audit_file, session_id=self.session_id)
         self.sentinel = Sentinel(
             settings.sentinel,
@@ -145,6 +159,7 @@ class NanoMuseApp:
             memory=self.memory,
             links_file=settings.data_dir / "links.db",
         )
+        self.sentinel.captcha.enabled = lambda: self.settings.browser.captcha_help
         self.llm = llm or self.make_llm()
         self.reviewer = SentinelReviewer(
             settings=lambda: self.settings.sentinel.review,
@@ -166,12 +181,17 @@ class NanoMuseApp:
         if self.device is not None and self.device.has_host:
             mcp_servers.append(device_mcp_server(self.device))
         self.sign_ins = SignIns(settings.data_dir, self.vault)
+        # a service that wants the person to sign in again; the server says it to them
+        self.on_sign_in_ended: Callable[[str], None] = lambda _name: None
         self.mcp = (
             MCPManager(
                 mcp_servers,
                 resolve=lambda v: self.vault.resolve(v, strict=False),
                 redact=self.vault.redact,
                 auth=self.sign_ins.auth,
+                built_in=self.sign_ins.social.open,
+                ask=lambda *question: self.sentinel.service_asks(*question),
+                ended=lambda name: self.on_sign_in_ended(name),
             )
             if mcp_servers
             else None
@@ -222,10 +242,9 @@ class NanoMuseApp:
                 spawn(old.close(), "closing the previous embedder")
 
     def _embedding_key(self) -> str:
-        """The key for the embeddings endpoint, resolved from the vault when it refers
-        there; the model's own key when none is set (same endpoint, same key)."""
-        m = self.settings.memory
-        key = m.embedding_api_key or self.settings.llm.api_key
+        """The key that belongs to the embeddings address (:func:`embedding_target`), resolved
+        from the vault when it refers there."""
+        key = embedding_target(self.settings.memory, self.settings.llm)[1]
         if self.vault.has_placeholders(key):
             key = self.vault.resolve(key, strict=False)
             if self.vault.has_placeholders(key):
@@ -407,7 +426,14 @@ class NanoMuseApp:
             return create_llm(merged, data_dir=self.settings.data_dir)
         # `[gui] provider` may be a catalogue id, which brings its own endpoint
         gui_base = gui.endpoint
-        own_host = bool(gui_base) and gui_base != llm.endpoint
+        provider = gui.provider if gui.model else llm.provider
+        if not gui_base and provider not in SIGN_INS:
+            # no address of its own: the chat model's, with the provider that address belongs
+            # to (a sign-in has none, and its slot must not fall back to OpenAI's)
+            gui_base = llm.endpoint
+            if not gui_base:
+                provider = llm.provider
+        own_host = provider in SIGN_INS or (bool(gui_base) and gui_base != llm.endpoint)
         key = gui.api_key or (llm.api_key if not own_host else "")
         if self.vault.has_placeholders(key):
             key = self.vault.resolve(key, strict=False)
@@ -415,9 +441,9 @@ class NanoMuseApp:
                 logger.warning("gui.api_key refers to a vault secret that is not set: {}", key)
                 key = ""
         merged = LLMSettings(
-            provider=gui.provider if gui.model else llm.provider,
+            provider=provider,
             model=model,
-            base_url=gui_base or llm.base_url,
+            base_url=None if provider in SIGN_INS else gui_base,
             api_key=key,
             tool_mode="native",
             stream=False,
@@ -458,6 +484,14 @@ class NanoMuseApp:
             Reminders(store=self.reminders),
             Triggers(store=self.triggers, available=self.trigger_kinds),
         )
+        if s.connectors.weather.enabled:
+            tools.add(
+                WeatherTool(
+                    weather=Weather(s.connectors.weather),
+                    last=LastPlace(s.data_dir / PLACE_FILE),
+                    locale=lambda: (s.agent.language, ""),
+                )
+            )
         if self.memory is not None:
             tools.add(
                 Remember(store=self.memory, docs=self.docs),
@@ -482,8 +516,19 @@ class NanoMuseApp:
         if s.hands.enabled and self.computer is not None:
             tools.add(*self.computer_tools())
         if s.browser.enabled:
-            tools.add(self.browser_tool())
+            browser = self.browser_tool()
+            tools.add(browser)
+            if s.browser.captcha_help:
+                tools.add(self.captcha_tool(browser))
         return tools
+
+    def captcha_tool(self, browser: Browser) -> CaptchaTool:
+        """Help with a captcha, on the person's own word (nanomuse/sentinel/captcha.py)."""
+        return CaptchaTool(
+            browser=browser,
+            rules=self.sentinel.captcha,
+            vision=lambda: self.settings.llm.vision != "off",
+        )
 
     def browser_tool(self) -> Browser:
         """The browser: Playwright here, or the phone's WebView through the phone link."""
@@ -496,7 +541,6 @@ class NanoMuseApp:
             default_profile=s.browser.profile,
             link=self.phone,
             holds=self.holds,
-            can_hand_over=self.sentinel.allows_handoff_reason,
         )
         if not playwright_available() and s.browser.backend != "device" and self.device is None:
             logger.warning(
@@ -513,7 +557,6 @@ class NanoMuseApp:
             link=self.phone,
             gui=gui,
             holds=self.holds,
-            can_hand_over=self.sentinel.allows_handoff_reason,
         )
 
         def language() -> str:
@@ -554,8 +597,6 @@ class NanoMuseApp:
             gui=gui,
             holds=self.holds,
             app_gate=app_gate,
-            unattended=lambda: self.settings.sentinel.mode in UNATTENDED_MODES,
-            can_hand_over=self.sentinel.allows_interactive_handoff,
         )
 
         def language() -> str:

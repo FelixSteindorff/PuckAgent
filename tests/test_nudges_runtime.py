@@ -1,6 +1,5 @@
-"""The runtime's side of the star-ask policy (contract C1), the release check (C2) and the
-feed's daily routine (C5). No request leaves the machine: every relay here is a mock
-transport or a monkeypatched client."""
+"""The release check (C2) and the feed's daily routine (C5). No request leaves the machine:
+every relay here is a mock transport or a monkeypatched client."""
 
 from __future__ import annotations
 
@@ -8,13 +7,11 @@ import asyncio
 import json
 import time
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from nanomuse import nudges
 from nanomuse.config import Settings
 from nanomuse.llm import MockLLM
 from nanomuse.schema import LLMResponse
@@ -22,119 +19,7 @@ from nanomuse.server import create_app, update
 from nanomuse.server.service import MuseService
 
 
-# ----------------------------------------------------------------------------- nudges: the policy
-def test_normalize_keeps_the_defaults_where_the_relay_makes_no_sense():
-    assert nudges.normalize(None) == nudges.DEFAULT_NUDGES
-    assert nudges.normalize([1, 2]) == nudges.DEFAULT_NUDGES
-    odd = {
-        "version": 7,
-        "star": {
-            "enabled": "yes",  # not a bool: the default stays
-            "url": "ftp://nowhere",  # not http(s): the default stays
-            "cooldown_days": 3,
-            "max_asks": 999,  # out of range: the default stays
-            "moments": {"tasks": [10, 3, 3, 1.0], "days_used": "7,30", "goal_done": False},
-            "extra": 1,
-        },
-        "other": {},
-    }
-    out = nudges.normalize(odd)
-    assert out["version"] == 7
-    star = out["star"]
-    assert star["enabled"] is True and star["url"] == nudges.DEFAULT_NUDGES["star"]["url"]
-    assert star["cooldown_days"] == 3 and star["max_asks"] == 4
-    assert star["moments"]["tasks"] == [1, 3, 10]  # distinct, sorted
-    assert star["moments"]["days_used"] == [7, 30]  # a string is not a list: the default
-    assert star["moments"]["goal_done"] is False and star["moments"]["signed_in"] is True
-    assert "extra" not in star and "other" not in out
-    assert star["text"] == "" and star["text_zh"] == ""
-
-
-def test_normalize_keeps_the_star_cards_sentence_from_the_relay():
-    """``star.text`` / ``star.text_zh`` (relay, this round): trimmed, kept up to 200
-    characters, dropped beyond that or when they are not strings; empty by default."""
-    out = nudges.normalize(
-        {"star": {"text": "  A word from the relay.  ", "text_zh": "来自中继的一句话。"}}
-    )
-    assert out["star"]["text"] == "A word from the relay."
-    assert out["star"]["text_zh"] == "来自中继的一句话。"
-    long = nudges.normalize({"star": {"text": "x" * 201, "text_zh": ["no"]}})
-    assert long["star"]["text"] == "" and long["star"]["text_zh"] == ""
-    assert nudges.normalize({"star": {"text": "y" * 200}})["star"]["text"] == "y" * 200
-
-
-def _relay(handler) -> httpx.AsyncClient:  # noqa: ANN001
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
-
-
-def test_policy_fetches_once_a_day_and_keeps_the_last_good_copy(tmp_path: Path):
-    calls: list[str] = []
-    answer = {"status": 200, "body": {"version": 3, "star": {"cooldown_days": 2, "max_asks": 9}}}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls.append(request.url.path)
-        return httpx.Response(answer["status"], json=answer["body"])
-
-    now = [1_000_000.0]
-    policy = nudges.NudgesPolicy(
-        tmp_path, "https://relay.test/", client=_relay(handler), clock=lambda: now[0]
-    )
-    assert policy.view()["source"] == "default" and policy.view()["stale"] is True
-    first = asyncio.run(policy.refresh())
-    assert calls == ["/v1/nudges"]
-    assert first["policy"]["version"] == 3 and first["policy"]["star"]["cooldown_days"] == 2
-    assert first["policy"]["star"]["url"] == nudges.DEFAULT_NUDGES["star"]["url"]  # filled in
-    assert first["source"] == "relay" and first["stale"] is False and first["error"] is None
-    # within the day: no request
-    now[0] += 3600
-    asyncio.run(policy.refresh())
-    assert len(calls) == 1
-    # ``force`` asks now; a relay that fails leaves the copy and says so
-    answer["status"] = 500
-    forced = asyncio.run(policy.refresh(force=True))
-    assert len(calls) == 2
-    assert forced["policy"]["version"] == 3 and forced["error"] == "HTTPStatusError"
-    # a day later the relay is asked again — and a failed try is not repeated before another day
-    now[0] += nudges.REFRESH_S
-    asyncio.run(policy.refresh())
-    asyncio.run(policy.refresh())
-    assert len(calls) == 3
-    # the copy survives a restart (the file under the data dir), with when it came
-    again = nudges.NudgesPolicy(tmp_path, "https://relay.test", clock=lambda: now[0])
-    assert again.policy["version"] == 3 and again.source == "relay"
-    assert again.fetched_at == pytest.approx(1_000_000.0)
-    assert json.loads((tmp_path / "nudges.json").read_text("utf-8"))["policy"]["version"] == 3
-
-
-def test_policy_takes_the_copy_that_rides_with_a_sign_in(tmp_path: Path):
-    now = [5_000.0]
-    policy = nudges.NudgesPolicy(tmp_path, "https://relay.test", clock=lambda: now[0])
-    assert policy.take({"recent": []}) is False  # /v1/me of an older relay: no policy
-    assert policy.take({"version": 2, "star": {"enabled": False}}) is True
-    view = policy.view()
-    assert view["policy"]["star"]["enabled"] is False and view["source"] == "me"
-    assert view["stale"] is False and policy.due is False
-
-    def never(request: httpx.Request) -> httpx.Response:
-        raise AssertionError("no fetch is due after a sign-in copy")
-
-    policy._client = _relay(never)
-    asyncio.run(policy.refresh())
-
-
-def test_policy_without_a_relay_or_with_an_old_one_stays_on_the_defaults(tmp_path: Path):
-    def old_relay(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(404, json={"detail": "Not Found"})
-
-    policy = nudges.NudgesPolicy(tmp_path, "https://relay.test", client=_relay(old_relay))
-    view = asyncio.run(policy.refresh())
-    assert view["policy"] == nudges.DEFAULT_NUDGES and view["source"] == "default"
-    assert view["error"] == "HTTPStatusError"
-    none = nudges.NudgesPolicy(tmp_path / "other", "")
-    assert asyncio.run(none.refresh())["policy"] == nudges.DEFAULT_NUDGES
-
-
-# ----------------------------------------------------------------------------- nudges: the API
+# ----------------------------------------------------------------------------- the server
 @pytest.fixture()
 def server(settings: Settings):  # noqa: ANN201
     settings.server.token = "secret-token"
@@ -146,36 +31,12 @@ def server(settings: Settings):  # noqa: ANN201
         yield client, service, llm
 
 
-def test_api_nudges_serves_the_policy_and_the_sign_in_copy(server, monkeypatch):
-    client, service, _ = server
-    calls = 0
-
-    async def fake_refresh(force: bool = False) -> dict:
-        nonlocal calls
-        calls += 1
-        service.nudges.force = force
-        return service.nudges.view()
-
-    monkeypatch.setattr(service.nudges, "refresh", fake_refresh)
+def test_an_older_page_hears_that_it_never_asks_for_a_star(server):
+    client, *_ = server
     view = client.get("/api/nudges").json()
-    assert view["policy"] == nudges.DEFAULT_NUDGES and view["source"] == "default"
-    assert service.nudges.force is False
-    client.get("/api/nudges?refresh=1")
-    assert service.nudges.force is True and calls == 2
-    assert TestClient(client.app).get("/api/nudges").status_code == 401
-
-    # the account read carries the relay's policy: it becomes today's copy
-    async def fake_me() -> dict:
-        return {
-            "id": "acct",
-            "recent": [],
-            "nudges": {"version": 5, "star": {"max_asks": 2}},
-        }
-
-    monkeypatch.setattr(service.hub, "me", fake_me)
-    assert client.get("/api/cloud/me").json()["nudges"]["version"] == 5
-    assert service.nudges.policy["version"] == 5 and service.nudges.policy["star"]["max_asks"] == 2
-    assert service.nudges.source == "me"
+    star = view["policy"]["star"]
+    assert star["enabled"] is False and star["max_asks"] == 0
+    assert not any(star["moments"].values())
 
 
 # ----------------------------------------------------------------------------- release check

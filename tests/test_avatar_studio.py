@@ -567,3 +567,131 @@ def test_model_studio_face_gets_its_clips(
         assert got.status_code == 200 and got.headers["content-type"].startswith("video/mp4")
         # the face was on before the clips were made
         assert client.get("/api/settings").json()["profile"]["avatar"] == ev["face"]
+
+
+def test_a_phone_runs_the_studio(studio_server, settings: Settings, monkeypatch) -> None:
+    """Through the relay: begin, draw, look at the pictures, pick, and what it is refused."""
+    client, service, fake = studio_server
+    settings.server.share_url = "http://192.0.2.7:8787"
+    auth = {"Authorization": f"Bearer {service.roles.key()}"}
+    shared: list[str] = []
+
+    async def share_face() -> None:
+        shared.append(service.profile.avatar)
+
+    monkeypatch.setattr(service.hub.profile, "share_face", share_face)
+
+    def ask(expect: int = 200, **body) -> dict:
+        r = client.post("/models/v1/avatar", json=body, headers=auth)
+        assert r.status_code == expect, r.text
+        return r.json()
+
+    def stage(name: str) -> dict:
+        def look() -> dict | None:
+            view = client.get("/models/v1/avatar", headers=auth).json()
+            return view if (view["current"] or {}).get("stage") == name else None
+
+        return _wait(look)
+
+    assert client.get("/models/v1/avatar", headers={"Authorization": "Bearer x"}).status_code == 401
+    assert ask(op="moods")["error"] == "no_face"
+    ask(400, op="begin", description=" ")
+    ask(400, op="dance")
+    view = ask(op="begin", description="a tiny whale", style="pixel")
+    sid = view["current"]["session"]
+    assert view["error"] == "" and view["current"]["stage"] == "estimate"
+    assert view["current"]["cost"]["pictures"] == PICTURES_PER_FACE
+    assert fake.generations == []  # nothing is drawn, or paid, before the yes
+    assert ask(op="start", session="other")["error"] == "over"
+    ask(op="start", session=sid)
+    view = stage("choose")
+    assert view["current"]["candidates"] == [True] * 4
+    # no path of the server is in it
+    assert "avatar/" not in json.dumps(view)
+    picture = client.get(f"/models/v1/avatar/{sid}/2", headers=auth)
+    assert picture.status_code == 200 and picture.content[:4] == b"RIFF"
+    assert client.get(f"/models/v1/avatar/{sid}/7", headers=auth).status_code == 410
+    assert client.get("/models/v1/avatar/other/2", headers=auth).status_code == 410
+    ask(400, op="choose", session=sid, index=9)
+    ask(400, op="choose", session=sid)
+    ask(op="choose", session=sid, index=2)
+    view = stage("done")
+    assert view["worn"] and view["current"]["moods"] == 4
+    face = service.profile.avatar
+    # the account had the look before the phone was told that it is on
+    assert shared == [face]
+    # the poses once more, for the same face, which the other devices have to hear of as well
+    assert ask(op="clips")["error"] == "no_video"
+    ask(op="moods")
+    stage("done")
+    assert shared == [face, face]
+
+
+def test_what_a_phone_asks_while_the_studio_is_at_work(studio_server, settings: Settings) -> None:
+    client, service, fake = studio_server
+    settings.server.share_url = "http://192.0.2.7:8787"
+    auth = {"Authorization": f"Bearer {service.roles.key()}"}
+
+    def ask(**body) -> dict:
+        return client.post("/models/v1/avatar", json=body, headers=auth).json()
+
+    sid = ask(op="begin", description="a robot owl")["current"]["session"]
+    service.avatar.current.stage = "posing"
+    # another device's session is looked at, never thrown away
+    view = ask(op="begin", description="a corgi")
+    assert view["error"] == "busy" and view["current"]["session"] == sid
+    assert ask(op="moods")["error"] == "busy"
+    # two of four did not come through: only those are drawn again
+    service.avatar.current.stage = "choose"
+    service.avatar.current.candidates = ["avatar/a.webp", None, "avatar/b.webp", None]
+    ask(op="fill", session=sid)
+    _wait(lambda: service.avatar.current.stage == "choose")
+    assert len(fake.generations) == 2 and all(service.avatar.current.candidates)
+    assert service.avatar.current.candidates[0] == "avatar/a.webp"
+    assert ask(op="cancel", session=sid)["current"]["stage"] == "cancelled"
+    settings.llm.image_model = ""
+    view = ask(op="begin", description="a corgi")
+    assert (view["error"], view["available"]) == ("no_model", False)
+
+
+async def test_the_new_look_reaches_the_account_with_its_clips(settings: Settings) -> None:
+    service = MuseService(settings, llm=MockLLM([]))
+    face = service.workspace() / "avatar" / "face-1"
+    face.mkdir(parents=True)
+    for mood in ("idle", "working"):
+        (face / f"{mood}.webp").write_bytes(mood.encode())
+    (face / "idle.mp4").write_bytes(b"clip")
+    service.profile.avatar = "face-1"
+    sync = service.hub.profile
+    sent: list[dict] = []
+    blobs: list[tuple[str, str, bytes]] = []
+
+    class Cloud:
+        api_key = ""
+
+        async def put_profile(self, body: dict) -> dict:
+            sent.append(body)
+            return {"rev": len(sent)}
+
+        async def has_blob(self, sha: str) -> bool:
+            return any(b[0] == sha for b in blobs)
+
+        async def put_blob(self, sha: str, mime: str, data: bytes) -> dict:
+            blobs.append((sha, mime, data))
+            return {}
+
+    class Hub:
+        signed_in = True
+        cloud = Cloud()
+
+        def __getattr__(self, name: str):
+            return getattr(service.hub, name)
+
+    sync.hub = Hub()
+    await sync.share_face()
+    assert set(sent[0]["face"]) == {"idle", "working"}
+    assert sent[1]["clips"]["idle"]["bytes"] == 4 and set(sent[1]) == {"avatar", "clips"}
+    # new poses of the same face are pictures again; a clip the relay has is not sent twice
+    await sync.share_face()
+    assert "face" in sent[2] and len(blobs) == 1
+    assert (sync.rev, sync.pushed_face) == (4, "face-1")

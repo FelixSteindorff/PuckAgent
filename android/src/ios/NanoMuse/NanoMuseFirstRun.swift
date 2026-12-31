@@ -4,7 +4,7 @@
 //
 //  The first run, the way Android does it (ui/onboarding/FirstRunSetup.kt):
 //  Welcome (the account) → Password (only after a sign-in that created the
-//  account) → Which model answers → Notifications → Meet <name>. Android's
+//  account) → Notifications → Meet <name>. Android's
 //  Hands page does not exist on iPhone (no accessibility service to grant);
 //  the phone page asks for notifications instead, which routines need.
 //
@@ -26,55 +26,33 @@ import UserNotifications
 
 enum NanoMuseFirstRun {
     private static let doneKey = "nanomuse.setup.done"
-    private static let sourceKey = "nanomuse.setup.source_chosen"
     static let notificationsKey = "nanomuse.setup.notifications_seen"
 
     static var isDone: Bool { UserDefaults.standard.bool(forKey: doneKey) }
     static func markDone() { UserDefaults.standard.set(true, forKey: doneKey) }
-    static var sourceChosen: Bool { UserDefaults.standard.bool(forKey: sourceKey) }
-    static func markSourceChosen() { UserDefaults.standard.set(true, forKey: sourceKey) }
     static var notificationsSeen: Bool { UserDefaults.standard.bool(forKey: notificationsKey) }
     static func markNotificationsSeen() { UserDefaults.standard.set(true, forKey: notificationsKey) }
 
-    /// Whether the home shows the setup instead of the chat. It comes back when nothing could
-    /// answer: neither a sign-in (the account's models) nor a provider of one's own with a key.
-    /// A phone with its own key works signed out; the sign-in waits under Settings for the Cloud
-    /// models, sync and the hub. Otherwise it stays only for a brand-new install, no conversation
-    /// yet, until *Start* has been tapped, so the hand-off into the first conversation is
-    /// deliberate.
-    ///
-    /// With the thinking on the account's server a key of one's own answers nothing here: the
-    /// setup is there until this phone is connected to a server.
-    static func needed(signedIn: Bool, hasProviders: Bool, hasSessions: Bool, done: Bool, server: Bool = NanoMuseServerChat.thinks) -> Bool {
-        if server, !signedIn { return true }
-        return (!signedIn && !hasProviders) || (!hasSessions && !done)
+    /// Whether the home shows the setup instead of the chat: until this phone is connected to a
+    /// server, since a key of one's own answers nothing here, and for a brand-new install, no
+    /// conversation yet, until *Start* has been tapped.
+    static func needed(signedIn: Bool, hasSessions: Bool, done: Bool) -> Bool {
+        !signedIn || (!hasSessions && !done)
     }
 
-    enum Stage: Int { case welcome, password, source, models, notifications, meet }
+    enum Stage: Int { case welcome, password, notifications, meet }
 
-    /// The page to show, from what the app has. Android has a Hands page where the iPhone
-    /// has Notifications: routines and goal check-ins need the permission.
-    /// Signed out with a provider of one's own (`hasProviders`), the account pages are skipped:
-    /// the password is the account's and the source question is answered by the key.
-    static func stage(signedIn: Bool, hasProviders: Bool = false, hasGroups: Bool, sourceChosen: Bool, modelsSkipped: Bool, fresh: Bool, passwordAnswered: Bool, notificationsSeen: Bool = true, server: Bool = NanoMuseServerChat.thinks) -> Stage {
-        if server {
-            // The models are chosen on the server.
-            if !signedIn { return .welcome }
-            if fresh && !passwordAnswered { return .password }
-            return notificationsSeen ? .meet : .notifications
-        }
-        if !signedIn && !hasProviders { return .welcome }
-        if signedIn && fresh && !passwordAnswered { return .password }
-        if signedIn && !sourceChosen { return .source }
-        if !hasGroups && !modelsSkipped { return .models }
-        if !notificationsSeen { return .notifications }
-        return .meet
+    /// The page to show, from what the app has. The models are chosen on the server.
+    static func stage(signedIn: Bool, fresh: Bool, passwordAnswered: Bool, notificationsSeen: Bool) -> Stage {
+        if !signedIn { return .welcome }
+        if fresh && !passwordAnswered { return .password }
+        return notificationsSeen ? .meet : .notifications
     }
 
-    /// The dot that lights: account · phone · meet (the model pages fold into the first), as Android.
+    /// The dot that lights: account · phone · meet.
     static func dot(_ stage: Stage) -> Int {
         switch stage {
-        case .welcome, .password, .source, .models: return 0
+        case .welcome, .password: return 0
         case .notifications: return 1
         case .meet: return 2
         }
@@ -89,14 +67,10 @@ struct NanoMuseFirstRunView: View {
     var onSettings: () -> Void
 
     @ObservedObject private var store = ProviderConfigStore.shared
-    @State private var modelsSkipped = false
-    @State private var sourceChosen = NanoMuseFirstRun.sourceChosen
     @State private var notificationsSeen = NanoMuseFirstRun.notificationsSeen
     @State private var passwordAnswered = false
     @State private var showSignIn = false
     @State private var askedOnce = false
-    @State private var showOwnKey = false
-    @State private var showGroups = false
     @State private var agentName = SoulStore.cachedMetadata.name
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -108,10 +82,6 @@ struct NanoMuseFirstRunView: View {
     private var stage: NanoMuseFirstRun.Stage {
         NanoMuseFirstRun.stage(
             signedIn: signedIn,
-            hasProviders: store.instances.contains { $0.isEnabled && $0.hasAnyCredential && $0.id != NanoMuseCloud.instance?.id },
-            hasGroups: store.modelGroups.contains { !$0.memberEntryIds.isEmpty },
-            sourceChosen: sourceChosen,
-            modelsSkipped: modelsSkipped,
             fresh: signedIn && NanoMuseCloud.freshAccount,
             passwordAnswered: passwordAnswered,
             notificationsSeen: notificationsSeen
@@ -139,8 +109,6 @@ struct NanoMuseFirstRunView: View {
                 switch stage {
                 case .welcome: welcomePage
                 case .password: NanoMusePasswordPage { NanoMuseCloud.clearFreshAccount(); passwordAnswered = true }
-                case .source: sourcePage
-                case .models: modelsPage
                 case .notifications: NanoMuseNotificationsPage { NanoMuseFirstRun.markNotificationsSeen(); notificationsSeen = true }
                 case .meet: meetPage
                 }
@@ -155,7 +123,7 @@ struct NanoMuseFirstRunView: View {
         .sheet(isPresented: $showSignIn) { NavigationStack { NanoMuseCloudView() } }
         // Straight to the one thing the app needs. Closed without a server, the page stays.
         .onAppear {
-            guard NanoMuseServerChat.thinks, !signedIn, !askedOnce else { return }
+            guard !signedIn, !askedOnce else { return }
             askedOnce = true
             showSignIn = true
         }
@@ -164,8 +132,6 @@ struct NanoMuseFirstRunView: View {
         .nmOnChange(of: signedIn) { now in
             if now, showSignIn { showSignIn = false }
         }
-        .sheet(isPresented: $showOwnKey) { NanoMuseOwnKeySheet { _ in } }
-        .sheet(isPresented: $showGroups) { NavigationStack { ModelGroupsView() } }
         .onReceive(NotificationCenter.default.publisher(for: .soulMdChanged)) { _ in
             agentName = SoulStore.cachedMetadata.name
         }
@@ -174,12 +140,7 @@ struct NanoMuseFirstRunView: View {
     // The first page: the app's tile (docs/brand.md: the sign-in page stands for the app, not the
     // agent), one line on what it is, the notice, and the door, the account, with a way past it
     // for a key of one's own.
-    @ViewBuilder
     private var welcomePage: some View {
-        if NanoMuseServerChat.thinks { serverPage } else { accountPage }
-    }
-
-    private var serverPage: some View {
         NanoMuseSetupPage(
             hero: { NanoMuseBrandMark(size: 96) },
             title: AppLocalized("Welcome to Puck"),
@@ -192,60 +153,6 @@ struct NanoMuseFirstRunView: View {
             NanoMuseFeatureRow(symbol: "server.rack", title: AppLocalized("The server does the work"), subtitle: AppLocalized("It thinks, uses its tools and keeps the chat, also while the iPhone is in your pocket."))
             NanoMuseFeatureRow(symbol: "iphone", title: AppLocalized("The iPhone adds its own data"), subtitle: AppLocalized("Photos, location, health, home and calendar, each only with your permission and while Puck is open."))
             NanoMuseFeatureRow(symbol: "bubble.left.and.bubble.right", title: AppLocalized("One chat everywhere"), subtitle: AppLocalized("The same conversation is on your computers and in the browser."))
-        }
-    }
-
-    private var accountPage: some View {
-        NanoMuseSetupPage(
-            hero: { NanoMuseBrandMark(size: 96) },
-            title: AppLocalized("Welcome to Puck"),
-            subtitle: AppLocalized("An open-source personal agent for every device you own."),
-            primaryLabel: AppLocalized("Sign in · free"),
-            onPrimary: { showSignIn = true },
-            secondaryLabel: AppLocalized("Use your own API key instead"),
-            onSecondary: { NanoMuseFirstRun.markSourceChosen(); sourceChosen = true; showOwnKey = true },
-            finePrint: AppLocalized("One account keeps your devices together and carries the free model use; nothing is charged. Your own API key can be added right after."),
-            learnMore: URL(string: "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/cloud.md")
-        ) {
-            NanoMuseFeatureRow(symbol: "bubble.left.and.bubble.right", title: AppLocalized("Chat, pictures, video"), subtitle: AppLocalized("A capable model, image and video generation, tools, skills and memory, on your phone"))
-            NanoMuseFeatureRow(symbol: "desktopcomputer", title: AppLocalized("Reach: your computers, from here"), subtitle: AppLocalized("Pair a Mac, Windows or Linux machine and give it work from the phone"))
-            // Android's third row is Hands (it uses the phone); the iPhone has no such service, so: goals and the feed.
-            NanoMuseFeatureRow(symbol: "calendar.badge.clock", title: AppLocalized("Goals and a daily feed"), subtitle: AppLocalized("It checks in on what you are working towards and writes you a short post every morning"))
-            NanoMuseNoticeCard(title: AppLocalized("Free, open source, non-profit"), body: AppLocalized("Puck is a non-profit open-source community project, free, forever. The model comes with a free allowance paid by the developer; after that, your own key. Nothing is sold; what the relay keeps is in the privacy policy, and Settings → Data controls is yours."))
-                .padding(.top, 8)
-        }
-    }
-
-    // Right after the sign-in: which model answers.
-    private var sourcePage: some View {
-        NanoMuseSetupPage(
-            hero: { NanoMuseHeroGlyph(symbol: "cloud") },
-            title: AppLocalized("Which model answers?"),
-            subtitle: AppLocalized("Your account already brings one. You can add your own API key as well and switch at any time."),
-            primaryLabel: AppLocalized("Use the Puck Server model"),
-            onPrimary: { NanoMuseFirstRun.markSourceChosen(); sourceChosen = true },
-            secondaryLabel: AppLocalized("I have my own API key"),
-            onSecondary: { NanoMuseFirstRun.markSourceChosen(); sourceChosen = true; showOwnKey = true },
-            finePrint: AppLocalized("The two do not compete: the Cloud model stays available, and each model group picks its own.")
-        ) {
-            NanoMuseFeatureRow(symbol: "cloud", title: AppLocalized("Use the Puck Server model"), subtitle: AppLocalized("DeepSeek for chat and Qwen for the hands, with a free allowance per account paid by the developer. Nothing to configure."))
-            NanoMuseFeatureRow(symbol: "key", title: AppLocalized("I have my own API key"), subtitle: AppLocalized("Alibaba Cloud Bailian, OpenRouter, OpenAI, Anthropic, DeepSeek and other OpenAI-compatible endpoints. The key stays on this phone."))
-        }
-    }
-
-    // Own-key path only: the provider is there, its models are not chosen yet.
-    private var modelsPage: some View {
-        NanoMuseSetupPage(
-            hero: { NanoMuseHeroGlyph(symbol: "sparkles") },
-            title: AppLocalized("Choose models"),
-            subtitle: AppLocalized("The models your provider serves are listed for you; pick up to three"),
-            primaryLabel: AppLocalized("Continue"),
-            onPrimary: { showGroups = true },
-            secondaryLabel: AppLocalized("Skip for now"),
-            onSecondary: { modelsSkipped = true },
-            finePrint: AppLocalized("Your key stays on this phone and is sent only to the provider you chose.")
-        ) {
-            EmptyView()
         }
     }
 
@@ -466,22 +373,6 @@ struct NanoMuseFeatureRow: View {
     }
 }
 
-struct NanoMuseNoticeCard: View {
-    var title: String
-    var body_: String
-    init(title: String, body: String) { self.title = title; self.body_ = body }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.footnote.weight(.semibold))
-            Text(body_).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(NanoMuseTones.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
 struct NanoMuseHeroGlyph: View {
     var symbol: String
     var body: some View {
@@ -649,20 +540,13 @@ final class NanoMuseFirstConversation: ObservableObject {
                 applyName(name)
                 phase = .done
                 card = nil
-                finished()
             }
         case .named:
             phase = .done
             card = nil
-            finished()
         case .none, .done:
             break
         }
-    }
-
-    /// The agent has its name (C5): the first feed day gets written in the background, once.
-    private func finished() {
-        NanoMuseFeedFlow.writeFirstDayIfNeeded()
     }
 
     /// A chip was tapped: the name is saved at once; the model's next reply is its first as itself.

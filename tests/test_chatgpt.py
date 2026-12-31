@@ -12,6 +12,7 @@ import json
 import stat
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +34,14 @@ from nanomuse.llm.chatgpt import (
     failure_line,
     plan_label,
 )
-from nanomuse.llm.codex import CodexClient, CodexLLM, StreamState, sse_events, to_codex
+from nanomuse.llm.codex import (
+    CodexClient,
+    CodexLLM,
+    StreamState,
+    headers_for,
+    sse_events,
+    to_codex,
+)
 from nanomuse.schema import Message
 
 TOKEN_URL = "https://auth.test/oauth/token"
@@ -284,13 +292,18 @@ def test_chat_completions_to_the_codex_responses_body():
     }
     out = to_codex(body)
     assert out["model"] == "gpt-5.6-sol"
-    assert out["instructions"] == "Be brief."
+    assert "instructions" not in out
     assert out["store"] is False and out["stream"] is True
     assert out["parallel_tool_calls"] is True
     assert out["include"] == ["reasoning.encrypted_content"]
     for dropped in ("temperature", "max_tokens", "max_output_tokens", "top_p", "response_format"):
         assert dropped not in out
     assert out["input"] == [
+        {
+            "type": "message",
+            "role": "developer",
+            "content": [{"type": "input_text", "text": "Be brief."}],
+        },
         {
             "role": "user",
             "content": [
@@ -643,7 +656,8 @@ async def test_a_401_refreshes_the_token_once_and_retries(tmp_path: Path):
         assert request.headers["originator"] == "nanomuse"
         assert request.headers["openai-beta"] == "responses=experimental"
         body = json.loads(request.content)
-        assert body["store"] is False and body["instructions"].startswith("You are")
+        assert body["store"] is False and body["input"][0]["role"] == "developer"
+        assert body["input"][0]["content"][0]["text"].startswith("You are")
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
@@ -811,6 +825,11 @@ def test_the_request_carries_the_codex_shape_and_the_proxy_setting():
     assert body["text"] == {"verbosity": "medium"} and "prompt_cache_key" not in body
     cached = to_codex({"messages": [], "prompt_cache_key": "conv-1"})
     assert cached["prompt_cache_key"] == "conv-1"
+    ids = ("session-id", "thread-id", "x-client-request-id")
+    assert [headers_for(token(), "conv-1")[name] for name in ids] == ["conv-1"] * 3
+    assert not set(ids) & set(headers_for(token()))
+    odd = headers_for(token(), "Grüße\n")["session-id"]
+    assert uuid.UUID(odd) and odd == headers_for(token(), "Grüße\n")["thread-id"]
     # `[llm] proxy` reaches the client that talks to chatgpt.com, and the token refresh
     llm = CodexLLM(
         LLMSettings(provider="chatgpt", proxy="http://127.0.0.1:7890"),
@@ -1048,3 +1067,107 @@ async def test_the_login_flow_against_a_local_fake(tmp_path: Path):
             LoginFlow._parse_callback("http://localhost:1455/auth/callback?code=x&state=y")
         )
     assert exc.value.code == "state_mismatch"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("of_it", [True, False])
+async def test_a_level_the_plan_refuses_does_not_stop_the_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, of_it: bool
+):
+    from nanomuse.llm import manners
+
+    monkeypatch.setattr(manners, "_refused", {})
+    store = TokenStore.in_dir(tmp_path)
+    store.save(token())
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        if not of_it:
+            return httpx.Response(400, json={"detail": "the input is too long"})
+        if "effort" in (body.get("reasoning") or {}):
+            why = "Invalid value: 'xhigh'. Supported values are: 'low', 'medium' and 'high'."
+            return httpx.Response(400, json={"error": {"message": why}})
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=sse(
+                [
+                    {"type": "response.output_text.delta", "delta": "OK"},
+                    {"type": "response.completed", "response": {}},
+                ]
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = CodexClient(Auth(store, http=http), http=http)
+        settings = LLMSettings(
+            provider="chatgpt",
+            model="gpt-x",
+            max_retries=0,
+            extra_body={"reasoning_effort": "xhigh"},
+        )
+        llm = CodexLLM(settings, client=client)
+        if not of_it:
+            with pytest.raises(RuntimeError):
+                await llm.ask([Message.user("start")])
+            assert len(seen) == 1 and not manners.refuses_level("chatgpt", "gpt-x", "xhigh")
+            return
+        assert (await llm.ask([Message.user("start")])).content == "OK"
+        assert (await llm.ask([Message.user("start")])).content == "OK"
+    assert ["effort" in (b.get("reasoning") or {}) for b in seen] == [True, False, False]
+    assert manners.refuses_level("chatgpt", "gpt-x", "xhigh")
+
+
+async def test_the_key_of_a_chat_arrives_at_chatgpt_through_the_own_address(settings: Any) -> None:
+    """The whole way of a chat on a chosen model: the runtime's client, /models/v1,
+    /chatgpt/v1, and what is sent to ChatGPT in the end."""
+    from openai import AsyncOpenAI
+
+    from nanomuse.config import CHATGPT_PROVIDER
+    from nanomuse.llm.openai_chat import OpenAIChatLLM
+    from nanomuse.llm.session import conversation
+    from nanomuse.server import create_app
+    from nanomuse.server.service import MuseService
+
+    settings.server.share_url = "http://192.0.2.7:8787"
+    TokenStore.in_dir(settings.data_dir).save(token())
+    svc = MuseService(settings)
+    svc.hub.providers.share_key()
+    sent: list[dict[str, Any]] = []
+    ids: list[set[str]] = []
+
+    def chatgpt(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        names = ("session-id", "thread-id", "x-client-request-id")
+        ids.append({request.headers[name] for name in names})
+        assert request.headers["originator"] == "nanomuse"
+        assert request.headers["user-agent"].startswith("nanoMuse/")
+        assert "x-codex-turn-state" not in request.headers
+        events = [
+            {"type": "response.output_text.delta", "delta": "OK"},
+            {"type": "response.completed", "response": {"usage": {"input_tokens": 9}}},
+        ]
+        kind = {"content-type": "text/event-stream"}
+        return httpx.Response(200, headers=kind, content=sse(events))
+
+    svc.chatgpt.shared()[1]._http = httpx.AsyncClient(transport=httpx.MockTransport(chatgpt))
+    here = httpx.ASGITransport(app=create_app(settings, svc))
+    svc.roles._client = httpx.AsyncClient(transport=here)
+    slot = svc.roles.routed(LLMSettings(provider=CHATGPT_PROVIDER, model="gpt-x"), "chat")
+    svc.roles._targets = lambda _asked: [svc.roles._target(LLMSettings(provider="chatgpt"))]
+    llm = OpenAIChatLLM(slot)
+    llm.client = AsyncOpenAI(
+        base_url=slot.base_url, api_key=slot.api_key, http_client=httpx.AsyncClient(transport=here)
+    )
+    for chat in ("private-chat", "private-chat", "another-chat"):
+        with conversation(chat):
+            asked = [Message.system("Be brief."), Message.user("hi")]
+            assert (await llm.ask(asked, on_delta=lambda _: None)).content == "OK"
+    keys = [body["prompt_cache_key"] for body in sent]
+    assert ids == [{key} for key in keys]
+    for body in sent:
+        assert "instructions" not in body
+        assert [item["role"] for item in body["input"]] == ["developer", "user"]
+    assert keys[0] == keys[1] != keys[2] and "private" not in str(sent)

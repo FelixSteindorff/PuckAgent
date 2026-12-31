@@ -59,6 +59,7 @@ struct NanoMuseComposerField: View {
     var body: some View {
         keyHandlers(field)
             .focused($focused)
+            .modifier(PuckAtTheField(typing: focused))
             .onAppear {
                 if isFocused, !focused { focused = true }
             }

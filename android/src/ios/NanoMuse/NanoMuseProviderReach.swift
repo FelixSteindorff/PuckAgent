@@ -213,12 +213,9 @@ final class NanoMuseReachSignal: @unchecked Sendable {
     /// reach, else `raw` as it came. Called from `friendlyErrorMessage`.
     func lineForError(_ raw: String) -> String? {
         if let fresh = NanoMuseRelaySignal.shared.takeFresh() {
-            // the relay refused the turn: the stored line is ours, and an allowance refusal pins the card
+            // the relay refused the turn: the stored line is ours
             let refusal = fresh.refusal
-            let facts = fresh.facts
-            if refusal.isAllowance {
-                Task { @MainActor in NanoMuseAllowance.shared.refused(refusal, facts: facts) }
-            } else if refusal.kind == .signedOut {
+            if refusal.kind == .signedOut {
                 Task { _ = try? await NanoMuseCloud.refresh() } // the key is gone: the account page says so
             }
             return NanoMuseRelayRefusal.canonical(refusal)

@@ -61,7 +61,6 @@ def test_web_console_translates_every_refusal_in_both_languages():
         "no_session",
         "device_online",
         "sync_off",
-        "invite_code",
     ]:
         assert f"{code}:" in zh, f"{code} has no Chinese sentence"
         assert f"{code}:" in en, f"{code} has no English sentence"
@@ -179,7 +178,6 @@ def test_admin_console_reads_routes_the_relay_serves():
         "analytics/platforms",
         "analytics/cohorts",
         "analytics/hands",
-        "analytics/quality",
         "analytics/abuse",
     ):
         assert f"/v1/admin/{route}" in served, route
@@ -206,23 +204,12 @@ def test_admin_console_names_every_event_kind_the_relay_writes():
         assert f'"{kind}": ' in en, f"{kind} has no English name"
 
 
-def test_admin_console_edits_the_star_card_text_in_both_languages():
-    """The nudges editor (relay 0.22's policy) has the two text inputs, English and 简体中文,
-    named in both locales, and saves the whole policy with its version through PUT."""
-    settings = (ADMIN_SRC / "pages" / "Settings.tsx").read_text(encoding="utf-8")
-    assert "star({ text: e.target.value })" in settings and "star({ text_zh: e.target.value })" in settings
-    assert 'put("/v1/admin/nudges", body)' in settings and "{ reset: true }" in settings
-    zh, en = _locale_tables()
-    assert 'nuText: "英文文案"' in zh and 'nuTextZh: "中文文案"' in zh
-    assert 'nuText: "Text (English)"' in en and 'nuTextZh: "Text (中文)"' in en
-
-
-def test_admin_console_invites_page_reclaims_through_the_relay():
-    """The Invites page lists the inviters with the same-address warning and sends the
-    operator to the drawer's reclaim, which posts to /v1/admin/invites/abuse with both flags
-    after asking."""
-    invites = (ADMIN_SRC / "pages" / "Invites.tsx").read_text(encoding="utf-8")
-    assert '"/v1/admin/invites?' in invites and "invited_same_ip" in invites and "T.in.sameIpWarn" in invites
+def test_the_console_reclaims_what_old_invites_brought_and_offers_none():
+    """There are no invitations since 0.38: no page and no bonus to set. The drawer of an
+    account that brought others still offers the reclaim, which posts to
+    /v1/admin/invites/abuse with both flags after asking."""
+    assert not (ADMIN_SRC / "pages" / "Invites.tsx").exists()
+    assert "invite_bonus_cny" not in (ADMIN_SRC / "pages" / "Settings.tsx").read_text(encoding="utf-8")
     drawer = (ADMIN_SRC / "pages" / "AccountDrawer.tsx").read_text(encoding="utf-8")
     assert '"/v1/admin/invites/abuse"' in drawer and "delete_unused" in drawer and "disable" in drawer
     assert "T.ac.abuseConfirm(" in drawer and "T.ac.abuseResult(" in drawer
@@ -262,7 +249,7 @@ def test_admin_console_people_page_searches_and_filters_in_the_address_bar():
         "a.invited_by",
     ):
         assert field in hay, f"the search does not reach {field}"
-    for key in ("country", "province", "channel", "status", "joined", "activity", "spend", "source", "platform", "version", "sort"):
+    for key in ("country", "province", "channel", "status", "joined", "activity", "spend", "platform", "version", "sort"):
         assert f'p.get("{key}")' in people, f"{key} is not a hash parameter"
     drawer = (ADMIN_SRC / "pages" / "AccountDrawer.tsx").read_text(encoding="utf-8")
     assert "/ledger" in drawer and "/events" in drawer and "before" in drawer and "kind" in drawer

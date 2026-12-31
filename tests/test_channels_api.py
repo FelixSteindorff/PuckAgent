@@ -29,7 +29,7 @@ def test_view_lists_the_four_channels_off(server):
     client, service = server
     assert client.get("/api/channels", headers={"Authorization": ""}).status_code == 401
     view = client.get("/api/channels").json()
-    assert [c["name"] for c in view["channels"]] == ["feishu", "dingtalk", "wecom", "telegram"]
+    assert [c["name"] for c in view["channels"]] == ["telegram", "feishu", "dingtalk", "wecom"]
     assert view["pending"] == []
     for item in view["channels"]:
         assert item["enabled"] is False and item["status"]["state"] == "off"
@@ -42,10 +42,10 @@ def test_view_lists_the_four_channels_off(server):
                 assert field["has_value"] is False and "value" not in field
             else:
                 assert "value" in field
-    telegram = view["channels"][3]
+    telegram = view["channels"][0]
     assert telegram["sdk_available"] is True and telegram["install"] == ""
     assert telegram["fields"][0]["key"] == "bot_token" and telegram["fields"][0]["required"]
-    feishu_view = view["channels"][0]
+    feishu_view = view["channels"][1]
     assert feishu_view["install"] == "pip install 'nanomuse[feishu]'"
     assert [f["key"] for f in feishu_view["fields"]][:3] == ["app_id", "app_secret", "domain"]
 
@@ -60,7 +60,7 @@ def test_settings_are_saved_and_secrets_hidden(server, settings: Settings):
         },
     )
     assert r.status_code == 200
-    me = r.json()["channels"][3]
+    me = r.json()["channels"][0]
     fields = {f["key"]: f for f in me["fields"]}
     assert fields["bot_token"]["has_value"] is True and "value" not in fields["bot_token"]
     assert fields["proxy"]["value"] == "http://127.0.0.1:7890" and me["allow_from"] == ["42"]
@@ -69,7 +69,7 @@ def test_settings_are_saved_and_secrets_hidden(server, settings: Settings):
     assert "123:abc" not in text and "{{vault:CHANNEL_TELEGRAM_BOT_TOKEN}}" in text
     # a missing required field keeps the channel "unconfigured" when switched on
     r = client.put("/api/channels/feishu", json={"enabled": True, "settings": {"app_id": "cli_1"}})
-    me = r.json()["channels"][0]
+    me = r.json()["channels"][1]
     assert me["status"]["state"] in ("unconfigured", "missing_sdk")
     if me["status"]["state"] == "unconfigured":
         assert me["status"]["detail"] == "App Secret"
@@ -120,12 +120,12 @@ def test_feishu_login_endpoints(server, monkeypatch: pytest.MonkeyPatch, setting
     body = r.json()
     assert body["device_code"] == "dev-1" and body["url"].startswith("https://accounts.feishu.cn/")
     assert body["qr_png"]  # base64 PNG for the app to show
-    assert client.get("/api/channels").json()["channels"][0]["login"] is True
+    assert client.get("/api/channels").json()["channels"][1]["login"] is True
     assert client.get("/api/channels/feishu/login/other").status_code == 404
     assert client.get("/api/channels/feishu/login/dev-1").json()["status"] == "pending"
     r = client.get("/api/channels/feishu/login/dev-1")
     assert r.json() == {"status": "succeeded", "app_id": "cli_new"}
-    me = client.get("/api/channels").json()["channels"][0]
+    me = client.get("/api/channels").json()["channels"][1]
     assert me["enabled"] is True and me["login"] is False
     fields = {f["key"]: f for f in me["fields"]}
     assert fields["app_id"]["value"] == "cli_new" and fields["app_secret"]["has_value"] is True

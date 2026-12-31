@@ -170,6 +170,6 @@ final class VoiceCorrectionCollectionConsent: ObservableObject {
     /// UserDefaults is the source of truth and is itself thread-safe, so this
     /// read is safe off the main actor.
     nonisolated static var collectionEnabled: Bool {
-        UserDefaults.standard.bool(forKey: enabledKey)
+        false // nanoMuse: the correction it fed is gone, so nothing is collected any more
     }
 }

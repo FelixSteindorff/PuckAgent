@@ -860,6 +860,12 @@ final class NoAnimationCollectionView: UICollectionView {
         #endif
     }
 
+    // nanoMuse: three fingers on a card scroll as they do on a message
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        if let reader = owningViewController?.view as? PuckReaderView, reader.takesOver { return reader.scroll(direction) }
+        return super.accessibilityScroll(direction)
+    }
+
     /// Suppress UIKit's automatic scroll-to-first-responder when a UITextView
     /// inside a cell becomes first responder (e.g. long-press text selection).
     override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
@@ -1031,6 +1037,8 @@ final class NoAnimationCollectionView: UICollectionView {
 final class MessageListViewController: UIViewController {
     var collectionView: UICollectionView!
     var messageListLayout: MessageListLayout!
+
+    override func loadView() { view = PuckReaderView() } // nanoMuse: with VoiceOver it reads the list as messages, not as cells
 
     override func viewDidLoad() {
         super.viewDidLoad()

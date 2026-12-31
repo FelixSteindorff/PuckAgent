@@ -362,6 +362,11 @@ final class VoiceOutputPlayer: NSObject, ObservableObject {
                 return Candidate(key: entry.id, modelId: entry.model.id,
                                  label: entry.model.displayName, provider: p)
             }
+        // nanoMuse: nothing picked means the system voice, so reading a file or a selection aloud is never silent
+        if candidates.isEmpty {
+            candidates = [Candidate(key: VoiceProviderResolver.systemEntryId, modelId: VoiceProviderResolver.resolvedSystemOutputVoiceId(),
+                                    label: VoiceProviderResolver.outputModelLabel(), provider: SystemVoiceProvider.shared)]
+        }
         guard !candidates.isEmpty else { return }
         // STICKY fail-over (mirrors the agent loop): once we've moved to a model,
         // keep using it for subsequent units — only advance when IT fails. We

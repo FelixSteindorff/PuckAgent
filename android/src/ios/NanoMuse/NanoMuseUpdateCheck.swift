@@ -58,10 +58,8 @@ final class NanoMuseUpdateCheck: ObservableObject {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? ""
     }
 
-    /// "1.4.0 (123)" — what is installed, as the row's first line.
-    nonisolated static var installedLine: String {
-        build.isEmpty ? installed : "\(installed) (\(build))"
-    }
+    /// "Puck 1.1.0, build 18": what is installed, as the row's first line.
+    nonisolated static var installedLine: String { NanoMuseVersions.label(NanoMuseVersions.own) }
 
     var installedLine: String { Self.installedLine }
 

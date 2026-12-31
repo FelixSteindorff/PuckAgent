@@ -1,17 +1,14 @@
 import {
   Bot,
-  BrainCircuit,
   CalendarDays,
   Check,
   ChevronDown,
   ChevronUp,
-  Clapperboard,
   Contact as ContactIcon,
   ExternalLink,
   Eye,
   EyeOff,
   Globe,
-  Image as ImageIcon,
   KeyRound,
   Loader2,
   LogIn,
@@ -42,35 +39,32 @@ import { api } from "../api";
 import { OWN_KEY_DOCS, takePresetHint } from "../components/AllowanceWays";
 import { PageBar } from "../components/BackBar";
 import { ChatGptSignIn } from "../components/ChatGptSignIn";
+import { CaptchaHelpCard } from "../components/BrowserCaptcha";
+import { BrowserSitesCard } from "../components/BrowserSites";
 import { ConnectorsCard } from "../components/ConnectorsCard";
+import { TresorCard } from "../components/TresorCard";
 import { CloudCard } from "../components/CloudCard";
 import { Card, inputCls, primaryBtn, secondaryBtn, Toggle } from "../components/Form";
 import { ModelPicker } from "../components/ModelPicker";
-import { ModelRoles } from "../components/ModelRoles";
 import { getLocale, useT } from "../i18n";
 import type { ModelGroup } from "../model-list";
 import { useStore } from "../store";
 import {
-  CLOUD_ID,
-  CLOUD_KEY_REF,
-  CUSTOM_ID,
-  currentChoice,
   endpointChoice,
   endpointGroups,
   endpointLabel,
   endpointOf,
   handsValue,
-  mediaChoices,
-  slotValue,
-  type MediaChoice,
 } from "../models";
-import { CATALOGUE, catalogueIdFor, coversLine, editionFor, invalidateProviders, presetFor, providerName, providerNote, regionOf, unavailableLine, type Capability } from "../providers";
+import { CATALOGUE, catalogueIdFor, coversLine, invalidateProviders, providerName, providerNote, regionOf, unavailableLine, type Capability } from "../providers";
 import { modelSees, orderPresets } from "../region";
 import type { Contact, ConnectionsData, CustomEndpoint, MailboxView, ProviderPreset, SharedConnector, TestResult } from "../types";
 import { cx, relativeTime } from "../util";
 
 /** the runtime's preset for the account's model, present in `providers` while signed in */
 const CLOUD_PRESET = "nanomuse_cloud";
+/** the last entry of a model list: it opens a field to type an id */
+const OTHER_MODEL = "\u0000other";
 /** the provider tile that adds a custom endpoint to the runtime's list (#294); not a preset of the runtime's */
 const ADD_ENDPOINT = "add-endpoint";
 
@@ -101,7 +95,7 @@ export function ConnectionsScreen() {
 
   return (
     <div className="flex h-full flex-col">
-      <PageBar title={t("Connections")} description={t("What {name} can reach; keys stay in the vault on this machine.", { name })} />
+      <PageBar title={t("Connections")} description={t("What {name} can reach; keys stay in the vault on your server.", { name })} />
       <div className="flex-1 overflow-y-auto px-4 pb-8 space-y-4">
         {error && (
           <div className="rounded-2xl bg-rose-500/12 text-rose-700 dark:text-rose-300 p-3 text-[13.5px]">
@@ -115,19 +109,15 @@ export function ConnectionsScreen() {
         )}
         {data && (
           <>
-            <ModelRoles refresh={JSON.stringify([data.llm, data.endpoints])} />
-            <ModelCard data={data} onChange={load} />
-            {data.image && <MediaSlotCard slot="image" data={data} onChange={load} />}
-            {data.video && <MediaSlotCard slot="video" data={data} onChange={load} />}
             <CloudCard account={state.hub?.account ?? null} onChange={load} />
-            {data.embeddings.memory_enabled && (
-              <RecallCard data={data} onChange={load} />
-            )}
             <SearchCard data={data} onChange={load} />
             <EmailCard data={data} onChange={load} />
             <CalendarCard data={data} onChange={load} />
             <ContactsCard data={data} onChange={load} />
             <BrowserCard data={data} onChange={load} />
+            {data.browser.enabled && <BrowserSitesCard />}
+            <TresorCard />
+            {data.browser.enabled && <CaptchaHelpCard on={!!data.browser.captcha_help} onChange={load} />}
             <PhoneCard data={data} onChange={load} />
             <ConnectorsCard added={data.mcp.map((m) => m.name)} onChange={load} />
             <MCPCard data={data} onChange={load} />
@@ -140,18 +130,16 @@ export function ConnectionsScreen() {
 }
 
 // ------------------------------------------------------------------ model
+/** The first model, during setup. Afterwards everything about models is on the page *Models*. */
 export function ModelCard({
   data,
   onChange,
-  compact,
 }: {
   data: ConnectionsData;
   onChange: () => void;
-  compact?: boolean;
 }) {
   const { toast, state } = useStore();
   const t = useT();
-  const [open, setOpen] = useState(!!compact);
   const presets = data.providers;
   // the custom endpoints of the runtime's list (#294); a runtime without one offers the single
   // "custom" slot as before
@@ -273,7 +261,7 @@ export function ModelCard({
 
   // ask the endpoint what it serves; the typed model is never replaced by the answer
   useEffect(() => {
-    if (!open || adding) return;
+    if (adding) return;
     let alive = true;
     const handle = setTimeout(
       () => {
@@ -330,7 +318,7 @@ export function ModelCard({
       clearTimeout(handle);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, preset, effectiveUrl, key]);
+  }, [preset, effectiveUrl, key]);
 
   const pick = (id: string) => {
     setPreset(id);
@@ -371,7 +359,6 @@ export function ModelCard({
   useEffect(() => {
     const hint = takePresetHint();
     if (hint && presets[hint]) {
-      setOpen(true);
       pick(hint);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -436,7 +423,6 @@ export function ModelCard({
       invalidateProviders();
       toast(t("Model saved"));
       onChange();
-      if (!compact) setOpen(false);
     } catch (e) {
       toast((e as Error).message);
     } finally {
@@ -530,8 +516,7 @@ export function ModelCard({
             : `${data.llm.model || t("No model yet")}${data.llm.base_url ? ` · ${hostOf(data.llm.base_url)}` : ""}`
       }
       status={status}
-      open={open}
-      onToggle={compact ? undefined : () => setOpen(!open)}
+      open
     >
       <Field label={t("Provider")}>
         <div className="space-y-2.5">
@@ -614,21 +599,6 @@ export function ModelCard({
             onChange();
           }}
         />
-      )}
-      {ep && (
-        <Field label={t("Endpoint")}>
-          <EndpointCard
-            endpoint={ep}
-            onChange={() => {
-              invalidateProviders();
-              onChange();
-            }}
-            onModels={(list) => {
-              setModels((m) => ({ ...m, list, source: "live" }));
-              if (list.length && !typed && !list.includes(model)) setModel(list[0]);
-            }}
-          />
-        </Field>
       )}
       {needsUrl && (
         <Field
@@ -768,7 +738,7 @@ export function ModelCard({
         label={t("Hands model")}
         hint={
           p?.cloud
-            ? t("The model that looks at screens when the hands run: the phone, this computer, a page the browser cannot read. Your account's hands model is {model}; the chat model above is a different pick.", { model: handsDefault || t("none") })
+            ? t("The model that looks at screens when the hands run: the phone, your server's screen, a page the browser cannot read. Your account's hands model is {model}; the chat model above is a different pick.", { model: handsDefault || t("none") })
             : handsOnCloud
               ? t("The model that looks at screens when the hands run. This provider has no model that sees, so the hands use your account's, {model}, unless you pick one here.", { model: handsDefault || t("none") })
               : endpoints.length > (ep ? 1 : 0)
@@ -969,14 +939,6 @@ const TOOL_MODES: Array<[string, string]> = [
 ];
 
 // ------------------------------------------------------------------ endpoints of one's own (#294)
-/** what a slot is called in an endpoint's "used by" line */
-const SLOT_NAMES: Record<CustomEndpoint["slots"][number], string> = {
-  chat: "the chat model",
-  hands: "the hands",
-  image: "pictures",
-  video: "clips",
-};
-
 /**
  * The form that adds a custom OpenAI-compatible endpoint to the runtime's list: a name, the
  * address, a key of its own (or none), and the ids of its models when it does not list them
@@ -1062,714 +1024,6 @@ function AddEndpointForm({ onAdded }: { onAdded: (e: CustomEndpoint) => void }) 
         {busy ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />} {t("Add endpoint")}
       </button>
     </div>
-  );
-}
-
-/**
- * One endpoint of the list, under its tile: name and host, where its key is, the models it
- * serves and the slots that answer through it, with the ways to change it: rename, change
- * the key, retype the models, ask it for its models again, remove it. The slots that use
- * the endpoint follow a rename, a new key or a move; removing it needs the chat model
- * elsewhere first, and sets the hands, pictures or clips on it back to automatic.
- */
-function EndpointCard({
-  endpoint,
-  onChange,
-  onModels,
-}: {
-  endpoint: CustomEndpoint;
-  onChange: () => void;
-  /** the endpoint listed its models again: the chat model picker follows */
-  onModels: (list: string[]) => void;
-}) {
-  const t = useT();
-  const { toast } = useStore();
-  const [mode, setMode] = useState<"" | "rename" | "key" | "models" | "remove">("");
-  const [label, setLabel] = useState(endpoint.label);
-  const [key, setKey] = useState("");
-  const [showKey, setShowKey] = useState(false);
-  const [noKey, setNoKey] = useState(false);
-  const [typedModels, setTypedModels] = useState(endpoint.models.join(", "));
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const modelsText = endpoint.models.join(", ");
-
-  useEffect(() => {
-    setLabel(endpoint.label);
-    setTypedModels(modelsText);
-    setMode("");
-    setKey("");
-    setNoKey(false);
-    setNote(null);
-  }, [endpoint.id, endpoint.label, modelsText]);
-
-  const run = async (work: () => Promise<unknown>, done: string) => {
-    setBusy(true);
-    setNote(null);
-    try {
-      await work();
-      if (done) toast(done);
-      setMode("");
-      onChange();
-    } catch (e) {
-      setNote(t((e as Error).message));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const refresh = async () => {
-    setBusy(true);
-    setNote(null);
-    try {
-      const r = await api.refreshEndpointModels(endpoint.id);
-      if (r.source === "live") {
-        onModels(r.models);
-        toast(t("{n} models from the endpoint", { n: r.models.length }));
-        onChange();
-      } else {
-        setNote(t("The endpoint did not list its models; the saved list stands.") + (r.error ? ` ${t(r.error)}` : ""));
-      }
-    } catch (e) {
-      setNote(t((e as Error).message));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const keyLine =
-    endpoint.key_source === "vault"
-      ? t("Key in vault")
-      : endpoint.key_source === "config"
-        ? t("Key from config")
-        : endpoint.key_source === "missing"
-          ? t("Key missing from vault")
-          : t("No key");
-  const usedBy = endpoint.slots.map((s) => t(SLOT_NAMES[s])).join(getLocale() === "zh-CN" ? "、" : ", ");
-  const chatUsesIt = endpoint.slots.includes("chat");
-  const linkCls = "text-[12.5px] text-accent disabled:opacity-50";
-
-  return (
-    <div className="space-y-2 rounded-2xl border border-border p-3 text-[13px]">
-      <div>
-        <span className="font-medium text-fg">{endpointLabel(endpoint)}</span>
-        <span className="text-muted"> · {hostOf(endpoint.base_url)}</span>
-      </div>
-      <div className="text-[12px] text-muted">
-        {keyLine} · {t("{n} models", { n: endpoint.models.length })}
-        {usedBy ? ` · ${t("Used by {slots}", { slots: usedBy })}` : ""}
-      </div>
-      {mode === "" && (
-        <div className="flex flex-wrap gap-x-3 gap-y-1">
-          <button type="button" className={linkCls} disabled={busy} onClick={() => setMode("rename")}>
-            {t("Rename")}
-          </button>
-          <button type="button" className={linkCls} disabled={busy} onClick={() => setMode("key")}>
-            {t("Change key")}
-          </button>
-          <button type="button" className={linkCls} disabled={busy} onClick={() => setMode("models")}>
-            {t("Edit models")}
-          </button>
-          <button type="button" className={linkCls} disabled={busy} onClick={() => void refresh()}>
-            {busy ? <Loader2 size={12} className="inline animate-spin" /> : <RefreshCw size={12} className="inline" />} {t("Ask for its models")}
-          </button>
-          <button type="button" className={cx(linkCls, "text-rose-600 dark:text-rose-300")} disabled={busy} onClick={() => setMode("remove")}>
-            {t("Remove")}
-          </button>
-        </div>
-      )}
-      {mode === "rename" && (
-        <div className="space-y-2">
-          <input value={label} onChange={(e) => setLabel(e.target.value)} className={inputCls} placeholder={hostOf(endpoint.base_url)} autoCapitalize="off" aria-label={t("Name")} />
-          <div className="flex gap-2">
-            <button type="button" disabled={busy} className={primaryBtn} onClick={() => void run(() => api.updateEndpoint(endpoint.id, { label: label.trim() }), t("Endpoint renamed"))}>
-              {t("Save")}
-            </button>
-            <button type="button" className={secondaryBtn} onClick={() => setMode("")}>
-              {t("Cancel")}
-            </button>
-          </div>
-        </div>
-      )}
-      {mode === "key" && (
-        <div className="space-y-2">
-          <div className="relative">
-            <input
-              type={showKey ? "text" : "password"}
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              disabled={noKey}
-              className={cx(inputCls, "pr-10 disabled:opacity-50")}
-              placeholder={endpoint.key_source === "vault" ? "••••••••" : "sk-…"}
-              aria-label={t("API key")}
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-            />
-            <button type="button" onClick={() => setShowKey(!showKey)} aria-label={showKey ? t("Hide key") : t("Show key")} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-muted">
-              {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
-            </button>
-          </div>
-          <label className="inline-flex items-center gap-1.5 text-[12px] text-muted">
-            <input type="checkbox" checked={noKey} onChange={(e) => setNoKey(e.target.checked)} className="accent-accent" /> {t("No key")}
-          </label>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={busy || (!noKey && !key.trim())}
-              className={primaryBtn}
-              onClick={() => void run(() => api.updateEndpoint(endpoint.id, { api_key: noKey ? "" : key.trim() }), t("Key saved"))}
-            >
-              {t("Save")}
-            </button>
-            <button type="button" className={secondaryBtn} onClick={() => setMode("")}>
-              {t("Cancel")}
-            </button>
-          </div>
-        </div>
-      )}
-      {mode === "models" && (
-        <div className="space-y-2">
-          <input value={typedModels} onChange={(e) => setTypedModels(e.target.value)} className={inputCls} placeholder="model-a, model-b" aria-label={t("Models")} autoCapitalize="off" autoCorrect="off" spellCheck={false} />
-          <div className="text-[12px] text-muted">{t("The ids of the models this endpoint serves, separated by commas; what it lists at /models is added after them.")}</div>
-          <div className="flex gap-2">
-            <button type="button" disabled={busy} className={primaryBtn} onClick={() => void run(() => api.updateEndpoint(endpoint.id, { models: typedModels }), t("Models saved"))}>
-              {t("Save")}
-            </button>
-            <button type="button" className={secondaryBtn} onClick={() => setMode("")}>
-              {t("Cancel")}
-            </button>
-          </div>
-        </div>
-      )}
-      {mode === "remove" && (
-        <div className="space-y-2">
-          <div className="text-[12.5px] text-muted">
-            {chatUsesIt
-              ? t("The chat model answers through this endpoint; pick another chat model first.")
-              : t("Its key goes with it, and the hands, pictures or clips set on it go back to automatic.")}
-          </div>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={busy || chatUsesIt}
-              className={cx(primaryBtn, "bg-rose-600 hover:bg-rose-600/90")}
-              onClick={() => void run(() => api.removeEndpoint(endpoint.id), t("Endpoint removed"))}
-            >
-              <Trash2 size={16} /> {t("Remove")}
-            </button>
-            <button type="button" className={secondaryBtn} onClick={() => setMode("")}>
-              {t("Cancel")}
-            </button>
-          </div>
-        </div>
-      )}
-      {note && <div className="rounded-2xl bg-rose-500/12 px-3 py-2 text-[12.5px] text-rose-700 dark:text-rose-300">{note}</div>}
-    </div>
-  );
-}
-
-// ------------------------------------------------------------------ pictures and clips
-/**
- * One of the two media rows of the Models contract — *Making pictures* (`[image]`) and
- * *Making clips* (`[video]`). The value is `<provider> · <model>` as the runtime resolves it:
- * an explicit choice, else the chat provider's own model, else the account's. The picker
- * offers nanoMuse Cloud when signed in, the chat model's provider when it has the capability,
- * and every catalogue provider that has it (a key to add); nothing without it.
- */
-export function MediaSlotCard({
-  slot,
-  data,
-  onChange,
-}: {
-  slot: "image" | "video";
-  data: ConnectionsData;
-  onChange: () => void;
-}) {
-  const { toast, state } = useStore();
-  const t = useT();
-  const info = data[slot]!;
-  const cap: Capability = slot;
-  const account = state.hub?.account ?? null;
-  const signedIn = !!account?.signed_in;
-  const region = regionOf(account);
-  const locale = getLocale();
-  const cloudBaseUrl = data.providers[CLOUD_PRESET]?.base_url ?? "";
-  // the custom endpoints of the runtime's list (#294), each with its own key
-  const endpoints = data.endpoints ?? [];
-  const choices = mediaChoices(cap, {
-    signedIn,
-    chat: { provider: data.llm.provider, base_url: data.llm.base_url, cloud: !!data.llm.cloud },
-    region,
-    locale,
-    endpoints,
-  });
-  const current = currentChoice(info, cloudBaseUrl);
-  const [open, setOpen] = useState(false);
-  const [choice, setChoice] = useState(current);
-  const [model, setModel] = useState(info.model);
-  const [baseUrl, setBaseUrl] = useState(info.base_url);
-  const [key, setKey] = useState("");
-  const [showKey, setShowKey] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [models, setModels] = useState<{ list: string[]; more: string[]; source: "live" | "catalogue" | "loading" }>({ list: [], more: [], source: "catalogue" });
-
-  useEffect(() => {
-    setChoice(current);
-    setModel(info.model);
-    setBaseUrl(info.base_url);
-    setKey("");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [info]);
-
-  const chosen = choices.find((c) => c.value === choice) ?? null;
-  const entry = chosen?.entry ?? null;
-  const edition = entry ? editionFor(entry, region) : null;
-  // an endpoint of the list, chosen by id: its address and key are the runtime's to look up
-  const own = endpoints.find((e) => endpointChoice(e.id) === choice) ?? null;
-  const endpointUrl = choice === CLOUD_ID ? cloudBaseUrl : own ? own.base_url : choice === CUSTOM_ID ? baseUrl.trim() : (edition?.base_url ?? "");
-  // the key the slot would use: one typed here, the one saved for this very provider, the
-  // chat model's on its own host, the account's on nanoMuse Cloud
-  const keySaved = current === choice && current !== "" && (info.key_source === "vault" || info.key_source === "config");
-  const needsKey = !!chosen?.needsKey && !key && !keySaved;
-  const defaultModel = choice === CLOUD_ID ? (models.list[0] ?? "") : (entry?.defaults[slot] ?? "");
-
-  // the endpoint's picture or clip models, when it lists any
-  useEffect(() => {
-    if (!open || !choice || (choice !== CLOUD_ID && !endpointUrl)) {
-      setModels({ list: [], more: [], source: "catalogue" });
-      return;
-    }
-    let alive = true;
-    const handle = setTimeout(
-      () => {
-        setModels((m) => ({ ...m, source: "loading" }));
-        api
-          .llmModels(
-            choice === CLOUD_ID
-              ? { preset: CLOUD_PRESET }
-              : own
-                ? { endpoint: own.id }
-                : { preset: entry ? presetFor(entry.id) : "", base_url: endpointUrl, api_key: key || undefined },
-          )
-          .then((r) => {
-            if (!alive) return;
-            const list = (slot === "image" ? r.image_models : r.video_models) ?? [];
-            const more = (slot === "image" ? r.image_catalog : r.video_catalog) ?? [];
-            setModels({ list: list.filter((m) => !more.includes(m)), more, source: r.source });
-          })
-          .catch(() => alive && setModels({ list: [], more: [], source: "catalogue" }));
-      },
-      key ? 600 : 150,
-    );
-    return () => {
-      alive = false;
-      clearTimeout(handle);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, choice, endpointUrl, key]);
-
-  const title = slot === "image" ? t("Making pictures") : t("Making clips");
-  const subtitle = slot === "image" ? t("Portraits of your Puck.") : t("Short clips of your Puck.");
-  const value = slotValue(info, locale, CATALOGUE, endpoints);
-  const sentence = unavailableLine(t, cap, region, locale);
-  const status = !info.effective_provider
-    ? { text: t("Not set up"), tone: "warn" }
-    : info.effective_source === "cloud"
-      ? { text: t("Your account"), tone: "ok" }
-      : info.effective_source === "chat"
-        ? { text: t("The chat model's provider"), tone: "ok" }
-        : { text: t("Your key"), tone: "ok" };
-  const save = async () => {
-    setSaving(true);
-    try {
-      if (!choice) {
-        await api.setMedia(slot, { provider: "", model: "", base_url: "", api_key: "" });
-      } else if (choice === CLOUD_ID) {
-        await api.setMedia(slot, { provider: "openai", base_url: cloudBaseUrl, model: model.trim(), api_key: CLOUD_KEY_REF });
-      } else if (own) {
-        // an endpoint of the list lends the slot its address and key, by id
-        await api.setMedia(slot, { endpoint: own.id, model: model.trim() });
-      } else if (choice === CUSTOM_ID) {
-        await api.setMedia(slot, { provider: "openai", base_url: baseUrl.trim(), model: model.trim(), api_key: key ? key : null });
-      } else {
-        // the chat provider's own slot rides on the chat key: an empty key here says so
-        await api.setMedia(slot, { provider: choice, base_url: "", model: model.trim(), api_key: key ? key : chosen?.group === "chat" ? "" : null });
-      }
-      setKey("");
-      invalidateProviders();
-      toast(t("Saved"));
-      onChange();
-      setOpen(false);
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const groupTitle = (g: MediaChoice["group"]) =>
-    g === "cloud" ? t("Your account") : g === "chat" ? t("The chat model's provider") : g === "endpoints" ? t("Your endpoints") : t("Add a provider");
-  const groups = (["cloud", "chat", "endpoints", "add"] as const).map((g) => ({ g, items: choices.filter((c) => c.group === g) })).filter((x) => x.items.length);
-  const vaultName = slot === "image" ? "IMAGE_API_KEY" : "VIDEO_API_KEY";
-
-  return (
-    <Card
-      icon={slot === "image" ? <ImageIcon size={19} /> : <Clapperboard size={19} />}
-      title={title}
-      summary={value || sentence}
-      status={status}
-      open={open}
-      onToggle={() => setOpen(!open)}
-    >
-      <p className="text-[12.5px] text-muted">{subtitle}</p>
-      <Field label={t("Provider")} hint={!value && !choice ? sentence : undefined}>
-        <select
-          value={choice}
-          onChange={(e) => {
-            setChoice(e.target.value);
-            setModel("");
-            setKey("");
-          }}
-          className={cx(inputCls, "text-fg")}
-        >
-          <option value="">{t("Automatic")}</option>
-          {groups.map(({ g, items }) => (
-            <optgroup key={g} label={groupTitle(g)}>
-              {items.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.value === CUSTOM_ID ? t("Other OpenAI-compatible endpoint") : c.label}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-        {value && <p className="mt-1.5 text-[12px] text-muted">{t("Currently {value}", { value })}</p>}
-        {!value && !choice && (
-          <button type="button" className="mt-1.5 inline-flex items-center gap-1 text-[12.5px] text-accent" onClick={() => setChoice(choices.find((c) => c.group === "add")?.value ?? "")}>
-            <Plus size={13} /> {t("Add a provider")}
-          </button>
-        )}
-        {entry && (
-          <p className="mt-1.5 text-[12px] text-muted">
-            <span className="font-medium text-fg">{providerName(entry, locale)}</span> · {coversLine(t, entry.capabilities)}
-            {". "}
-            {providerNote(entry, locale)}
-          </p>
-        )}
-      </Field>
-      {choice === CUSTOM_ID && (
-        <Field label={t("Base URL")} hint={t("The endpoint that serves /images/generations, for example https://host/v1.")}>
-          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className={inputCls} placeholder="https://host/v1" inputMode="url" autoCapitalize="off" />
-        </Field>
-      )}
-      {choice && (
-        <StudioModelPick
-          label={slot === "image" ? t("Picture model") : t("Clip model")}
-          provider={choice === CLOUD_ID ? "Puck Server" : choice === CUSTOM_ID ? hostOf(baseUrl) || t("Other OpenAI-compatible endpoint") : (chosen?.label ?? choice)}
-          value={model}
-          options={models.list}
-          more={models.more}
-          onChange={setModel}
-          other={choice !== CLOUD_ID || !!account?.any_model}
-          placeholder={defaultModel || undefined}
-        />
-      )}
-      {choice && choice !== CLOUD_ID && chosen?.group !== "chat" && !own && (
-        <Field
-          label={t("API key")}
-          hint={keySaved ? t("A key is in the vault. Leave blank to keep it.") : t("Stored encrypted in the vault as {name}.", { name: vaultName })}
-        >
-          <div className="relative">
-            <input
-              type={showKey ? "text" : "password"}
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              aria-label={t("API key")}
-              className={cx(inputCls, "pr-10")}
-              placeholder={keySaved ? "••••••••" : (entry?.key_hint || "sk-…")}
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-            />
-            <button type="button" onClick={() => setShowKey(!showKey)} aria-label={showKey ? t("Hide key") : t("Show key")} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-muted">
-              {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
-            </button>
-          </div>
-          {edition?.key_url && (
-            <a href={edition.key_url} target="_blank" rel="noreferrer" className="mt-1.5 inline-flex items-center gap-1 text-[12px] text-accent">
-              {t("Get a key from {vendor}", { vendor: entry ? providerName(entry, locale) : "" })} <ExternalLink size={12} />
-            </a>
-          )}
-        </Field>
-      )}
-      {chosen?.group === "chat" && <p className="text-[12px] text-muted">{t("Uses the chat model's key.")}</p>}
-      {own && <p className="text-[12px] text-muted">{t("Uses the key saved with this endpoint.")}</p>}
-      <div className="flex gap-2 pt-1">
-        <button type="button" disabled={saving || needsKey || (choice === CUSTOM_ID && !baseUrl.trim())} onClick={() => void save()} className={primaryBtn}>
-          {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />} {t("Save")}
-        </button>
-      </div>
-    </Card>
-  );
-}
-
-// ------------------------------------------------------------------ recall by meaning
-/**
- * Memories embedded once, the message embedded per turn, the closest fused with the keyword
- * hits — so "写邮件给房东" finds "the landlord is Bob Li". Works with the model's own endpoint
- * when it has /embeddings (OpenAI, Ollama, most gateways); DeepSeek has none, so this card is
- * where an Ollama next door gets pointed at.
- */
-export function RecallCard({
-  data,
-  onChange,
-}: {
-  data: ConnectionsData;
-  onChange: () => void;
-}) {
-  const { toast } = useStore();
-  const t = useT();
-  const e = data.embeddings;
-  const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState(e.mode);
-  const [own, setOwn] = useState(!!e.base_url);
-  const [baseUrl, setBaseUrl] = useState(e.base_url);
-  const [model, setModel] = useState(e.model);
-  const [key, setKey] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [test, setTest] = useState<TestResult | null>(null);
-  const [testing, setTesting] = useState(false);
-
-  useEffect(() => {
-    setMode(e.mode);
-    setOwn(!!e.base_url);
-    setBaseUrl(e.base_url);
-    setModel(e.model);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.embeddings]);
-
-  const status =
-    e.mode === "off"
-      ? { text: t("Off"), tone: "off" }
-      : e.available === true
-        ? { text: t("On"), tone: "ok" }
-        : e.available === false
-          ? {
-              text: e.mode === "on" ? t("Not reachable") : t("By keyword"),
-              tone: "warn",
-            }
-          : { text: t("Not tried yet"), tone: "off" };
-  const summary =
-    e.mode === "off"
-      ? t("Keyword recall only")
-      : e.available === true
-        ? t("{model} · {n} of {total} memories indexed", {
-            model: e.model || e.default_model,
-            n: e.indexed,
-            total: e.total,
-          })
-        : e.available === false
-          ? e.reason
-          : t("{model} at {host}", {
-              model: e.model || e.default_model,
-              host: hostOf(e.effective_base_url),
-            });
-
-  const save = async () => {
-    setSaving(true);
-    setTest(null);
-    try {
-      await api.setEmbeddings({
-        mode,
-        base_url: own ? baseUrl.trim() : "",
-        model: model.trim(),
-        api_key: own ? (key ? key : undefined) : "",
-      });
-      setKey("");
-      toast(t("Saved"));
-      onChange();
-    } catch (err) {
-      toast((err as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-  const runTest = async () => {
-    setTesting(true);
-    try {
-      setTest(await api.testEmbeddings());
-      onChange();
-    } catch (err) {
-      setTest({ ok: false, error: (err as Error).message });
-    } finally {
-      setTesting(false);
-    }
-  };
-  const chip = (on: boolean) =>
-    cx(
-      "rounded-full px-3 py-1.5 text-[13px] border",
-      on
-        ? "border-accent bg-accent/10 text-accent font-medium"
-        : "border-border text-muted",
-    );
-
-  return (
-    <Card
-      icon={<BrainCircuit size={19} />}
-      title={t("Recall by meaning")}
-      summary={summary}
-      status={status}
-      open={open}
-      onToggle={() => setOpen(!open)}
-    >
-      <p className="text-[12.5px] text-muted leading-snug">
-        {t(
-          "Memories are embedded once and a message finds the ones that mean the same thing, in any language: “写邮件给房东” finds “the landlord is Bob Li”. Keyword recall stays; the two are fused.",
-        )}
-      </p>
-      <Field
-        label={t("Mode")}
-        hint={t(
-          "Auto uses the model's endpoint when it has embeddings and falls back to keywords when it does not. On insists and warns. Off: keywords only.",
-        )}
-      >
-        <div className="flex gap-1.5">
-          {(["auto", "on", "off"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setMode(m)}
-              className={chip(mode === m)}
-            >
-              {m === "auto" ? t("Auto") : m === "on" ? t("On") : t("Off")}
-            </button>
-          ))}
-        </div>
-      </Field>
-      {mode !== "off" && (
-        <>
-          <Field
-            label={t("Endpoint")}
-            hint={
-              own
-                ? t(
-                    "Any OpenAI-compatible /embeddings: Ollama with an embedding model pulled, OpenAI, a gateway.",
-                  )
-                : t(
-                    "The model's endpoint and key. DeepSeek has no embeddings; pick another endpoint.",
-                  )
-            }
-          >
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                onClick={() => setOwn(false)}
-                className={chip(!own)}
-              >
-                {t("Same as the model")}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOwn(true);
-                  if (!baseUrl) setBaseUrl("http://127.0.0.1:11434/v1");
-                }}
-                className={chip(own)}
-              >
-                {t("Another endpoint")}
-              </button>
-            </div>
-          </Field>
-          {own && (
-            <>
-              <Field label={t("Base URL")}>
-                <input
-                  value={baseUrl}
-                  onChange={(ev) => setBaseUrl(ev.target.value)}
-                  className={inputCls}
-                  placeholder="http://127.0.0.1:11434/v1"
-                  inputMode="url"
-                />
-              </Field>
-              <Field
-                label={t("API key")}
-                hint={
-                  e.key_source === "vault"
-                    ? t("A key is in the vault. Leave blank to keep it.")
-                    : t(
-                        "Stored encrypted in the vault as EMBEDDINGS_API_KEY. Ollama needs none.",
-                      )
-                }
-              >
-                <input
-                  type="password"
-                  value={key}
-                  onChange={(ev) => setKey(ev.target.value)}
-                  className={inputCls}
-                  placeholder={e.key_source === "vault" ? "••••••••" : "sk-…"}
-                  autoComplete="off"
-                />
-              </Field>
-            </>
-          )}
-          <Field
-            label={t("Embedding model")}
-            hint={t(
-              "Blank uses the endpoint's default: {model}. On Ollama: ollama pull qwen3-embedding:0.6b (reads Chinese and English).",
-              { model: e.default_model },
-            )}
-          >
-            <input
-              value={model}
-              onChange={(ev) => setModel(ev.target.value)}
-              className={inputCls}
-              placeholder={e.default_model}
-              autoComplete="off"
-            />
-          </Field>
-        </>
-      )}
-      <div className="flex gap-2 pt-1">
-        <button
-          type="button"
-          disabled={saving || (own && !/^https?:\/\//.test(baseUrl.trim()))}
-          onClick={() => void save()}
-          className={primaryBtn}
-        >
-          {saving ? (
-            <Loader2 size={16} className="animate-spin" />
-          ) : (
-            <Check size={16} />
-          )}{" "}
-          {t("Save")}
-        </button>
-        <button
-          type="button"
-          disabled={testing || e.mode === "off"}
-          onClick={() => void runTest()}
-          className={secondaryBtn}
-        >
-          {testing ? (
-            <Loader2 size={16} className="animate-spin" />
-          ) : (
-            <Plug size={16} />
-          )}{" "}
-          {t("Test")}
-        </button>
-      </div>
-      {test && (
-        <TestLine
-          result={test}
-          okText={t("{model} · {dims} dims · {n} memories indexed · {ms} ms", {
-            model: test.model ?? "",
-            dims: test.dims ?? 0,
-            n: test.indexed ?? 0,
-            ms: test.ms ?? 0,
-          })}
-        />
-      )}
-    </Card>
   );
 }
 
@@ -2823,7 +2077,7 @@ export function CalendarCard({
                       .replace(/^_+|_+$/g, "") || "NAME",
                 }) +
                 " " +
-                t("Puck fetches whatever address you put here, from this machine; only paste links you trust.")
+                t("Your server fetches whatever address you put here; only paste links you trust.")
               }
             >
               <input
@@ -3201,7 +2455,7 @@ export function ContactsCard({
                     .replace(/^_+|_+$/g, "") || "NAME",
               }) +
               " " +
-              t("Puck fetches whatever address you put here, from this machine; only paste links you trust.")
+              t("Your server fetches whatever address you put here; only paste links you trust.")
             }
           >
             <input
@@ -3393,43 +2647,17 @@ function PhoneCard({
   data: ConnectionsData;
   onChange: () => void;
 }) {
-  const { toast } = useStore();
+  const { toast, setTab } = useStore();
   const t = useT();
   const g = data.gui;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [model, setModel] = useState(g.model);
-  const [baseUrl, setBaseUrl] = useState(g.base_url);
-  const [apiKey, setApiKey] = useState("");
-  const [result, setResult] = useState<TestResult | null>(null);
-  useEffect(() => {
-    setModel(g.model);
-    setBaseUrl(g.base_url);
-  }, [g.model, g.base_url]);
 
   const flip = async () => {
     setBusy(true);
     try {
       await api.setGui({ enabled: !g.enabled });
       onChange();
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const save = async () => {
-    setBusy(true);
-    setResult(null);
-    try {
-      await api.setGui({
-        model: model.trim(),
-        base_url: baseUrl.trim(),
-        ...(apiKey ? { api_key: apiKey.trim() } : {}),
-      });
-      setApiKey("");
-      onChange();
-      setResult(await api.testGui());
     } catch (e) {
       toast((e as Error).message);
     } finally {
@@ -3585,63 +2813,9 @@ function PhoneCard({
           )}
         </div>
       )}
-      <div className="text-[12px] text-muted leading-snug">
-        {t(
-          "The operator's model looks at screens step by step: a small, fast model that takes pictures. The Hands model row under Chat model picks one on the same endpoint and key; the fields here are for a different endpoint. Empty = {model}.",
-          { model: g.default_model || t("the chat model") },
-        )}
-      </div>
-      <Field label={t("Model")}>
-        <input
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          placeholder={g.default_model || t("same as the chat model")}
-          className={inputCls}
-        />
-      </Field>
-      <Field label={t("Base URL")}>
-        <input
-          value={baseUrl}
-          onChange={(e) => setBaseUrl(e.target.value)}
-          placeholder={t("same as the chat model")}
-          className={inputCls}
-        />
-      </Field>
-      <Field
-        label={t("API key")}
-        hint={
-          g.key_source === "vault"
-            ? t("A key is in the vault; leave empty to keep it.")
-            : g.key_source === "config"
-              ? t("Set in config.toml.")
-              : t("Leave empty to use the main model's key.")
-        }
-      >
-        <input
-          type="password"
-          value={apiKey}
-          onChange={(e) => setApiKey(e.target.value)}
-          placeholder="sk-…"
-          className={inputCls}
-          autoComplete="off"
-        />
-      </Field>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void save()}
-        className={primaryBtn}
-      >
-        {busy ? (
-          <Loader2 size={16} className="animate-spin" />
-        ) : (
-          <Check size={16} />
-        )}
-        {t("Save and test")}
+      <button type="button" onClick={() => setTab("models")} className="text-[13px] text-accent underline">
+        {t("The model for using screens: {model}. Change it under Models.", { model: g.effective_model || g.model || g.default_model || t("the chat model") })}
       </button>
-      {result && (
-        <TestLine result={result} okText={t("The operator's model answers.")} />
-      )}
     </Card>
   );
 }
@@ -3683,6 +2857,8 @@ export function MCPCard({
   const [envText, setEnvText] = useState("");
   const [headers, setHeaders] = useState<Array<{ name: string; value: string }>>([]);
   const [risk, setRisk] = useState("moderate");
+  const [publicSource, setPublicSource] = useState(false);
+  const [whenAsked, setWhenAsked] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
   const add = async () => {
@@ -3703,11 +2879,15 @@ export function MCPCard({
         url: url.trim() || null,
         headers: Object.fromEntries(headers.map((h) => [h.name.trim(), h.value.trim()])),
         risk,
+        public_source: publicSource && !whenAsked,
+        only_when_asked: whenAsked,
       });
       setName("");
       setCommand("");
       setUrl("");
       setEnvText("");
+      setPublicSource(false);
+      setWhenAsked(false);
       setHeaders([]);
       setAdding(false);
       toast(t("Server connected"));
@@ -3806,6 +2986,8 @@ export function MCPCard({
                 <div className="text-[11.5px] text-muted truncate">
                   {m.builtin ? t("clipboard, notifications, calendar, contacts, location, alarms, photos") : (m.url ?? [m.command, ...m.args].join(" "))} ·{" "}
                   {t("{n} tools", { n: m.tools })} · {t(m.risk)}
+                  {m.public_source && ` · ${t("public content")}`}
+                  {m.only_when_asked && ` · ${t("only when you ask")}`}
                   {!m.from_app && !m.builtin && ` · ${t("from config.toml")}`}
                 </div>
                 {(m.env?.length ?? 0) > 0 && (
@@ -3867,7 +3049,7 @@ export function MCPCard({
               <div className="min-w-0 flex-1">
                 <div className="text-[13.5px] font-medium truncate">{c.label || c.id}</div>
                 <div className="text-[11.5px] text-muted truncate">
-                  {t("Connected on {device}; sign in here to use it on this device", { device: c.device || c.device_id })}
+                  {t("Connected on {device}; sign in here to use it on your server", { device: c.device || c.device_id })}
                   {c.url ? ` · ${c.url}` : ""}
                 </div>
               </div>
@@ -4002,6 +3184,12 @@ export function MCPCard({
               ))}
             </div>
           </Field>
+          <Toggle label={t("Its tools only return public content")}
+            hint={t("Links from it open without a question, and the Feed looks there for new finds. Leave this off for mail, calendars, notes or anything personal.")}
+            checked={publicSource && !whenAsked} onChange={setPublicSource} disabled={busy !== null || whenAsked} />
+          <Toggle label={t("Only when I ask for it in the chat")}
+            hint={t("Routines, goals, reminders and the Feed cannot use its tools. What a chat learns from them stays in that chat: it is not remembered, posted or passed on unless you say so.")}
+            checked={whenAsked} onChange={setWhenAsked} disabled={busy !== null} />
           {newServer && review.choice && <Toggle label={t("Follow the new server’s only text resource")}
             hint={t("If it offers exactly one readable resource, your model can review changes and message you. With several resources, choose what to follow in Feed.")}
             checked={review.choice.enabled} onChange={review.setEnabled} disabled={busy !== null} />}
@@ -4179,84 +3367,6 @@ function VaultCard({
 }
 
 // ------------------------------------------------------------------ bits
-/** one of the studio's two model pickers: the endpoint's candidates when it lists any, a
- *  free field otherwise; the empty choice leaves the pick to the runtime */
-const OTHER_MODEL = "\u0000other";
-
-/**
- * A model from the list, or one typed by its id when `other` (the list's last entry opens
- * the field). The list is the picker of the Models contract (`ModelPicker`): one group
- * named after the provider with its catalogue default first, or on nanoMuse Cloud the menu
- * and the account's other models as two groups; each folds past eight rows, and a search
- * field appears once the rows pass eight in all.
- */
-function StudioModelPick({
-  label,
-  provider,
-  value,
-  options,
-  more = [],
-  onChange,
-  other = true,
-  placeholder,
-}: {
-  label: string;
-  /** the provider's name, for the group's title and the button's `<provider> · <model>` */
-  provider: string;
-  value: string;
-  options: string[];
-  /** a second group — on nanoMuse Cloud, the other models under the Cloud key a member may use */
-  more?: string[];
-  onChange: (v: string) => void;
-  other?: boolean;
-  /** what "Automatic" means for this provider: the catalogue's default model */
-  placeholder?: string;
-}) {
-  const t = useT();
-  const listed = options.includes(value) || more.includes(value);
-  const [typing, setTyping] = useState(false);
-  const automatic = placeholder ? t("Automatic · {model}", { model: placeholder }) : t("Automatic");
-  const asRows = (ids: string[]) => ids.map((id) => ({ id, name: id }));
-  const groups: ModelGroup[] = more.length
-    ? [
-        { key: "menu", label: t("Menu"), rows: asRows(options), ...(placeholder ? { default: placeholder } : {}) },
-        { key: "more", label: t("More models on your account"), rows: asRows(more) },
-      ]
-    : [{ key: "list", label: provider, rows: asRows(options), ...(placeholder ? { default: placeholder } : {}) }];
-  const current = value && listed ? { group: options.includes(value) ? groups[0].key : "more", id: value } : undefined;
-  return (
-    <div className="block text-[12.5px] text-muted">
-      <span className="block mb-1">{label}</span>
-      {(options.length || more.length) && (listed || !value) && !typing ? (
-        <ModelPicker
-          label={label}
-          text={value ? `${provider} · ${value}` : automatic}
-          heads={[{ value: "", label: automatic }]}
-          headValue={value ? undefined : ""}
-          groups={groups}
-          current={current}
-          onHead={() => onChange("")}
-          onPick={(_group, row) => onChange(row.id)}
-          tail={other ? t("Other model…") : undefined}
-          onTail={() => {
-            setTyping(true);
-            onChange("");
-          }}
-        />
-      ) : (
-        <input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={automatic}
-          aria-label={label}
-          className={cx(inputCls, "text-fg")}
-          spellCheck={false}
-        />
-      )}
-    </div>
-  );
-}
-
 /** The "(how)" at the end of an unavailable line: the guide to one's own key. */
 function OwnKeyHow() {
   const t = useT();

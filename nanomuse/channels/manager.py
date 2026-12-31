@@ -30,6 +30,7 @@ from nanomuse.channels.feishu import FeishuChannel
 from nanomuse.channels.store import ChannelSettingsStore, PairingStore
 from nanomuse.channels.telegram import TelegramChannel
 from nanomuse.channels.wecom import WeComChannel
+from nanomuse.confirm import ConfirmNeeded
 from nanomuse.logger import logger
 from nanomuse.server.events import new_id
 
@@ -37,10 +38,10 @@ if TYPE_CHECKING:
     from nanomuse.server.service import MuseService
 
 CHANNEL_TYPES: tuple[type[Channel], ...] = (
+    TelegramChannel,  # the order the apps show them in
     FeishuChannel,
     DingTalkChannel,
     WeComChannel,
-    TelegramChannel,
 )
 
 ALLOW_WORDS = frozenset(
@@ -71,6 +72,7 @@ _SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 _TOOL_LABELS = {
     "web_search": ("Searching the web", "正在搜索"),
     "web_fetch": ("Reading a web page", "正在读网页"),
+    "weather": ("Looking up the weather", "正在查天气"),
     "files": ("Working with files", "正在处理文件"),
     "shell": ("Running a command", "正在运行命令"),
     "python_execute": ("Running Python", "正在运行 Python"),
@@ -397,7 +399,11 @@ class ChannelManager(ChannelBus):
     ) -> None:
         key = key or _delivery_key(channel, chat_id)
         label = self.types[channel].label
-        ok = self.svc.decide(approval_id, approved, "once", f"from {label}")
+        try:
+            ok = self.svc.decide(approval_id, approved, f"from {label}", on=label)
+        except ConfirmNeeded as exc:
+            await self._send(channel, chat_id, str(exc))  # it keeps waiting, a no works here
+            return
         asks = self._asks.get(key)
         if asks and approval_id in asks:
             asks.remove(approval_id)

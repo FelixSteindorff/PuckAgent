@@ -6392,6 +6392,7 @@ class ChatViewModel(
             override suspend fun finish(sessionId: String, id: String, task: io.github.nanomuse.sync.RemoteChatBridge.Task) {
                 nmAppendAssistantLine(sessionId, task.text)
                 val savedId = _messages.value.lastOrNull()?.id
+                if (savedId != null) io.github.nanomuse.pictures.KnownPictures.remember(context, sessionId, savedId, task.pictures)
                 _messages.value = _messages.value.filterNot { it.id == "nm_remote_$id" }.map {
                     if (it.id == savedId) it.copy(toolBlocks = task.blocks, error = if (task.failed) task.text else null) else it
                 }

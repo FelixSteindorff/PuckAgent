@@ -17,6 +17,8 @@ from pydantic import Field
 from nanomuse import __version__
 from nanomuse.config import SearchSettings
 from nanomuse.links import find_links, may_redirect, page_links
+from nanomuse.page_date import date_line
+from nanomuse.permissions import Kind
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.search import WebSearchProvider
 from nanomuse.tools.base import BaseTool, CallAssessment, int_arg
@@ -33,6 +35,16 @@ def host_of(url: str) -> str | None:
     except ValueError:
         return None
     return host.lower() if host else None
+
+
+def at_home(host: str) -> bool:
+    """Whether every address of ``host`` lies in a network of one's own. A name nobody can
+    resolve is somewhere else."""
+    try:
+        found = {info[4][0] for info in socket.getaddrinfo(host, None)}
+    except (OSError, UnicodeError):
+        return False
+    return bool(found) and all(_is_private_host(str(address)) for address in found)
 
 
 def _is_private_host(host: str) -> bool:
@@ -167,6 +179,7 @@ class WebSearch(BaseTool):
         return CallAssessment(
             # the query goes to the search service: a public fetch, not a read
             risk=RiskLevel.MODERATE,
+            kind=Kind.READ,
             egress=destinations is not None,
             egress_target=destinations,
             egress_configured=configured,
@@ -195,7 +208,7 @@ class WebFetch(BaseTool):
     name: str = "web_fetch"
     description: str = (
         "Fetch a public web page or API (HTTP GET only) and return its readable content as "
-        "markdown/text (HTML is converted, JSON is pretty-printed). Use for reading articles, docs, "
+        "markdown/text (HTML is converted, JSON is pretty-printed), with the day it was published when the page says so. Use for reading articles, docs, "
         "prices, schedules. Pass an address exactly as a search result, a page or the user gave "
         "it; one you change or make up may not be opened."
     )
@@ -216,6 +229,7 @@ class WebFetch(BaseTool):
         norm_url = url if not url or "://" in url else "https://" + url
         return CallAssessment(
             risk=RiskLevel.MODERATE,
+            kind=Kind.READ,
             egress=True,
             egress_target=host_of(norm_url),
             reads_address=norm_url or None,
@@ -244,12 +258,13 @@ class WebFetch(BaseTool):
         ctype = resp.headers.get("content-type", "")
         # parsing a page of a few megabytes takes seconds; off the loop so the server
         # keeps answering meanwhile
-        text, links = await asyncio.to_thread(_read, resp, ctype)
+        text, links, dated = await asyncio.to_thread(_read, resp, ctype)
         if resp.status_code >= 400:
             return ToolResult(output=text[:max_chars], error=f"HTTP {resp.status_code}")
         if len(text) > max_chars:
             text = text[:max_chars] + f"\n... [truncated, {len(text)} chars total]"
-        return ToolResult(output=f"URL: {resp.url}\nContent-Type: {ctype}\n\n{text}", links=links)
+        head = f"URL: {resp.url}\nContent-Type: {ctype}" + (f"\n{dated}" if dated else "")
+        return ToolResult(output=f"{head}\n\n{text}", links=links)
 
 
 _ESCAPED = re.compile(r"\\([^\w\s])")
@@ -260,16 +275,17 @@ def _is_html(resp: httpx.Response, ctype: str) -> bool:
     return "html" in ctype or start.startswith(("<!doctype html", "<html"))
 
 
-def _read(resp: httpx.Response, ctype: str) -> tuple[str, list[str]]:
-    """The readable text and the addresses the page names or links to."""
+def _read(resp: httpx.Response, ctype: str) -> tuple[str, list[str], str]:
+    """The readable text, the addresses the page names or links to, and the line with its date."""
     text = _to_text(resp, ctype)
     address = str(resp.url)
     if "json" not in ctype and _is_html(resp, ctype):
         # the addresses written out as text count like the links; html2text puts a backslash
         # in front of some punctuation, which is not part of them
         written = find_links(_ESCAPED.sub(r"\1", text))
-        return text, [address, *written, *page_links(resp.text, address)]
-    return text, [address, *find_links(resp.text.replace("\\/", "/"))]
+        links = [address, *written, *page_links(resp.text, address)]
+        return text, links, date_line(resp.text, address)
+    return text, [address, *find_links(resp.text.replace("\\/", "/"))], ""
 
 
 def _to_text(resp: httpx.Response, ctype: str) -> str:

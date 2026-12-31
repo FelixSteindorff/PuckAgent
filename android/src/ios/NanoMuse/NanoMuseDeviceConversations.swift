@@ -91,6 +91,7 @@ final class NanoMuseDeviceConversations: ObservableObject {
         let reason: String
         let expires: Date
         let declineScope: String?
+        var covers: String?
     }
 
     @Published private(set) var chats: [Chat] = []
@@ -352,7 +353,7 @@ final class NanoMuseDeviceConversations: ObservableObject {
                 let target = turn.alternate ?? row.destination
                 let scope = question.grantTarget.map { NanoMuseDeclineNotes.scope("device", target.id, question.risk.lowercased(), "task:\($0.identity)") }
                 snapshot.approvals.append(Approval(id: question.id, preview: question.preview, reason: question.reason,
-                                                   expires: Date().addingTimeInterval(TimeInterval(seconds)), declineScope: scope))
+                                                   expires: Date().addingTimeInterval(TimeInterval(seconds)), declineScope: scope, covers: question.covers))
             }
         case "approval_result":
             if let id = body["approval_id"] as? String { snapshot.approvals.removeAll { $0.id == id } }

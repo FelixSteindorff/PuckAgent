@@ -61,6 +61,9 @@ final class NanoMuseSync: ObservableObject {
         var mime: String
         var size: Int
         var sha256: String?
+        /// A recording of a voice message: its length, and whether it was deleted.
+        var seconds: Double?
+        var gone: Bool?
     }
 
     /// A pulled text that could not be written yet (its chat was running a turn here).
@@ -108,6 +111,10 @@ final class NanoMuseSync: ObservableObject {
         /// C10: the local session the Chat tab showed when this account was last signed in, so
         /// the same chat is the main one again when it comes back.
         var mainSession: String?
+        /// The person's thumbs on replies, and those the relay has not heard of yet.
+        var votes = NanoMuseReplyVotes()
+        /// Message id → the addresses in it a picture may be loaded from without being asked (PuckPictures).
+        var pictures: [String: [String]] = [:]
 
         init(account: String = "") {
             self.account = account
@@ -128,6 +135,8 @@ final class NanoMuseSync: ObservableObject {
             remoteMids = try c.decodeIfPresent([String: String].self, forKey: .remoteMids) ?? [:]
             deferred = try c.decodeIfPresent([Pending].self, forKey: .deferred) ?? []
             mainSession = try c.decodeIfPresent(String.self, forKey: .mainSession)
+            votes = try c.decodeIfPresent(NanoMuseReplyVotes.self, forKey: .votes) ?? NanoMuseReplyVotes()
+            pictures = try c.decodeIfPresent([String: [String]].self, forKey: .pictures) ?? [:]
         }
     }
 
@@ -323,6 +332,7 @@ final class NanoMuseSync: ObservableObject {
         if store.account == account {
             generation += 1
             store = Store(account: account)
+            NanoMuseFeedback.shared.show([:])
             workingToSend = [:]
             pushDebounce?.cancel()
         }
@@ -733,12 +743,54 @@ final class NanoMuseSync: ObservableObject {
                 guard generation == epoch else { return }
                 try await pushChanges(token: token)
                 guard generation == epoch else { return }
+                try await pushVotes(token: token)
+                guard generation == epoch else { return }
                 lastError = nil
                 sendWorking()
             } catch {
                 if generation == epoch { note(error) }
             }
         }
+    }
+
+    /// The person rated a reply here: kept, and told to the other devices with the next push.
+    func rate(_ mid: String, _ vote: NanoMuseReplyVotes.Vote?) {
+        load()
+        store.votes.set(mid, vote)
+        save()
+        schedulePush()
+    }
+
+    /// What the server said about the pictures of an answer; nothing when it is an older one.
+    func learnPictures(_ raw: Any?, of mid: String) {
+        guard !mid.isEmpty, let list = raw as? [String], !list.isEmpty else { return }
+        load()
+        guard store.pictures[mid.lowercased()] != list else { return }
+        store.pictures[mid.lowercased()] = list
+        save()
+    }
+
+    func pictures(of mid: String) -> [String] {
+        if !loaded { load() }
+        return store.pictures[mid.lowercased()] ?? []
+    }
+
+    /// The thumbs, after the texts they belong to. A relay before 0.36 has no such call and takes none.
+    private func pushVotes(token: String) async throws {
+        let epoch = generation
+        let votes = store.votes.next
+        guard !votes.isEmpty else { return }
+        var unknown = Set<String>()
+        do {
+            let reply = try await NanoMuseCloud.call("POST", "/v1/sync/feedback", body: [
+                "device": NanoMuseHub.shared.deviceId,
+                "feedback": votes.map { ["mid": $0.key, "vote": $0.value.vote, "reason": $0.value.reason, "at": $0.value.at] as [String: Any] },
+            ], token: token)
+            unknown = Set((reply["rejected"] as? [[String: Any]] ?? []).filter { $0["reason"] as? String == "unknown_mid" }.compactMap { $0["mid"] as? String })
+        } catch let error as NanoMuseCloudError where error.status == 404 || error.status == 405 {}
+        guard generation == epoch else { return }
+        store.votes.sent(votes, unknown: unknown)
+        save()
     }
 
     private func pushTombstones(token: String) async throws {
@@ -996,6 +1048,8 @@ final class NanoMuseSync: ObservableObject {
         uploadedShas: inout Set<String>
     ) async -> [String: Any]? {
         let epoch = generation
+        // A voice message goes up from the server, which has its words.
+        if NanoMuseVoiceNote(message) != nil { return nil }
         if message.isToolResultOnly || message.isInternalBridge || message.id.hasPrefix(NanoMuseOutreachJournal.localPublicPrefix) { return nil }
         var text = ""
         var collectedRefs: [MediaRef] = []
@@ -1396,7 +1450,9 @@ final class NanoMuseSync: ObservableObject {
 
             if let local {
                 let sessionId = local.key
-                if let title, title != local.value.pushedTitle, await ChatStore.shared.getSession(sessionId)?.title != title, generation == epoch {
+                let here = await ChatStore.shared.getSession(sessionId)?.title
+                if let title, title != local.value.pushedTitle, here != title, generation == epoch,
+                   !((record["title_auto"] as? Bool) ?? false) || !local.value.renamedHere(here ?? "") {
                     await ChatStore.shared.updateSessionTitle(sessionId, title: title, category: nil)
                     guard generation == epoch else { return false }
                     store.entries[sessionId]?.pushedTitle = title
@@ -1437,8 +1493,27 @@ final class NanoMuseSync: ObservableObject {
                 guard generation == epoch else { return false }
                 store.entries[sessionId]?.knownMids.remove(mid)
                 store.remoteMids.removeValue(forKey: mid)
+                store.pictures.removeValue(forKey: mid)
                 store.deferred.removeAll { $0.mid == mid }
                 changed = true
+                continue
+            }
+            learnPictures(record["pictures"], of: mid)
+            // A voice message that was spoken here: its words come back from the server.
+            let files = record["attachments"] as? [[String: Any]] ?? []
+            if files.contains(where: { $0["voice"] as? Bool == true }), let found = await NanoMuseVoiceRows.find(mid), found.row.sessionId == sessionId {
+                guard generation == epoch else { return false }
+                let note = Self.voice(mid: mid, text: record["text"] as? String ?? "", Self.attachments(from: files))
+                var mine = await NanoMuseVoiceRows.change(mid) {
+                    if let note, !note.words.isEmpty { ($0.words, $0.code) = (note.words, "") }
+                }
+                if note?.gone == true, !found.note.gone {
+                    await NanoMuseVoiceRows.removeRecording(mid) // the file too
+                    mine = true
+                }
+                guard generation == epoch else { return false }
+                store.entries[sessionId]?.knownMids.insert(mid)
+                if mine { changed = true }
                 continue
             }
             // Our own texts are here already (or were deleted here, which the push says): the echo.
@@ -1476,18 +1551,32 @@ final class NanoMuseSync: ObservableObject {
             }
         }
         guard generation == epoch else { return false }
+        // Recordings that were deleted: the message itself does not come again.
+        for record in reply["recordings"] as? [[String: Any]] ?? [] {
+            guard let mid = (record["mid"] as? String)?.lowercased() else { continue }
+            await NanoMuseVoiceRows.removeRecording(mid)
+            guard generation == epoch else { return false }
+            for at in store.deferred.indices where store.deferred[at].mid == mid {
+                for file in (store.deferred[at].attachments ?? []).indices where store.deferred[at].attachments?[file].seconds != nil {
+                    store.deferred[at].attachments?[file].gone = true
+                }
+            }
+        }
+        store.votes.apply(reply["feedback"] as? [[String: Any]] ?? [])
         if !store.deferred.isEmpty, await writeDeferred() { changed = true }
         return changed
     }
 
-    private static func attachments(from records: [[String: Any]]) -> [PendingAttachment]? {
+    static func attachments(from records: [[String: Any]]) -> [PendingAttachment]? {
         let out = records.compactMap { raw -> PendingAttachment? in
             guard let name = raw["name"] as? String, !name.isEmpty else { return nil }
             let mime = (raw["mime"] as? String) ?? "application/octet-stream"
             let size = (raw["size"] as? Int) ?? Int((raw["size"] as? Double) ?? 0)
             let sha = (raw["sha256"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let valid = sha?.count == 64 && sha?.allSatisfy(\.isHexDigit) == true
-            return PendingAttachment(name: name, mime: mime, size: size, sha256: valid ? sha : nil)
+            let voice = raw["voice"] as? Bool == true
+            return PendingAttachment(name: name, mime: mime, size: size, sha256: valid ? sha : nil,
+                                     seconds: voice ? (raw["seconds"] as? NSNumber)?.doubleValue ?? 0 : nil, gone: voice ? raw["gone"] as? Bool : nil)
         }
         return out.isEmpty ? nil : out
     }
@@ -1506,11 +1595,11 @@ final class NanoMuseSync: ObservableObject {
         guard let data = try? JSONEncoder().encode(ready.parts), let partsJSON = String(data: data, encoding: .utf8) else { return false }
         let existing = await ChatStore.shared.loadSingleMessage(id: pending.mid)
         guard generation == epoch, existing == nil || existing?.sessionId == sessionId else { return false }
-        // The wire has whole seconds: an answer given within the second of its question would
-        // otherwise land above it.
+        // The wire has whole seconds and comes in order: what was written within the second of
+        // the row before it would otherwise land above it.
         var written = Date(timeIntervalSince1970: TimeInterval(pending.createdAt))
-        if pending.role == "assistant", let last = await ChatStore.shared.loadMessages(sessionId: sessionId).last(where: { $0.role == .user })?.createdAt,
-           last > written, last.timeIntervalSince(written) < 1 {
+        if existing == nil, let last = await ChatStore.shared.loadMessages(sessionId: sessionId).map(\.createdAt).max(),
+           last >= written, last.timeIntervalSince(written) < 1 {
             written = last.addingTimeInterval(0.001)
         }
         await ChatStore.shared.mergeRemoteMessage(
@@ -1534,8 +1623,18 @@ final class NanoMuseSync: ObservableObject {
         return true
     }
 
+    /// A pulled message that was spoken; the recording is fetched when the person plays it.
+    static func voice(mid: String, text: String, _ files: [PendingAttachment]?) -> NanoMuseVoiceNote? {
+        guard let file = files?.first(where: { $0.seconds != nil }) else { return nil }
+        return NanoMuseVoiceNote(mid: mid, path: NanoMuseVoiceNote.folder + "voice-\(mid).wav", seconds: file.seconds ?? 0, sha: file.sha256 ?? "",
+                                 gone: file.gone == true, words: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     /// A pulled text as this phone shows it: its files fetched, pictures in place, documents as links.
     private func rendered(_ pending: Pending, for sessionId: String) async -> (text: String, parts: [ContentPart]) {
+        if pending.role == "user", let note = Self.voice(mid: pending.mid, text: pending.text, pending.attachments) {
+            return (note.row, [.text(note.row)])
+        }
         var finalText = pending.text
         var mediaParts: [ContentPart] = []
         var userFileTags: [String] = []
@@ -1796,6 +1895,7 @@ final class NanoMuseSync: ObservableObject {
             }
             loaded = true
             store = tables.stores[tables.current] ?? Store(account: tables.current)
+            NanoMuseFeedback.shared.show(store.votes.known)
         }
         // Signed out: the tables wait for an account; what is on the phone is the person's to see.
         guard !account.isEmpty else { return }
@@ -1807,6 +1907,7 @@ final class NanoMuseSync: ObservableObject {
 
     private func save() {
         guard loaded else { return }
+        NanoMuseFeedback.shared.show(store.votes.known)
         if !store.account.isEmpty { tables.stores[store.account] = store }
         if tables.current.isEmpty { tables.current = store.account }
         guard let data = try? JSONEncoder().encode(tables) else { return }

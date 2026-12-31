@@ -8,8 +8,7 @@ Two things, both for a signed-in account and nothing without one (docs/cloud.md,
   went. :func:`event` queues one; they go up in batches (``POST /v1/events``).
 * **Turns on the person's own key** — a turn answered by a provider the person configured
   is sent up afterwards (``POST /v1/turns``), so the account's record is whole wherever the
-  model was and, with *Help improve* on, the relay keeps its training view like a Cloud
-  turn's. Pictures go first as files by their hash (``PUT /v1/blobs``), the turn names them.
+  model was. Pictures go first as files by their hash (``PUT /v1/blobs``), the turn names them.
   :func:`own_turn` queues one.
 
 The queues are bounded and in memory; a relay that is away loses nothing but the oldest
@@ -42,6 +41,8 @@ FLUSH_EVERY_S = 5.0
 INLINE_LIMIT = 2 * 1024 * 1024
 #: an own-key turn the relay would refuse outright (TURN_MAX_CHARS) is cut, not dropped
 TURN_MAX_CHARS = 1_900_000
+#: how long the relay's word on whether it keeps a record is taken for
+RECORD_ASKED_EVERY_S = 3600.0
 
 _DATA_URL = re.compile(r"^data:([\w.+-]+/[\w.+-]+);base64,(.*)$", re.DOTALL)
 _CODE = re.compile(r"[A-Za-z0-9_.:/ -]{0,120}")
@@ -57,8 +58,10 @@ class Telemetry:
         self._wake: asyncio.Event | None = None
         self._sent_blobs: set[str] = set()
         self._paused_until = 0.0
-        #: own-key turns go up while this says so (the person's *Help improve* switch is the
-        #: relay's to apply; this is whether the account is signed in at all)
+        # whether the relay keeps a record, and until when that is taken for true; None: not asked
+        self._record: bool | None = None
+        self._record_until = 0.0
+        #: own-key turns go up while this says so
         self.upload_turns = True
 
     # ------------------------------------------------------------------ lifecycle
@@ -67,6 +70,7 @@ class Telemetry:
         nothing of an account that signed out is sent later)."""
         self._cloud = cloud
         self._key = key or (lambda: "")
+        self._record = None
         if cloud is None:
             self._events.clear()
             self._turns.clear()
@@ -76,6 +80,25 @@ class Telemetry:
         self._events.clear()
         self._turns.clear()
         self._sent_blobs.clear()
+        self._record = None
+
+    def heard(self, me: dict[str, Any]) -> None:
+        """What ``GET /v1/me`` says of the record. A relay without one gets no turns."""
+        kept = me.get("contribute")
+        record = kept.get("record") if isinstance(kept, dict) else None
+        self._note_record(bool(isinstance(record, dict) and record.get("on")))
+
+    def _note_record(self, on: bool) -> None:
+        self._record, self._record_until = on, time.monotonic() + RECORD_ASKED_EVERY_S
+        if not on:
+            self._turns.clear()
+
+    @property
+    def takes_turns(self) -> bool:
+        """Whether a turn on the person's own key is worth putting together. Not while the
+        relay is known to keep no record; an hour later it is asked again."""
+        refused = self._record is False and time.monotonic() < self._record_until
+        return self.ready and self.upload_turns and not refused
 
     @property
     def ready(self) -> bool:
@@ -142,7 +165,7 @@ class Telemetry:
         """A turn run on the person's own key, in the relay's shape (``model``, ``messages``,
         ``response``, ``provider``, ``ts``, ``conversation``, ``id`` and the provenance
         fields); queued, sent in the background."""
-        if not self.ready or not self.upload_turns:
+        if not self.takes_turns:
             return
         self._turns.append(turn)
         self._nudge()
@@ -187,11 +210,22 @@ class Telemetry:
             except CloudError as exc:
                 self._handle(exc, batch, self._events)
                 break
+        if self._turns and (self._record is None or time.monotonic() >= self._record_until):
+            # before anything of a turn leaves: does the relay want it at all
+            try:
+                self.heard(await cloud.me())
+            except CloudError as exc:
+                self._handle(exc, [], self._turns)
+                if 400 <= exc.status < 500 and exc.status not in (408, 429):
+                    self._note_record(False)  # it will not say: no turns for it, for a while
+                return
         while self._turns:
             turn = self._turns.popleft()
             try:
                 await self._send_turn(cloud, turn, headers)
             except CloudError as exc:
+                if exc.status == 404:
+                    self._note_record(False)
                 self._handle(exc, [turn], self._turns)
                 break
 

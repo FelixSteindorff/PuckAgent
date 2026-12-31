@@ -1239,7 +1239,7 @@
     <string name="nm_wait_relay_retrying">Model busy, retrying automatically (%1$d s)…</string>
     <!-- The lightest feedback (relay 0.31): two thumbs under a reply, one question after a Stop; codes travel, never the words -->
     <string name="nm_fb_up">Good reply</string>
-    <string name="nm_fb_down">Not a good reply</string>
+    <string name="nm_fb_down">Bad reply</string>
     <string name="nm_fb_why">What was wrong?</string>
     <string name="nm_fb_reason_wrong">Wrong</string>
     <string name="nm_fb_reason_unhelpful">Not helpful</string>
@@ -1554,4 +1554,14 @@
     <string name="nm_storage_clear_chats">Clearing files from the selected chats cannot be undone. Messages, pasted text and media used by other chats stay. Media with unclear ownership also stays.</string>
     <string name="nm_storage_delete_failed">Some items could not be deleted. Check the list and try again.</string>
     <string name="nm_storage_read_failed">This folder could not be read.</string>
+    <string name="nm_open_address_title">Open this address?</string>
+    <string name="nm_open_address_open">Open</string>
+    <string name="nm_open_address_no_app">No app on this phone opens this address.</string>
+    <string name="nm_own_page_old_webview">This page runs without its scripts, because it is not certain that they stay on this phone. They need Android System WebView 152 or newer.</string>
+    <string name="nm_picture">Picture</string>
+    <string name="nm_picture_load">Load picture from %1$s</string>
+    <string name="nm_picture_load_named">Load picture: %1$s, from %2$s</string>
+    <string name="nm_picture_loading">Loading picture: %1$s</string>
+    <string name="nm_picture_loaded">Picture loaded: %1$s</string>
+    <string name="nm_picture_failed">The picture could not be loaded.</string>
 </resources>

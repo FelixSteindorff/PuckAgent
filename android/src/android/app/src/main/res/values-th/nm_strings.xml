@@ -1571,4 +1571,14 @@
     <string name="nm_storage_clear_chats">เมื่อลบไฟล์จากแชทที่เลือกแล้วจะกู้คืนไม่ได้ ข้อความ ข้อความที่วาง และสื่อที่แชทอื่นยังใช้อยู่หรือระบุไม่ได้ว่าเป็นของแชทใดจะยังอยู่</string>
     <string name="nm_storage_delete_failed">ลบบางรายการไม่ได้ โปรดตรวจสอบรายการแล้วลองอีกครั้ง</string>
     <string name="nm_storage_read_failed">ไม่สามารถอ่านโฟลเดอร์นี้ได้</string>
+    <string name="nm_open_address_title">เปิดที่อยู่นี้ไหม</string>
+    <string name="nm_open_address_open">เปิด</string>
+    <string name="nm_open_address_no_app">ไม่มีแอปในโทรศัพท์นี้ที่เปิดที่อยู่นี้ได้</string>
+    <string name="nm_own_page_old_webview">หน้านี้ทำงานโดยไม่มีสคริปต์ เพราะไม่แน่ใจว่าสคริปต์จะอยู่แต่ในโทรศัพท์เครื่องนี้ ต้องใช้ Android System WebView 152 ขึ้นไป</string>
+    <string name="nm_picture">รูปภาพ</string>
+    <string name="nm_picture_load">โหลดรูปภาพจาก %1$s</string>
+    <string name="nm_picture_load_named">โหลดรูปภาพ: %1$s จาก %2$s</string>
+    <string name="nm_picture_loading">กำลังโหลดรูปภาพ: %1$s</string>
+    <string name="nm_picture_loaded">โหลดรูปภาพแล้ว: %1$s</string>
+    <string name="nm_picture_failed">โหลดรูปภาพไม่ได้</string>
 </resources>

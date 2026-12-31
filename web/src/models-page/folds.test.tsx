@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ModelsPage, type Look, type PageView, type TaskView } from "./page";
+
+(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+const none = { provider: "", model: "" };
+const task = (id: TaskView["id"], needs: TaskView["needs"], over: Partial<TaskView> = {}): TaskView => ({
+  id, needs, source: "p", provider: "Box", model: `${id}-model`, state: "ok", code: "", detail: "", fit: "yes", automatic: none, standin: null, standin_answers: false, ...over,
+});
+const view = (over: Partial<PageView> = {}): PageView => ({
+  on: true,
+  providers: [{ id: "p", kind: "address", label: "Box", address: "http://192.168.7.9:11434/v1", place: "home", key: "none", tasks: ["chat"], keep: "", check: null, models: [{ id: "a", for: { talk: "yes", stand: "yes" } }] }],
+  tasks: [
+    task("chat", "talk"), task("background", "talk"), task("standin", "stand"), task("recall", "recall"), task("image", "image"), task("video", "video", { state: "none", model: "" }),
+    task("hands", "see"), task("review", "talk"), task("listen", "hear", { state: "none", model: "", source: "" }), task("speak", "voice"),
+  ],
+  vendors: [],
+  signin: { pending: false, url: "", paste: false, error: "" },
+  recall: { state: "idle", done: 0, total: 0, indexed: 0, memories: 0 },
+  scan: { state: "idle", range: "", own: [], container: false, done: 0, total: 0, alive: 0, found: [] },
+  chat: null,
+  ...over,
+});
+const look = new Proxy({}, { get: () => ({}) }) as Look;
+let host: HTMLDivElement;
+let root: Root;
+let now: PageView;
+const button = (text: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === text)!;
+const headings = () => Array.from(host.querySelectorAll("h2")).map((e) => e.textContent);
+const show = async (next: PageView) => {
+  now = next;
+  await act(async () => root.render(<ModelsPage lang="en" look={look} level={2} ask={async () => now} why={String} />));
+};
+beforeEach(() => {
+  vi.useFakeTimers();
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+});
+
+it("starts with chat and background, then folded groups, then the providers", async () => {
+  await show(view());
+  expect(headings()).toEqual(["Chat and background", "Speech", "More abilities", "Advanced", "Providers"]);
+  expect(host.querySelectorAll("select[id*=task]").length).toBe(2);
+  expect(host.textContent).toContain("Recognise speech: Off, Read aloud: speak-model");
+  const levels = Array.from(host.querySelectorAll("h1,h2,h3,h4")).map((e) => Number(e.tagName[1]));
+  levels.forEach((level, i) => expect(level - (levels[i - 1] ?? 1)).toBeLessThanOrEqual(1));
+});
+
+it("has the model for calls with speech, as in the chat until one is chosen", async () => {
+  await show(view({ tasks: [task("chat", "talk"), task("speak", "voice"), task("call", "talk", { source: "", model: "a", automatic: { provider: "Box", model: "a" } })] }));
+  expect(host.textContent).toContain("Talking on a call: a");
+  await act(async () => button("Speech").click());
+  const select = host.querySelector<HTMLSelectElement>("select[id*=task-call]")!;
+  expect(Array.from(select.options).map((o) => o.text)).toEqual(["As in the chat: a (Box)", "a (Box)"]);
+  expect(select.value).toBe("");
+});
+
+it("says whether a group is open, and keeps the focus on its button", async () => {
+  await show(view());
+  const advanced = button("Advanced");
+  expect(advanced.closest("h2")).not.toBeNull();
+  expect(advanced.getAttribute("aria-expanded")).toBe("false");
+  const inside = document.getElementById(advanced.getAttribute("aria-controls")!)!;
+  expect(inside.hidden).toBe(true);
+  advanced.focus();
+  await act(async () => advanced.click());
+  expect(advanced.getAttribute("aria-expanded")).toBe("true");
+  expect(inside.hidden).toBe(false);
+  expect(Array.from(inside.querySelectorAll("h3")).map((e) => e.textContent)).toEqual(["Stand-in model", "Memory search", "Second look at actions"]);
+  expect(document.activeElement).toBe(advanced);
+});
+
+it("says above what is wrong in a folded group, and leads there", async () => {
+  const tasks = view().tasks.map((t) => (t.id === "speak" ? { ...t, state: "failed" as const, code: "unreachable" } : t.id === "recall" ? { ...t, state: "untried" as const, unlisted: true } : t));
+  await show(view({ tasks }));
+  expect(headings()[0]).toBe("Needs attention");
+  expect(host.textContent).toContain("Read aloud: speak-model from Box does not answer.");
+  expect(host.textContent).toContain("list does not name this model");
+  await act(async () => button("Show Read aloud").click());
+  await act(async () => void vi.advanceTimersByTime(1));
+  expect(button("Speech").getAttribute("aria-expanded")).toBe("true");
+  expect((document.activeElement as HTMLElement).id).toContain("task-speak-model");
+});
+
+it("tells once of new models, when the lists were read", async () => {
+  await show(view({ reading: true }));
+  const status = host.querySelector('[role="status"]')!;
+  expect(status.textContent).toBe("");
+  now = view();
+  now.providers[0].models.push({ id: "b", for: { talk: "yes" } }, { id: "c", for: { talk: "yes" } });
+  await act(async () => void vi.advanceTimersByTime(1300));
+  expect(status.textContent).toBe("New models to choose from: 2.");
+});

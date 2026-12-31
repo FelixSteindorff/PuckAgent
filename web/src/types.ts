@@ -1,3 +1,5 @@
+import type { SafetyMode } from "./safety";
+
 export type RiskLevel = "safe" | "moderate" | "sensitive";
 
 interface BaseEvent {
@@ -21,9 +23,17 @@ export interface AttachmentInfo {
   path: string;
   name: string;
   size: number;
-  kind: "image" | "pdf" | "data" | "text" | "other";
+  /** `remote`: another device has it, and it is not here yet */
+  kind: "image" | "pdf" | "data" | "text" | "audio" | "other" | "remote";
   mime: string;
+  /** the recording of a voice message, so long; `gone`: deleted, the words stay */
+  voice?: boolean;
+  seconds?: number;
+  gone?: boolean;
 }
+
+/** Where a voice message is: being recognised, understood, or why not (docs/app.md). */
+export type VoiceStep = "hearing" | "done" | "failed" | "silent" | "stopped";
 
 export interface UserEvent extends BaseEvent {
   type: "user";
@@ -39,6 +49,9 @@ export interface UserEvent extends BaseEvent {
   via_device_name?: string;
   /** *Use nanoMuse Cloud this time*: the model id this one turn ran on */
   model_used?: string;
+  /** a voice message sent here or from a phone; its words are `text` once they are there */
+  voice?: VoiceStep;
+  voice_code?: string;
 }
 
 export interface AssistantEvent extends BaseEvent {
@@ -54,6 +67,10 @@ export interface AssistantEvent extends BaseEvent {
   /** a synced reply written on another device of the account */
   via_device?: string;
   via_device_name?: string;
+  /** something very personal was looked up for it: not read aloud by itself */
+  stays_here?: boolean;
+  /** addresses in the text that did not come from the model: their pictures load by themselves */
+  pictures?: string[];
   /** the person's thumb on this reply (`POST /api/threads/{id}/feedback`), "" or absent when none */
   feedback?: "up" | "down" | "";
 }
@@ -81,12 +98,21 @@ export interface ApprovalEvent extends BaseEvent {
   egress_target?: string | null;
   /** What the user asked for — why this action is happening. */
   purpose?: string;
-  /** What a standing permission would be bound to (host, recipient, program). */
+  /** What it is about (host, recipient, program). */
   target?: string | null;
-  grant_key?: string;
-  /** Scopes the Sentinel offers for this call, in display order. */
-  grant_options?: GrantScope[];
+  /** What kind of step it is: command, screen, send, buy, … (docs/sentinel.md). */
+  kind?: string;
+  /** What a yes covers: this one step, or this kind of step for the rest of the task. */
+  covers?: "once" | "task";
+  /** a yes takes Face ID, a passkey or the PIN where one is set up (docs/sentinel.md) */
+  by_hand?: boolean;
+  /** the yes was given with one of them */
+  confirmed?: boolean;
+  /** what it costs, as the page or the screen says */
+  amount?: string;
   args: Record<string, unknown>;
+  /** A mail with every word: `args` are cut for the card. */
+  mail?: { to: string[]; cc: string[]; bcc: string[]; sender: string; account: string; subject: string; answers: string; text: string; attached: string[]; before: boolean; adds: boolean; rest: Record<string, string> };
   status: "pending" | "approved" | "denied" | "expired";
   scope?: string | null;
   decline_reason?: string | null;
@@ -94,13 +120,10 @@ export interface ApprovalEvent extends BaseEvent {
   remote?: { device: string; name: string; approval_id: string };
 }
 
-export type GrantScope = "once" | "conversation" | "session" | "24h" | "always";
-
 export interface Grant {
   key: string;
   tool: string;
   target: string | null;
-  scope: GrantScope;
   granted_at: string;
   expires_at: string | null;
   task_id?: string | null;
@@ -128,13 +151,10 @@ export interface NoticeEvent extends BaseEvent {
   /** values for the {placeholders} in `text` */
   vars?: Record<string, string | number>;
   source?: string;
-  /** code "allowance": what the relay said — what is left, the pool, and the three ways on */
+  /** code "allowance": what the relay said — what is left, the limit, and the ways on */
   allowance?: {
     left?: number | null;
     grant?: number;
-    invite_url?: string;
-    invite_bonus_cny?: number;
-    invitee_bonus_cny?: number;
     own_key_docs?: string;
     /** relay 0.21: the region's providers and what each covers */
     guidance?: Guidance;
@@ -296,6 +316,8 @@ export interface ThreadMeta {
   /** a synced chat that was started on another device of the account ("From Pixel 8") */
   origin_device?: string;
   origin_device_name?: string;
+  /** the model this chat was given, in place of the one chosen under Models */
+  model?: { source: string; model: string };
 }
 
 /** GET /api/sync/state: conversations synced between the account's devices (contract C7). */
@@ -411,14 +433,13 @@ export interface CloudConfig {
   signup_open?: boolean;
   allowance_cny?: number;
   allowance_usd?: number;
-  invite_bonus_cny?: number;
-  invitee_bonus_cny?: number;
   usd_cny?: number;
-  invite_url?: string;
   own_key_docs?: string;
   privacy_url?: string;
   repo_url?: string;
   improve_default?: boolean;
+  /** Where a sign-in code can go: "email", and "phone" when the relay sends SMS (0.38). */
+  sign_in?: string[];
   /** Relay policy; absent on older relays, whose minimum was eight. */
   password_min_len?: number;
 }
@@ -460,9 +481,6 @@ export interface CloudMe {
     warn?: boolean;
     usd_cny?: number;
     allowance_cny?: number;
-    invite_bonus_cny?: number;
-    /** relay 0.9: the friend who signs up with the code gets the same */
-    invitee_bonus_cny?: number;
     own_key_docs?: string;
     /** relay 0.21 (contract C11): the whole own-key card for this person's region */
     guidance?: Guidance;
@@ -472,14 +490,11 @@ export interface CloudMe {
   };
   /** relay 0.17: where the relay places the person */
   region?: "cn" | "intl" | "unknown" | string;
-  /** Relay 0.4/0.5: the account's invite code and what came of it (`earned_cny` since 0.5). */
-  invite?: { code: string; url: string; invites: number; bonus_cny: number; invitee_bonus_cny?: number; earned_cny?: number; friends: Array<{ hint: string; joined_at: number }> };
   /**
-   * Data controls: whether "Help improve nanoMuse's AI models" is on for this account, how many
-   * turns the relay keeps, what the relay's default for new accounts is (0.9), what a kept turn
-   * holds and where its privacy policy is.
+   * What the relay keeps of the account beside the synced chats, and where its privacy policy
+   * is. `on` and `samples` are an older relay's: turns it kept for training.
    */
-  contribute?: { on: boolean; samples: number; default_on?: boolean; keeps?: { kept: string[]; not_kept: string[] }; privacy_url?: string };
+  contribute?: { on: boolean; samples: number; record?: { turns?: number }; privacy_url?: string };
   /** Relay 0.4 counted clips; 0.5 no longer does (always unlimited here). */
   clips?: { unlimited: boolean; allowed: number | null; used: number; left: number | null; per_face: number };
   models?: Array<{ id: string; name?: string; nanomuse?: { kind?: string; recommended?: boolean } }>;
@@ -806,6 +821,23 @@ export interface MemoryItem {
   updated_at?: string;
 }
 
+export type Access = "read" | "write";
+
+/** Creating the app of one's own at a vendor: the page to open and what to do there. */
+export interface AppSetup {
+  link: Record<Access, string>;
+  /** the vendor sends people back only to an address with a public name */
+  publicName?: boolean;
+  steps: { en: string[]; zh: string[]; de: string[] };
+}
+
+/** A text of the catalogue, in the languages it has. */
+export interface LocalText {
+  en: string;
+  zh: string;
+  de: string;
+}
+
 /** A service of the connectors catalogue (nanomuse/connectors.json). */
 export interface ConnectorEntry {
   id: string;
@@ -814,9 +846,9 @@ export interface ConnectorEntry {
   about: { en: string; zh: string; de?: string };
   docs: string;
   /** how it lets the server in; missing for a service of the person's own */
-  auth?: { kind: "oauth" | "key" | "none" | "auto"; where?: string; clientIdRequired?: boolean; clientSecretRequired?: boolean; developer?: string };
-  /** where the key is made and what an address looks like, for a service of the person's own */
-  where?: string;
+  auth?: { kind: "oauth" | "key" | "none" | "auto"; where?: string; clientIdRequired?: boolean; clientSecretRequired?: boolean; developer?: string; setup?: AppSetup; scopes?: Record<Access, string[]>; provider?: { id: string; name: string }; account?: { label: LocalText; example: string; required: boolean }; password?: { label: LocalText } };
+  /** how to switch it on and where the key is made, for a service of the person's own */
+  hint?: LocalText;
   example?: string;
   npm?: { package: string; version: string };
 }
@@ -825,8 +857,20 @@ export interface ConnectorCatalogue {
   categories: string[];
   connectors: ConnectorEntry[];
   selfHosted: ConnectorEntry[];
+  /** services the server speaks to itself, Mastodon and Bluesky */
+  builtIn: ConnectorEntry[];
   /** names of the MCP servers this runtime has */
   added: string[];
+  /** of those, the ones connected for reading only */
+  reading_only?: string[];
+  /** those whose sign-in has ended: only a new one helps */
+  ended?: string[];
+  /** entries whose app of one's own is entered already */
+  registered?: string[];
+  /** whether a vendor that wants a public name accepts the address of this page */
+  public_name?: boolean;
+  /** why the last sign-in came to nothing: a sentence of ours and what the service said */
+  failure?: { why: string; text: string; detail: string; id: string } | null;
   sign_in: boolean;
   programs: boolean;
 }
@@ -917,6 +961,10 @@ export interface FeedPost {
   area: string;
   /** A follow-up the user could send, or "". */
   prompt: string;
+  /** as in AssistantEvent */
+  pictures?: string[];
+  /** the person's like, set on any device */
+  liked?: boolean;
   /** written on another device of the account */
   device_name?: string;
 }
@@ -969,7 +1017,23 @@ export interface ContextWatchSettings {
   resources: ContextResource[];
 }
 
+/** The look around for new finds (nanomuse/server/discovery.py). */
+export interface FeedDiscoveryView {
+  enabled: boolean;
+  running: boolean;
+  /** why no round starts by itself; "" when one will */
+  paused_by: "" | "switched_off" | "off" | "strict" | "no_model" | "nothing_known";
+  every_minutes: number | null;
+  next_at: string | null;
+  last_at: string | null;
+  last_result: "" | "posted" | "nothing" | "failed";
+  last_posts: number;
+}
+
 export interface FeedPostsData {
+  /** absent from older runtimes */
+  discover?: boolean;
+  discovery?: FeedDiscoveryView;
   revision?: string;
   busy?: boolean;
   on_change?: boolean;
@@ -1015,15 +1079,6 @@ export interface UpdateView {
   error?: string | null;
 }
 
-/** `GET /api/nudges`: the star-ask policy (contract C1) as the runtime holds it. */
-export interface NudgesView {
-  policy: unknown;
-  fetched_at: number | null;
-  source: "default" | "relay" | "me" | string;
-  stale: boolean;
-  error: string | null;
-}
-
 export interface SentinelReviewView {
   mode: "off" | "observe";
   provider: string;
@@ -1044,8 +1099,13 @@ export interface SentinelReviewUpdate {
 export interface SettingsView {
   version: string;
   profile: Profile;
+  /** A question about a mail shows on a phone how its text begins. Absent from an older runtime. */
+  notify_mail_text?: boolean;
+  /** Voice messages: whether a model hears and one speaks, and how long recordings stay
+   * (days, 0 not at all, -1 always); `would_go`: how many each choice would delete at once. */
+  voice?: { listen: boolean; speak: boolean; keep_days: number; kept: number; would_go: Record<string, number> };
   sentinel: {
-    mode: "ask" | "strict" | "auto" | "unattended" | "unattended_local";
+    mode: SafetyMode;
     always_ask_tools: string[];
     always_allow_tools: string[];
     deny_tools: string[];
@@ -1056,6 +1116,9 @@ export interface SettingsView {
   };
   /** Each shell / python call in its own bubblewrap namespace (Linux); status says why not. */
   sandbox: { mode: "auto" | "bwrap" | "off"; active: boolean; status: string };
+  /** Whether commands reach the home network, in the server's container ("none" elsewhere;
+   * absent from older runtimes). */
+  network?: { state: "none" | "open" | "off" | "on" | "failed"; problem: string; may_reach: string[]; ignored: string[] };
   llm: { provider: string; model: string; stream: boolean; cloud?: boolean };
   agent: { language: string; max_steps: number; show_thinking: boolean; workspace: string };
   connectors: { email: boolean; calendar: boolean; contacts: boolean; browser: boolean; gui: boolean; mcp: string[] };
@@ -1202,7 +1265,7 @@ export interface ConnectionsData {
     base_url: string;
     effective_base_url: string;
     /** model = the model's own key on its endpoint; vault/config/missing = a key of its own */
-    key_source: "model" | "vault" | "config" | "missing";
+    key_source: "model" | "none" | "vault" | "config" | "missing";
     from_app: boolean;
     memory_enabled: boolean;
     /** null until the first call of this run */
@@ -1255,7 +1318,7 @@ export interface ConnectionsData {
     /** Mailboxes besides the first one (absent from older runtimes). */
     more?: MailboxView[];
   };
-  browser: { enabled: boolean; available: boolean };
+  browser: { enabled: boolean; available: boolean; captcha_help?: boolean };
   /** Operating the phone through its screen (the GUI agent) and the operator's model. */
   gui: {
     enabled: boolean;
@@ -1307,6 +1370,10 @@ export interface ConnectionsData {
     args: string[];
     url: string | null;
     risk: string;
+    /** its tools only return public content; the Feed looks there too */
+    public_source?: boolean;
+    /** its tools are there only when the person asks in the chat (absent from older runtimes) */
+    only_when_asked?: boolean;
     tools: number;
     connected: boolean;
     from_app: boolean;
@@ -1437,6 +1504,10 @@ export interface TestResult {
 
 export interface StateSnapshot {
   version: string;
+  /** `build`, `base` and `builds` are absent from a server before 1.1.0. */
+  build?: number;
+  base?: string;
+  builds?: import("./versions").Builds;
   profile: Profile;
   status: Status;
   threads: ThreadMeta[];
@@ -1471,6 +1542,10 @@ export interface FirstRunView {
   lang: string;
   /** started and not over: its turns are never tasks */
   running: boolean;
+  /** which name the opening asks for: "user", "agent" or "none" */
+  opening?: string;
+  /** replies about something else since the phase began; the third ends it */
+  strayed?: number;
   started_at: number;
   finished_at: number;
   /** the three lines the app speaks first, in the language asked for (GET only) */
@@ -1488,7 +1563,7 @@ export interface AuditEntry {
   risk?: string;
   decision?: string;
   approved?: boolean | null;
-  approval_scope?: string | null;
+  covers?: "once" | "task" | null;
   reasons?: string[];
   ok?: boolean;
   error?: string | null;
@@ -1523,6 +1598,8 @@ export interface FeedItem {
   thread: string;
   thread_title: string;
   path?: string | null;
+  /** as in AssistantEvent */
+  pictures?: string[];
   quiet?: boolean;
   /** it happened on another device; `thread` is "" when that chat is not synced here */
   device_name?: string;
@@ -1673,6 +1750,9 @@ export interface TaskRow {
   event: string;
   purpose?: string;
   risk?: string;
+  covers?: "once" | "task";
+  /** as in ApprovalEvent */
+  by_hand?: boolean;
   /** a planned reminder or routine: its id and how it repeats ("" once) */
   routine_id?: string;
   repeat?: string;
@@ -1686,6 +1766,8 @@ export interface SavedPost {
   area: string;
   ts: string;
   saved_at: string;
+  /** as in AssistantEvent */
+  pictures?: string[];
 }
 
 /** `GET /api/rooms`: what every device of the account shows beside the chat. */
@@ -1704,8 +1786,24 @@ export interface LibraryFile extends FileInfo {
   thread_title?: string;
 }
 
+/** A call with Puck, for every page: whose it is says `id` (nanomuse/server/call_link.py). */
+export interface CallNews {
+  kind: "call";
+  id: string;
+  thread: string;
+  state: "on" | "listening" | "thinking" | "away" | "ready" | "proof" | "card_over" | "end";
+  card?: string;
+  seen?: string;
+  /** they said yes, so what confirms it is to come up now */
+  yes?: boolean;
+  reason?: string;
+}
+
 export type WsMessage =
+  | CallNews
   | { kind: "rooms"; stamp: string; waiting: number }
+  | { kind: "tresor"; waiting: boolean }
+  | { kind: "confirm"; state: "setup" | "waiting" | "confirmed" | "refused" | "expired" | "allowed"; id?: string; thread?: string }
   | { kind: "hello"; state: StateSnapshot }
   | { kind: "event"; event: TimelineEvent }
   | { kind: "update"; event: TimelineEvent }
@@ -1744,12 +1842,3 @@ export type WsMessage =
   | { kind: "coding"; event: CodingEvent; agent: string; session_id: string; device?: string; run: CodingRun | null }
   | { kind: "error"; error: string }
   | { kind: "pong"; status: Status };
-
-/** `GET /api/models/roles`: which model answers the chat and which the background work, on every device. */
-export type ModelRole = "chat" | "background";
-export interface ModelRolesView {
-  on: boolean;
-  roles: Record<ModelRole, { chosen: boolean; source: string; model: string; provider: string; answers: string; failed: string }>;
-  standin: { model: string; name: string; provider: string };
-  choices: { source: string; label: string; models: string[] }[];
-}

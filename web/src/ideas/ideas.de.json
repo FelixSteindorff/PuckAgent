@@ -25,10 +25,10 @@
           "id": "commute-brief",
           "emoji": "🚦",
           "title": "Bevor du morgens losgehst, sage ich dir Verkehr, Wetter und was als Erstes ansteht.",
-          "body": "Eine Routine am Morgen: Ich prüfe das Wetter bei dir, den Verkehr auf deinem Weg und deinen Kalender und fasse den Morgen in drei Sätzen zusammen.",
+          "body": "Eine Routine am Morgen: Ich sehe mir das Wetter bei dir, deinen Weg und deinen Tag an und fasse den Morgen in wenigen Sätzen zusammen.",
           "kind": "ROUTINE",
           "time": "07:30",
-          "prompt": "Morgenüberblick: Prüf das Wetter und den Verkehr auf meinem Arbeitsweg, lies meinen Kalender für heute und sag mir in höchstens fünf Sätzen, welche drei Dinge am wichtigsten sind und was ich mitnehmen soll."
+          "prompt": "Morgenüberblick, bevor ich losgehe: Sag mir kurz, was heute für mich und meinen Arbeitsweg wichtig ist und was ich mitnehmen soll. Nimm dafür alles, was ich verbunden habe, und entscheide selbst, was sich zu erzählen lohnt."
         },
         {
           "id": "parcel-track",

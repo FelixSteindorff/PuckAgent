@@ -172,12 +172,14 @@ export interface FirstRun {
   userAddress: string | null
   suggestions: string[]
   chosen: string | null
+  opening: 'user' | 'agent' | 'none'
+  strayed: number
   startedAt: number
   finishedAt: number
   chips: string[]
 }
 
-export const FIRST_RUN_INITIAL: FirstRun = { version: 1, done: false, permissionsSeen: false, sourceChosen: null, phase: 'none', sessionId: null, userAddress: null, suggestions: [], chosen: null, startedAt: 0, finishedAt: 0, chips: [] }
+export const FIRST_RUN_INITIAL: FirstRun = { version: 1, done: false, permissionsSeen: false, sourceChosen: null, phase: 'none', sessionId: null, userAddress: null, suggestions: [], chosen: null, opening: 'user', strayed: 0, startedAt: 0, finishedAt: 0, chips: [] }
 
 /** The star nudges (C1), as `src/nudges.ts` shapes them. */
 export type NudgeMoment = 'signed_in' | 'tasks' | 'new_look' | 'exhausted' | 'days_used' | 'goal_done'

@@ -41,9 +41,20 @@ export interface FirstRunState {
   suggestions: string[]
   /** The name the agent got in the first conversation, when it did. */
   chosen: string | null
+  /** What the opening ends with: the question for the person's name, for the agent's, or neither. */
+  opening: Opening
+  /** Replies about something else since the phase began. */
+  strayed: number
   startedAt: number
   finishedAt: number
 }
+
+export type Opening = 'user' | 'agent' | 'none'
+
+/** Replies about something else after which nobody asks for a name any more. */
+export const MAX_STRAYS = 3
+/** And the age that ends the first conversation. */
+export const MAX_AGE_MS = 24 * 3600_000
 
 export const FIRST_RUN_EMPTY: FirstRunState = {
   version: 1,
@@ -55,6 +66,8 @@ export const FIRST_RUN_EMPTY: FirstRunState = {
   userAddress: null,
   suggestions: [],
   chosen: null,
+  opening: 'user',
+  strayed: 0,
   startedAt: 0,
   finishedAt: 0,
 }
@@ -74,6 +87,8 @@ export function readFirstRun(raw: unknown): FirstRunState {
     userAddress: typeof r.userAddress === 'string' && r.userAddress ? r.userAddress : null,
     suggestions: Array.isArray(r.suggestions) ? r.suggestions.filter((s): s is string => typeof s === 'string' && s.trim() !== '').slice(0, 3) : [],
     chosen: typeof r.chosen === 'string' && r.chosen ? r.chosen : null,
+    opening: r.opening === 'agent' || r.opening === 'none' ? r.opening : 'user',
+    strayed: typeof r.strayed === 'number' ? r.strayed : 0,
     startedAt: typeof r.startedAt === 'number' ? r.startedAt : 0,
     finishedAt: typeof r.finishedAt === 'number' ? r.finishedAt : 0,
   }
@@ -152,8 +167,23 @@ export function isDe(lang: string): boolean {
   return lang.toLowerCase().startsWith('de')
 }
 
-/** The three opening paragraphs, in the person's language; the phone's words, with the computer in the phone's place. */
-export function introLines(lang: string): [string, string, string] {
+/** The last line when the person's name is known: English, Chinese, German. */
+const LAST_LINES: Record<'agent' | 'none', [string, string, string]> = {
+  agent: ['Before we start, what would you like to call me?', '开始之前，你想叫我什么？', 'Bevor wir anfangen: Wie möchtest du mich nennen?'],
+  none: ['What can I do for you first?', '先从哪件事开始？', 'Was kann ich als Erstes für dich tun?'],
+}
+
+/**
+ * The three opening paragraphs, in the person's language; the phone's words, with the computer in
+ * the phone's place. `opening` says which name the last one asks for, if any.
+ */
+export function introLines(lang: string, opening: Opening = 'user'): [string, string, string] {
+  const lines = allLines(lang)
+  if (opening !== 'user') lines[2] = LAST_LINES[opening][isZh(lang) ? 1 : isDe(lang) ? 2 : 0]
+  return lines
+}
+
+function allLines(lang: string): [string, string, string] {
   if (isZh(lang)) {
     return [
       '你好，我是 Puck，住在你电脑里的私人助理。让我替你分担几件事。',
@@ -222,6 +252,25 @@ export function startConversation(state: FirstRunState, sessionId: string, now =
   return next
 }
 
+/**
+ * The state after a look at the profile and the clock: a name that is there is not asked for,
+ * however it got there, and nothing is asked for after a day. The same object when nothing changes.
+ * `agentNamed`: the agent has a name somebody chose.
+ */
+export function settle(state: FirstRunState, userName: string, agentNamed: boolean, now = Date.now()): FirstRunState {
+  if (state.phase === 'none' || state.phase === 'done') return state
+  if (now - state.startedAt >= MAX_AGE_MS) return { ...state, phase: 'done' }
+  if (state.phase === 'named') return state // its first reply under the name is still to come
+  if (state.phase === 'ask_user_name' && !userName.trim()) return state
+  if (agentNamed) return { ...state, phase: 'done' }
+  return state.phase === 'ask_user_name' ? { ...state, phase: 'ask_agent_name', userAddress: userName.trim(), strayed: 0 } : state
+}
+
+/** What the opening asks for, given the phase it starts in. */
+export function openingOf(state: FirstRunState): Opening {
+  return state.phase === 'ask_user_name' ? 'user' : state.phase === 'ask_agent_name' ? 'agent' : 'none'
+}
+
 export interface TurnOutcome {
   state: FirstRunState
   /** The chooser belongs under this reply. */
@@ -234,16 +283,22 @@ export interface TurnOutcome {
 
 /**
  * The model's reply finished. Reads its `nanomuse-naming` block, if any, and moves the
- * phase; a reply without one leaves the phase where it is.
+ * phase; a reply without one leaves the phase where it is, until there were too many.
  */
 export function afterTurn(state: FirstRunState, assistantText: string | null | undefined): TurnOutcome {
   const block = parseNamingBlock(assistantText)
+  const aboutSomethingElse = (showCard: boolean): TurnOutcome => {
+    if (!assistantText?.trim()) return { state, showCard }
+    const strayed = state.strayed + 1
+    return strayed >= MAX_STRAYS ? { state: { ...state, phase: 'done', strayed }, showCard: false } : { state: { ...state, strayed }, showCard }
+  }
   switch (state.phase) {
     case 'ask_user_name': {
-      if (!block || !block.addressGiven) return { state, showCard: false }
+      if (!block || !block.addressGiven) return aboutSomethingElse(false)
       const next: FirstRunState = {
         ...state,
         phase: 'ask_agent_name',
+        strayed: 0,
         userAddress: block.userAddress ?? state.userAddress,
         suggestions: block.suggestions.length ? block.suggestions : state.suggestions,
       }
@@ -255,7 +310,7 @@ export function afterTurn(state: FirstRunState, assistantText: string | null | u
         // the model already replied as itself in this turn, so the ritual is over
         return { state: { ...state, phase: 'done', chosen: name }, showCard: false, named: name }
       }
-      return { state, showCard: true }
+      return aboutSomethingElse(true)
     }
     case 'named':
       return { state: { ...state, phase: 'done' }, showCard: false }
@@ -296,8 +351,10 @@ const TAKEN_NAMES = 'Siri, Alexa, Cortana, Jarvis, Muse, Gemini, Copilot, 小爱
 
 const CAN_DO = 'running commands on this computer, opening websites and filling in forms, reading and organising the files and folders they point you to, setting reminders and scheduled tasks, searching the web'
 
-/** The system-prompt addendum for the current phase; null once it is over. `agentName` is the name on file now. */
-export function promptAddendum(state: FirstRunState, lang: string, agentName: string): string | null {
+/** The system-prompt addendum for the current phase; null once it is over. `agentName` is the name on file now, `agentNamed` whether somebody chose it. */
+export function promptAddendum(state: FirstRunState, lang: string, agentName: string, agentNamed = false): string | null {
+  // the last reply before it is over does not ask a question nobody will hear the answer to
+  const last = state.strayed >= MAX_STRAYS - 1
   const addressLine = state.userAddress ? ` The user goes by "${state.userAddress}" — address them that way.` : ''
   switch (state.phase) {
     case 'ask_user_name': {
@@ -306,28 +363,43 @@ export function promptAddendum(state: FirstRunState, lang: string, agentName: st
         'First conversation. The app already showed the user this opening on your behalf:',
         lines,
         'They are now replying to the last line (what should I call you?). Decide from their message what they meant:',
-        '(a) If it says how to address them — a name, a nickname, "just call me boss" — confirm it in one short sentence, ask in one sentence what they would like to call you, and end the reply with exactly this fenced block:',
-        '```' + FENCE_NAMING,
-        '{"user_address": "<how to address them>", "suggest": ["<name 1>", "<name 2>"]}',
-        '```',
-        '`suggest` holds two names for yourself the user could pick, in the language they write: two-character Chinese names in the spirit of 豆丁 or 小满 (warm, a little playful, easy to say) when they write Chinese; short English names like Pip or Wren otherwise. ' +
-          `Never suggest the name of an existing assistant or product (${TAKEN_NAMES}), nor the user's own name. ` +
-          'The app renders the block as a chooser under your reply, so do not list the names in your text.',
+        ...(agentNamed
+          ? [
+              '(a) If it says how to address them (a name, a nickname, "just call me boss"), confirm it in one short sentence and end the reply with exactly this fenced block:',
+              '```' + FENCE_NAMING,
+              '{"user_address": "<how to address them>"}',
+              '```',
+              `Your own name is settled ("${agentName}"): do not ask for one.`,
+            ]
+          : [
+              '(a) If it says how to address them — a name, a nickname, "just call me boss" — confirm it in one short sentence, ask in one sentence what they would like to call you, and end the reply with exactly this fenced block:',
+              '```' + FENCE_NAMING,
+              '{"user_address": "<how to address them>", "suggest": ["<name 1>", "<name 2>"]}',
+              '```',
+              '`suggest` holds two names for yourself the user could pick, in the language they write: two-character Chinese names in the spirit of 豆丁 or 小满 (warm, a little playful, easy to say) when they write Chinese; short English names like Pip or Wren otherwise. ' +
+                `Never suggest the name of an existing assistant or product (${TAKEN_NAMES}), nor the user's own name. ` +
+                'The app renders the block as a chooser under your reply, so do not list the names in your text.',
+            ]),
         '(b) If they say they would rather not be called anything in particular, do the same with "user_address": null.',
-        '(c) If the message is about something else — a question, a task, small talk — help with it first, in full, and end with one light sentence bringing the question back (what should I call you?). No block in that case; the app keeps waiting.',
+        '(c) If the message is about something else — a question, a task, small talk — ' +
+          (last
+            ? 'help with it and do not bring the question up again. No block in that case.'
+            : 'help with it first, in full, and end with one light sentence bringing the question back (what should I call you?). No block in that case; the app keeps waiting.'),
         "Reply in the user's language; keep it short.",
       ].join('\n')
     }
     case 'ask_agent_name': {
       const chips = currentSuggestions(state, lang)
       return [
-        `First conversation. You asked what the user would like to call you; the app is showing a chooser under that question with ${chips.map((c) => `"${c}"`).join(', ')} and "something else". Decide from their message:`,
+        `First conversation. The user was asked what they would like to call you; the app is showing a chooser under your last reply with ${chips.map((c) => `"${c}"`).join(', ')} and "something else". Decide from their message:`,
         `(a) If it gives you a name — typed on its own, "call you 豆丁", "the first one" (meaning "${chips[0] ?? ''}") — that is your name from now on. Reply as yourself: one short line about the name, then three bullets with the most useful things you can do for them right now on this computer (choose from: ${CAN_DO}), one concrete line each, no emoji; end by asking what they want to try first. Then end the reply with exactly this fenced block:`,
         '```' + FENCE_NAMING,
         '{"agent_name": "<the name>"}',
         '```',
         'The app saves the name from the block — no tool call is needed for it.',
-        '(b) If the message is about something else, help with it first, in full, and end with one light sentence bringing the naming back; no block, the chooser stays.',
+        last
+          ? '(b) If the message is about something else, help with it and do not bring the naming up again; no block.'
+          : '(b) If the message is about something else, help with it first, in full, and end with one light sentence bringing the naming back; no block, the chooser stays.',
         "Reply in the user's language." + addressLine,
       ].join('\n')
     }

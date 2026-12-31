@@ -39,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,7 +62,7 @@ fun ThumbsRow(
     modifier: Modifier = Modifier,
 ) {
     val votes by TurnFeedback.votes.collectAsState()
-    val vote = votes[messageId]
+    val vote = votes[messageId]?.vote
     if (!newest && vote == null) return
     var asking by remember(messageId) { mutableStateOf(false) }
     var noted by remember(messageId) { mutableStateOf(false) }
@@ -80,7 +82,7 @@ fun ThumbsRow(
                     noted = vote != "up"
                     TurnFeedback.vote(sessionId, messageId, "up")
                 },
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(28.dp).semantics { selected = vote == "up" },
             ) {
                 Icon(
                     if (vote == "up") Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
@@ -96,7 +98,7 @@ fun ThumbsRow(
                     asking = !taking
                     TurnFeedback.vote(sessionId, messageId, "down")
                 },
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(28.dp).semantics { selected = vote == "down" },
             ) {
                 Icon(
                     if (vote == "down") Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,

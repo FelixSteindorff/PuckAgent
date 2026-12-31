@@ -29,22 +29,34 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from nanomuse.cloud import CLOUD_KEY, CloudClient, CloudError, model_url
-from nanomuse.hub import actions, chat_turns
+from nanomuse.config import SIGN_INS
+from nanomuse.confirm import ConfirmNeeded, Ticket, card_note
+from nanomuse.hub import (
+    actions,
+    chat_turns,
+    confirm_calls,
+    connector_calls,
+    tresor_calls,
+    voice_calls,
+)
 from nanomuse.hub.client import TASK_CALL_TIMEOUT_S, HubClient, HubError, IncomingCall
 from nanomuse.hub.connector_sync import ConnectorSync
 from nanomuse.hub.docs_sync import DocsSync
+from nanomuse.hub.helpers import Helpers, refusal
 from nanomuse.hub.profile import ProfileSync
 from nanomuse.hub.provider_sync import ProviderSync
 from nanomuse.hub.turns import LiveTurn, TurnEndpoint
 from nanomuse.llm import session as llm_session
 from nanomuse.logger import logger
+from nanomuse.permissions import EACH_TIME, Kind, command_kind, confirmed_by_hand, loses_theirs
 from nanomuse.schema import RiskLevel
-from nanomuse.sentinel.grants import grant_key, normalize_scope, normalize_wire_grant_target
+from nanomuse.sentinel.grants import grant_key, normalize_wire_grant_target
 from nanomuse.server.events import MAIN_THREAD, STOPPED_NOTICE, now_iso
 from nanomuse.server.webui import current_thread
 from nanomuse.telemetry import telemetry
 from nanomuse.triggers.store import arrivals
-from nanomuse.ui import UNATTENDED_APPROVAL, ApprovalRequest
+from nanomuse.ui import ApprovalRequest
+from nanomuse.workspace import read_inside, write_inside
 
 if TYPE_CHECKING:
     from nanomuse.server.service import MuseService, Thread
@@ -80,6 +92,8 @@ class HubService:
         self.account_epoch = 0
         self.turns = TurnEndpoint(self)
         self.chats = chat_turns.ChatEndpoint(self)
+        self.voice_calls = voice_calls.VoiceCallEndpoint(self)
+        self.services = connector_calls.ConnectorEndpoint(self)
         self.client: HubClient | None = None
         self.cloud = CloudClient(self.settings.cloud.base_url, self._key())
         # the relay's last /v1/me (models with prices, usage)
@@ -112,6 +126,8 @@ class HubService:
         self.providers = ProviderSync(self)
         # the tool servers shared by any of them
         self.connectors = ConnectorSync(self)
+        # computers of the person that carry out steps and do not think
+        self.helpers = Helpers(self)
         self._ensure_identity()
         # every call to the relay says which device it came from and which run it was in;
         # what happens around turns (and turns on the person's own key) goes up through
@@ -160,7 +176,15 @@ class HubService:
     def _extra_actions(self) -> tuple[str, ...]:
         from nanomuse.coding.service import ACTIONS as CODING_ACTIONS
 
-        chats = chat_turns.ACTIONS if self.chats.offered else ()
+        chats: tuple[str, ...] = (
+            (*chat_turns.ACTIONS, *connector_calls.ACTIONS, *confirm_calls.ACTIONS)
+            if self.chats.offered
+            else ()
+        )
+        if chats and getattr(self.svc, "tresor", None) is not None:
+            chats = (*chats, *tresor_calls.ACTIONS)
+        if self.voice_calls.offered:
+            chats = (*chats, *voice_calls.ACTIONS)
         return ("task", "task.status", "stop", "approve", *chats, *CODING_ACTIONS)
 
     # ------------------------------------------------------------------ lifecycle
@@ -196,10 +220,7 @@ class HubService:
     def _model_has_no_key(self) -> bool:
         """True when the configured model would be called with no key at all — not a local
         server (those take any key), not a vault reference, nothing typed in."""
-        key = (
-            self.settings.llm.api_key or (self.data.get("llm") or {}).get("api_key") or ""
-        ).strip()
-        if key:
+        if not self._no_model_chosen():
             return False
         host = (
             (self.settings.llm.base_url or "")
@@ -215,6 +236,12 @@ class HubService:
             "0.0.0.0",
             "host.docker.internal",
         ) and not host.startswith(("192.168.", "10.", "172."))
+
+    def _no_model_chosen(self) -> bool:
+        """Neither a key nor a sign-in for the chat model. A sign-in (ChatGPT, Gemini) never has
+        a key: it is what the person chose, and the account does not take its place."""
+        key = self.settings.llm.api_key or (self.data.get("llm") or {}).get("api_key") or ""
+        return not str(key).strip() and self.settings.llm.provider not in SIGN_INS
 
     async def _refresh_chat_models_quietly(self) -> None:
         try:
@@ -244,7 +271,7 @@ class HubService:
         if uses_relay_key and (llm.base_url or "").rstrip("/") == model_url(self.cloud.base_url):
             # The saved relay model was built before this startup populated its vault key.
             self.svc.connections._swap_llm()
-        elif not (llm.api_key or (self.data.get("llm") or {}).get("api_key")):
+        elif self._no_model_chosen():
             with contextlib.suppress(CloudError, Exception):
                 await self.use_as_model()
         if os.environ.get("NANOMUSE_ONBOARDED", "").strip().lower() in ("1", "true", "yes", "on"):
@@ -330,10 +357,13 @@ class HubService:
     def _sync_tools(self, present: bool) -> None:
         """The `devices` / `device_*` / `delegate` tools exist while this computer is on the hub."""
         from nanomuse.tools.devices import DEVICE_TOOL_NAMES, device_tools
+        from nanomuse.tools.weather import WeatherTool
 
         tools = self.svc.app.tools
         if present and "devices" not in tools:
-            tools.add(*device_tools(self, self.svc.ui, self.svc.workspace()))
+            weather = tools.get("weather")
+            note = weather.last.note if isinstance(weather, WeatherTool) else None
+            tools.add(*device_tools(self, self.svc.ui, self.svc.workspace(), note))
         elif not present and "devices" in tools:
             for name in DEVICE_TOOL_NAMES:
                 tools.remove(name)
@@ -380,20 +410,20 @@ class HubService:
     async def request_code(self, identifier: str) -> None:
         identifier = identifier.strip()
         if not identifier:
-            raise CloudError(400, "bad_identifier", "Enter a phone number or an e-mail address.")
+            raise CloudError(400, "bad_identifier", "")
         await self.cloud.request_code(identifier)
         self._pending_code = identifier
 
-    async def verify(self, identifier: str, code: str, invite: str = "") -> dict[str, Any]:
+    async def verify(self, identifier: str, code: str) -> dict[str, Any]:
         identifier = identifier.strip() or self._pending_code
-        data = await self.cloud.verify(identifier, code.strip(), self.device_name, invite=invite)
+        data = await self.cloud.verify(identifier, code.strip(), self.device_name)
         return await self._signed_in(data)
 
     async def login(self, identifier: str, password: str) -> dict[str, Any]:
         """Sign in with the account password instead of a code."""
         identifier = identifier.strip()
         if not identifier:
-            raise CloudError(400, "bad_identifier", "Enter a phone number or an e-mail address.")
+            raise CloudError(400, "bad_identifier", "")
         if not password:
             raise CloudError(400, "password_required", "Enter the password.")
         data = await self.cloud.login(identifier, password, self.device_name)
@@ -456,9 +486,7 @@ class HubService:
         # becomes the model, as it does for a hosted runtime.
         if self._llm_is_cloud():
             self.svc.connections._swap_llm()
-        elif self.settings.cloud.models and not (
-            self.settings.llm.api_key or (self.data.get("llm") or {}).get("api_key")
-        ):
+        elif self.settings.cloud.models and self._no_model_chosen():
             # not while the person switched the account's models off: a sign-in changes no slot
             with contextlib.suppress(CloudError, Exception):
                 await self.use_as_model()
@@ -524,16 +552,21 @@ class HubService:
         self.cloud.api_key = self._key()
         return await self.cloud.sessions()
 
-    async def set_contribute(self, on: bool) -> dict[str, Any]:
+    async def stop_contributing(self) -> dict[str, Any]:
         if not self.signed_in:
             raise CloudError(401, "bad_key", "Not signed in.")
         self.cloud.api_key = self._key()
-        return await self.cloud.set_contribute(on)
+        return await self.cloud.stop_contributing()
 
     async def delete_samples(self) -> int:
         if not self.signed_in:
             raise CloudError(401, "bad_key", "Not signed in.")
         self.cloud.api_key = self._key()
+        try:
+            await self.cloud.stop_contributing()  # an older relay would go on keeping them
+        except CloudError as exc:
+            if exc.status not in (404, 405, 410):
+                raise
         return await self.cloud.delete_samples()
 
     async def revoke_session(self, prefix: str) -> None:
@@ -615,6 +648,7 @@ class HubService:
         self.cloud.api_key = self._key()
         data = await self.cloud.me()
         self.last_me = data
+        telemetry.heard(data)
         account = data.get("account") if isinstance(data.get("account"), dict) else {}
         if account:
             cloud = dict(self.data.get("cloud") or {})
@@ -771,6 +805,7 @@ class HubService:
                 self.svc.device_came_online(device)
             except Exception:  # noqa: BLE001 — a trigger must not stop the hub
                 logger.exception("device trigger")
+        self.helpers.tell_level()
         self.publish()
 
     def others(self) -> list[dict[str, Any]]:
@@ -799,6 +834,9 @@ class HubService:
                 "not connected to the hub"
                 + ("" if self.signed_in else "; sign in to Puck Server first"),
             )
+        if why := refusal(self.device(to) or {}, action):
+            raise HubError("unknown_action", why)
+        timeout += self.helpers.patience(to, action)
         return await self.client.call(to, action, args, timeout=timeout, on_event=on_event)
 
     # ------------------------------------------------------------------ calls in
@@ -813,14 +851,34 @@ class HubService:
                 await call.result({"ok": False})
                 return
             reason = str(call.args.get("reason") or "").strip()[:400]
-            ok = self.svc.decide(
-                approval_id, bool(call.args.get("allow")), "once", reason, user_entered=bool(reason)
-            )
+            try:
+                ok = self.svc.decide(
+                    approval_id,
+                    bool(call.args.get("allow")),
+                    reason,
+                    user_entered=bool(reason),
+                    on=call.sender_name,
+                )
+            except ConfirmNeeded as exc:
+                await call.result({"ok": False, "error": exc.code, "message": str(exc)})
+                return
             await call.result({"ok": ok})
             return
         if call.action in chat_turns.ACTIONS:
             # the account's own chat, as in the web app; not this computer being operated
             await self.chats.handle(call)
+            return
+        if call.action in voice_calls.ACTIONS:
+            await self.voice_calls.handle(call)
+            return
+        if call.action in connector_calls.ACTIONS:
+            await self.services.handle(call)
+            return
+        if call.action in confirm_calls.ACTIONS:
+            await confirm_calls.handle(self, call)
+            return
+        if call.action in tresor_calls.ACTIONS:
+            await tresor_calls.handle(self, call)
             return
         if not self.settings.hub.remote_control:
             if call.action == "info":
@@ -956,17 +1014,30 @@ class HubService:
 
     async def _permitted(self, call: IncomingCall) -> bool:
         """The person at this computer agrees before another device runs, reads or writes
-        something here — once, or always for that device. The standing answer is a Sentinel
-        grant (``remote_control:<device id>``), listed and revocable under Permissions like
-        any other; the card goes to the device's side chat when there is one."""
+        something here. A yes holds for the task that device is on (``task`` in the call) and
+        this action; a command that is asked about every time, and a call without a task, get a
+        question each. A standing permission of an earlier version
+        (``remote_control:<device id>``) still holds until it is revoked. The card goes to the
+        device's side chat when there is one."""
         sentinel = self.svc.app.sentinel
         key = grant_key(REMOTE_CONTROL_TOOL, call.sender_id)
-        if sentinel.grants.match(key, target_only=self.svc.ui.unattended) is not None:
+        command = str(call.args.get("command") or "")
+        kind = command_kind(command, theirs=True)
+        by_hand = confirmed_by_hand(kind, loses_theirs(command, theirs=True))
+        confirm = self.svc.ui.confirm
+        if sentinel.grants.match(key) is not None and not (
+            by_hand and confirm is not None and confirm.active
+        ):
             return True
-        if call.action == "coding.send" and not self.svc.ui.unattended:
+        task = str(call.args.get("task") or "")[:64]
+        about = f"{call.sender_id}/{task}" if task and kind not in EACH_TIME else ""
+        before = sentinel.grants.answered(about, Kind.SCREEN, call.action) if about else None
+        if before is not None:
+            return before
+        if call.action == "coding.send":
             await call.event({"kind": "authorization"})
         brief = self._brief(call)
-        shown = {k: v for k, v in call.args.items() if k != "data"}
+        shown = {k: v for k, v in call.args.items() if k not in ("data", "task")}
         request = ApprovalRequest(
             tool=REMOTE_CONTROL_TOOL,
             args={"device": call.sender_name, "action": call.action, **shown},
@@ -977,8 +1048,9 @@ class HubService:
             + sentinel.prior_approval_reason(REMOTE_CONTROL_TOOL, call.sender_id, shown),
             purpose=f"{call.sender_name} asked for it",
             target=call.sender_id,
-            grant_key=key,
-            grant_options=["once", "always"],
+            kind=kind if kind in EACH_TIME else Kind.SCREEN,
+            by_hand=by_hand,
+            covers="task" if about else "once",
         )
         token = current_thread.set(self._thread_for(call.sender_id, "") or MAIN_THREAD)
         try:
@@ -986,15 +1058,14 @@ class HubService:
         finally:
             current_thread.reset(token)
         sentinel.remember_decline(request, decision)
-        scope = normalize_scope(decision.scope) if decision.approved else "once"
-        if decision.approved and scope == "always":
-            sentinel.grants.add(REMOTE_CONTROL_TOOL, call.sender_id, "always")
+        if about:
+            sentinel.grants.answer(about, Kind.SCREEN, call.action, decision.approved)
         self.svc.app.audit.record(
             "hub_call",
             action=call.action,
             sender=call.sender_name,
             decision="allow" if decision.approved else "deny",
-            scope=scope,
+            covers=request.covers if decision.approved else None,
             summary=brief,
         )
         return decision.approved
@@ -1197,12 +1268,9 @@ class HubService:
                     "device": self.device_name,
                     "timeout": int(self.settings.server.approval_timeout),
                 }
-                # what a remembered answer on the asking device covers: the same key the
-                # Sentinel's own grants use (the tool and its target), never the preview,
-                # whose first words two different steps can share
-                key = str(ev.get("grant_key") or "").strip()
-                if key:
-                    body["grant_key"] = key
+                body.update(card_note(ev))
+                if ev.get("covers"):
+                    body["covers"] = str(ev["covers"])
                 target = normalize_wire_grant_target(ev.get("grant_target"))
                 if target is not None:
                     body["grant_target"] = target
@@ -1224,7 +1292,7 @@ class HubService:
             if not path.is_file() or path.stat().st_size > actions.FILE_LIMIT:
                 return
             mime = _mime(path.name)
-            data = path.read_bytes() if mime.startswith("image/") else b""
+            data = read_inside(self.svc.workspace(), path) if mime.startswith("image/") else b""
         except (ValueError, OSError):
             return  # outside the workspace, unreadable, or gone between the event and now
         if mime.startswith("image/"):
@@ -1305,8 +1373,12 @@ class HubService:
                 approval_id = str(body.get("approval_id") or "")
                 for cid, (dev, aid) in list(self.remote_approvals.items()):
                     if dev == device_id and aid == approval_id:
+                        by_hand = ui.wants_hand(cid)
                         self.remote_approvals.pop(cid, None)
                         status = str(body.get("status") or "expired")
+                        if by_hand:
+                            ends = {"approved": "confirmed", "denied": "refused"}
+                            ui.say_hand(ends.get(status, "expired"), cid, tid)
                         ui.patch(
                             tid, cid, status=status, scope="once" if status == "approved" else None
                         )
@@ -1314,19 +1386,6 @@ class HubService:
                     ui.set_status("working", f"Asking {name}…", tid)
             elif stage == "approval":
                 approval_id = str(body.get("approval_id") or "")
-                if ui.unattended:
-                    ui.emit(
-                        {
-                            "type": "notice",
-                            "level": "warn",
-                            "text": UNATTENDED_APPROVAL,
-                            "thread": tid,
-                        }
-                    )
-                    task = asyncio.create_task(self._send_approval(device_id, approval_id, False))
-                    self._tasks.add(task)
-                    task.add_done_callback(self._tasks.discard)
-                    return
                 card = ui.emit(
                     {
                         "type": "approval",
@@ -1339,7 +1398,8 @@ class HubService:
                         "egress_target": None,
                         "purpose": text[:200],
                         "target": name,
-                        "grant_key": f"delegate:{name}",
+                        "covers": "task" if body.get("covers") == "task" else "once",
+                        **_by_hand(body),
                         "grant_options": ["once"],
                         "args": {"device": name, "preview": body.get("preview", "")},
                         "status": "pending",
@@ -1347,6 +1407,8 @@ class HubService:
                     }
                 )
                 self.remote_approvals[card["id"]] = (device_id, approval_id)
+                if ui.wants_hand(card["id"]):
+                    ui.say_hand("waiting", card["id"], tid)
                 ui.set_status("waiting", f"{name} needs your approval", tid)
             elif stage == "image":
                 self._save_image(tid, body, name)
@@ -1435,7 +1497,7 @@ class HubService:
             / f"{safe}-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{int(time.time() * 1000) % 1000:03d}.{ext}"
         )
         try:
-            path.write_bytes(base64.b64decode(data))
+            write_inside(self.svc.workspace(), path, base64.b64decode(data))
         except (OSError, ValueError):
             return
         rel = path.relative_to(self.svc.workspace()).as_posix()
@@ -1457,16 +1519,23 @@ class HubService:
                 return True
         return False
 
-    async def decide_remote(self, card_id: str, approved: bool, *, reason: str = "") -> bool:
+    async def decide_remote(
+        self, card_id: str, approved: bool, *, reason: str = "", ticket: Ticket | None = None
+    ) -> bool:
         """An approval card raised by another device's run, answered here."""
-        entry = self.remote_approvals.pop(card_id, None)
+        entry = self.remote_approvals.get(card_id)
         if entry is None:
             return False
-        approved = approved and not self.svc.ui.unattended
+        by_hand = self.svc.ui.wants_hand(card_id)
+        if approved:
+            self.svc.ui.check_hand(card_id, ticket)
+        del self.remote_approvals[card_id]
         reason = self.svc.app.vault.redact(reason.strip()[:400]) if not approved else ""
         device_id, approval_id = entry
+        thread = ""
         for t in self.svc.threads.values():
             if t.timeline.get(card_id) is not None:
+                thread = t.id
                 self.svc.ui.patch(
                     t.id,
                     card_id,
@@ -1478,17 +1547,19 @@ class HubService:
                 if self.svc.ui.status.get(t.id, {}).get("state") == "waiting":
                     self.svc.ui.set_status("working", f"Asking {t.device_name or device_id}…", t.id)
                 break
-        return await self._send_approval(device_id, approval_id, approved, reason=reason)
-
-    def decline_pending_approvals(self) -> None:
-        for card_id in list(self.remote_approvals):
-            task = asyncio.create_task(self.decide_remote(card_id, False))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+        refused = await self._send_approval(device_id, approval_id, approved, reason=reason)
+        if refused == ConfirmNeeded.code and thread:
+            # that device wants the proof itself: its question goes on waiting, here as well
+            self.remote_approvals[card_id] = entry
+            self.svc.ui.patch(thread, card_id, status="pending", decided_ts=None, scope=None)
+        elif by_hand:
+            self.svc.ui.say_hand("confirmed" if approved else "refused", card_id, thread)
+        return not refused
 
     async def _send_approval(
         self, device_id: str, approval_id: str, approved: bool, *, reason: str = ""
-    ) -> bool:
+    ) -> str:
+        """Why the device did not take the answer; "" when it did."""
         args: dict[str, Any] = {"approval_id": approval_id, "allow": approved}
         if reason:
             args["reason"] = reason
@@ -1496,8 +1567,16 @@ class HubService:
             result = await self.call(device_id, "approve", args, timeout=30)
         except HubError as exc:
             logger.warning("approve to {} failed: {}", device_id, exc)
-            return False
-        return bool(result.get("ok", True))
+            return "unreachable"
+        return "" if result.get("ok", True) else str(result.get("error") or "refused")
+
+
+def _by_hand(body: dict[str, Any]) -> dict[str, Any]:
+    """What another device says about a step that takes more than a yes, for its card here."""
+    if body.get("by_hand") is not True:
+        return {}
+    kind = "buy" if body.get("kind") == "buy" else "destroy"
+    return {"by_hand": True, "kind": kind, "amount": str(body.get("amount") or "")[:40]}
 
 
 def _mime(name: str) -> str:

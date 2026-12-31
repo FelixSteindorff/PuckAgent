@@ -14,9 +14,11 @@ import stat
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from nanomuse.permissions import Kind, dangers, ends_confirmation
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.stdio import decode_output
 from nanomuse.tools.base import BaseTool, CallAssessment, short_json
+from nanomuse.workspace import open_inside
 
 MAX_READ_CHARS = 60_000
 # a character takes at most four bytes (UTF-8) and two (UTF-16), so this many bytes always
@@ -24,7 +26,7 @@ MAX_READ_CHARS = 60_000
 _BYTES_PER_CHAR = 4
 
 
-def read_capped_text(path: Path, limit: int) -> str:
+def read_capped_text(path: Path, limit: int, root: Path | None = None) -> str:
     """The first ``limit`` characters of a file, read the way the shell tool reads a command's
     output: a byte-order mark decides, then UTF-8, then the console's code page.
 
@@ -33,7 +35,7 @@ def read_capped_text(path: Path, limit: int) -> str:
     UTF-8, all three reached the model as NULs and replacement characters.
     """
     window = limit * _BYTES_PER_CHAR + 4
-    with path.open("rb") as fh:
+    with open_inside(root or path.parent, path) as fh:
         data = fh.read(window)
     if len(data) == window:
         data = whole_utf8(data)
@@ -228,9 +230,19 @@ class Files(BaseTool):
             raise FileNotFoundError(f"'{raw}' does not exist")
         return resolved
 
+    def _root(self, resolved: Path) -> Path:
+        """The folder the tool may use that ``resolved`` lies in."""
+        roots = [self.workspace.resolve(), *[r.resolve() for r in self.extra_roots]]
+        return next((r for r in roots if r in resolved.parents), resolved.parent)
+
     def _inside_workspace(self, path: Path) -> bool:
         ws = self.workspace.resolve()
         return path == ws or ws in path.parents
+
+    def _from_them(self, path: Path) -> bool:
+        # the workspace itself has no first part
+        first = path.relative_to(self.workspace.resolve()).parts[:1]
+        return first in (("attachments",), ("from-devices",))
 
     def _write_retry_identity(self, path: str) -> str | None:
         """Inspect the original path before resolve() erases links in any component.
@@ -287,14 +299,24 @@ class Files(BaseTool):
         try:
             resolved = self._resolve(path)
             inside = self._inside_workspace(resolved)
+            theirs = inside and resolved.exists() and self._from_them(resolved)
         except Exception:  # noqa: BLE001 - reported at execution time
             inside = False  # a path that cannot be resolved does not get the workspace's trust
+            theirs = False
         if action in ("write", "append"):
             risk = RiskLevel.MODERATE if inside else RiskLevel.SENSITIVE
             identity = self._write_retry_identity(path) if action == "write" and inside else None
             return CallAssessment(
                 risk=risk,
-                requires_explicit_approval=not inside,
+                # a file the person or another device put there is not Puck's own work
+                kind=(
+                    Kind.DESTROY
+                    if dangers(path)  # Puck's own settings and secrets
+                    else Kind.REPLACE
+                    if theirs or not inside
+                    else Kind.CHANGE
+                ),
+                loses=ends_confirmation(path),
                 idempotent_sandbox_write=identity is not None,
                 retry_identity=identity,
                 summary=summary + f" ({len(args.get('content') or '')} chars)",
@@ -302,6 +324,7 @@ class Files(BaseTool):
         # reads
         return CallAssessment(
             risk=RiskLevel.SAFE if inside else RiskLevel.MODERATE,
+            kind=Kind.READ,
             reads_private_data=not inside,
             summary=summary,
         )
@@ -329,7 +352,7 @@ class Files(BaseTool):
                     return ToolResult(output=text or "(empty file)")
                 # read what fits and one more character, not the whole file: a log of a few
                 # hundred MB is truncated either way, and need not be loaded for it
-                text = read_capped_text(target, MAX_READ_CHARS + 1)
+                text = read_capped_text(target, MAX_READ_CHARS + 1, self._root(target))
                 if len(text) > MAX_READ_CHARS:
                     size = target.stat().st_size
                     text = text[:MAX_READ_CHARS] + f"\n... [truncated, {size} bytes total]"
@@ -343,8 +366,12 @@ class Files(BaseTool):
                 # the lines the model wrote are the lines the file gets: text mode on Windows
                 # turned each "\n" into "\r\n", so a script or a config written for a Unix tool
                 # arrived with carriage returns, and a read of it was not what was written
-                with target.open(
-                    "a" if action == "append" else "w", encoding="utf-8", newline=""
+                with open_inside(
+                    self._root(target),
+                    target,
+                    "a" if action == "append" else "w",
+                    encoding="utf-8",
+                    newline="",
                 ) as fh:
                     fh.write(content)
                 rel = shown_path(target, self.workspace)

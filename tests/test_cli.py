@@ -6,7 +6,7 @@ from typing import Any
 import typer
 from typer.testing import CliRunner
 
-from nanomuse import __version__
+from nanomuse import __version__, release
 from nanomuse import config as config_module
 from nanomuse.cli import app
 
@@ -23,7 +23,7 @@ def test_version_flag_and_command_agree():
     for args in (["--version"], ["-V"], ["version"]):
         result = runner.invoke(app, args)
         assert result.exit_code == 0, result.output
-        assert plain(result.output).strip() == f"nanomuse {__version__}"
+        assert plain(result.output).strip() == f"nanomuse {__version__}, build {release.BUILD}"
 
 
 def test_help_lists_the_version_flag():

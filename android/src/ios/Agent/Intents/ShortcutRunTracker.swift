@@ -348,7 +348,7 @@ enum ShortcutRunTracker {
             actions: [],
             intentIdentifiers: []
         )
-        center.setNotificationCategories([action])
+        PuckNotificationCategories.add(action) // Puck: one place, or the buttons of the server's questions would go.
 
         let content = UNMutableNotificationContent()
         content.title = title

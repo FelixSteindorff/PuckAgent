@@ -1,3 +1,4 @@
+import type { Change, PageView } from "./models-page/page";
 import type {
   ActivityData,
   AttachmentInfo,
@@ -18,6 +19,7 @@ import type {
   CustomEndpoint,
   Contact,
   FeedItem,
+  FeedDiscoveryView,
   FeedPostsData,
   FileInfo,
   FirstRunView,
@@ -28,14 +30,12 @@ import type {
   IdeasData,
   LibraryFile,
   MediaSlotData,
+  Access,
   ConnectorCatalogue,
   ImportState,
   Interest,
   MemoryChange,
   MemoryItem,
-  NudgesView,
-  ModelRole,
-  ModelRolesView,
   ProvidersView,
   PushInfo,
   PublicSourceKind,
@@ -63,6 +63,7 @@ import type {
   UpdateView,
   WsMessage,
 } from "./types";
+import { forgetWritten } from "./drafts";
 import { signedParams } from "./ticket";
 import { readStorage, writeStorage } from "./util";
 
@@ -71,6 +72,46 @@ const TOKEN_KEY = "nanomuse_token";
 export class AuthError extends Error {
   constructor() {
     super("unauthorized");
+  }
+}
+
+/** A call that did not work: `status` is the server's, 0 when no whole answer came. */
+export class RequestError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    /** a refusal the page has words of its own for */
+    public code = "",
+  ) {
+    super(message);
+  }
+}
+
+/** The service for speech did not do it: `code` says why (voice/words.ts). */
+export class VoiceError extends Error {
+  /** `detail`: the service's own word, "" when it gave none. */
+  constructor(public code: string, detail = "") {
+    super(detail);
+  }
+}
+
+/** What the server says of a message sent under an id of the page's. */
+export interface MessageState {
+  state?: "accepted" | "unknown";
+  /** its bubble; null when the chat was cleared since */
+  event: TimelineEvent | null;
+}
+
+/** A line that hangs is as good as cut: after this long the message is asked about again. */
+const SEND_TIMEOUT_MS = 20_000;
+
+async function inTime<T>(call: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), SEND_TIMEOUT_MS);
+  try {
+    return await call(stop.signal);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -106,6 +147,7 @@ export function getToken(): string {
 }
 
 export function setToken(token: string): void {
+  if (!token) forgetWritten();
   writeStorage(TOKEN_KEY, token || null);
 }
 
@@ -149,9 +191,10 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     res = await fetch(path, { ...init, headers });
   } catch {
     // the browser's "Failed to fetch": the runtime is down or the network is
-    throw new Error("Cannot reach your Puck right now.");
+    throw new RequestError("Cannot reach your Puck right now.", 0);
   }
-  if (res.status === 401) throw new AuthError();
+  // a 401 with a code is the relay's, about the account; this browser's token is fine
+  if (res.status === 401 && !res.headers?.get("X-Nanomuse-Code")) throw new AuthError();
   if (!res.ok) {
     let data: unknown;
     try {
@@ -159,9 +202,15 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     } catch {
       /* not JSON: the sentence below stands for it */
     }
-    throw new Error(failureDetail(res.status, data));
+    const detail = (data as { detail?: { code?: unknown } } | undefined)?.detail;
+    throw new RequestError(failureDetail(res.status, data), res.status, typeof detail?.code === "string" ? detail.code : "");
   }
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    // cut off in the middle, or a page of something in between
+    throw new RequestError("Cannot reach your Puck right now.", 0);
+  }
 }
 
 /**
@@ -176,6 +225,12 @@ export function failureDetail(status: number, data: unknown): string {
   return status >= 500 ? "Your Puck hit a problem; try again in a moment." : "Your Puck could not do that.";
 }
 
+/** Signed out here, by the person: what was written and not sent goes with it. */
+function signedOut<T>(answer: T): T {
+  forgetWritten();
+  return answer;
+}
+
 const json = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
 
 export const api = {
@@ -183,9 +238,9 @@ export const api = {
   // ---- nanoMuse Cloud (the account) and the hub (the other devices)
   cloud: () => request<CloudAccount>("/api/cloud"),
   cloudCode: (identifier: string) => request<{ ok: boolean }>("/api/cloud/code", json({ identifier })),
-  cloudVerify: (identifier: string, code: string, invite = "") =>
-    request<CloudAccount>("/api/cloud/verify", json(invite ? { identifier, code, invite } : { identifier, code })),
-  cloudSignOut: () => request<CloudAccount>("/api/cloud/sign-out", json({})),
+  cloudVerify: (identifier: string, code: string) =>
+    request<CloudAccount>("/api/cloud/verify", json({ identifier, code })),
+  cloudSignOut: () => request<CloudAccount>("/api/cloud/sign-out", json({})).then(signedOut),
   /** *Use nanoMuse Cloud models*: the account's models as a source, on or off; `409 chat_on_cloud` while the chat model is the account's */
   cloudModels: (on: boolean) => request<CloudAccount>("/api/cloud/models", json({ on })),
   cloudLogin: (identifier: string, password: string) => request<CloudAccount>("/api/cloud/login", json({ identifier, password })),
@@ -193,13 +248,12 @@ export const api = {
   cloudPassword: (password: string, current?: string) => request<CloudAccount>("/api/cloud/password", json({ password, current: current ?? null })),
   cloudSessions: () => request<{ sessions: CloudSession[] }>("/api/cloud/sessions"),
   cloudRevokeSession: (prefix: string) => request<{ sessions: CloudSession[] }>(`/api/cloud/sessions/${encodeURIComponent(prefix)}`, { method: "DELETE" }),
-  cloudSignOutAll: (all = false) => request<{ signed_out: number } & CloudAccount>("/api/cloud/sign-out-all", json({ all })),
+  cloudSignOutAll: (all = false) => request<{ signed_out: number } & CloudAccount>("/api/cloud/sign-out-all", json({ all })).then((r) => (all ? signedOut(r) : r)),
   cloudEvents: (limit = 50) => request<{ events: CloudEvent[] }>(`/api/cloud/events?limit=${limit}`),
-  cloudDelete: () => request<CloudAccount>("/api/cloud/delete", json({})),
+  cloudDelete: () => request<CloudAccount>("/api/cloud/delete", json({})).then(signedOut),
   cloudMe: () => request<CloudMe>("/api/cloud/me"),
   /** The relay's public figures (relay 0.15); {} from an older relay. */
   cloudConfig: () => request<CloudConfig>("/api/cloud/config"),
-  cloudContribute: (on: boolean) => request<{ on: boolean; samples: number; default_on?: boolean; privacy_url?: string }>("/api/cloud/contribute", json({ on })),
   cloudDeleteSamples: () => request<{ deleted: number }>("/api/cloud/samples", { method: "DELETE" }),
   cloudUseAsModel: (model = "") => request<Record<string, unknown>>("/api/cloud/use-as-model", json({ model })),
   // ---- conversations synced between the account's devices (contract C7)
@@ -273,9 +327,16 @@ export const api = {
       `/api/threads/${thread}/events?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
     ),
   /** `language` is the locale of this console's screens; the reply is written in it. `via: "cloud"` is
-   * *Use nanoMuse Cloud this time*: this one turn on the account's model (401 `signed_out` when signed out). */
-  send: (thread: string, text: string, files: string[] = [], language = "", via = "") =>
-    request<{ event: TimelineEvent; thread: ThreadMeta }>(`/api/threads/${thread}/send`, json(via ? { text, files, language, via } : { text, files, language })),
+   * *Use nanoMuse Cloud this time*: this one turn on the account's model (401 `signed_out` when signed out).
+   * `mid` is the message's own id: the same one again is the same message (outbox.ts). */
+  send: (m: { thread: string; text: string; files: string[]; language: string; via: string; mid: string; voice?: boolean; seconds?: number }) =>
+    inTime((signal) =>
+      request<MessageState>(`/api/threads/${encodeURIComponent(m.thread)}/send`, {
+        ...json({ text: m.text, files: m.files, language: m.language, mid: m.mid, ...(m.via ? { via: m.via } : {}), ...(m.voice ? { voice: true, seconds: m.seconds } : {}) }),
+        signal,
+      }),
+    ),
+  messageState: (mid: string) => inTime((signal) => request<MessageState>(`/api/messages/${encodeURIComponent(mid)}`, { signal })),
   /** A file to attach: the bytes as the body, the name in the query. */
   upload: (file: File) =>
     request<AttachmentInfo>(`/api/files/upload?name=${encodeURIComponent(file.name || "photo.jpg")}`, {
@@ -283,8 +344,39 @@ export const api = {
       headers: { "Content-Type": file.type || "application/octet-stream" },
       body: file,
     }),
-  decide: (id: string, approved: boolean, scope = "once", reason = "") =>
-    request<{ ok: boolean }>(`/api/approvals/${id}`, json({ approved, scope, reason })),
+  /** The recording of a voice message: no file of the Library. */
+  uploadVoice: (sound: Blob) =>
+    request<AttachmentInfo>("/api/files/upload?name=voice.wav&voice=true", { method: "POST", headers: { "Content-Type": "audio/wav" }, body: sound }),
+  /** The words of a voice message once more, and its recording deleted, on every device. */
+  hearAgain: (thread: string, event: string) =>
+    request<{ event: TimelineEvent }>(`/api/threads/${encodeURIComponent(thread)}/voice/${encodeURIComponent(event)}/again`, { method: "POST" }),
+  deleteRecording: (thread: string, event: string) =>
+    request<unknown>(`/api/threads/${encodeURIComponent(thread)}/voice/${encodeURIComponent(event)}`, { method: "DELETE" }),
+  /** Whether a call can be made, and what is missing: `service`, `listen` or `speak`. */
+  calls: () => request<{ on: boolean; missing: string }>("/api/calls"),
+  call: (thread: string, sdp: string, language: string) => request<{ id: string; sdp: string }>("/api/calls", json({ thread, sdp, language })),
+  /** `offer` after a lost connection, `yes` to a question, `output` (whether what confirms a step is shown), `hang-up` (also while the page goes away). */
+  duringCall: (id: string, what: "offer" | "yes" | "output" | "hang-up", body: Record<string, string | boolean> = {}) =>
+    request<{ sdp: string }>(`/api/calls/${encodeURIComponent(id)}/${what}`, { ...json(body), keepalive: what === "hang-up" }),
+  /** Piece `part` of a text as sound, and how many pieces there are. */
+  speak: async (text: string, part: number, language: string, choice?: { voice: string; speed?: number }): Promise<{ sound: Blob; parts: number }> => {
+    const token = getToken();
+    let res: Response;
+    try {
+      res = await fetch("/api/voice/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ text, part, language, ...choice }),
+      });
+      if (res.ok) return { sound: await res.blob(), parts: Number(res.headers.get("X-Parts")) || 0 };
+    } catch {
+      throw new VoiceError("unreachable");
+    }
+    const data = (await res.json().catch(() => undefined)) as { detail?: { code?: string; message?: string } } | undefined;
+    throw new VoiceError(data?.detail?.code ?? "other", data?.detail?.message ?? "");
+  },
+  decide: (id: string, approved: boolean, reason = "") =>
+    request<{ ok: boolean }>(`/api/approvals/${id}`, json({ approved, reason })),
   resetApprovals: () => request<{ ok: boolean }>("/api/approvals", { method: "DELETE" }),
   revokeGrant: (key: string) =>
     request<{ ok: boolean }>(`/api/approvals/grants/${encodeURIComponent(key)}`, { method: "DELETE" }),
@@ -323,8 +415,10 @@ export const api = {
   /** The feed's preferences; only the fields given change (`daily`/`time` are the 08:00 routine). */
   hideFeedFollowup: (id: string, choice: "tomorrow" | "dismiss") =>
     request<{ ok: boolean }>(`/api/feed/followups/${encodeURIComponent(id)}?choice=${choice}`, { method: "PUT" }),
-  setFeedInstructions: (body: { revision?: string; instructions?: string; daily?: boolean; time?: string; followups?: boolean; followup_push?: boolean; chat_followups?: boolean; on_change?: boolean }) =>
+  setFeedInstructions: (body: { revision?: string; instructions?: string; daily?: boolean; time?: string; followups?: boolean; followup_push?: boolean; chat_followups?: boolean; on_change?: boolean; discover?: boolean }) =>
     request<FeedPostsData>("/api/feed/instructions", { method: "PUT", body: JSON.stringify(body) }),
+  /** Look for new finds now; a `feed_posts` frame says when the round is over. */
+  lookForFinds: () => request<FeedDiscoveryView>("/api/feed/discovery", { method: "POST" }),
   publicWatches: () => request<PublicWatchView>("/api/feed/watches"),
   setPublicWatches: (revision: string, enabled: boolean) =>
     request<PublicWatchView>("/api/feed/watches", { ...json({ revision, enabled }), method: "PUT" }),
@@ -340,6 +434,8 @@ export const api = {
     request<ContextWatchSettings>("/api/feed/context", { method: "PUT", body: JSON.stringify(body) }),
   refreshFeedPosts: (revision?: string) => request<FeedPostsData>("/api/feed/posts/refresh?prepare_only=true", json({ revision })),
   handlePreparation: (id: string) => request<{ ok: boolean }>(`/api/feed/posts/${encodeURIComponent(id)}/handled`, { method: "PUT" }),
+  likeFeedPost: (id: string, liked: boolean) =>
+    request<{ ok: boolean }>(`/api/feed/posts/${encodeURIComponent(id)}/liked`, { ...json({ liked }), method: "PUT" }),
   deleteFeedPost: (id: string) => request<{ ok: boolean }>(`/api/feed/posts/${id}`, { method: "DELETE" }),
   upcoming: () => request<UpcomingData>("/api/upcoming"),
   reminders: (all = false) => request<Reminder[]>(`/api/reminders${all ? "?all=1" : ""}`),
@@ -404,7 +500,6 @@ export const api = {
   /** Installed and latest release (a day's cache on the runtime; `refresh` asks now). */
   update: (refresh = false) => request<UpdateView>(`/api/update${refresh ? "?refresh=1" : ""}`),
   /** When the app may ask for a star (contract C1): the relay's policy, through the runtime. */
-  nudges: () => request<NudgesView>("/api/nudges"),
   updateSettings: (body: Record<string, unknown>) =>
     request<SettingsView>("/api/settings", { method: "PUT", body: JSON.stringify(body) }),
   // connections: secrets go into the vault on the server; only names ever come back
@@ -425,9 +520,10 @@ export const api = {
   chatgptLogout: () => request<{ ok: boolean; was_signed_in?: boolean }>("/api/chatgpt/logout", json({})),
   setLLM: (body: Record<string, unknown>) =>
     request<ConnectionsData["llm"]>("/api/connections/llm", { method: "PUT", body: JSON.stringify(body) }),
-  modelRoles: () => request<ModelRolesView>("/api/models/roles"),
-  chooseModelRole: (body: { role: ModelRole; source: string; model: string }) =>
-    request<ModelRolesView>("/api/models/roles", { method: "PUT", body: JSON.stringify(body) }),
+  /** the page *Models*: every provider and every task, for the whole server */
+  modelsPage: () => request<PageView>("/api/models/page?standin=1&call=1"),
+  /** one change to it; the page afterwards */
+  changeModelsPage: (change: Change) => request<PageView>("/api/models/page", json({ ...change, standin: true, call: true })),
   testLLM: () => request<TestResult>("/api/connections/llm/test", { method: "POST" }),
   /** the models an endpoint offers: its own /models when it answers, else the preset's catalogue
    *  (or, for a custom endpoint of the list named by `endpoint`, the models saved with it) */
@@ -456,18 +552,6 @@ export const api = {
   /** a custom OpenAI-compatible endpoint joins the runtime's list (#294); `models` typed when it does not list them */
   addEndpoint: (body: { label?: string; base_url: string; api_key?: string; models?: string }) =>
     request<CustomEndpoint>("/api/connections/endpoints", json(body)),
-  /** a new name, address, key or typed models; the slots that use the endpoint follow */
-  updateEndpoint: (id: string, body: { label?: string; base_url?: string; api_key?: string; models?: string }) =>
-    request<CustomEndpoint>(`/api/connections/endpoints/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }),
-  /** 409 while the chat model answers through it */
-  removeEndpoint: (id: string) =>
-    request<{ ok: boolean }>(`/api/connections/endpoints/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  /** asks the endpoint for its models again; `kept` when it did not answer and the saved list stands */
-  refreshEndpointModels: (id: string) =>
-    request<CustomEndpoint & { source: "live" | "kept"; error?: string }>(
-      `/api/connections/endpoints/${encodeURIComponent(id)}/models`,
-      json({}),
-    ),
   setEmbeddings: (body: Record<string, unknown>) =>
     request<ConnectionsData["embeddings"]>("/api/connections/embeddings", { method: "PUT", body: JSON.stringify(body) }),
   testEmbeddings: () => request<TestResult>("/api/connections/embeddings/test", { method: "POST" }),
@@ -524,8 +608,10 @@ export const api = {
   setBrowser: (enabled: boolean) =>
     request<ConnectionsData["browser"]>("/api/connections/browser", { method: "PUT", body: JSON.stringify({ enabled }) }),
   connectors: () => request<ConnectorCatalogue>("/api/connectors"),
-  connect: (id: string, body: { address?: string; key?: string; client_id?: string; client_secret?: string }) =>
+  connect: (id: string, body: { address?: string; key?: string; client_id?: string; client_secret?: string; access?: Access | ""; window?: boolean }) =>
     request<{ connected?: string; sign_in?: string }>(`/api/connectors/${encodeURIComponent(id)}`, json(body)),
+  /** The code the browser shows at the end of a sign-in this window began. */
+  connectorCode: (code: string) => request<{ connected: string }>("/api/connectors/sign-in/code", json({ code })),
   addMCP: (body: Record<string, unknown>) => request<ConnectionsData>("/api/connections/mcp", json(body)),
   removeMCP: (name: string) =>
     request<{ ok: boolean }>(`/api/connections/mcp/${encodeURIComponent(name)}`, { method: "DELETE" }),

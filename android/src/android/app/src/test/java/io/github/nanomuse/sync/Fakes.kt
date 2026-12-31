@@ -28,7 +28,12 @@ class MemorySyncStore : SyncStore {
     override suspend fun putMessages(list: List<SyncMessage>) {
         for (m in list) msgs[m.messageId] = m
     }
+    val pictures = HashMap<String, List<String>>()
+    override suspend fun putPictures(messageId: String, sessionId: String, addresses: List<String>) {
+        if (addresses.isNotEmpty()) pictures[messageId] = addresses
+    }
     override suspend fun removeMessages(messageIds: List<String>) {
+        messageIds.forEach { pictures.remove(it) }
         messageIds.forEach { msgs.remove(it) }
     }
     override suspend fun removeMessagesOf(sessionId: String) {
@@ -193,6 +198,7 @@ class FakeRelay(private val names: Map<String, String> = emptyMap()) : SyncApi {
                 cursor = seq, more = false, skipped = skipped,
                 conversations = cs.map { it.remote() },
                 messages = kept.map { it.remote() },
+                feedback = votes.values.map { it.first },
             )
         }
         val all = (cs.map { it.seq } + ms.map { it.seq }).sorted().take(limit)
@@ -202,11 +208,26 @@ class FakeRelay(private val names: Map<String, String> = emptyMap()) : SyncApi {
             more = all.size >= limit && (cs.any { it.seq > cut } || ms.any { it.seq > cut }),
             conversations = cs.filter { it.seq <= cut }.map { it.remote() },
             messages = ms.filter { it.seq <= cut }.map { it.remote() },
+            feedback = votes.values.filter { it.second > since }.map { it.first },
         )
     }
 
+    /** The thumbs, each with the seq of its last change; [knowsFeedback] false is a relay from before 0.36. */
+    val votes = LinkedHashMap<String, Pair<WireVote, Long>>()
+    var knowsFeedback = true
+
+    override fun pushFeedback(device: String, votes: List<WireVote>): Set<String> {
+        check()
+        if (!knowsFeedback) throw SyncException(404, "http_404", "no such route")
+        val (known, unknown) = votes.partition { it.mid in msgs }
+        for (v in known) if (v.at >= (this.votes[v.mid]?.first?.at ?: 0)) this.votes[v.mid] = v to ++seq
+        return unknown.map { it.mid }.toSet()
+    }
+
     private fun Conv.remote() = RemoteConversation(cid, kind, title, device, names[device] ?: device, createdAt, updatedAt, deleted, seq)
-    private fun Msg.remote() = RemoteMessage(mid, cid, seq, device, role, text, text.length > 16_384, attachments, createdAt, deleted, names[device] ?: "")
+    val pictures = HashMap<String, List<String>>()
+
+    private fun Msg.remote() = RemoteMessage(mid, cid, seq, device, role, text, text.length > 16_384, attachments, createdAt, deleted, names[device] ?: "", pictures[mid].orEmpty())
 
     override fun working(device: String, cid: String, working: Boolean) {
         check()

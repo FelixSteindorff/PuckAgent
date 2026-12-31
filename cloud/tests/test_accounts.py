@@ -7,6 +7,7 @@ import threading
 
 import httpx
 import pytest
+from old_invites import code_for, link
 from test_cloud import fake_upstream, sign_up
 
 from nanomuse_cloud.api import create_app
@@ -333,70 +334,51 @@ async def chat(client, key: str, text: str = "hi", headers: dict | None = None):
     return r
 
 
-async def test_invites_and_the_operator_grow_the_one_pool():
-    """A friend's code at sign-up links the two accounts; the bonus reaches both pools, the
-    inviter's and the newcomer's, at the newcomer's first charged request and never again;
-    clips are not counted apart, a clip is just a dearer line on the same allowance; the
-    operator can add more; the estimate says what a new face costs before it is made."""
+async def test_an_old_invitation_is_settled_and_the_operator_grows_the_pool():
+    """A link made by a relay before 0.38 is still settled: the bonus reaches both pools, the
+    inviter's and the newcomer's, at the newcomer's first charged request and never again. No
+    new link is made. Clips are not counted apart, a clip is just a dearer line on the same
+    limit; the operator can add more; the estimate says what a new face costs beforehand."""
     app, client, sender, up, cloud, settings = make(allowance_cny=0.6, invite_bonus_cny=3)
     a = await sign_up(client, sender, "dev-a@example.com", "pixel")
     ka = a["api_key"]
+    code = code_for(cloud, a["account"]["id"])
+    # the apps of before hear of no code and hide the section, whatever the account holds
     inv = (await client.get("/v1/me/invite", headers=auth(ka))).json()
-    assert len(inv["code"]) == 8 and inv["url"] == ""
-    assert (
-        inv["invites"] == 0 and inv["bonus_cny"] == 3 and inv["invitee_bonus_cny"] == 3 and inv["earned_cny"] == 0 and inv["friends"] == []
-    )
-    assert inv["bonus_when"] == "first_use" and inv["settled"] == 0 and inv["pending"] == 0
-    assert (await client.get("/v1/me", headers=auth(ka))).json()["invite"]["code"] == inv["code"]  # stable
+    assert inv["code"] == "" and inv["url"] == "" and inv["invites"] == 0 and inv["bonus_cny"] == 0 and inv["friends"] == []
+    assert (await client.get("/v1/me", headers=auth(ka))).json()["invite"] == inv
     assert a["clips"]["unlimited"] is True and a["spend"]["grant"] == 0.6 and a["spend"]["left"] == 0.6
     # there is no co-creation bonus (0.9): the 0.5 fields say so for the apps of the time
     assert a["spend"]["contribute_bonus_available"] is False and a["contribute"]["bonus_available"] is False
 
-    # B signs up with A's code, typed sloppily: the link is made and nothing is paid yet
+    # an app of before still sends the code it was given: signed in as anybody, nobody linked
     async def verify(identifier: str, device: str, invite: str):
         await client.post("/v1/auth/code", json={"identifier": identifier})
-        _, code = sender.sent[-1]
-        r = await client.post("/v1/auth/verify", json={"identifier": identifier, "code": code, "device": device, "invite": invite})
+        _, sent = sender.sent[-1]
+        r = await client.post("/v1/auth/verify", json={"identifier": identifier, "code": sent, "device": device, "invite": invite})
         assert r.status_code == 200, r.text
         return r.json()
 
-    sloppy = inv["code"][:4].lower() + "-" + inv["code"][4:].lower()
-    b = await verify("dev-b@example.com", "mac", sloppy)
-    assert b["created"] is True and b["invite"]["invites"] == 0 and b["spend"]["grant"] == 0.6 and b["spend"]["left"] == 0.6
-    assert [r["detail"].get("from") for r in b["recent"] if r["kind"] == "credit"] == ["signup"], "nothing from the invite at sign-up"
-    me_a = (await client.get("/v1/me", headers=auth(ka))).json()
-    assert me_a["invite"]["invites"] == 1 and me_a["invite"]["pending"] == 1 and me_a["invite"]["settled"] == 0
-    assert me_a["invite"]["earned_cny"] == 0 and me_a["spend"]["grant"] == 0.6 and me_a["spend"]["left"] == 0.6
-    assert me_a["invite"]["friends"][0]["hint"].endswith("example.com") and me_a["invite"]["friends"][0]["settled"] is False
-    assert all(r["kind"] != "credit" or r["detail"].get("from") != "invite" for r in me_a["recent"])
-    kinds_a = [e["kind"] for e in (await client.get("/v1/me/events", headers=auth(ka))).json()["events"]]
-    assert "invite.accepted" in kinds_a and "invite.settled" not in kinds_a
+    c = await verify("13900001111", "pixel", code)
+    assert c["created"] is True and c["spend"]["grant"] == 0.6
+    assert cloud.db.invite_pending(c["account"]["id"]) is False and cloud.db.account(a["account"]["id"])["invites"] == 0
 
-    # B's first charged request pays both sides the bonus in force now; a second one pays nothing more
+    # B came with the code while the old relay ran and had not used it yet
+    b = await sign_up(client, sender, "dev-b@example.com", "mac")
+    link(cloud, code, b["account"]["id"])
     await chat(client, b["api_key"])
     me_b = (await client.get("/v1/me", headers=auth(b["api_key"]))).json()
     assert me_b["spend"]["grant"] == 3.6 and round(me_b["spend"]["left"] + me_b["spend"]["total"], 4) == 3.6
     credits_b = [r for r in me_b["recent"] if r["kind"] == "credit"]
     assert credits_b[0]["detail"]["from"] == "invited" and credits_b[0]["detail"]["friend"] == a["account"]["id"][:8]
     me_a = (await client.get("/v1/me", headers=auth(ka))).json()
-    assert me_a["invite"]["invites"] == 1 and me_a["invite"]["settled"] == 1 and me_a["invite"]["pending"] == 0
-    assert me_a["invite"]["earned_cny"] == 3 and me_a["spend"]["grant"] == 3.6 and me_a["spend"]["left"] == 3.6
-    assert me_a["invite"]["friends"][0]["settled"] is True
+    assert me_a["spend"]["grant"] == 3.6 and me_a["spend"]["left"] == 3.6
     assert me_a["recent"][0]["kind"] == "credit" and me_a["recent"][0]["detail"]["from"] == "invite"
-    assert me_a["recent"][0]["detail"]["friend"] == b["account"]["id"][:8]
     assert [e["kind"] for e in (await client.get("/v1/me/events", headers=auth(ka))).json()["events"]][0] == "invite.settled"
     await chat(client, b["api_key"], "again")
     assert (await client.get("/v1/me", headers=auth(ka))).json()["spend"]["grant"] == 3.6
     assert (await client.get("/v1/me", headers=auth(b["api_key"]))).json()["spend"]["grant"] == 3.6
     assert cloud.db.invite_pending(b["account"]["id"]) is False
-    # B signing in again on another device does not count twice
-    again = await verify("dev-b@example.com", "ipad", inv["code"])
-    assert again["created"] is False and again["spend"]["grant"] == 3.6
-    assert (await client.get("/v1/me", headers=auth(ka))).json()["invite"]["invites"] == 1
-    # an unknown code (or one's own) is not an error: the person is signed in, nobody is paid
-    c = await verify("13900001111", "pixel", "NOPE1234")
-    assert c["created"] is True and c["spend"]["grant"] == 0.6
-    assert (await client.get("/v1/me", headers=auth(ka))).json()["invite"]["invites"] == 1
 
     # Clips: ¥0.5 each here (five seconds at ¥0.10). Seven fit in A's ¥3.6; the eighth
     # would go over and is refused before the provider hears of it.
@@ -407,7 +389,7 @@ async def test_invites_and_the_operator_grow_the_one_pool():
     r = await clip(client, ka)
     assert r.status_code == 429 and r.json()["error"]["code"] == "allowance_exhausted"
     assert r.json()["error"]["left"] == 0.1 and r.json()["error"]["contribute_bonus_available"] is False
-    assert "co-creation" not in r.json()["error"]["message"] and "invite a friend" in r.json()["error"]["message"]
+    assert "invite" not in r.json()["error"]["message"] and "¥" not in r.json()["error"]["message"]
     r = await client.get("/api/v1/uploads", params={"action": "getPolicy", "model": "wan2.2-i2v-flash"}, headers=auth(ka))
     assert r.status_code == 429 and r.json()["error"]["code"] == "allowance_exhausted"
     # a probe costs nothing and is not refused for money
@@ -449,7 +431,7 @@ async def test_invites_and_the_operator_grow_the_one_pool():
     s = (await client.get("/v1/admin/accounts", headers=admin)).json()["settings"]
     assert s["invite_bonus_cny"] == 3 and s["invitee_bonus_cny"] == 3 and s["allowance_cny"] == 0.6 and s["contribute_bonus_cny"] == 0
     kinds = {e["kind"] for e in (await client.get("/v1/admin/events", headers=admin)).json()["events"]}
-    assert {"invite.accepted", "invite.used", "invite.unknown", "credit.granted", "budget.refused"} <= kinds
+    assert {"invite.accepted", "invite.used", "credit.granted", "budget.refused"} <= kinds
 
 
 async def test_admin_series_and_traffic(tmp_path):
@@ -477,7 +459,7 @@ async def test_admin_series_and_traffic(tmp_path):
     assert len(series["days"]) == 7 and series["web"] is None and series["online_devices"] == 0
     today = series["days"][-1]
     assert today["sign_ins"] == 2 and today["new_accounts"] == 2 and today["active_accounts"] == 1
-    assert series["days"][0]["sign_ins"] == 0 and series["invites"]["invited"] == 0 and series["contributors"] == 0
+    assert series["days"][0]["sign_ins"] == 0 and series["invites"]["invited"] == 0
     assert "13800138000" not in r.text and "dev-a@example.com" not in r.text
 
     # no database yet: the panel is told, nothing fails
@@ -567,14 +549,16 @@ async def test_an_operator_zero_survives_a_restart_and_old_rows_still_get_seeded
 async def test_invite_earnings_are_what_the_ledger_says_not_todays_bonus_times_invites():
     app, client, sender, up, cloud, settings = make(allowance_cny=0.6, invite_bonus_cny=3)
     a = await sign_up(client, sender, "dev-a@example.com", "pixel")
-    code = (await client.get("/v1/me/invite", headers=auth(a["api_key"]))).json()["code"]
+    code = code_for(cloud, a["account"]["id"])
 
     async def join(identifier: str) -> dict:
-        await client.post("/v1/auth/code", json={"identifier": identifier})
-        _, c = sender.sent[-1]
-        r = await client.post("/v1/auth/verify", json={"identifier": identifier, "code": c, "device": "mac", "invite": code})
-        assert r.status_code == 200, r.text
-        return r.json()
+        d = await sign_up(client, sender, identifier, "mac")
+        link(cloud, code, d["account"]["id"])
+        return d
+
+    async def earned() -> dict:
+        r = await client.get(f"/v1/admin/accounts/{a['account']['id']}", headers={"X-Admin-Token": "admin"})
+        return r.json()["account"]
 
     # the bonus is the figure in force when the friend first uses the relay, not at sign-up
     b = await join("dev-b@example.com")
@@ -582,12 +566,12 @@ async def test_invite_earnings_are_what_the_ledger_says_not_todays_bonus_times_i
     r = await client.post("/v1/admin/settings", headers={"X-Admin-Token": "admin"}, json={"invite_bonus_cny": 1})
     assert r.status_code == 200, r.text
     c = await join("dev-c@example.com")
-    inv = (await client.get("/v1/me/invite", headers=auth(a["api_key"]))).json()
-    assert inv["invites"] == 2 and inv["settled"] == 1 and inv["pending"] == 1 and inv["earned_cny"] == 3
+    inv = await earned()
+    assert inv["invited_total"] == 2 and inv["invite_earned_cny"] == 3
     await chat(client, c["api_key"])
-    inv = (await client.get("/v1/me/invite", headers=auth(a["api_key"]))).json()
-    assert inv["invites"] == 2 and inv["bonus_cny"] == 1 and inv["settled"] == 2 and inv["pending"] == 0
-    assert inv["earned_cny"] == 4, "3 for the first friend plus 1 for the second, as the ledger has it"
+    inv = await earned()
+    assert inv["invited_total"] == 2
+    assert inv["invite_earned_cny"] == 4, "3 for the first friend plus 1 for the second, as the ledger has it"
 
 
 async def test_an_invitee_whose_inviter_is_gone_or_disabled_is_still_paid():
@@ -597,9 +581,11 @@ async def test_an_invitee_whose_inviter_is_gone_or_disabled_is_still_paid():
     app, client, sender, up, cloud, settings = make(allowance_cny=1, invite_bonus_cny=2)
     admin = {"X-Admin-Token": "admin"}
     a = await sign_up(client, sender, "dev-a@example.com", "pixel")
-    code_a = (await client.get("/v1/me/invite", headers=auth(a["api_key"]))).json()["code"]
-    b = await sign_up(client, sender, "dev-b@example.com", "mac", invite=code_a)
-    c = await sign_up(client, sender, "dev-c@example.com", "mac", invite=code_a)
+    code_a = code_for(cloud, a["account"]["id"])
+    b = await sign_up(client, sender, "dev-b@example.com", "mac")
+    link(cloud, code_a, b["account"]["id"])
+    c = await sign_up(client, sender, "dev-c@example.com", "mac")
+    link(cloud, code_a, c["account"]["id"])
     # the inviter is disabled: C's first use pays C alone
     assert (
         await client.post("/v1/admin/disable", headers=admin, json={"account_id": a["account"]["id"], "disabled": True})
@@ -676,14 +662,13 @@ async def test_operator_sees_who_invited_whom_and_the_ranking():
     admin = {"X-Admin-Token": "admin"}
     a = await sign_up(client, sender, "dev-a@example.com", "pixel", headers={"X-Forwarded-For": "203.0.113.7"})
     b = await sign_up(client, sender, "dev-b@example.com", "mac", headers={"X-Forwarded-For": "198.51.100.2"})
-    # every request says where it comes from: a request without the header would be seen from
-    # the test client's own address and make two unrelated accounts share one
-    from_ip = lambda key, ip: {**auth(key), "X-Forwarded-For": ip}  # noqa: E731
-    code_a = (await client.get("/v1/me/invite", headers=from_ip(a["api_key"], "203.0.113.7"))).json()["code"]
-    code_b = (await client.get("/v1/me/invite", headers=from_ip(b["api_key"], "198.51.100.2"))).json()["code"]
+    code_a = code_for(cloud, a["account"]["id"])
+    code_b = code_for(cloud, b["account"]["id"])
 
     async def join(identifier: str, code: str, ip: str) -> dict:
-        return await sign_up(client, sender, identifier, "mac", invite=code, headers={"X-Forwarded-For": ip})
+        d = await sign_up(client, sender, identifier, "mac", headers={"X-Forwarded-For": ip})
+        link(cloud, code, d["account"]["id"])
+        return d
 
     # A's code brings three: two from A's own address that never use anything, one elsewhere who chats
     await join("13900000001", code_a, "203.0.113.7")
@@ -697,8 +682,8 @@ async def test_operator_sees_who_invited_whom_and_the_ranking():
     # nobody but the operator
     assert (await client.get("/v1/admin/invites")).status_code == 401
     view = (await client.get("/v1/admin/invites", headers=admin)).json()
-    # every account is given its code at sign-up, so six have one; two have brought someone
-    assert view["funnel"] == {"with_code": 6, "inviters": 2, "invited": 4, "contribute_bonuses": 0}
+    # the two codes an old relay had made
+    assert view["funnel"] == {"with_code": 2, "inviters": 2, "invited": 4, "contribute_bonuses": 0}
     assert [x["identifier"] for x in view["leaders"]] == ["dev-a@example.com", "dev-b@example.com"]
     top = view["leaders"][0]
     assert top["invites"] == 3 and top["invited"] == 3 and top["invited_active"] == 1 and top["invited_same_ip"] == 2
@@ -792,15 +777,17 @@ async def test_health_raises_invite_velocity_and_unused_invitees():
     health = (await client.get("/v1/admin/health", headers=admin)).json()
     assert health["ok"] is True and health["alerts"] == []
     a = await sign_up(client, sender, "dev-a@example.com", "pixel")
-    code_a = (await client.get("/v1/me/invite", headers=auth(a["api_key"]))).json()["code"]
-    farmed = [await sign_up(client, sender, f"1390000{i:04d}", "mac", invite=code_a) for i in range(21)]
+    code_a = code_for(cloud, a["account"]["id"])
+    farmed = [await sign_up(client, sender, f"1390000{i:04d}", "mac") for i in range(21)]
+    for friend in farmed:
+        link(cloud, code_a, friend["account"]["id"])
     await chat(client, farmed[0]["api_key"])  # one in twenty-one used it: still 5 % or fewer
     health = (await client.get("/v1/admin/health", headers=admin)).json()
     assert health["ok"] is False and [x["kind"] for x in health["alerts"]] == ["invite_velocity", "invite_unused"]
     fast, idle = health["alerts"]
     assert fast["inviters"] == [{"id": a["account"]["id"], "hint": "de***@example.com", "n": 21}]
     assert idle["inviters"] == [{"id": a["account"]["id"], "hint": "de***@example.com", "n": 21, "active": 1}]
-    assert len(health["problems"]) == 2 and all("Invites view" in p for p in health["problems"])
+    assert len(health["problems"]) == 2 and all("open the account in the admin page" in p for p in health["problems"])
     assert a["account"]["id"][:8] in health["problems"][0] and "more than 10 accounts in the last 24 hours" in health["problems"][0]
     assert "20 or more invitees" in health["problems"][1] and "5% or fewer" in health["problems"][1]
     # The health timer must not regroup the whole statement to decide whether these invitees
@@ -826,9 +813,10 @@ async def test_health_raises_invite_velocity_and_unused_invitees():
     assert progress_calls < 100
     # an inviter whose people use the relay: many sign-ups still trip the velocity alert for the day, nothing else
     b = await sign_up(client, sender, "dev-b@example.com", "pixel")
-    code_b = (await client.get("/v1/me/invite", headers=auth(b["api_key"]))).json()["code"]
+    code_b = code_for(cloud, b["account"]["id"])
     for i in range(11):
-        friend = await sign_up(client, sender, f"friend{i}@gmail.com", "mac", invite=code_b)
+        friend = await sign_up(client, sender, f"friend{i}@gmail.com", "mac")
+        link(cloud, code_b, friend["account"]["id"])
         await chat(client, friend["api_key"])
     health = (await client.get("/v1/admin/health", headers=admin)).json()
     assert [x["id"] for x in health["alerts"][0]["inviters"]] == [a["account"]["id"], b["account"]["id"]]
@@ -849,13 +837,15 @@ async def test_the_abuse_action_reclaims_the_credit_and_cleans_up():
     admin = {"X-Admin-Token": "admin", "X-Admin-Actor": "ops"}
     a = await sign_up(client, sender, "dev-a@example.com", "pixel")
     ka = a["api_key"]
-    code_a = (await client.get("/v1/me/invite", headers=auth(ka))).json()["code"]
-    used = [await sign_up(client, sender, f"used{i}@example.com", "mac", invite=code_a) for i in range(3)]
-    idle = [await sign_up(client, sender, f"idle{i}@example.com", "mac", invite=code_a) for i in range(4)]
+    code_a = code_for(cloud, a["account"]["id"])
+    used = [await sign_up(client, sender, f"used{i}@example.com", "mac") for i in range(3)]
+    idle = [await sign_up(client, sender, f"idle{i}@example.com", "mac") for i in range(4)]
+    for friend in [*used, *idle]:
+        link(cloud, code_a, friend["account"]["id"])
     for u in used:
         await chat(client, u["api_key"])
     me = (await client.get("/v1/me", headers=auth(ka))).json()
-    assert me["spend"]["grant"] == 7 and me["invite"]["earned_cny"] == 6 and me["invite"]["pending"] == 4
+    assert me["spend"]["grant"] == 7
     # A spends a little of it; 404 for an unknown account
     await chat(client, ka)
     spent = (await client.get("/v1/me", headers=auth(ka))).json()["spend"]["total"]
@@ -868,7 +858,7 @@ async def test_the_abuse_action_reclaims_the_credit_and_cleans_up():
     assert r.status_code == 200, r.text
     assert r.json() == {"reclaimed_cny": 6, "disabled": False, "deleted": 0, "kept": 7}
     me = (await client.get("/v1/me", headers=auth(ka))).json()
-    assert me["spend"]["grant"] == 1 and me["spend"]["left"] == round(1 - spent, 4) and me["invite"]["earned_cny"] == 0
+    assert me["spend"]["grant"] == 1 and me["spend"]["left"] == round(1 - spent, 4)
     line = [x for x in me["recent"] if x["kind"] == "credit"][0]
     assert line["detail"]["from"] == "clawback" and line["detail"]["credit_uy"] == -6_000_000 and "ops" in line["detail"]["note"]
     assert cloud.db.invite_reclaimable_uy(a["account"]["id"]) == 0
@@ -877,9 +867,11 @@ async def test_the_abuse_action_reclaims_the_credit_and_cleans_up():
     assert r.json() == {"reclaimed_cny": 0, "disabled": False, "deleted": 0, "kept": 7}
     # the floor: a pool spent past the allowance keeps `left` at zero, never below
     b = await sign_up(client, sender, "dev-b@example.com", "pixel")
-    code_b = (await client.get("/v1/me/invite", headers=auth(b["api_key"]))).json()["code"]
+    code_b = code_for(cloud, b["account"]["id"])
     for i in range(2):
-        await chat(client, (await sign_up(client, sender, f"bf{i}@example.com", "mac", invite=code_b))["api_key"])
+        friend = await sign_up(client, sender, f"bf{i}@example.com", "mac")
+        link(cloud, code_b, friend["account"]["id"])
+        await chat(client, friend["api_key"])
     assert (await client.get("/v1/me", headers=auth(b["api_key"]))).json()["spend"]["grant"] == 5
     assert (await clip(client, b["api_key"])).status_code == 200  # ¥0.5 of a ¥1 allowance plus ¥4 of invites
     for _ in range(8):
@@ -1086,18 +1078,19 @@ async def test_invite_settlement_refuses_same_ip_and_tiny_probes():
         allowance_cny=5, invite_bonus_cny=2, invite_settle_min_spent_uy=200, code_per_ip_hour=1000
     )
     inviter = await sign_up(client, sender, "inviter@gmail.com", "pixel", headers={"X-Forwarded-For": "198.51.100.10"})
-    code = (await client.get("/v1/me/invite", headers=auth(inviter["api_key"]))).json()["code"]
+    code = code_for(cloud, inviter["account"]["id"])
 
     # Same IP as the inviter: even after a normal chat, the invite bonus stays pending.
-    same_ip = await sign_up(client, sender, "selfinvite@gmail.com", "mac", invite=code, headers={"X-Forwarded-For": "198.51.100.10"})
+    same_ip = await sign_up(client, sender, "selfinvite@gmail.com", "mac", headers={"X-Forwarded-For": "198.51.100.10"})
+    link(cloud, code, same_ip["account"]["id"])
     await chat(client, same_ip["api_key"])
-    me_inviter = (await client.get("/v1/me", headers=auth(inviter["api_key"]))).json()
-    assert me_inviter["invite"]["settled"] == 0 and me_inviter["invite"]["pending"] == 1
+    assert cloud.db.invite_pending(same_ip["account"]["id"]) is True
 
     # Different IP, but a tiny streamed turn (40 prompt + 6 completion tokens on
     # qwen3.8-flash = 48 micro-yuan < 200 micro-yuan): stays pending until real usage
     # crosses the threshold.
-    friend = await sign_up(client, sender, "friend@gmail.com", "mac", invite=code, headers={"X-Forwarded-For": "203.0.113.25"})
+    friend = await sign_up(client, sender, "friend@gmail.com", "mac", headers={"X-Forwarded-For": "203.0.113.25"})
+    link(cloud, code, friend["account"]["id"])
     r = await client.post(
         "/v1/chat/completions",
         headers=auth(friend["api_key"]),
@@ -1106,12 +1099,11 @@ async def test_invite_settlement_refuses_same_ip_and_tiny_probes():
     assert r.status_code == 200
     me_friend = (await client.get("/v1/me", headers=auth(friend["api_key"]))).json()
     assert me_friend["spend"]["grant"] == 5
-    me_inviter = (await client.get("/v1/me", headers=auth(inviter["api_key"]))).json()
-    assert me_inviter["invite"]["settled"] == 0
+    assert cloud.db.invite_pending(friend["account"]["id"]) is True
 
     # A full chat turn (215 micro-yuan, bringing total spend > 200 micro-yuan) settles both.
     await chat(client, friend["api_key"])
     me_friend = (await client.get("/v1/me", headers=auth(friend["api_key"]))).json()
     assert me_friend["spend"]["grant"] == 7
     me_inviter = (await client.get("/v1/me", headers=auth(inviter["api_key"]))).json()
-    assert me_inviter["invite"]["settled"] == 1 and me_inviter["spend"]["grant"] == 7
+    assert cloud.db.invite_pending(friend["account"]["id"]) is False and me_inviter["spend"]["grant"] == 7

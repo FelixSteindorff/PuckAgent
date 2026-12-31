@@ -2554,6 +2554,8 @@ final class ProviderConfigStore: ObservableObject {
     /// Appends new models without removing user-added custom entries.
     /// Errors are logged but not thrown (fire-and-forget friendly).
     func refreshModels(for instance: ProviderInstance) async {
+        // nanoMuse: the server asks the providers; this app reads only its own server's list
+        guard instance.id == NanoMuseCloud.instance?.id else { return }
         // [T-mimo-shadow-voice] No longer skipped for "voice-only" providers.
         // Refresh ALWAYS runs the real /models fetch so a mixed vendor (e.g.
         // MiMo: text chat + voice on one host) gets its text models; audio-modality

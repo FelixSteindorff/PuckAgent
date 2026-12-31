@@ -13,14 +13,14 @@
 "NSHealthUpdateUsageDescription" = "Puck accède en écriture à HealthKit pour que l'agent AI puisse enregistrer des données de santé telles que les pas, le poids et l'hydratation.";
 "NSContactsUsageDescription" = "Puck accède aux contacts pour que l'agent AI puisse rechercher, consulter et gérer vos contacts en votre nom.";
 "NSAppleMusicUsageDescription" = "Puck accède à la bibliothèque multimédia pour que l'agent AI puisse rechercher votre musique et contrôler la lecture.";
-"NSMicrophoneUsageDescription" = "Puck a besoin de l'accès au microphone pour la saisie vocale dans le chat.";
+"NSMicrophoneUsageDescription" = "Puck utilise le microphone pour enregistrer les messages vocaux pendant que vous parlez, pour les appels avec Puck et pour la saisie vocale dans le chat.";
 "NSSpeechRecognitionUsageDescription" = "Puck utilise la reconnaissance vocale pour convertir votre voix en messages texte.";
 "NSHomeKitUsageDescription" = "Puck accède à HomeKit pour que l'agent AI puisse interroger et contrôler vos accessoires domotiques.";
 "NSAlarmKitUsageDescription" = "Puck utilise AlarmKit pour que l'agent AI puisse régler des alarmes et des minuteries en votre nom.";
-"NSLocalNetworkUsageDescription" = "Puck utilise le réseau local pour le serveur de débogage et pour que l'agent IA puisse joindre les services de votre propre réseau."; /* Puck: the app has no VM; the sentence matches Info.plist */
+"NSLocalNetworkUsageDescription" = "Puck utilise le réseau local pour les appels avec Puck, pour le serveur de débogage et pour que l'agent IA puisse joindre les services de votre propre réseau."; /* Puck: the app has no VM; the sentence matches Info.plist */
 
 /* Puck: the keys Info.plist declares but this file lacked, so the prompt is in the person's language */
 "NFCReaderUsageDescription" = "Puck utilise le NFC pour que l'agent IA puisse lire et écrire des tags NFC en votre nom.";
 "NSBluetoothAlwaysUsageDescription" = "Puck utilise le Bluetooth pour que l'agent IA puisse rechercher, connecter et communiquer avec des appareils BLE à proximité en votre nom.";
 "NSBluetoothPeripheralUsageDescription" = "Puck utilise le Bluetooth pour que l'agent IA puisse rechercher, connecter et communiquer avec des appareils BLE à proximité en votre nom.";
-"NSFaceIDUsageDescription" = "Puck utilise Face ID pour protéger les sessions de discussion verrouillées afin que vous seul puissiez en voir le contenu.";
+"NSFaceIDUsageDescription" = "Puck utilise Face ID pour que toi seul puisses approuver les connexions enregistrées et voir les discussions verrouillées.";

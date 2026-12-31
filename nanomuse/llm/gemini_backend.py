@@ -18,6 +18,7 @@ from loguru import logger
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt
 
 from nanomuse.config import LLMSettings
+from nanomuse.llm import session
 from nanomuse.llm.base import BaseLLM, DeltaCallback
 from nanomuse.llm.gemini_oauth import (
     CLI_USER_AGENT,
@@ -31,6 +32,7 @@ from nanomuse.llm.gemini_oauth import (
 )
 from nanomuse.llm.openai_chat import EmptyCompletion, PartialStreamError
 from nanomuse.llm.retry import is_retryable_llm_error, wait_with_retry_after
+from nanomuse.llm.usage_log import Measured
 from nanomuse.llm.vision import text_and_images, without_images
 from nanomuse.schema import Function, LLMResponse, Message, Role, ToolCall, new_id
 
@@ -265,6 +267,8 @@ class GeminiOAuthClient:
                     "completion_tokens": int(meta.get("candidatesTokenCount") or 0),
                     "total_tokens": int(meta.get("totalTokenCount") or 0),
                 }
+                if isinstance(cached := meta.get("cachedContentTokenCount"), int):
+                    usage["prompt_tokens_details"] = {"cached_tokens": cached}
             for cand in chunk.get("candidates") or []:
                 if not isinstance(cand, dict):
                     continue
@@ -356,6 +360,8 @@ class GeminiOAuthLLM(BaseLLM):
         on_reasoning_delta: DeltaCallback | None = None,
         max_tokens: int | None = None,
     ) -> LLMResponse:
+        measured = Measured(session.next_call())
+        on_delta = measured.heard(on_delta)
         async for attempt in AsyncRetrying(
             retry=retry_if_exception(is_retryable_llm_error),
             stop=stop_after_attempt(max(1, self.settings.max_retries + 1)),
@@ -384,7 +390,7 @@ class GeminiOAuthLLM(BaseLLM):
                         on_reasoning_delta(piece)
 
                 try:
-                    return await self.client.complete(
+                    response = await self.client.complete(
                         self.model,
                         messages,
                         tools=tools if tool_choice != "none" else None,
@@ -394,6 +400,8 @@ class GeminiOAuthLLM(BaseLLM):
                         on_delta=_delta if on_delta is not None else None,
                         on_reasoning_delta=_reasoning if on_reasoning_delta is not None else None,
                     )
+                    measured.done(self.model, response.model, response.usage)
+                    return response
                 except Exception as exc:
                     if shown_output:
                         raise PartialStreamError(

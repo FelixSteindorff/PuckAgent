@@ -25,6 +25,9 @@ enum NanoMuseShellPrefs {
         set { UserDefaults.standard.set(newValue, forKey: shellKey) }
     }
 
+    /// Whether this phone picks its own model. It does not: the server does (Settings, Models).
+    static let picksModels = false
+
     /// The face · name · status header in the chat's navigation bar.
     static var museHeader: Bool {
         get { UserDefaults.standard.object(forKey: headerKey) as? Bool ?? true }
@@ -77,18 +80,17 @@ struct NanoMuseRoot: View {
     /// The Muse shell on iPhone and iPad alike; off → the upstream layout.
     private var usesShell: Bool { shellEnabled }
 
-    /// The setup in front of everything until the account or a model of one's own is in (see NanoMuseFirstRun.needed).
+    /// The setup in front of everything until this phone is connected to a server (see NanoMuseFirstRun.needed).
     /// `nil` while the answer still hangs on the session list, so a fresh install never shows the
     /// shell for a frame before the welcome page.
     private var needsSetup: Bool? {
-        let cloudId = NanoMuseCloud.instance?.id
-        let providers = store.instances.contains { $0.isEnabled && $0.hasAnyCredential && $0.id != cloudId }
+        _ = store.instances // the sign-in is kept there
         if let hasSessions {
-            return NanoMuseFirstRun.needed(signedIn: NanoMuseCloud.isSignedIn, hasProviders: providers, hasSessions: hasSessions, done: setupDone)
+            return NanoMuseFirstRun.needed(signedIn: NanoMuseCloud.isSignedIn, hasSessions: hasSessions, done: setupDone)
         }
-        // Without the sessions: an app with neither a sign-in nor a key of its own needs the setup
-        // whatever the list says; a finished setup never does; the one case between waits.
-        if !NanoMuseCloud.isSignedIn && !providers { return true }
+        // Without the sessions: an app that is not signed in needs the setup whatever the list
+        // says; a finished setup never does; the one case between waits.
+        if !NanoMuseCloud.isSignedIn { return true }
         return setupDone ? false : nil
     }
 
@@ -143,17 +145,13 @@ struct NanoMuseRoot: View {
             NanoMuseAccountData.shared.start() // C12: whose chat is whose; the reinstall sweep
             NanoMuseSync.shared.start() // C7: conversations between the account's devices
             NanoMuseClientEvents.start() // what happened around a turn, as codes, to the account's record (relay 0.31)
-            NanoMuseStarWatch.shared.start()
-            NanoMuseStar.shared.dayOpened()
             NanoMuseAnnouncements.shared.start()
-            ModelsDevAPI.prewarmInBackground()
         }
         .nmOnChange(of: shellEnabled) { _ in NanoMuseDeadlineNotifications.shared.refresh() }
         .nmOnChange(of: scenePhase) { phase in
             NanoMuseDeadlineNotifications.shared.refresh()
-            // C1: one more day with the app, counted when it comes to the front; C2: the release check, when stale.
+            // C2: the release check, when stale.
             guard phase == .active else { return }
-            NanoMuseStar.shared.dayOpened()
             NanoMuseUpdateCheck.shared.checkIfStale()
             NanoMuseAnnouncements.shared.refreshIfStale()
             NanoMuseDocsSync.shared.pull()
@@ -165,8 +163,7 @@ struct NanoMuseRoot: View {
         .onReceive(NotificationCenter.default.publisher(for: .nanoMuseAccountSwitched)) { _ in offerServerPush() }
         .task {
             hasSessions = !NanoMuseSync.shared.visible(await ChatStore.shared.listSessions()).isEmpty // C12: another account's chats do not count
-            // The feed's daily routine exists from the start, as on Android (a no-op without a model).
-            if needsSetup == false { await NanoMuseFeedFlow.ensureRoutine() }
+            NanoMuseFeedFlow.retireRoutine() // the server writes the feed
         }
         .onReceive(NotificationCenter.default.publisher(for: .sessionDidCreate)) { _ in
             hasSessions = true
@@ -382,12 +379,9 @@ struct NanoMuseHomeView: View {
     @State private var deviceChatError: String?
     private let deviceChatPrefix = "__device__"
     @StateObject private var keyboard = NanoMuseKeyboardWatcher()
-    @ObservedObject private var star = NanoMuseStar.shared
-    @ObservedObject private var allowance = NanoMuseAllowance.shared
     @ObservedObject private var browserHandOver = NanoMuseBrowserHandOver.shared
     @ObservedObject private var shareCoordinator = ShareCoordinator.shared
     @ObservedObject private var menuOrderStore = NanoMuseChatMenuOrderStore.shared
-    @AppStorage("autoCompactOnThreshold") private var autoCompactEnabled = true
     /// The composer's voice panel stands in for the keyboard: the bottom bar leaves the same way.
     @ObservedObject private var voiceMode = VoiceModePreference.shared
     /// "Rename chat" from the main chat's ••• menu.
@@ -420,6 +414,7 @@ struct NanoMuseHomeView: View {
     @State private var showChatFiles = false
     @State private var showDevices = false
     @State private var showChatMenuOrderSheet = false
+    @State private var modelChat: NanoMuseModelChat?
     @State private var agentName = NanoMuseHomeView.currentAgentName()
     /// Reduce Motion on: the bottom bar fades out for the keyboard instead of sliding down.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -478,9 +473,9 @@ struct NanoMuseHomeView: View {
 
     /// Hidden while the keyboard is up (Android's IME) and while the chat's voice panel is
     /// open: the panel's own row — keyboard button, read-aloud, send — would otherwise sit
-    /// under the bar with no way back to typing.
+    /// under the bar with no way back to typing. Not beside the menu either: it lists the same tabs.
     private var bottomBarHidden: Bool {
-        keyboard.visible || (barEdge == nil && tab == .chat && voiceMode.isVoiceActive)
+        (drawerOpen && menuDocked) || keyboard.visible || (barEdge == nil && tab == .chat && voiceMode.isVoiceActive)
     }
 
     private func bottomBar(vertical: Bool) -> some View {
@@ -488,6 +483,14 @@ struct NanoMuseHomeView: View {
             if picked == tab, picked != .chat { return }
             tab = picked
         }, vertical: vertical)
+    }
+
+    /// The chat on screen as the server names it (PuckServerApprovals).
+    private var visiblePlace: String? {
+        if visibleMainChat != nil { return "main" }
+        guard tab == .chat, let id = chatPath.last, !menuCovers, !showClassic, !showNanoMuseSettings, !showCoding, !showRoutines,
+              editingRoutine == nil, !showDevices, !chooseChatDestination, !showSystemFiles, !showSharedFolders, !showChatFiles else { return nil }
+        return NanoMuseSync.shared.cid(for: id)
     }
 
     private var visibleMainChat: String? {
@@ -665,6 +668,7 @@ struct NanoMuseHomeView: View {
             onPrefillChat: { text in prefillMainChat(text) },
             onOpenRoutines: { showRoutines = true }
         )
+        .modifier(PuckSettingsLinks(enabled: !showClassic, makeRoom: closeSheets) { showNanoMuseSettings = true })
         .sheet(isPresented: $showClassic) {
             NanoMuseClassicCover(wantsSettings: classicWantsSettings)
                 .onDisappear { classicWantsSettings = false }
@@ -682,7 +686,7 @@ struct NanoMuseHomeView: View {
             NanoMusePageSheet(title: AppLocalized("System files")) { NanoMuseSystemFilesView() }
         }
         .sheet(isPresented: $showConnectors) {
-            NanoMusePageSheet(title: AppLocalized("Connectors")) { NanoMuseConnectorsView() }
+            NanoMusePageSheet(title: AppLocalized("Connectors")) { NanoMuseServerConnectorsView() }
         }
         .sheet(isPresented: $showSharedFolders) {
             NanoMusePageSheet(title: AppLocalized("Shared Folders")) { SharedFoldersSettingsView() }
@@ -719,6 +723,7 @@ struct NanoMuseHomeView: View {
                 })
             }
         }
+        .sheet(item: $modelChat) { NanoMuseChatModelSheet(chat: $0) }
         .sheet(isPresented: $showChatMenuOrderSheet) {
             NanoMuseChatMenuOrderSheet()
         }
@@ -735,6 +740,10 @@ struct NanoMuseHomeView: View {
             consumeShareIntoChatIfNeeded()
         }
         .onAppear { outreach.showingMain(visibleMainChat) }
+        .onAppear { PuckServerApprovals.shared.place = visiblePlace }
+        .onDisappear { PuckServerApprovals.shared.place = nil }
+        .nmOnChange(of: visiblePlace) { PuckServerApprovals.shared.place = $0 }
+        .nmOnChange(of: deadlineLocks.appIsLocked) { if !$0 { PuckServerApprovals.shared.settle() } }
         .alert(AppLocalized("This chat is not on this iPhone yet."), isPresented: $chatMissing) { Button(AppLocalized("OK"), role: .cancel) {} }
         .onDisappear { outreach.showingMain(nil) }
         .nmOnChange(of: visibleMainChat) { outreach.showingMain($0) }
@@ -863,6 +872,25 @@ struct NanoMuseHomeView: View {
         }
         let targetId = chatPath.last ?? main.liveId ?? main.chatId
         shareCoordinator.consumePendingShareFromStore(targetSessionId: targetId)
+    }
+
+    /// Whether one of the shell's own sheets was up. The menu goes too.
+    private func closeSheets() -> Bool {
+        let open = showNanoMuseSettings || showCoding || showRoutines || editingRoutine != nil || showSystemFiles || showConnectors
+            || showSharedFolders || showChatFiles || showDevices || chooseChatDestination || showChatMenuOrderSheet
+        closeMenu()
+        showNanoMuseSettings = false
+        showCoding = false
+        showRoutines = false
+        editingRoutine = nil
+        showSystemFiles = false
+        showConnectors = false
+        showSharedFolders = false
+        showChatFiles = false
+        showDevices = false
+        chooseChatDestination = false
+        showChatMenuOrderSheet = false
+        return open
     }
 
     /// Words in the main chat's composer ("Change your avatar to "), with the chat on screen.
@@ -998,36 +1026,8 @@ struct NanoMuseHomeView: View {
                         leading: { drawerDisc },
                         trailing: { chatMenu }
                     )
+                    .environment(\.puckCallChat, main.liveId)
                     NanoMuseAnnouncementBanner()
-                    // C1: the ask for a star, when NanoMuseStar's gate raises one; under the header, over the chat.
-                    if let ask = star.pending {
-                        NanoMuseStarCard(text: ask.text) {
-                            star.dismiss()
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(NanoMuseTones.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 6)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    // C11 / parity #33: a turn refused for the free allowance — the ways on, pinned like the star card.
-                    if let refused = allowance.pending {
-                        ScrollView(showsIndicators: false) {
-                            NanoMuseAllowanceCard(
-                                refused: refused,
-                                onTryAgain: { allowance.retry(session: main.liveId ?? main.chatId) },
-                                onDismiss: { allowance.dismiss() }
-                            )
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                        }
-                        .frame(maxHeight: 360)
-                        .background(NanoMuseTones.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 6)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
                 }
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.height
@@ -1047,8 +1047,6 @@ struct NanoMuseHomeView: View {
             .nmRenameAlert(rename)
             // The system bar stays out of the main chat; side chats pushed from here keep theirs.
             .toolbar(.hidden, for: .navigationBar)
-            .animation(.easeInOut(duration: 0.25), value: star.pending)
-            .animation(.easeInOut(duration: 0.25), value: allowance.pending)
             .navigationDestination(for: String.self) { id in
                 if id.hasPrefix(deviceChatPrefix) {
                     NanoMuseDeviceChatView(conversations: deviceChats, id: String(id.dropFirst(deviceChatPrefix.count)))
@@ -1057,6 +1055,7 @@ struct NanoMuseHomeView: View {
                     let draft = id.hasPrefix(NanoMuseMainChat.draftPrefix)
                     AIChatView(sessionId: draft ? nil : id, draftId: draft ? id : nil)
                         .id(id)
+                        .modifier(PuckCallTool(id: id, draft: draft))
                         // The side chat keeps the system bar and no Muse header over its list.
                         .environment(\.nmSystemBarScrim, true)
                         .environment(\.nmTopOverlay, 0)
@@ -1075,7 +1074,7 @@ struct NanoMuseHomeView: View {
     /// Android: the Chat room's ••• menu — user-reorderable entries plus a customize action.
     private var chatMenu: some View {
         Menu {
-            ForEach(menuOrderStore.items.filter(\.works)) { item in
+            ForEach(menuOrderStore.items) { item in
                 chatMenuItemView(item)
             }
             Divider()
@@ -1099,14 +1098,8 @@ struct NanoMuseHomeView: View {
                 Button { rename.open(id) } label: { Label(item.label, systemImage: item.systemImage) }
             }
         case .model:
-            if !NanoMuseAppearance.shared.headerModel {
-                Button { chatAction(.model) } label: { Label(item.label, systemImage: item.systemImage) }
-            }
-        case .thinking:
-            Button { chatAction(.thinking) } label: { Label(item.label, systemImage: item.systemImage) }
-        case .compactNow:
-            if !main.isDraft {
-                Button { chatAction(.compactNow) } label: { Label(item.label, systemImage: item.systemImage) }
+            if let id = main.chatId, !main.isDraft {
+                Button { modelChat = NanoMuseModelChat(session: main.liveId ?? id) } label: { Label(item.label, systemImage: item.systemImage) }
             }
         case .readReplies:
             Toggle(
@@ -1128,20 +1121,6 @@ struct NanoMuseHomeView: View {
                     systemImage: (voiceOutput.isEnabled && !voiceOutput.isMuted) ? "speaker.wave.2" : "speaker.slash"
                 )
             }
-        case .autoCompact:
-            Toggle(
-                isOn: Binding(
-                    get: { autoCompactEnabled },
-                    set: { on in
-                        autoCompactEnabled = on
-                        if let id = main.liveId ?? main.chatId, let vm = ViewModelCache.shared.get(for: id) {
-                            vm.autoCompactEnabled = on
-                        }
-                    }
-                )
-            ) {
-                Label(item.label, systemImage: item.systemImage)
-            }
         case .clearChat:
             Button(role: .destructive) { chatAction(.clearChat) } label: { Label(item.label, systemImage: item.systemImage) }
         case .terminal:
@@ -1150,8 +1129,6 @@ struct NanoMuseHomeView: View {
             Button { chatAction(.browser) } label: { Label(item.label, systemImage: item.systemImage) }
         case .files:
             Button { chatAction(.files) } label: { Label(item.label, systemImage: item.systemImage) }
-        case .tokenUsage:
-            Button { chatAction(.tokenUsage) } label: { Label(item.label, systemImage: item.systemImage) }
         case .coding:
             Button { showCoding = true } label: { Label(item.label, systemImage: item.systemImage) }
         case .routines:
@@ -1540,6 +1517,8 @@ struct NanoMuseRoomHeader<Trailing: View>: View {
             },
             trailing: trailing
         )
+        // Over the page's scroll view, which reaches into the strip and took the taps on the buttons there.
+        .zIndex(1)
     }
 }
 
@@ -1752,6 +1731,7 @@ struct NanoMuseDrawer: View {
         if !hub.connected { return AppLocalized("Unknown") }
         let online = hub.others.filter(\.online).count
         if online == 0 { return AppLocalized("Only this one") }
+        if online == 1 { return AppLocalized("1 device") }
         return String(format: AppLocalized("%d devices"), online)
     }
 
@@ -1994,54 +1974,5 @@ struct NanoMuseDrawer: View {
 
     static func when(_ date: Date) -> String {
         relative.localizedString(for: date, relativeTo: Date())
-    }
-}
-
-// MARK: - Star moments
-
-/// Watches the activity tracker for turns that ran to their end and reports
-/// each one that counts as a task (C1) to `NanoMuseStar`, whose gate decides
-/// whether to ask for a star; the shell shows `NanoMuseStar.shared.pending`.
-@MainActor
-final class NanoMuseStarWatch {
-    static let shared = NanoMuseStarWatch()
-
-    private var active: Set<String> = []
-    private var cancellable: AnyCancellable?
-
-    private init() {}
-
-    func start() {
-        guard cancellable == nil else { return }
-        active = SessionActivityTracker.shared.activeSessions
-        cancellable = SessionActivityTracker.shared.$activeSessions
-            .receive(on: RunLoop.main)
-            .sink { [weak self] now in self?.activeChanged(now) }
-    }
-
-    private func activeChanged(_ now: Set<String>) {
-        let ended = active.subtracting(now)
-        active = now
-        guard !ended.isEmpty else { return }
-        for sid in ended where Self.countsAsTask(sid) {
-            NanoMuseStar.shared.taskFinished()
-        }
-    }
-
-    /// C1: a task is a turn the person started that ran to its end — not the
-    /// first conversation while it is still going, not the feed's writing,
-    /// not a routine's run, not a turn that failed.
-    static func countsAsTask(_ sid: String) -> Bool {
-        if NanoMuseFeedFlow.isFeedSession(sid) { return false }
-        if NanoMuseScheduler.shared.routines.contains(where: { $0.sessionId == sid }) { return false }
-        switch NanoMuseFirstConversation.shared.phase {
-        case .askUserName, .askAgentName, .named: return false
-        default: break
-        }
-        if let vm = ViewModelCache.shared.get(for: sid) {
-            if vm.errorMessage != nil || vm.messages.last?.error != nil { return false }
-            guard vm.messages.contains(where: { $0.role == .user }) else { return false }
-        }
-        return true
     }
 }

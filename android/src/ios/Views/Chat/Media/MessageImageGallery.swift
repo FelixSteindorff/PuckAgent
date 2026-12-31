@@ -325,7 +325,7 @@ enum MarkdownImageTapRouter {
 }
 
 private struct OpenImageGalleryKey: EnvironmentKey {
-    static let defaultValue: OpenImageGalleryAction = OpenImageGalleryAction { _ in }
+    static let defaultValue: OpenImageGalleryAction = OpenImageGalleryAction { pictures in MainActor.assumeIsolated { PuckLinks.show(pictures) } } // nanoMuse: a cell stands outside the chat's environment; was nothing
 }
 
 extension EnvironmentValues {

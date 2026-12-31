@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 /// nanoMuse Cloud: the "start now" path. A phone number or an e-mail address, a code, and the
-/// app has a provider with a starter allowance — no key of one's own needed. The server is the
+/// app has its server and, when that offers some, its models. The server is the
 /// relay in `cloud/` of the repository; anyone can run one, and the app can be pointed at it
 /// ("Use a different server" on the sign-in page, `NanoMuseRelayPicker`).
 ///
@@ -52,14 +52,13 @@ struct NanoMuseCloudAccount: Codable, Equatable, Sendable {
         return min(max(Double(remaining) / Double(granted), 0), 1)
     }
 
-    /// What is left, as the Settings card and the providers row say it: in yuan on a relay that
-    /// prices in money (the account page's headline figure), in tokens on an older relay; nil
-    /// when the relay runs without a ceiling, where there is nothing to count down.
+    /// The operator's limit, as the Settings card and the providers row say it: the share used,
+    /// in tokens left on an older relay; nil when the relay runs without a ceiling, where there
+    /// is nothing to count.
     var leftLine: String? {
         if unlimited { return nil }
-        if let left = poolLeftCny {
-            let whole = left.rounded() == left
-            return String(format: AppLocalized("%@ left"), "¥" + left.formatted(.number.precision(.fractionLength(whole ? 0 : 2))))
+        if let grantCny, let left = poolLeftCny {
+            return String(format: AppLocalized("%d%% of the limit used"), Int(min(max(1 - left / grantCny, 0), 1) * 100 + 0.5))
         }
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
@@ -121,6 +120,16 @@ struct NanoMuseCloudError: LocalizedError, Sendable {
     var paused: Bool = false
     /// Relay `409 doc_conflict`: the current server document snapshot.
     var currentDoc: NanoMuseCloudDocSnapshot? = nil
+    /// `410 gone` to an answer: why it does not count, and what was answered before, where.
+    var refusal: Refusal? = nil
+    /// No connection came about, so the server cannot have got the request.
+    var neverLeft: Bool = false
+
+    struct Refusal: Sendable, Equatable {
+        let reason: String
+        var approved = false
+        var on = ""
+    }
 
     var errorDescription: String? { NanoMuseCloud.describe(self) }
 }
@@ -203,12 +212,12 @@ enum NanoMuseCloud {
     }
 
     /// A host on one's own network, where plain http is allowed. The rule is
-    /// `NanoMuseProxy.isLocal`, the one the proxy's bypass applies too (and Android's `LanOnly`):
+    /// `NanoMuseHosts.isLocal` (and Android's `LanOnly`):
     /// parsed addresses rather than string prefixes, the private, carrier-grade, loopback,
     /// link-local and ULA ranges, `localhost`, a name without a dot, and the local suffixes
     /// with Tailscale's `.ts.net` among them.
     nonisolated static func isPrivateHost(_ host: String) -> Bool {
-        NanoMuseProxy.isLocal(host)
+        NanoMuseHosts.isLocal(host)
     }
 
     /// Why an address cannot be used as the relay, as a sentence; nil when it can.
@@ -345,33 +354,6 @@ enum NanoMuseCloud {
         return value
     }
 
-    /// *Use nanoMuse Cloud models*: the account's models as a source. Signed in and the Cloud
-    /// instance switched on. Off, the account leaves the pickers and the automatic order of
-    /// every slot while the sign-in stays for sync and the hub; the one thing that may still run
-    /// on it is the explicit *Use nanoMuse Cloud this time* (NanoMuseCloudOnce). The one decision
-    /// point: every slot, picker and side call asks this, not `isSignedIn`.
-    static var modelsOn: Bool {
-        guard let inst = instance, inst.isEnabled else { return false }
-        return isSignedIn
-    }
-
-    /// Flip the switch. Upstream's `isEnabled` on the Cloud instance is the stored bit, so a
-    /// chat pinned to a Cloud entry stops at it the same way as for any disabled provider.
-    /// Off while new chats answer through the account: the chat slot and the main chat move to
-    /// the first provider of one's own that chats (`NanoMuseModelSlots.chatLeaves`); with none,
-    /// the switch is refused and stays on, which is the `false` the page shows as one sentence.
-    /// The same rule on every client (Android `NanoMuseCloud.setModelsOn`, the desktop's
-    /// `setCloudModels`, the runtime's `409 chat_on_cloud`).
-    @discardableResult
-    static func setModelsOn(_ on: Bool) -> Bool {
-        guard var inst = instance, inst.isEnabled != on else { return true }
-        if !on, !NanoMuseModelSlots.canLeave(inst.id) { return false }
-        inst.isEnabled = on
-        ProviderConfigStore.shared.updateInstance(inst)
-        if !on { NanoMuseModelSlots.chatLeaves(inst.id) }
-        return true
-    }
-
     static var account: Account? {
         get {
             if cachedAccountLoaded { return cachedAccountValue }
@@ -404,16 +386,13 @@ enum NanoMuseCloud {
     /// Exchange the code for a key and make the relay a usable provider: instance, key, models
     /// and a default group with the recommended chat model (only if the user has none yet).
     /// Returns the account as the relay sees it.
-    static func verify(identifier: String, code: String, invite: String = "") async throws -> Account {
+    static func verify(identifier: String, code: String) async throws -> Account {
         let base = baseURL
-        var body: [String: Any] = [
+        let body: [String: Any] = [
             "identifier": sanitizeIdentifier(identifier),
             "code": sanitizeCode(code),
             "device": deviceName,
         ]
-        // A friend's code on a first sign-in (relay 0.12+): both get credit once this account makes its first request; older relays ignore it.
-        let cleanInvite = sanitizeIdentifier(invite)
-        if !cleanInvite.isEmpty { body["invite"] = cleanInvite.uppercased() }
         let reply = try await call("POST", "/v1/auth/verify", body: body, token: nil)
         return try await adopt(reply, from: base)
     }
@@ -494,12 +473,10 @@ enum NanoMuseCloud {
         // relay includes modalities so a picture model is recognised as one.
         await store.refreshModels(for: inst)
         let menu = reply["models"] as? [[String: Any]] ?? []
-        NanoMuseRelayMenu.store(menu) // the pickers' Cloud group (Settings › Models) reads it without a round trip
         provisionDefaults(store: store, instance: inst, models: menu)
 
         let parsed = parseAccount(reply)
         account = parsed
-        NanoMuseNudges.shared.absorb(me: reply) // nanoMuse: contract C1 — the star policy rides along
         // C12: whoever was here is put aside, and this account's own set comes back (or starts empty)
         let after = NanoMuseAccountData.shared.current
         if after != before {
@@ -529,7 +506,6 @@ enum NanoMuseCloud {
             let me = try await call("GET", "/v1/me", body: nil, token: key)
             let parsed = parseAccount(me)
             account = parsed
-            NanoMuseNudges.shared.absorb(me: me) // nanoMuse: contract C1
             NanoMuseAllowance.shared.absorb(me: me) // the 80 % heads-up, the region's guidance (contract C11)
             return parsed
         } catch let error as CloudError where error.status == 401 {
@@ -583,7 +559,10 @@ enum NanoMuseCloud {
         case "not_relay":
             return AppLocalized("This address did not return a Puck relay health check. Check the server address and port.")
         case "bad_identifier":
-            return AppLocalized("Enter a phone number or an e-mail address.")
+            // relay 0.38 names a phone number only when it sends SMS; one from before always did
+            return cloud.message == "Enter an e-mail address or a mainland China phone number"
+                ? AppLocalized("Enter an e-mail address or a mainland China phone number.")
+                : AppLocalized("Enter an e-mail address.")
         case "phone_region":
             return phoneRegionSentence
         case "code_wrong":
@@ -603,12 +582,12 @@ enum NanoMuseCloud {
         case "account_deleted":
             return AppLocalized("This account was deleted. Sign in again to start a new one.")
         case "out_of_tokens":
-            return AppLocalized("The starter allowance is used up. Add a provider of your own to keep going.")
+            return AppLocalized("The usage limit of your account is reached. The operator can raise it, or you choose another model under Settings, Models.")
         case "allowance_exhausted" where cloud.paused:
             // relay 0.22: the operator's switch, not use — the same card, another lead
-            return AppLocalized("The free allowance is paused on this relay for now. It is not used up. Add a key of your own or sign in with a plan you already pay for, under Settings → Puck Server. Your sign-in, your devices and what is left stay as they are.")
+            return AppLocalized("The operator of this server has paused its models for now. You can choose another model under Settings, Models. Your sign-in and your devices stay as they are.")
         case "allowance_exhausted":
-            return AppLocalized("The free allowance is used up. Use a key of your own, or invite a friend; both are under Puck Server in Settings.")
+            return AppLocalized("The usage limit the operator of this server set for your account is reached. They can raise it, or you choose another model under Settings, Models.")
         case "too_large":
             return AppLocalized("That message is too large for the model. Shorten it, leave out some attachments, or start a new chat.")
         case "content_rejected":
@@ -624,7 +603,7 @@ enum NanoMuseCloud {
             // the password endpoints: too many wrong passwords in a row, not too many requests
             return AppLocalized("Too many wrong attempts. Wait a few minutes, or sign in with a code.")
         case "model_not_offered":
-            return AppLocalized("Puck Server no longer offers that model. Pick another under Settings → Puck Server.")
+            return AppLocalized("Puck Server no longer offers that model. Pick another under Settings, Models.")
         case "service_paused":
             return AppLocalized("Puck Server is paused by its operator for now; your sign-in and your data are kept. Try again later.")
         case "sync_paused":
@@ -639,7 +618,7 @@ enum NanoMuseCloud {
         // that has none yet, `password_required` when the current one was left out, and
         // `password_short`, `password_long`, `password_weak` from the rules for a new one.
         case "bad_credentials":
-            return AppLocalized("Wrong phone number, e-mail or password.")
+            return AppLocalized("That address and password do not match.")
         case "password_wrong":
             return AppLocalized("That password is not right.")
         case "no_password":
@@ -652,8 +631,6 @@ enum NanoMuseCloud {
             return AppLocalized("Use a few different characters, not the address itself.")
         case "password_long":
             return AppLocalized("That password is too long.")
-        case "invite_bad":
-            return AppLocalized("That invite code is not one we know. Check it, or leave it empty.")
         case "signup_closed":
             return AppLocalized("Sign-ups are paused on this relay for now. An account that already exists can still sign in.")
         case "domain_limited":
@@ -663,9 +640,11 @@ enum NanoMuseCloud {
         case "client_not_supported":
             return AppLocalized("Please update Puck to the latest version to sign in.")
         case "channel_unsupported":
-            return AppLocalized("This relay does not send codes to that kind of address. Use the other kind (e-mail or phone number), or sign in with a password.")
+            return cloud.message.contains("phone numbers only")
+                ? AppLocalized("This server sends codes to mainland China phone numbers only.")
+                : AppLocalized("This server sends codes by e-mail only.")
         case "daily_cap":
-            return AppLocalized("Today's allowance is used up. It resets tomorrow.")
+            return AppLocalized("Today's share of your usage limit is used up. It resets tomorrow.")
         case "rate_limited":
             return AppLocalized("Too many requests at once. Try again shortly.")
         case "unreachable":
@@ -771,7 +750,6 @@ enum NanoMuseCloud {
         UserDefaults.standard.removeObject(forKey: Keys.instance)
         UserDefaults.standard.removeObject(forKey: Keys.account)
         UserDefaults.standard.removeObject(forKey: Keys.fresh)
-        NanoMuseRelayMenu.forget()
         NanoMuseAllowance.shared.forget() // the pinned card, the heads-up and the guidance were this account's
         // another account's devices and their connections are not ours to list
         NanoMuseProfileSync.shared.forget()
@@ -803,12 +781,19 @@ enum NanoMuseCloud {
         return URLSession(configuration: config)
     }()
 
-    static func call(_ method: String, _ path: String, body: [String: Any]?, token: String?, extraHeaders: [String: String] = [:]) async throws -> [String: Any] {
+    /// The failures that come before a request is on its way.
+    nonisolated static func neverLeft(_ error: Error) -> Bool {
+        let before: Set<URLError.Code> = [.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff, .secureConnectionFailed]
+        return (error as? URLError).map { before.contains($0.code) } ?? false
+    }
+
+    static func call(_ method: String, _ path: String, body: [String: Any]?, token: String?, extraHeaders: [String: String] = [:], timeout: TimeInterval? = nil) async throws -> [String: Any] {
         guard let url = URL(string: baseURL + path) else {
             throw CloudError(code: "bad_base", message: "Bad relay address", status: 0)
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token {
@@ -825,7 +810,7 @@ enum NanoMuseCloud {
         do {
             result = try await session.data(for: request)
         } catch {
-            throw CloudError(code: "unreachable", message: error.localizedDescription, status: 0)
+            throw CloudError(code: "unreachable", message: error.localizedDescription, status: 0, neverLeft: neverLeft(error))
         }
         let (data, response) = result
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -838,6 +823,9 @@ enum NanoMuseCloud {
         let message = (err?["message"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "HTTP \(status)"
         let retry = (err?["retry_after"] as? NSNumber).map { $0.doubleValue }.flatMap { $0 > 0 ? Int(ceil($0)) : nil }
         let paused = (err?["paused"] as? Bool) ?? ((err?["paused"] as? NSNumber)?.boolValue ?? false)
+        let refusal = (err?["reason"] as? String).map {
+            CloudError.Refusal(reason: $0, approved: err?["approved"] as? Bool ?? false, on: err?["on"] as? String ?? "")
+        }
         var currentDoc: NanoMuseCloudDocSnapshot? = nil
         if let cur = err?["current"] as? [String: Any] {
             currentDoc = NanoMuseCloudDocSnapshot(
@@ -849,7 +837,7 @@ enum NanoMuseCloud {
                 device: cur["device"] as? String ?? ""
             )
         }
-        throw CloudError(code: code, message: message, status: status, retryAfterS: retry, paused: paused, currentDoc: currentDoc)
+        throw CloudError(code: code, message: message, status: status, retryAfterS: retry, paused: paused, currentDoc: currentDoc, refusal: refusal)
     }
 
     /// Fetch synced living Markdown documents changed after `sinceRev` (`GET /v1/me/docs`).
@@ -870,6 +858,56 @@ enum NanoMuseCloud {
         return try await call(change == nil ? "GET" : "PUT", "/v1/me/models/roles", body: change, token: key)
     }
 
+    /// The server's page *Models* (`/v1/me/models/page`): providers, tasks, local models. With
+    /// `change` (`op` and its fields) one change; the answer is the page afterwards. 404 on a
+    /// relay without it.
+    static func modelsPage(_ change: [String: Any]? = nil) async throws -> [String: Any] {
+        guard let key = apiKey, !key.isEmpty else {
+            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
+        }
+        // `speech`: this app knows the tasks for speech, `standin`: and the choice of who steps in, `call`: and the model for calls (docs/cloud.md).
+        return try await call(change == nil ? "GET" : "POST", change == nil ? "/v1/me/models/page?speech=1&standin=1&call=1" : "/v1/me/models/page",
+                              body: change?.merging(["speech": true, "standin": true, "call": true]) { $1 }, token: key)
+    }
+
+    /// The avatar studio of the account's server (`/v1/me/avatar`, relay 0.40): how it stands,
+    /// or one step (`op`) and how it stands then. 404 where the relay or the server is older.
+    static func avatarStudio(_ step: [String: Any]? = nil) async throws -> [String: Any] {
+        guard let key = apiKey, !key.isEmpty else {
+            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
+        }
+        return try await call(step == nil ? "GET" : "POST", "/v1/me/avatar", body: step, token: key)
+    }
+
+    /// The public sources the account's server follows (`/v1/me/watches`, relay 0.40), or one
+    /// change to them. 404 where the relay or the server is older.
+    static func publicWatches(_ change: [String: Any]? = nil) async throws -> [String: Any] {
+        guard let key = apiKey, !key.isEmpty else {
+            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
+        }
+        return try await call(change == nil ? "GET" : "POST", "/v1/me/watches", body: change, token: key)
+    }
+
+    /// One of the pictures to choose from.
+    static func avatarPicture(session: String, index: Int) async throws -> UIImage {
+        guard let key = apiKey, !key.isEmpty else {
+            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
+        }
+        let safe = session.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        guard let url = URL(string: "\(baseURL)/v1/me/avatar/\(safe)/\(index)") else {
+            throw CloudError(code: "bad_base", message: "Bad relay address", status: 0)
+        }
+        var request = URLRequest(url: url, timeoutInterval: 60)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status), let image = UIImage(data: data) else {
+            throw CloudError(code: "http_\(status)", message: "HTTP \(status)", status: status)
+        }
+        return image
+    }
+
     /// Which phones take notifications (`/v1/me/push`), and the changes to it.
     static func push(_ method: String = "GET", _ path: String = "", _ body: [String: Any]? = nil) async throws -> [String: Any] {
         guard let key = apiKey, !key.isEmpty else {
@@ -880,11 +918,11 @@ enum NanoMuseCloud {
 
     /// One change to the goals and routines the account's server carries out
     /// (`POST /v1/me/plan`); answers with the plan afterwards.
-    static func changePlan(_ change: [String: Any]) async throws -> [String: Any] {
+    static func changePlan(_ change: [String: Any], timeout: TimeInterval? = nil) async throws -> [String: Any] {
         guard let key = apiKey, !key.isEmpty else {
             throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
         }
-        return try await call("POST", "/v1/me/plan", body: change, token: key)
+        return try await call("POST", "/v1/me/plan", body: change, token: key, timeout: timeout)
     }
 
     /// The runtime's tasks, ideas, triggers and saved posts (`GET /v1/me/rooms`), or its files (`GET /v1/me/files`).

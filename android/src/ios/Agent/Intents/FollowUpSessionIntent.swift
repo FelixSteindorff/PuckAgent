@@ -91,21 +91,7 @@ struct FollowUpSessionIntent: AppIntent {
 
         let sid = vm.sessionId ?? session.id
 
-        // Resolve model name
-        var modelName = vm.selectedModel.displayName
-        let store = ProviderConfigStore.shared
-        if let binding = store.binding(for: sid) {
-            switch binding.primarySource {
-            case .group(_, let resolvedEntryId):
-                if let entry = store.entry(for: resolvedEntryId) {
-                    modelName = entry.model.displayName
-                }
-            case .directEntry(let modelEntryId, _):
-                if let entry = store.entry(for: modelEntryId) {
-                    modelName = entry.model.displayName
-                }
-            }
-        }
+        // nanoMuse: the server answers and does not say with which model, so none is named here.
 
         // Notification: follow-up sent. See the note in SendPromptIntent.
         if sendCompletionNotification {
@@ -113,7 +99,7 @@ struct FollowUpSessionIntent: AppIntent {
             ShortcutNotification.post(
                 id: "shortcut-followup-\(sid)",
                 title: AppLocalized("Puck: Follow-up Sent"),
-                body: "\(modelName): \(promptPreview)\(prompt.count > 50 ? "…" : "")",
+                body: "\(promptPreview)\(prompt.count > 50 ? "…" : "")",
                 sessionId: sid
             )
         }
@@ -136,14 +122,13 @@ struct FollowUpSessionIntent: AppIntent {
                 ShortcutNotification.post(
                     id: "shortcut-followup-done-\(sid)",
                     title: AppLocalized("Puck: Follow-up Done"),
-                    body: "\(modelName): \(String(responseText.prefix(200)))",
+                    body: String(responseText.prefix(200)),
                     sessionId: sid
                 )
             }
 
             let result = SendPromptResult(
                 sessionId: sid,
-                modelName: modelName,
                 status: "Completed",
                 isNewSession: false,
                 prompt: prompt,
@@ -153,7 +138,6 @@ struct FollowUpSessionIntent: AppIntent {
         }
 
         // Async mode: return immediately
-        let capturedModelName = modelName
         let capturedSid = sid
         let capturedPendingId = pendingId
         let capturedSendCompletionNotification = sendCompletionNotification
@@ -175,7 +159,7 @@ struct FollowUpSessionIntent: AppIntent {
                 ShortcutNotification.post(
                     id: "shortcut-followup-done-\(capturedSid)",
                     title: AppLocalized("Puck: Follow-up Done"),
-                    body: "\(capturedModelName): \(summary)",
+                    body: summary,
                     sessionId: capturedSid
                 )
             }
@@ -183,13 +167,12 @@ struct FollowUpSessionIntent: AppIntent {
 
         let result = SendPromptResult(
             sessionId: sid,
-            modelName: modelName,
             status: "Running",
             isNewSession: false,
             prompt: prompt
         )
 
-        return .result(value: result, dialog: IntentDialog(stringLiteral: AppLocalized("Follow-up sent to \(session.displayName) with \(modelName).")))
+        return .result(value: result, dialog: IntentDialog(stringLiteral: AppLocalized("Follow-up sent to \(session.displayName).")))
     }
 
     // See the note in QuickTaskIntent: without a `parameterSummary` the action

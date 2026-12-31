@@ -3,6 +3,9 @@
  * carries them. Every device lists and changes them (`POST /v1/me/plan`); only the runtime
  * carries them out, so nothing runs twice.
  */
+import { CATALOGUE } from './connectors-catalogue.ts'
+import { isAskLevel, type AskLevel } from './safety-level.ts'
+
 export interface ServerStep {
   index: number
   title: string
@@ -58,6 +61,8 @@ export interface ServerPlan {
   present?: boolean
   /** It takes changes from the account's devices, so new goals and routines go there. */
   writable?: boolean
+  /** How often Puck asks, on every device; missing from a runtime that does not say. */
+  safetyLevel?: AskLevel
   /** Its other rooms (server-rooms.ts): a stamp that moves when they change, and how much waits for the person. */
   rooms?: { stamp: string; waiting: number }
 }
@@ -79,6 +84,7 @@ export function parseServerPlan(content: string): ServerPlan {
   return {
     ...(Array.isArray(raw.goals) ? { present: true } : {}),
     ...(raw.writable === true ? { writable: true } : {}),
+    ...(isAskLevel(raw.safety_level) ? { safetyLevel: raw.safety_level } : {}),
     ...(rooms && text(rooms.stamp, 80) ? { rooms: { stamp: text(rooms.stamp, 80), waiting: Math.max(0, Number(rooms.waiting) || 0) } } : {}),
     ...(Array.isArray(raw.interests) ? { interests: rows(raw.interests).filter((i) => text(i.topic, 1)).map((i) => ({ id: text(i.id, 80), topic: text(i.topic, 200), level: Math.min(5, Math.max(1, Number(i.level) || 2)), chosen: i.chosen === true })) } : {}),
     goals: rows(raw.goals).filter((g) => text(g.title, 1)).map((g) => {
@@ -105,11 +111,21 @@ export function serverCheckIn(everyHours: number, time: string): string {
   return `${everyHours >= 24 * 7 ? 'weekly' : 'daily'} ${/^\d{2}:\d{2}$/.test(time) ? time : '09:00'}`
 }
 
+// Services signed in to with an account of the person's: whatever is not clearly reading asks there.
+const SIGNED_IN = new Set(CATALOGUE.filter((service) => service.auth.kind === 'oauth').map((service) => service.id))
+const READS = new Set(['get', 'list', 'search', 'find', 'read', 'fetch', 'query', 'view', 'show', 'describe', 'lookup', 'count', 'check', 'whoami', 'browse', 'inspect', 'status', 'retrieve', 'download', 'export'])
+const CHANGES = /(^|[_-])(add|append|approve|archive|assign|boost|cancel|close|comment|complete|copy|create|delete|deploy|disable|edit|enable|execute|follow|fork|import|insert|invite|like|mark|merge|move|patch|post|publish|push|put|react|remove|rename|reopen|reply|restart|restore|revoke|run|save|schedule|send|set|share|start|stop|submit|sync|transfer|trigger|update|upload|write)([_-]|$)/
 const SENDS = /^mcp__(?!nanomuse__).+__(?:\w+_)?(?:send|senden)(?:_\w+)?$/
 
 /** Whether a connector's tool sends something in the person's name: asked about first, at every safety level. */
 export function sendsInTheirName(tool: string): boolean {
-  return SENDS.test(tool)
+  if (SENDS.test(tool)) return true
+  const [, server = '', name = ''] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? []
+  if (!SIGNED_IN.has(server.replace(/[_-]\d+$/, '').replaceAll('_', '-')) && !SIGNED_IN.has(server)) return false
+  const words = name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase()
+  const first = words.split(/[_-]/).find((word) => READS.has(word) || CHANGES.test(word))
+  // "get_comments" reads, "get_or_create_page" does not
+  return !first || !READS.has(first) || (/(^|_)(and|or)_/.test(words) && CHANGES.test(words))
 }
 
 /** What goes out, one line per argument, for the approval card. */

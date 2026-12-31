@@ -17,7 +17,6 @@ import android.print.PrintManager
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -468,7 +467,9 @@ private fun HtmlPreview(item: FileItem) {
         factory = { ctx ->
             WebView(ctx).apply {
                 settings.javaScriptEnabled = false
-                settings.allowFileAccess = true
+                // nanoMuse: the page reaches nothing outside (OwnPage).
+                val own = io.github.nanomuse.page.OwnPageView(io.github.nanomuse.page.OwnPage(item.file))
+                own.shut(this, scripts = false)
                 // T-webview-popup-d3c6e10f: mirror ffc85ad's WebPreviewBottomSheet
                 // fix. Pages using `height: 100vh` + `overflow: hidden` were
                 // collapsing to a 0-height clipped box (white screen) on first
@@ -480,9 +481,8 @@ private fun HtmlPreview(item: FileItem) {
                 // viewport units.
                 settings.useWideViewPort = true
                 settings.loadWithOverviewMode = true
-                webViewClient = WebViewClient()
-                val targetUrl = "file://${item.file.absolutePath}"
-                post { loadUrl(targetUrl) }
+                webViewClient = own.client() // nanoMuse: OwnPage
+                post { own.load(this) }
             }
         },
     )
@@ -1230,14 +1230,12 @@ private fun shareFile(context: Context, item: FileItem) {
  */
 private fun printFile(context: Context, item: FileItem) {
     try {
-        val webView = WebView(context).apply {
-            settings.javaScriptEnabled = false
-            settings.allowFileAccess = true
-        }
+        // nanoMuse: what is printed reaches nothing outside either (OwnPage).
+        val own = io.github.nanomuse.page.OwnPageView(io.github.nanomuse.page.OwnPage(item.file))
+        val webView = WebView(context).apply { own.shut(this, scripts = false) }
         // Keep a reference alive until the print job is dispatched.
         var holder: WebView? = webView
-        webView.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView, url: String) {
+        webView.webViewClient = own.client { view ->
                 val printManager =
                     context.getSystemService(Context.PRINT_SERVICE) as PrintManager
                 val jobName = "${context.getString(R.string.app_name)} - ${item.name}"
@@ -1248,10 +1246,9 @@ private fun printFile(context: Context, item: FileItem) {
                     PrintAttributes.Builder().build(),
                 )
                 holder = null
-            }
         }
         if (item.isHtmlFile) {
-            webView.loadUrl("file://${item.file.absolutePath}")
+            own.load(webView)
         } else {
             val raw = item.file.readBytes().let { bytes ->
                 val cap = if (bytes.size > MAX_TEXT_PREVIEW_BYTES) MAX_TEXT_PREVIEW_BYTES else bytes.size

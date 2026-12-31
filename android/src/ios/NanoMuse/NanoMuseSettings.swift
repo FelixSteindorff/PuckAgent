@@ -25,6 +25,7 @@ struct NanoMuseSettingsHomeView: View {
 
     var body: some View {
         NanoMusePage(title: AppLocalized("Settings")) {
+            PuckReaderSwitchCard() // for the test only
             modelCard
             agentCard
             phoneCard
@@ -34,20 +35,13 @@ struct NanoMuseSettingsHomeView: View {
                 NanoMuseCard {
                     NanoMuseActionRow(title: AppLocalized("All settings"), action: onAllSettings)
                 }
-                NanoMuseCaption(text: AppLocalized("Providers, model groups, skills, appearance and the rest of the OpenMinis settings."))
+                NanoMuseCaption(text: AppLocalized("Skills, appearance and the rest of the OpenMinis settings."))
             }
         }
         .onAppear { updates.checkIfStale() }
     }
 
     // MARK: Card 1 — the model
-
-    /// The chat slot's line, `<provider> · <model>`, under the card's title.
-    private var chatLine: String? {
-        _ = store.modelGroups
-        _ = store.instances
-        return NanoMuseModelSlots.line(.chat)
-    }
 
     private var modelCard: some View {
         NanoMuseCard {
@@ -60,11 +54,10 @@ struct NanoMuseSettingsHomeView: View {
                             .font(.headline)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
-                        Text(chatLine ?? AppLocalized("Add a provider and pick its models"))
+                        Text(AppLocalized("Providers and which model does what, for all your devices"))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            .multilineTextAlignment(.leading)
                     }
                     Spacer(minLength: 8)
                     Text(AppLocalized("Change"))
@@ -79,17 +72,12 @@ struct NanoMuseSettingsHomeView: View {
             NanoMuseRowDivider()
             NanoMuseLinkRow(title: NanoMuseCloud.label, value: cloudLine) { NanoMuseCloudView() }
             NanoMuseRowDivider()
-            NanoMuseLinkRow(title: AppLocalized("Manage Providers")) { ProviderInstancesView() }
-            NanoMuseRowDivider()
-            NanoMuseLinkRow(title: AppLocalized("Image & video models")) { NanoMuseMediaModelsView() }
-            NanoMuseRowDivider()
             NanoMuseLinkRow(title: AppLocalized("Token Usage")) { UsageStatsView() }
         }
     }
 
-    /// Android: "Sign in" until signed in; then what is left of the allowance (in yuan on a relay that
-    /// prices in money, the account page's headline figure; tokens on an older relay), or who is
-    /// signed in when there is no ceiling.
+    /// Android: "Sign in" until signed in; then how much of the operator's limit is used, or who is
+    /// signed in when there is none.
     private var cloudLine: String {
         _ = store.instances
         guard NanoMuseCloud.isSignedIn, let account = NanoMuseCloud.account else { return AppLocalized("Sign in") }
@@ -117,7 +105,7 @@ struct NanoMuseSettingsHomeView: View {
                 NanoMuseRowDivider()
             }
             Group {
-                NanoMuseLinkRow(title: AppLocalized("Connectors")) { NanoMuseConnectorsView() }
+                NanoMuseLinkRow(title: AppLocalized("Connectors")) { NanoMuseServerConnectorsView() }
                 NanoMuseRowDivider()
                 // Android's Hands row; on iPhone, Hands can be enabled experimentally via a local WDA endpoint.
                 NanoMuseLinkRow(title: AppLocalized("Hands"), value: iosHands.isEnabled ? AppLocalized("Experimental") : AppLocalized("Off")) { NanoMuseHandsView() }
@@ -137,6 +125,8 @@ struct NanoMuseSettingsHomeView: View {
         NanoMuseCard {
             Group {
                 NanoMuseLinkRow(title: AppLocalized("Permissions")) { OffloadPermissionSettingsView() }
+                NanoMuseRowDivider()
+                NanoMuseLinkRow(title: AppLocalized("Confirm buying and deleting")) { PuckConfirmPage() }
                 NanoMuseRowDivider()
                 // Android: "Background & notifications" — what the phone lets the agent do while the app is away.
                 NanoMuseLinkRow(title: AppLocalized("Background & notifications")) { NanoMuseBackgroundView() }
@@ -164,9 +154,9 @@ struct NanoMuseSettingsHomeView: View {
         NanoMuseCard {
             NanoMuseLinkRow(title: AppLocalized("Appearance")) { NanoMuseAppearanceView() }
             NanoMuseRowDivider()
-            NanoMuseLinkRow(title: AppLocalized("Data controls")) { NanoMuseDataControlsView() }
+            NanoMuseLinkRow(title: AppLocalized("Voice messages")) { NanoMuseVoiceSettingsView() }
             NanoMuseRowDivider()
-            NanoMuseLinkRow(title: AppLocalized("Network")) { NanoMuseNetworkView() }
+            NanoMuseLinkRow(title: AppLocalized("Data controls")) { NanoMuseDataControlsView() }
             NanoMuseRowDivider()
             NanoMuseLinkRow(title: AppLocalized("Logs")) { LogManagementView() }
         }
@@ -220,6 +210,7 @@ struct NanoMuseSettingsHomeView: View {
 
 /// The project's public pages.
 enum NanoMuseLinks {
+    static let repo = URL(string: "https://github.com/FelixSteindorff/PuckAgent")!
     /// The policy on the site (docs/privacy.md is its source), as Android's PRIVACY_URL.
     static let privacy = URL(string: "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/privacy.md")!
     /// The own-key guide on the site (docs/own-key.md), when the relay sent no address of its own (Android's OWN_KEY_DOCS).

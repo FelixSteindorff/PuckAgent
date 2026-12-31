@@ -59,6 +59,8 @@ enum ExternalFileImporter {
             return false
         }
 
+        if NanoMuseProviderFile.holds(dest) { NanoMuseProviderFile.forget(url) } // nanoMuse: it can hold a key
+
         let share = PendingShare(
             items: [PendingShare.Item(kind: .attachment, value: stagedName)],
             timestamp: Date()

@@ -24,17 +24,17 @@ Android、桌面版和 iPhone 都可从「新建对话」创建独立的设备�
 
 查不到记录表示送达情况未确定。目标设备重启后，已接收但没有最终记录的任务显示为中断，部分操作可能已经执行。恢复时不重发。使用 `stop {conversation, turn_id}` 请求停止指定轮次，`stopped` 表示请求是否到达正在执行的任务，最终状态确认停止结果。已请求停止的轮次结束后保存为 `cancelled`，晚到的回复不能把它改为 `completed`。Android 的持久对话只接受本轮已保存用户消息之后、下一条用户消息之前的回复。会话正在运行或压缩、发送未启动、结果为空或出错时，均报告失败，不复用旧回复。审批沿用既有权限范围。中继仅转发消息，不保存对话和结果。
 
-在手机、电脑和浏览器中登录同一个 nanoMuse Cloud 账号后，这些设备就能发现彼此。手机和电脑各自运行智能体，并使用本机的操作工具，也就是「手」：手机可以访问 App 和沙箱，电脑可以使用 shell（系统命令）和屏幕。无论连接哪个网络，设备都能向账号下的其他设备请求操作。网页控制台自身没有操作工具，它负责把请求交给其他设备。
+在手机、电脑和浏览器中登录同一个 Puck Server 账号后，这些设备就能发现彼此。手机和电脑各自运行智能体，并使用本机的操作工具，也就是「手」：手机可以访问 App 和沙箱，电脑可以使用 shell（系统命令）和屏幕。无论连接哪个网络，设备都能向账号下的其他设备请求操作。网页控制台自身没有操作工具，它负责把请求交给其他设备。
 
 > 术语说明：hub 是设备互联服务；中继是验证账号并转发设备消息的服务器；WebSocket 是保持连接、双向传消息的协议；帧是该连接中传递的一条消息；运行时是执行智能体和工具的程序。
 
 ```
-phone ──┐                         ┌── computer (nanoMuse Desktop)
-        ├──▶  nanoMuse Cloud  ◀───┤
+phone ──┐                         ┌── computer (Puck Desktop)
+        ├──▶  Puck Server  ◀───┤
 web  ───┘        /v1/hub          └── another phone / computer
 ```
 
-每台设备都会主动向中继建立一条 WebSocket 并保持连接。设备不开放监听端口，不需要端口转发，也不必连接同一 Wi-Fi。中继只在同一账号的设备之间转发消息帧，不分析任务内容。添加电脑时，在电脑上安装 nanoMuse 桌面版并登录同一账号即可，不用另外手动下载组件或输入配对码。以前通过局域网配对的独立主机脚本已在 0.1.13–0.1.23 之后移除，现在只通过账号接入。如果手机设备列表中没有电脑，通常是两端登录了不同账号；手机的设置 → 电脑可以查看当前账号。
+每台设备都会主动向中继建立一条 WebSocket 并保持连接。设备不开放监听端口，不需要端口转发，也不必连接同一 Wi-Fi。中继只在同一账号的设备之间转发消息帧，不分析任务内容。添加电脑时，在电脑上安装 Puck 桌面版并登录同一账号即可，不用另外手动下载组件或输入配对码。以前通过局域网配对的独立主机脚本已在 0.1.13–0.1.23 之后移除，现在只通过账号接入。如果手机设备列表中没有电脑，通常是两端登录了不同账号；手机的设置 → 电脑可以查看当前账号。
 
 设备重连时，即使旧连接还在关闭，中继也会先向新连接发送 `welcome`，再转发调用。使用旧版中继时，桌面端和 Android 会等当前连接收到与设备 ID 匹配的 `welcome` 后再处理提前到达的调用。断开后会丢弃这些调用。iPhone 断线时会清除在线标记并撤销远程审批。调用结果只回到原来的连接，切换账号后也一样。电脑断线时，设备对话会保留草稿，提示暂时无法获取对方的状态。电脑重新连接后即可继续发送。
 
@@ -59,7 +59,7 @@ Codex 会话写入被占用时，运行可携带 `resume_conflict: {process, con
 - 「让电脑把项目编译一遍，把日志发给我」：`nanomuse-pc task "…" --on desk`
 - 「电脑截个图给我看」：`nanomuse-pc screen --on desk`
 
-在电脑的 nanoMuse 桌面版或终端 `nanomuse chat` 中，可以这样说：
+在电脑的 Puck 桌面版或终端 `nanomuse chat` 中，可以这样说：
 
 - 「在我手机上截个图」：`device_screen`
 - 「让手机的 Muse 把最后一条通知读给我」：`delegate`
@@ -78,31 +78,69 @@ hub 传递以下请求：
 
   运行时收到的 `task` 如果指定了正在执行任务的对话，会立即返回 `busy`。发起方应等待前一任务完成，或先停止它，再发起新任务。超过 hub 时限仍无回答时返回 `timeout`；目标智能体无法执行时返回 `failed`。任务虽已送达对话，但在请求模型前就被拒绝、未开始执行时，也返回 `failed` 并提供说明，不会返回空答案。桌面版收到新任务时，如果对应聊天在上次交付后已归档，会恢复该聊天，与用户打开聊天继续输入的行为一致。
 
-  `stream: true` 表示发起方会把每条 `text` 更新到上一个 `tool` 之后的文字位置。此时 nanoMuse 桌面版还会发送 `text {text, interim, partial: true}`，包含模型正在撰写的消息，最多每 250 ms 更新一次，完成后仍发送完整消息。未请求流式显示的客户端每条消息只收到一次；Android 的 `nanomuse-pc task` 会把每条 `text` 列为一个步骤。运行时目前忽略 `stream`。
+  `stream: true` 表示发起方会把每条 `text` 更新到上一个 `tool` 之后的文字位置。此时 Puck 桌面版还会发送 `text {text, interim, partial: true}`，包含模型正在撰写的消息，最多每 250 ms 更新一次，完成后仍发送完整消息。未请求流式显示的客户端每条消息只收到一次；Android 的 `nanomuse-pc task` 会把每条 `text` 列为一个步骤。运行时目前忽略 `stream`。
 
   运行时和 iPhone 发起任务后最多等待 15 分钟，与桌面版和运行时目标的任务时限一致。本地等待超时或收到中继的 `timeout` 后，发起方会使用原始调用 ID 发送 `stop {call}`，另外最多等待 15 秒清理。运行时取消任务时也使用同一个精确调用 ID。这项清理只是尽力执行：断线目标可能收不到，因此调用方保留原始失败信息，不宣称远程工作已经停止。目标自身的任务时限仍然有效。明确指定的调用已结束时，必须返回 `{stopped: false}`，不能转而停止该对话后来的任务。这些规则不改变帧格式，旧客户端仍可使用。
 
-  执行期间，目标通过 `event` 帧的 `body.stage` 告诉调用方应显示什么，使两端能看到相同过程。工具开始时发送 `tool {id, name, summary}`，结束时发送相同 `id` 的 `tool_result {id, name, ok, summary}`；审批使用 `approval {approval_id, preview, risk, reason, device, timeout, grant_target, grant_key}`，任一端决定后发送 `approval_result {approval_id, status}`。中途文字使用 `text {text, interim}`，生成内容使用 `image`、`file`，错误使用 `error`，最终答案放在 `result` 帧中。
+  执行期间，目标通过 `event` 帧的 `body.stage` 告诉调用方应显示什么，使两端能看到相同过程。工具开始时发送 `tool {id, name, summary}`，结束时发送相同 `id` 的 `tool_result {id, name, ok, summary}`；审批使用 `approval {approval_id, preview, risk, reason, device, timeout, grant_target, covers}`，任一端决定后发送 `approval_result {approval_id, status}`。中途文字使用 `text {text, interim}`，生成内容使用 `image`、`file`，错误使用 `error`，最终答案放在 `result` 帧中。
 
-  调用方将 `text` 替换到上一个 `tool` 之后的文字位置，因此目标可以多次发送同一消息逐渐增长的内容，界面也会逐步更新；每条消息只发送一次的目标仍正常显示。`grant_target` 指定授权覆盖范围，格式为 `{version:1, tool, resource, action}`。`resource` 是完整的 Sentinel 目标或主参数，`action` 是工具名与完整 canonical 参数的 SHA-256，使用 `sha256:` 前缀；仅用于显示的 `step` 不影响摘要。客户端校验所有字段，并同时按发送设备、风险类别和会话隔离。缺少有效 `grant_target` 的旧事件只能选择「允许一次」，不能命中已有授权，也不显示或建立会话及长期授权。新事件继续携带 `grant_key` 一个版本，供 1.0.6 客户端兼容；新客户端不再把它当作授权依据。发送方无法取得完整 canonical 参数时，会省略两个授权字段，而不是构造范围更宽的目标。
+  调用方将 `text` 替换到上一个 `tool` 之后的文字位置，因此目标可以多次发送同一消息逐渐增长的内容，界面也会逐步更新；每条消息只发送一次的目标仍正常显示。`covers` 说明「是」覆盖什么：`task` 表示这个任务里的同类步骤，`once` 或缺省表示只有这一步。答案由提问的一方保存，回答的一方只发送 `allow`，不保存授权。`grant_target` 是该步骤的完整名称，格式为 `{version:1, tool, resource, action}`：`resource` 是完整的 Sentinel 目标或主参数，`action` 是工具名与完整 canonical 参数的 SHA-256，使用 `sha256:` 前缀；仅用于显示的 `step` 不影响摘要。提问方用它保存拒绝原因；无法还原完整参数的发送方会省略它。1.1.0 之前的客户端可能仍据此提供长期授权，只保存在那个客户端上。一台设备在另一台上调用的动作可以在参数中带 `task`：同一任务的所有调用使用同一个 id。目标设备上的「是」对这台设备、这个任务和这个动作有效；危险命令和发送每次都问，没有带 `task` 的调用也每次都问。
 - **编程助手请求**。`coding.agents`、`coding.sessions`、`coding.session`、`coding.send`、`coding.stop`、`coding.runs` 用于电脑上的 Cursor、Codex、Claude Code 会话。目标电脑的运行时或桌面版从磁盘读取会话，并通过相应助手的 CLI（命令行工具）控制它。`coding.send {agent, text, session_id?, workspace?, wait}` 通过 `event` 帧返回 `started`、`text`、`tool`、`done`、`error`，每条都带运行 ID，供调用方使用 `coding.stop`；最终返回完整执行结果。只有安装相关模块的电脑运行时或桌面版会声明支持这些动作，见 [coding-agents.md](coding-agents.md)。
 
-每台设备决定自己接受哪些远程操作。手机的设置 → nanoMuse Cloud → 设备中，关闭「允许其他设备操作这台手机」后，只回应 `info`，但仍可查看和控制其他设备。运行时关闭远程控制后，`info` 也只返回电脑名称和系统，不返回账号名、主目录、工作目录或 shell 信息，支持动作列表中仅保留 `info`。
+每台设备决定自己接受哪些远程操作。手机的设置 → Puck Server → 设备中，关闭「允许其他设备操作这台手机」后，只回应 `info`，但仍可查看和控制其他设备。运行时关闭远程控制后，`info` 也只返回电脑名称和系统，不返回账号名、主目录、工作目录或 shell 信息，支持动作列表中仅保留 `info`。
 
-开启远程控制后，`shell`、`files`、`file.get`、`file.put`、`open`、`screen`、`coding.send`、`coding.stop` 等会在目标设备上执行、读写的直接动作，还需目标设备旁的用户同意。审批选项为「允许一次」或「对这台设备总是允许」；后者会在「权限」中保存为 `remote_control:<device id>`。桌面版默认也显示同样的卡片；设置 → 设备中的「免询问远程控制」允许账号下所有设备直接执行远程操作。无人回答、卡片过期时，调用方收到 `not_allowed`。
+开启远程控制后，`shell`、`files`、`file.get`、`file.put`、`open`、`screen`、`coding.send`、`coding.stop` 等会在目标设备上执行、读写的直接动作，还需目标设备旁的用户同意。答案是「是」和「否」，「是」对这个任务和这个动作有效。旧版本中允许免询问的设备（「权限」中的 `remote_control:<device id>`）继续有效，直到你收回。桌面版默认也显示同样的卡片；设置 → 设备中的「免询问远程控制」允许账号下所有设备直接执行远程操作。无人回答、卡片过期时，调用方收到 `not_allowed`。
 
 `info` 和 `notify` 不需要审批。`task` 则受目标设备自己的哨兵约束，任务内审批仍发回调用方。设备只能回答自己发起的任务中、已发送给它的卡片，不能替目标设备回答「是否允许它远程操作」的卡片。唯一例外是电脑主动推送、带 `any_device` 的卡片，账号下任意设备都能回答，见[下文](#a-computer-s-own-cards-on-the-phone)。
 
-Python 运行时把 `notify` 的标题和正文作为普通文本交给系统，包括引号、换行和开头的连字符。每个字段会移除 NUL 字符并限制为 400 个字符；空标题使用 `nanoMuse`。系统无法显示通知时，结果仍返回 `shown: false`。通知权限和 Hub 消息格式不变。
+Python 运行时把 `notify` 的标题和正文作为普通文本交给系统，包括引号、换行和开头的连字符。每个字段会移除 NUL 字符并限制为 400 个字符；空标题使用 `Puck`。系统无法显示通知时，结果仍返回 `shown: false`。通知权限和 Hub 消息格式不变。
+
+### 带助手的电脑 {#a-computer-with-a-helper}
+
+轻量桌面应用可以提供一台自己不思考的电脑：上面只有一个执行单个步骤的助手（`nanomuse/helper/`）。它以 `computer` 身份加入，密钥由账户的服务器代为申请（`POST /api/computer/key`，见 [app.md](app.md)），并声明 `info`、`shell`、`files`、`file.get`、`file.put`、`open`、`notify` 和 `level`。它没有 `task`，所以 `delegate` 会拒绝它，并说明该改用哪些工具。
+
+- 只有代为申请密钥的那台服务器可以调用它，其他设备会收到 `not_allowed`。
+- `level {level}` 告知安全级别（`cautious`、`balanced`、`independent`），每次连接和每次更改后各发一次，返回 `{level, wanted}`。比当前更宽松的级别先记为 `wanted`，等用户同意后才生效。设备声明了这个动作，就说明它是助手。
+- `info` 另外带有 `helper: true`、`level` 和 `wanted`。
+- 每个步骤都由它自己判断。`forbidden` 表示该位置在任何级别都关闭，`not_allowed` 表示用户拒绝或 180 秒内无人回答，`busy` 表示等待回答的问题太多，`too_long` 表示命令太长，无法完整显示。对可能需要询问的步骤，调用方最多多等 200 秒。
+- 文件已存在时，`file.put` 不带 `force` 会返回 `exists`；带 `force` 会先保留旧文件的副本，并在结果中给出副本位置。
+- 它的问题以[主动推送的卡片](#a-computer-s-own-cards-on-the-phone)发到手机，`scopes` 为 `["once"]`。它只接受手机发来的 `approve`。中继把每个密钥绑定到一台设备及其类型，所以服务器用自己的密钥，或用它申请到的密钥，都不能回答。但以手机身份重新登录后可以回答，见[说明](../desktop-thin.md#the-helper-steps-on-this-computer)。
 
 ### 账户的服务器 {#the-account-s-server}
 
 账户里可以有一台常开的服务器：设置了 `[server] share_url` 的那个 runtime，`server/install.sh` 会设置好。只有它会声明 `chat.send`、`chat.watch`、`chat.status`、`chat.stop` 和 `chat.seen`，所以手机不会把普通电脑当成服务器。iPhone 自己不思考：在手机上写的消息会在服务器上的同一个同步对话里运行，手机只显示过程。
 
 - `chat.send {chat {cid, kind, title}, mid, text, attachments, language, attempt}` 保存消息并立即返回。同一个 `mid` 再发一次不会重复运行；只有更大的 `attempt`（用户自己点“重试”）才会再运行一次。附件先用 `PUT /v1/blobs/{sha256}` 上传。
-- `chat.watch {mid}` 回放并跟随各个步骤，每次最多十分钟；运行本身没有 Hub 的时间限制。
+- `chat.watch {mid}` 回放并跟随各个步骤，每次最多十分钟；运行本身没有 Hub 的时间限制。写完的 `text` 会带上 [`pictures`](cloud.md)，列出可以自动加载的地址；`completed` 的结果里也有。
 - `chat.status {mid}` 返回 `unknown`、`accepted`、`completed`、`failed`、`cancelled` 或 `interrupted`。断线后手机先问这个。
 - `chat.stop {mid, attempt}` 是停止按钮，对正在接收附件或尚未到达的消息同样有效，这次尝试不会运行；`chat.seen {mid}` 表示答案已经显示，否则服务器会在四秒后发通知。
+
+**语音消息**是没有 `text`、只带一个附件的 `chat.send`，附件上注明 `voice: true` 和 `seconds`。服务器立即返回，然后把录音转成文字，此后消息内容就是这些文字。`no_recogniser` 表示没有为此选择模型（见[任务](models.md#tasks)）。`chat.watch` 为此有阶段 `heard {state, text, code}`，`chat.status` 和 `chat.watch` 的最终结果也在 `heard` 中带有同样的内容；`state` 为 `hearing`、`done`、`failed`、`silent` 或 `stopped`。没有得到文字时，消息以 `failed` 结束，错误为 `voice_<code>`：`none`、`key`、`model`、`busy`、`timeout`、`unreachable`、`too_large`、`silent`、`gone` 或 `other`。“重试”和其他消息一样，使用更大的 `attempt`。把消息存到中继的是服务器而不是手机，因为文字在服务器上。
+
+- `voice.speak {text, part, language, voice?, speed?}` 返回 `{parts, audio, mime}`：文字的第 `part` 段（从 0 开始）的声音，格式为 base64 编码的 WAV 文件，以及总段数。`voice` 和 `speed` 用来试听与已保存选择不同的声音和语速。错误为 `voice_<code>`。
+- `voice.delete {mid}` 在所有设备上删除一条消息的录音，文字保留。
+
+**通话。** 旁边装有语音服务（见[自托管](self-hosting.md#calls)）时，服务器还会声明 `call.` 开头的操作。声音通过 WebRTC 在设备和语音服务之间直接传送，Hub 只传送 offer、answer 和通话中发生的事。它和网页应用里的通话是同一种。只有发起通话的设备能对它操作；其他设备，以及通话结束后的任何设备，都会得到 `over`。
+
+- `call.begin {chat {cid, kind, title}, sdp, language, private}` 返回 `{call, sdp}`。`private` 表示已连接耳机。错误有：`listen` 或 `speak`（没有为它选择模型）、`service`（语音服务没有回应）和 `busy`。新的通话会结束前一个。
+- `call.watch {call}` 先说明通话的当前状态，再报告之后发生的事，每次最多十分钟。内容是 `stage` 为 `call` 的 `event` 帧，`state` 有：
+  - `on`、`listening`、`thinking`，以及 `away`（声音已断开）。
+  - `ready {card, seen, about}`：已读出一个问题，可以用「好」回答；`about` 是问题的第一行。
+  - `proof {card, about, yes}`：已读出一个需要[面容 ID、通行密钥或 PIN](sentinel.md#by-hand) 的问题。设备在通话上方显示确认窗口，与其他带 `by_hand` 的卡片相同。`yes: true` 表示用户刚刚说了「好」，确认窗口如果关着，就应打开；一张卡片的第一个 `proof` 也可能带有它。口头的「好」本身不批准任何操作。
+  - `card_over {card, status}`：问题已了结，`status` 为 `approved`、`denied` 或 `expired`。
+
+  一个问题只会收到 `ready` 或 `proof` 之一，不会两者都有。`call.watch` 以 `{state: "on"}` 结束时，设备再次调用；以 `{state: "end", reason}` 结束时，通话已结束，`reason` 为 `hung_up`、`lost`、`replaced`、`silence`、`listen`、`speak`、`gone` 或 `server`。
+- `call.again {call, sdp}` 返回 `{sdp}`：声音断开后 30 秒内，为它重新建立连接。
+- `call.output {call, private, away, confirming}` 说明设备上的情况，每次都要发送全部字段，缺少的按 `false` 处理。`private`：已连接耳机。`away`：应用不在前台或设备已锁定，Puck 会提醒先解锁。`confirming`：确认窗口开着；关闭之前，Puck 不会开始说新的内容，没人说话也不会结束通话。它只在有这种问题等待时有效，断线重连后设备要再发一次。
+- `call.end {call}` 挂断。
+- `call.yes {call, card, seen}` 返回 `{ok}`。如果这一步光说「好」还不够，则返回 `{ok: false, error, message}`；通话继续，问题留在应用里等待。`call.no {call, card}` 返回 `{ok}`。
+
+购买和彻底删除的[确认](sentinel.md#by-hand)使用 `confirm.status {}` 和 `confirm.person {key, nonce, data}`：前者返回这台服务器上已设置的方式，后者转交加密消息，回应同样加密，中继都读不到。需要确认的卡片带有 `by_hand: true`，已知时还有 `kind` 和 `amount`。对这种卡片发送 `allow: true` 的 `approve`，返回 `{ok: false, error: "confirm_needed", message}`，卡片继续等待；`message` 是旧版 App 也能显示的一句话。
+
+旁边装有密码保管库（`tresor/README.md`）时，服务器还接受：
+
+- `tresor.status`：`{available, missing, waiting, open, id, key}`，说明是否有请求在等待，以及保管库守卫的公钥。
+- `tresor.person {key, nonce, data, pair?}`：转交设备为守卫密封的消息，回应 `{nonce, data}` 同样是密封的。中继和服务器都读不到，也伪造不了。出错时返回守卫自己的代码，例如 `wrong_code`、`no_code` 或 `unreachable`。
 
 `phone.tool {area, args[], file?}` 方向相反：服务器向 iPhone 要一样它自己的数据，例如照片、位置、健康、HomeKit 或日历。应用直接执行这一条命令，不启动 Linux，并遵守手机上已给的权限。应用关闭时，工具会明确说明，不会一直等待。
 
@@ -141,7 +179,7 @@ Python 运行时把 `notify` 的标题和正文作为普通文本交给系统，
 
 提供转发服务的电脑需要实施以下规则：
 
-- **由用户在电脑上开启**。桌面插件仅在设置 → 设备中的「让我的手机借用这台电脑的网络访问服务商」开启时，在 `hello` 声明 `proxy_fetch`，关闭时返回 `unknown_call`。权限与 `device_shell` 相同：目标设备须开启「远程控制」，首次调用需在卡片上选择「允许一次」或「对这台设备总是允许」，后者保存为 `remote_control:<device id>`。
+- **由用户在电脑上开启**。桌面插件仅在设置 → 设备中的「让我的手机借用这台电脑的网络访问服务商」开启时，在 `hello` 声明 `proxy_fetch`，关闭时返回 `unknown_call`。权限与 `device_shell` 相同：目标设备须开启「远程控制」，首次调用会显示同样的卡片。
 - **限制目标主机**。只转发到 `providers.json` 服务商目录中的主机、`chatgpt.com`、`auth.openai.com`，以及电脑自身配置的服务商自定义基础地址。其他目标返回 `host_refused`，中继、局域网地址和 `file:` 均不允许。
 - **转发凭据，不保存凭据**。手机发送自身 `Authorization`，其中可以是套餐令牌或自己的 key。电脑原样转发，只记录主机、状态和大小，不记录请求头或正文。
 - **限制请求规模**。请求正文超过 8 MB，或响应单帧超过 `HUB_FRAME_LIMIT`，返回 `too_large`。流式响应最多持续十分钟，每台调用设备同时只能有一个请求。
@@ -155,6 +193,7 @@ hub 通过 `WS /v1/hub` 传输 JSON 文本帧，使用 `Authorization: Bearer nm
 
 ```
 → hello    {device:{id,name,kind,os,version,actions[],llm?}}   kind: phone | computer | web
+           version：`1.1.0+18`，即版本号加 Build 号；桌面版前面带 `dsh-nanomuse `；1.1.0 之前没有 Build 号
            llm（中继 0.28，可选）：{provider, model}，这台设备跑模型所用的标识（"cloud"、"openrouter"、某个模型 id）；
            只收纯标识，key 和 URL 一律丢弃；记在设备行上，供运营者查看
 ← welcome  {device_id, devices:[…], server:{version,frame_limit,time,features?}}   features (relay 0.31): ["event_push"]
@@ -201,7 +240,7 @@ Python 运行时的 `files` 最多返回 2,000 个目录项。如果还有更多
 
 后续验证码或密码登录如果明确提交同一个设备 ID，会替换这台设备的旧凭据。旧 key 仍可访问账号，但不能再代表该设备。key 被撤销或失效后会释放 ID。
 
-为兼容旧客户端，中继保留一个版本的过渡：登录时同时省略两个身份字段的凭据，在首次有效 `hello` 时绑定，但只能使用尚未被占用的 ID，不能冒充签发时已经绑定的新设备。`/v1/auth/session-key` 签发的会话 key 会立即绑定到中继生成的 `computer` 预留身份。nanoMuse Web 网关不知道容器运行时将在内部生成的安装 ID，因此运行时首次发送 `computer` 类型的 `hello` 时，可以原子地将预留身份替换为自己的 ID，但该 ID 必须空闲。此后凭据固定到这台可被调用的电脑，不能占用已有手机或电脑的身份。升级前签发且尚未绑定的会话 key 在一个兼容版本内也可按相同的空闲 ID 规则绑定，但只能使用 `computer` 类型。网关无需传入 Hub ID 或类型环境变量。
+为兼容旧客户端，中继保留一个版本的过渡：登录时同时省略两个身份字段的凭据，在首次有效 `hello` 时绑定，但只能使用尚未被占用的 ID，不能冒充签发时已经绑定的新设备。`/v1/auth/session-key` 签发的会话 key 会立即绑定到中继生成的 `computer` 预留身份。Puck Web 网关不知道容器运行时将在内部生成的安装 ID，因此运行时首次发送 `computer` 类型的 `hello` 时，可以原子地将预留身份替换为自己的 ID，但该 ID 必须空闲。此后凭据固定到这台可被调用的电脑，不能占用已有手机或电脑的身份。升级前签发且尚未绑定的会话 key 在一个兼容版本内也可按相同的空闲 ID 规则绑定，但只能使用 `computer` 类型。网关无需传入 Hub ID 或类型环境变量。
 
 智能体的名称和形象属于账号，通过中继 `GET` / `PUT /v1/me/profile` 保存。形象可以是龙、带底色的 emoji，或形象工作室绘制的面孔及其小幅静态图。最后一次写入生效；中继用 `profile` 帧通知其他设备获取新的 `rev`。运行时实现在 `nanomuse/hub/profile.py`，Android 实现在 `io.github.nanomuse.cloud.ProfileSync`，写入设备会忽略自己的回传通知。
 
@@ -221,8 +260,8 @@ Python 运行时的 `files` 最多返回 2,000 个目录项。如果还有更多
 
 - 中继：[`cloud/nanomuse_cloud/hub.py`](../../cloud/nanomuse_cloud/hub.py) 管理按账号划分的设备注册、路由、`GET /v1/devices`、`DELETE /v1/devices/{id}`；控制台位于 [`cloud/nanomuse_cloud/console/`](../../cloud/nanomuse_cloud/console/)。
 - Android：`io.github.nanomuse.hub` 中，`HubClient` 负责 OkHttp 连接与重连；`Hub` 管理状态、偏好和 `call` / `find`；`HubActions` 实现手机接受的动作，包括通过无界面聊天执行器运行且遵守 `language` 的 `task`；`HubService` 以前台 `remoteMessaging` 服务运行。`io.github.nanomuse.reach` 的 `nanomuse-pc` 让手机沙箱 shell 访问 hub 设备。
-- nanoMuse 桌面版：[`harness/dsh-nanomuse/src/hub.ts`](../../harness/dsh-nanomuse/src/hub.ts) 管理 socket 和重连；[`harness/dsh-nanomuse/src/actions.ts`](../../harness/dsh-nanomuse/src/actions.ts) 实现电脑接受的动作，以及远程操作前的审批卡片，见 [desktop.md](desktop.md)。
-- iOS：[`NanoMuse/NanoMuseHub.swift`](../../android/src/ios/NanoMuse/NanoMuseHub.swift) 支持 `info`、`open`、遵守 `language` 的 `task`、`notify` 和 `stop`。`screen` 返回 `no_screen`，shell 和文件动作返回 `not_supported`。目标为 iPhone 时，`task` 内的审批步骤不会以 `event` 回传：nanoMuse 在前台就显示本机卡片，后台则拒绝并在回答中说明。反过来，手机通过 `@〈设备〉` 发起的任务，见 [`NanoMuseDeviceMention.swift`](../../android/src/ios/NanoMuse/NanoMuseDeviceMention.swift)，会由 [`NanoMuseRemoteApproval.swift`](../../android/src/ios/NanoMuse/NanoMuseRemoteApproval.swift) 显示收到的 `approval`，将 `approve` 发回，并在收到 `approval_result` 后关闭卡片。电脑[主动推送的审批](#a-computer-s-own-cards-on-the-phone)也使用这张卡片，提供「允许一次」「此定时任务中始终允许」「拒绝」。[`NanoMuseDeviceReply.swift`](../../android/src/ios/NanoMuse/NanoMuseDeviceReply.swift) 在目标工作时持续更新回复，以步骤胶囊显示 `tool` / `tool_result`，逐段显示 `text`；停止按钮发送 `stop {call}`。
+- Puck 桌面版：[`harness/dsh-nanomuse/src/hub.ts`](../../harness/dsh-nanomuse/src/hub.ts) 管理 socket 和重连；[`harness/dsh-nanomuse/src/actions.ts`](../../harness/dsh-nanomuse/src/actions.ts) 实现电脑接受的动作，以及远程操作前的审批卡片，见 [desktop.md](desktop.md)。
+- iOS：[`NanoMuse/NanoMuseHub.swift`](../../android/src/ios/NanoMuse/NanoMuseHub.swift) 支持 `info`、`open`、遵守 `language` 的 `task`、`notify` 和 `stop`。`screen` 返回 `no_screen`，shell 和文件动作返回 `not_supported`。目标为 iPhone 时，`task` 内的审批步骤不会以 `event` 回传：Puck 在前台就显示本机卡片，后台则拒绝并在回答中说明。反过来，手机通过 `@〈设备〉` 发起的任务，见 [`NanoMuseDeviceMention.swift`](../../android/src/ios/NanoMuse/NanoMuseDeviceMention.swift)，会由 [`NanoMuseRemoteApproval.swift`](../../android/src/ios/NanoMuse/NanoMuseRemoteApproval.swift) 显示收到的 `approval`，将 `approve` 发回，并在收到 `approval_result` 后关闭卡片。电脑[主动推送的审批](#a-computer-s-own-cards-on-the-phone)也使用这张卡片，提供「允许一次」「此定时任务中始终允许」「拒绝」。[`NanoMuseDeviceReply.swift`](../../android/src/ios/NanoMuse/NanoMuseDeviceReply.swift) 在目标工作时持续更新回复，以步骤胶囊显示 `tool` / `tool_result`，逐段显示 `text`；停止按钮发送 `stop {call}`。
 - 运行时 `nanomuse serve`：[`nanomuse/cloud.py`](../../nanomuse/cloud.py) 管理账号；[`nanomuse/hub/client.py`](../../nanomuse/hub/client.py) 管理连接与重连；[`nanomuse/hub/actions.py`](../../nanomuse/hub/actions.py) 实现电脑动作；[`nanomuse/hub/service.py`](../../nanomuse/hub/service.py) 将收到的 `task` 放入可见旁聊，处理双向 `tool` / `tool_result` / `approval` / `approval_result` 及设备线程；[`nanomuse/tools/devices.py`](../../nanomuse/tools/devices.py) 提供 `devices`、`device_*`、`delegate`。`/api/cloud/*` 和 `/api/hub/*` 定义在 [`nanomuse/server/api.py`](../../nanomuse/server/api.py)。`tests/test_hub.py` 使用模拟中继测试。
 - 网页版：[`web/src/`](../../web/src/) 中的 `DevicesScreen`、设备聊天和远程审批卡片，见 [every-device.md](every-device.md)。
 

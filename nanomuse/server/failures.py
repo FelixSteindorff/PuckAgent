@@ -29,15 +29,15 @@ _TOO_LONG = (
 _RELAY: dict[str, tuple[str, str]] = {
     "allowance_exhausted": (
         "allowance",
-        "The free allowance is used up. Invite a friend (the relay adds to both your allowances) or add your own model key under Connections; your sign-in and your devices keep working either way.",
+        "The usage limit the operator of this server set for your account is reached. They can raise it, or you add your own model key under Connections; your sign-in and your devices keep working either way.",
     ),
     "daily_cap": (
         "allowance",
-        "Today's share of the free allowance is used up; it comes back tomorrow. Your own model key under Connections keeps you going now.",
+        "Today's share of this account's usage limit is used up; it comes back tomorrow. Your own model key under Connections keeps you going now.",
     ),
     "out_of_tokens": (
         "allowance",
-        "The account's free allowance is used up. Add your own model key under Connections to keep going.",
+        "This account's usage limit is reached. Add your own model key under Connections to keep going.",
     ),
     "rate_limited": ("busy", "Too many requests at once; wait a moment and try again."),
     "content_rejected": (
@@ -73,7 +73,7 @@ _RELAY: dict[str, tuple[str, str]] = {
     ),
     "not_invited": (
         "account",
-        "This relay takes new accounts by invitation only; sign in with an invite code under Account.",
+        "This server is private and that address is not on its list. Ask whoever runs it to add you.",
     ),
     "too_many_in_flight": (
         "busy",
@@ -109,11 +109,11 @@ _RELAY: dict[str, tuple[str, str]] = {
     ),
 }
 
-# relay 0.22: ``allowance_exhausted`` with ``paused: true`` — the free allowance switched off
-# by the operator, not spent; the same shape, so the apps draw the same card, other words.
+# relay 0.22: ``allowance_exhausted`` with ``paused: true`` — its shared models switched off
+# by the operator, no limit reached; the same shape, so the apps draw the same card, other words.
 _ALLOWANCE_PAUSED = (
     "allowance",
-    "The free allowance is paused on this relay for now, not used up. Your own model key under Connections keeps you going; your sign-in, your devices and what is left stay as they are.",
+    "The operator of this server has paused its models for now; your limit is not used up. Your own model key under Connections keeps you going; your sign-in and your devices stay as they are.",
 )
 
 
@@ -142,19 +142,16 @@ def _relay_code(exc: BaseException) -> str | None:
     return code if isinstance(code, str) and code else None
 
 
-# What the relay says beside the words when the allowance is spent: what is left, the
-# invite link and bonus (the same for both sides since relay 0.9), the own-key guide.
+# What the relay says beside the words when the limit is reached: what is left and the
+# own-key guide.
 # The 0.5 co-creation fields ride along for the apps of the time (always false / 0 now).
 _ALLOWANCE_FIELDS = (
     "left",
     "grant",
-    "invite_url",
-    "invite_bonus_cny",
-    "invitee_bonus_cny",
     "contribute_bonus_available",
     "contribute_bonus_cny",
     "own_key_docs",
-    "paused",  # relay 0.22: the allowance switched off by the operator, not spent
+    "paused",  # relay 0.22: the shared models switched off by the operator
 )
 
 
@@ -231,6 +228,6 @@ def failure_notice(exc: BaseException, thread_id: str) -> dict[str, Any]:
     }
     allowance = allowance_detail(exc)
     if allowance is not None:
-        # the apps draw the ways on (invite a friend / own key) from this
+        # the apps draw the ways on (own key, a plan) from this
         notice["allowance"] = allowance
     return notice

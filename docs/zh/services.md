@@ -4,7 +4,7 @@
 
 > 服务工具必须在手机使用的根文件系统中实际调用、得到响应并留下记录，才能进入[展示站](showcase.md)。安装成功只能证明软件包可安装，不能证明服务能用。本文底部附有调用记录。
 
-当前 Android App 使用 Alpine Linux 3.21 minirootfs 作为根文件系统，即 Linux 程序运行所需的基础目录和文件。它由 `android/scripts/prepare_android_sandbox.sh` 在构建时下载，App 再通过 proot 运行，见 [android.md](android.md)。初始系统不带 Node 和 Python，首次有任务需要时，智能体才用 `apk add` 安装。本文底部的记录来自 2026-09-24，测试使用旧版 Python 实现的镜像，与当前系统采用相同的 Alpine 基础，但预装了 Node 22 和 Python 3.12。旧方案说明见 [local-runtime.md](local-runtime.md)。当时是在构建机上通过 QEMU 用户态模拟 arm64 执行；本文尚未收录当前 App 根文件系统的独立运行记录。该模拟没有验证 PRoot 本身和手机网络，检查清单为这两项保留了验证项。下文提到的技能都是 Python 运行时内置技能，位于 `nanomuse/skills/builtin/`。
+当前 Android App 使用 Alpine Linux 3.21 minirootfs 作为根文件系统，即 Linux 程序运行所需的基础目录和文件。它由 `android/scripts/prepare_android_sandbox.sh` 在构建时下载，App 再通过 proot 运行，见 [android.md](android.md)。初始系统不带 Node 和 Python，首次有任务需要时，智能体才用 `apk add` 安装。本文底部的记录来自 2026-09-24，测试使用旧版 Python 实现的镜像，与当前系统采用相同的 Alpine 基础，但预装了 Node 22 和 Python 3.12。旧方案说明见 [local-runtime.md](local-runtime.md)。当时是在构建机上通过 QEMU 用户态模拟 arm64 执行；本文尚未收录当前 App 根文件系统的独立运行记录。该模拟没有验证 PRoot 本身和手机网络，检查清单为这两项保留了验证项。下文提到的技能都是 Python 运行时内置技能，位于 `nanomuse/skills/builtin/`，默认关闭，可在「技能」中打开，或运行 `nanomuse skills enable amap`。
 
 ## 第一档：已有验证记录 {#tier-1-verified}
 

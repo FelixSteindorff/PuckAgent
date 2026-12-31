@@ -5,7 +5,7 @@
   <img src="../../assets/brand/puck/Puck-Logo-auf-hell.svg" alt="" width="294" height="100">
 </picture>
 
-Puck ist ein persönlicher Agent, der auf deinem eigenen Rechner läuft. Er denkt mit, verfolgt Ziele und Routinen, füllt einen Feed mit Fundstücken und ist auf allen Geräten derselbe: im Browser, auf dem iPhone und unter Linux. Grundlage ist [nanoMuse](https://github.com/nano-muse/nanoMuse).
+Puck ist ein persönlicher Agent, der auf deinem eigenen Rechner läuft. Er denkt mit, verfolgt Ziele und Routinen, füllt einen Feed mit Fundstücken und ist auf allen Geräten derselbe: im Browser, auf dem iPhone und unter Linux. Grundlage ist [nanoMuse](https://github.com/nano-muse/nanoMuse) 1.0.12.
 
 ## Server einrichten
 
@@ -26,9 +26,15 @@ In der Web-App unter Einstellungen, Verbindungen. Mail und Kalender brauchen Adr
 
 ## Apps
 
-- Linux: `release/linux-app.sh 1.0.12-1` baut die App und richtet sie für dich ein.
+- Linux: `release/linux-app.sh` baut die App und richtet sie für dich ein.
 - iPhone: selbst bauen mit Xcode und eigenem Apple-Entwicklerkonto, siehe [release/README.md](../../release/README.md).
 
 In jeder App zuerst die Serveradresse eintragen, dann mit E-Mail-Adresse und Code anmelden.
+
+## Versionen
+
+Überall steht dieselbe Angabe, zum Beispiel „Puck 1.1.0, Build 18“. Die Version zählt x.y.z: x für einen großen Umbau, y für neue Funktionen, z nur für Fehlerbehebungen. Der Build zählt mit jeder Auslieferung um eins hoch und wird nie zurückgesetzt. Server, Web, Linux und iPhone tragen für denselben Stand dieselbe Nummer; wird ein Gerät ausgelassen, überspringt es sie.
+
+Unter Einstellungen, Über stehen die Version dieses Geräts, die Fassung von nanoMuse, auf der Puck beruht, und die Versionen deiner anderen Geräte. Ist eines veraltet, steht dort auch, was zu tun ist. Die Linux-App meldet sich selbst, wenn eine neue Fassung installiert ist und die alte noch läuft.
 
 Mitmachen ist willkommen, auf Deutsch oder Englisch. Lizenz: GPL-3.0-or-later.

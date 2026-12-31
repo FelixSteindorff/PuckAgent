@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from nanomuse.goals import Goal
+from nanomuse.permissions import MODES
 from nanomuse.reminders import Reminder
 
 if TYPE_CHECKING:
@@ -45,6 +46,12 @@ class SharedPlan:
         app = self.svc.app
         return {
             "writable": self.svc.roles.on,
+            # how often Puck asks: cautious, balanced or independent (nanomuse/permissions.py)
+            "safety_level": MODES[self.svc.settings.sentinel.mode].value,
+            # a question about a mail shows how its text begins (nanomuse/server/ask_note.py)
+            "notify_mail_text": self.svc.mail_text_notified,
+            # voice messages: what is chosen on the models page, and how long recordings stay
+            "voice": self.svc.voice.view(),
             "goals": [
                 {
                     "id": g.id,

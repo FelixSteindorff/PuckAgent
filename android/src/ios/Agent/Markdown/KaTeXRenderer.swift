@@ -125,7 +125,17 @@ final class KaTeXRenderer: NSObject {
             return
         }
         let katexDir = htmlURL.deletingLastPathComponent()
-        wv.loadFileURL(htmlURL, allowingReadAccessTo: katexDir)
+        // nanoMuse: a formula is text from anywhere, so nothing in its page reaches another computer
+        MainActor.assumeIsolated {
+            PuckOwnPage.shut(wv, for: htmlURL) {
+                wv.loadFileURL(htmlURL, allowingReadAccessTo: katexDir)
+            } failed: { [weak self] error in
+                logger.error("rules for the formula page: \(error.localizedDescription)")
+                self?.webView?.removeFromSuperview()
+                self?.webView = nil // the next formula tries again
+                self?.drainQueueWithError()
+            }
+        }
     }
 
     private func executeRender(latex: String, displayMode: Bool, fontSize: CGFloat, completion: @escaping (UIImage?, CGSize) -> Void) {

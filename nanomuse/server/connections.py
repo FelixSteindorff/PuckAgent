@@ -17,9 +17,11 @@ import smtplib
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from nanomuse import connectors
+import httpx
+
+from nanomuse import connector_check, connectors
 from nanomuse.background import keep_task
 from nanomuse.cloud import DEFAULT_CHAT_MODEL as DEFAULT_CLOUD_MODEL
 from nanomuse.cloud import DEFAULT_GUI_MODEL as DEFAULT_CLOUD_GUI_MODEL
@@ -27,6 +29,7 @@ from nanomuse.cloud import CloudError, model_url
 from nanomuse.config import (
     CHATGPT_PROVIDER,
     PROTOCOLS,
+    SIGN_INS,
     CalendarFeedSettings,
     ContactSourceSettings,
     MailboxSettings,
@@ -34,8 +37,11 @@ from nanomuse.config import (
     apply_app_settings,
     check_provider,
     load_app_settings,
+    resolve_provider,
+    same_server,
     save_app_settings,
 )
+from nanomuse.connector_check import ConnectFailed
 from nanomuse.contacts import OWN
 from nanomuse.llm.chatgpt import DEFAULT_MODEL as CHATGPT_DEFAULT_MODEL
 from nanomuse.llm.retry import inline_error, inline_error_label
@@ -43,10 +49,13 @@ from nanomuse.logger import logger
 from nanomuse.private import keep_private
 from nanomuse.schema import Message
 from nanomuse.search import WebSearchProvider
+from nanomuse.sentinel.captcha import TOOL as CAPTCHA_TOOL
 from nanomuse.server.context_sources import ContextSample, preview, resource_preview
 from nanomuse.server.endpoints import Endpoints
 from nanomuse.server.failures import describe_failure
+from nanomuse.server.handover import Handovers, NoMatch
 from nanomuse.server.watch_discovery import WatchCandidate
+from nanomuse.social.atproto import Refused
 from nanomuse.tools import (
     Calendar,
     Contacts,
@@ -56,6 +65,7 @@ from nanomuse.tools import (
     WebSearch,
     playwright_available,
 )
+from nanomuse.tools.browser import Browser
 from nanomuse.tools.mcp_resources import MCPResource, MCPResourceReader
 from nanomuse.vault.vault import PLACEHOLDER_RE, VaultError
 
@@ -68,8 +78,15 @@ SEARCH_KEY = "SEARCH_API_KEY"
 GUI_KEY = "GUI_API_KEY"
 IMAGE_KEY = "IMAGE_API_KEY"
 VIDEO_KEY = "VIDEO_API_KEY"
+LISTEN_KEY = "LISTEN_API_KEY"
+SPEAK_KEY = "SPEAK_API_KEY"
 #: the vault entry each media slot's key goes to
-_MEDIA_KEYS: dict[str, str] = {"image": IMAGE_KEY, "video": VIDEO_KEY}
+_MEDIA_KEYS: dict[str, str] = {
+    "image": IMAGE_KEY,
+    "video": VIDEO_KEY,
+    "listen": LISTEN_KEY,
+    "speak": SPEAK_KEY,
+}
 #: what a slot needs of a provider, for the sentence that refuses one without it
 _SLOT_NOUNS: dict[str, str] = {
     "vision": "models that read pictures",
@@ -101,7 +118,7 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "group": "openai",
         "provider": "openai",
         "base_url": "https://api.moonshot.cn/v1",
-        "models": ["kimi-k2.6", "kimi-k2.7-code"],
+        "models": ["kimi-k3", "kimi-k3.1-pro", "kimi-k3.2-flash"],
         "key_url": "https://platform.moonshot.cn/console/api-keys",
         "key_hint": "sk-…",
     },
@@ -462,6 +479,15 @@ def mask_proxy(value: str) -> str:
     return f"{parts.scheme}://{cred}@{host}{parts.path}"
 
 
+def _slot_place(slot: dict[str, Any]) -> str:
+    """Where a slot as saved sends its requests: what its key belongs to."""
+    base_url = str(slot.get("base_url") or "")
+    if base_url:
+        base_url = normalize_base_url(base_url)
+    provider = str(slot.get("provider") or "openai")
+    return resolve_provider(provider, base_url or None)[1] or ""
+
+
 def _vault_name(feed_name: str, prefix: str = "CALENDAR_") -> str:
     return prefix + (re.sub(r"[^A-Z0-9]+", "_", feed_name.upper()).strip("_") or "FEED")
 
@@ -506,6 +532,11 @@ class Connections:
         # shares one saved list, so serialize edits, but not the network handshakes.
         self._mcp: dict[str, MCPManager] = {}
         self._mcp_lock = asyncio.Lock()
+        #: why the last sign-in to a catalogue service came to nothing; the page says it
+        self.sign_in_failure: connectors.SignInFailed | None = None
+        self.handovers = Handovers()
+        self._told_ended: set[str] = set()
+        svc.app.on_sign_in_ended = self.sign_in_ended
         # calendar feeds that come from config.toml (the app cannot delete those, only its own)
         app_feeds = {f.get("name") for f in (self.data.get("calendar") or {}).get("feeds") or []}
         self._toml_feeds = [
@@ -562,7 +593,7 @@ class Connections:
         return {
             self.CLOUD_PRESET: {
                 "label": "Puck Server",
-                "subtitle": "your account's model, with a free allowance",
+                "subtitle": "the models this server offers",
                 "group": "cloud",
                 "provider": "openai",
                 "base_url": model_url(hub.cloud.base_url),
@@ -661,6 +692,7 @@ class Connections:
                 # a browser can render somewhere: Playwright here, or the phone's WebView
                 "available": playwright_available() or self.svc.phone.browser_device is not None,
                 "backend": self.svc.browser_backend(),
+                "captcha_help": s.browser.captcha_help,
             },
             "gui": self._gui_view(),
             "hands": self.hands_view(),
@@ -675,6 +707,8 @@ class Connections:
                     "args": m.args,
                     "url": m.url,
                     "risk": m.risk.value,
+                    "public_source": m.public_source,
+                    "only_when_asked": m.only_when_asked,
                     "tools": live_tools.get(m.name, 0),
                     "connected": m.name in live_tools or m.name in resource_readers,
                     "from_app": m.name in app_mcp,
@@ -816,12 +850,16 @@ class Connections:
         if llm.get("provider") not in (None, ""):
             # a protocol, "chatgpt", or a catalogue id (nanomuse/llm/providers.json)
             llm["provider"] = check_provider(str(llm["provider"]))
-        if llm.get("provider") == CHATGPT_PROVIDER:
-            # the sign-in has no endpoint and no key of its own; an empty model is Codex's default
-            if body.get("provider") is not None and not llm.get("model"):
+        if llm.get("provider") in SIGN_INS:
+            # a sign-in has no endpoint and no key of its own; an empty model is Codex's default
+            if (
+                llm["provider"] == CHATGPT_PROVIDER
+                and body.get("provider") is not None
+                and not llm.get("model")
+            ):
                 llm["model"] = CHATGPT_DEFAULT_MODEL
             if llm.get("base_url"):
-                logger.warning('provider = "chatgpt" ignores base_url; dropped from the slot')
+                logger.warning("{} ignores base_url; dropped from the slot", llm["provider"])
             llm["base_url"] = ""
         if llm.get("tool_mode") not in (None, "", "auto", "native", "prompt"):
             raise ValueError("tool_mode must be 'auto', 'native' or 'prompt'")
@@ -855,7 +893,7 @@ class Connections:
         apply_app_settings(self.settings, {"llm": llm})
         if llm.get("api_key") == "":
             self.settings.llm.api_key = ""
-        if llm.get("provider") == CHATGPT_PROVIDER:
+        if llm.get("provider") in SIGN_INS:
             self.settings.llm.base_url = None
         self._swap_llm()
         self._publish()
@@ -868,6 +906,7 @@ class Connections:
         worker moves it to the new client and closes the old one when the run ends
         (``MuseService._release_llm``). The old client is closed here only when no turn
         holds it."""
+        self.svc.roles.settle_effort()
         old = self.svc.app.llm
         slot = self.svc.roles.route("chat")
         new = self.svc.app.make_llm(slot) if slot is not None else self.svc.app.make_llm()
@@ -876,11 +915,7 @@ class Connections:
         for t in self.svc.threads.values():
             if not t.busy:
                 t.agent.llm = new
-        if not any(t.busy and t.agent.llm is old for t in self.svc.threads.values()):
-            try:
-                keep_task(asyncio.get_running_loop().create_task(old.close()))
-            except RuntimeError:
-                pass
+        self.svc.retire_llm(old)
         for attr in ("phone_operator", "computer_operator"):
             op = getattr(self.svc.app, attr, None)
             if op is not None:
@@ -888,19 +923,22 @@ class Connections:
         logger.info(
             "model switched to {} @ {}", self.settings.llm.model, self.settings.llm.base_url
         )
-        # embeddings that ride on the model's endpoint follow it
-        if not self.settings.memory.embedding_base_url:
+        # embeddings that ride on the model's endpoint, or on its key, follow it
+        memory = self.settings.memory
+        if not (memory.embedding_base_url and memory.embedding_api_key):
             self.svc.app.attach_embedder()
 
     # ------------------------------------------------------------------ embeddings
     def _embeddings_view(self) -> dict[str, Any]:
-        from nanomuse.memory.embeddings import default_model
+        from nanomuse.memory.embeddings import default_model, embedding_target
 
         m = self.settings.memory
         app_ = self.svc.app
-        key = m.embedding_api_key
-        if not key:
-            key_source = "model"  # the model's key, on the model's endpoint
+        base_url, key = embedding_target(m, self.settings.llm)
+        if not m.embedding_base_url or (key and not m.embedding_api_key):
+            key_source = "model"  # the model's key, on the model's server
+        elif not key:
+            key_source = "none"
         elif self.vault.has_placeholders(key):
             key_source = (
                 "vault"
@@ -909,7 +947,6 @@ class Connections:
             )
         else:
             key_source = "config"
-        base_url = m.embedding_base_url or self.settings.llm.base_url or ""
         status = app_.memory.index.status() if app_.memory and app_.memory.index else None
         return {
             "mode": m.embeddings,
@@ -1013,6 +1050,7 @@ class Connections:
         """Recall by meaning: the mode, and where the vectors come from — the model's own
         endpoint (the default) or another one, Ollama next to DeepSeek for one."""
         emb = dict(self.data.get("embeddings") or {})
+        before = self.settings.memory.embedding_base_url
         if body.get("mode") is not None:
             if body["mode"] not in ("auto", "on", "off"):
                 raise ValueError("mode must be 'auto', 'on' or 'off'")
@@ -1023,9 +1061,23 @@ class Connections:
         if emb.get("base_url") and not re.match(r"^https?://", emb["base_url"]):
             raise ValueError("base_url must start with http:// or https://")
         api_key = body.get("api_key")
-        if api_key:
+        if body.get("endpoint"):
+            # one of the endpoint list: its address, its key by reference
+            fields = self.endpoints.slot_fields(str(body["endpoint"]))
+            emb["base_url"], emb["api_key"] = fields["base_url"], fields["api_key"]
+        address = str(emb["base_url"] if "base_url" in emb else before)
+        if body.get("endpoint"):
+            pass
+        elif api_key:
+            if not address:
+                # a key and an address go together: this one is for the model's server
+                emb["base_url"] = self.settings.llm.address
+                if not emb["base_url"]:
+                    raise ValueError("this key needs the address of the service it is for")
             self.vault.set(EMBEDDINGS_KEY, str(api_key).strip())
             emb["api_key"] = "{{vault:" + EMBEDDINGS_KEY + "}}"
+        elif api_key is None and before != address and not same_server(before, address):
+            emb["api_key"] = ""  # the key was for the service of before
         elif api_key == "":
             self.vault.delete(EMBEDDINGS_KEY)
             emb["api_key"] = ""
@@ -1655,6 +1707,7 @@ class Connections:
             gui["api_key"] = fields["api_key"]
         if body.get("enabled") is not None:
             gui["enabled"] = bool(body["enabled"])
+        was_at = _slot_place(gui)
         for key in ("provider", "model", "base_url"):
             if body.get(key) is not None:
                 gui[key] = str(body[key]).strip()
@@ -1665,12 +1718,17 @@ class Connections:
                 str(gui["provider"]), gui.get("base_url") or "", "vision"
             )
         api_key = body.get("api_key")
-        if api_key:
+        if api_key and self.vault.has_placeholders(str(api_key)):
+            # a reference to a key already in the vault (the account's, say): kept as written
+            gui["api_key"] = str(api_key).strip()
+        elif api_key:
             self.vault.set(GUI_KEY, str(api_key).strip())
             gui["api_key"] = "{{vault:" + GUI_KEY + "}}"
         elif api_key == "":
             self.vault.delete(GUI_KEY)
             gui["api_key"] = ""
+        elif not body.get("endpoint") and gui.get("api_key") and was_at != _slot_place(gui):
+            gui["api_key"] = ""  # the key was for the provider of before
         self.data["gui"] = gui
         self._save()
         apply_app_settings(self.settings, {"gui": gui})
@@ -1742,14 +1800,15 @@ class Connections:
         }
 
     def set_media(self, slot: str, body: dict[str, Any]) -> dict[str, Any]:
-        """Where pictures (``image``) or clips (``video``) come from, chosen in the app:
+        """Where pictures (``image``) or clips (``video``) come from, and what recognises
+        (``listen``) and makes speech (``speak``), chosen in the app:
         ``provider`` (a catalogue id, or ``openai`` / ``openai_responses`` with a
         ``base_url``), ``model`` (empty: the catalogue's default), ``base_url`` (for a host
         the catalogue does not list) and ``api_key`` (into the vault; empty: the chat
         model's key when the host is the same). All four empty clears the slot: the chat
         provider's own model again, or the account's."""
         if slot not in _MEDIA_KEYS:
-            raise ValueError("slot must be 'image' or 'video'")
+            raise ValueError("slot must be one of " + ", ".join(_MEDIA_KEYS))
         media = dict(self.data.get(slot) or {})
         body = dict(body)
         if body.get("endpoint"):
@@ -1759,12 +1818,17 @@ class Connections:
             body["api_key"] = fields["api_key"] or None
             if not fields["api_key"]:
                 media["api_key"] = ""
+        was_at = _slot_place(media)
         for key in ("provider", "model", "base_url"):
             if body.get(key) is not None:
                 media[key] = str(body[key]).strip()
         if media.get("base_url"):
             media["base_url"] = check_base_url(media["base_url"])
-        if media.get("provider"):
+        if slot in ("listen", "speak"):
+            # the catalogue does not say who has speech: asking the service does
+            if media.get("provider"):
+                media["provider"] = check_provider(media["provider"])
+        elif media.get("provider"):
             media["provider"] = self._check_slot_provider(
                 media["provider"], media.get("base_url") or "", slot
             )
@@ -1782,6 +1846,13 @@ class Connections:
         elif api_key == "":
             self.vault.delete(vault_name)
             media["api_key"] = ""
+        elif not body.get("endpoint") and media.get("api_key") and was_at != _slot_place(media):
+            media["api_key"] = ""  # the key was for the provider of before
+        if slot == "speak":
+            if body.get("voice") is not None:
+                media["voice"] = str(body["voice"]).strip()[:120]
+            if isinstance(speed := body.get("speed"), int | float):
+                media["speed"] = min(4.0, max(0.25, float(speed)))
         if any(media.get(k) for k in ("provider", "model", "base_url", "api_key")):
             self.data[slot] = media
         else:
@@ -1849,8 +1920,11 @@ class Connections:
         }
 
     # ------------------------------------------------------------------ browser
-    def set_browser(self, enabled: bool) -> dict[str, Any]:
-        self.data["browser"] = {"enabled": bool(enabled)}
+    def set_browser(self, enabled: bool, captcha_help: bool | None = None) -> dict[str, Any]:
+        kept = {**(self.data.get("browser") or {}), "enabled": bool(enabled)}
+        if captcha_help is not None:
+            kept["captcha_help"] = self.settings.browser.captcha_help = bool(captcha_help)
+        self.data["browser"] = kept
         self._save()
         self.settings.browser.enabled = bool(enabled)
         tools = self.svc.app.tools
@@ -1865,6 +1939,11 @@ class Connections:
                     keep_task(asyncio.get_running_loop().create_task(browser.cleanup()))
                 except RuntimeError:
                     pass
+        # the agent has the tool for captchas only while the switch is on
+        tools.remove(CAPTCHA_TOOL)
+        page = tools.get("browser")
+        if self.settings.browser.captcha_help and isinstance(page, Browser):
+            tools.add(self.svc.app.captcha_tool(page))
         self._publish()
         return self.view()["browser"]
 
@@ -1977,8 +2056,12 @@ class Connections:
                     "risk",
                     "egress",
                     "reads_private_data",
+                    "public_source",
+                    "only_when_asked",
                     "auth",
                     "only_tools",
+                    "access",
+                    "service",
                 )
             }
         )
@@ -2014,6 +2097,9 @@ class Connections:
                 resolve=lambda v: self.vault.resolve(v, strict=False),
                 redact=self.vault.redact,
                 auth=self.svc.app.sign_ins.auth,
+                built_in=self.svc.app.sign_ins.social.open,
+                ask=self.svc.app.sentinel.service_asks,
+                ended=self.sign_in_ended,
             )
             self._mcp[cfg.name] = manager
         try:
@@ -2031,6 +2117,10 @@ class Connections:
             del self._mcp[cfg.name]
             await manager.close()
             self._publish()
+            if manager.left_out.get(cfg.name):
+                raise RuntimeError(
+                    "This service names no tool that only reads. Connect it again and allow changes."
+                )
             # the server is kept as typed (the Connections page shows it as not connected)
             # and tried again at the next start; the person removes it if it was a mistake
             raise RuntimeError(
@@ -2062,15 +2152,53 @@ class Connections:
         return self.view()
 
     # ------------------------------------------------------------------ the catalogue
-    def connectors_view(self) -> dict[str, Any]:
-        """Every service that connects with a button, and which of them this server has."""
+    def connectors_view(self, host: str = "localhost") -> dict[str, Any]:
+        """Every service that connects with a button, and which of them this server has.
+        ``host`` is the address the asker signs in from."""
         listed = connectors.catalogue()
         return {
             **listed,
             "added": [m.name for m in self.settings.mcp.servers],
+            "reading_only": [m.name for m in self.settings.mcp.servers if m.access == "read"],
+            "registered": [
+                row["id"]
+                for row in listed["connectors"]
+                if row["auth"].get("clientIdRequired")
+                and self.svc.app.sign_ins.registered(row["url"])
+            ],
+            "failure": failure.view() if (failure := self.sign_in_failure) else None,
             "sign_in": self.svc.app.sign_ins.supported,
+            "public_name": connectors.has_public_name(host),
             "programs": shutil.which("node") is not None and shutil.which("npm") is not None,
         }
+
+    async def connectors_list(self, host: str = "localhost") -> dict[str, Any]:
+        """The catalogue as :meth:`connectors_view` has it, and whose sign-in has ended."""
+        sign_ins = self.svc.app.sign_ins
+        signed_in = [m for m in self.settings.mcp.servers if m.auth == "oauth"]
+        over = await asyncio.gather(*(sign_ins.over(m.url) for m in signed_in))
+        ended = [m.name for m, is_over in zip(signed_in, over, strict=True) if is_over]
+        return {**self.connectors_view(host), "ended": ended}
+
+    def sign_in_ended(self, name: str) -> None:
+        """Say once, on every device, that a service wants a new sign-in."""
+        if name in self._told_ended:
+            return
+        self._told_ended.add(name)
+        try:
+            title = connectors.entry(name)["name"]
+        except KeyError:  # a server typed in by hand
+            title = name
+        self.svc.push.notify(
+            self.svc._push_words(f"{title}: sign in again", f"{title}: bitte neu anmelden"),
+            self.svc._push_words(
+                "The sign-in has ended. Open Connectors and connect the service again.",
+                "Die Anmeldung ist abgelaufen. Öffne die Konnektoren und verbinde den Dienst neu.",
+            ),
+            tag=f"sign-in-{name}",
+            url="/#connections",
+            kind="question",
+        )
 
     async def connect_service(
         self,
@@ -2080,13 +2208,18 @@ class Connections:
         key: str = "",
         client_id: str = "",
         client_secret: str = "",
+        access: str = "",
         origin: str = "",
         session: str = "",
     ) -> dict[str, Any]:
         """Connect one entry of the catalogue. One that is signed in to answers with the page
         to continue at (``sign_in``); :meth:`finish_sign_in` connects it afterwards."""
         row = connectors.entry(connector_id)
+        if "service" in row:
+            return await self._connect_built_in(row, address, key, access, origin, session)
         body = connectors.server_body(row, address, key)
+        if body.get("auth") != "oauth":
+            await connector_check.check(row, body)
         if "npm" in row:
             body["command"], body["args"] = await connectors.install(
                 row, self.svc.app.settings.data_dir / "connectors"
@@ -2097,16 +2230,109 @@ class Connections:
                 await sign_ins.register(row, client_id.strip(), client_secret.strip())
             elif row["auth"].get("clientIdRequired") and not sign_ins.registered(row["url"]):
                 raise ValueError("This service needs the client ID of an app you create there")
-            return {"sign_in": await sign_ins.start(row, origin, session)}
+            # what a sign-in opens is somebody's account: reading, unless they ask for more
+            self.sign_in_failure = None
+            return {"sign_in": await sign_ins.start(row, origin, session, access or "read")}
         if secret := body.pop("secret", None):
             self.vault.set(*secret)
-        await self.add_mcp(body)
+        try:
+            await self.add_mcp(body)
+        except RuntimeError as exc:
+            raise ConnectFailed("tools", str(exc)) from exc
         return {"connected": connector_id}
 
+    async def _connect_built_in(
+        self, row: dict[str, Any], account: str, key: str, access: str, origin: str, session: str
+    ) -> dict[str, Any]:
+        """Mastodon or Bluesky: the page to sign in at, or the connection itself with an app
+        password."""
+        social = self.svc.app.sign_ins.social
+        access = access or "read"
+        self.sign_in_failure = None
+        try:
+            if not key.strip():
+                page = await social.start(row["service"], account, origin, session, access)
+                return {"sign_in": page}
+            await social.with_password(row["service"], account, key)
+        except (Refused, httpx.HTTPError) as exc:
+            raise connectors.sign_in_failed(exc) from exc
+        body = connectors.server_body(row, social.address(row["service"]))
+        await self.add_mcp({**body, "access": "read" if access == "read" else ""})
+        return {"connected": row["id"]}
+
+    def returned_elsewhere(self, callback_url: str, session: str) -> str | None:
+        """What to show the browser a vendor sent back, when a window began this sign-in: the
+        place in the app, with the code. None when no window waits for it, and then the browser
+        has to be the one that began. Nothing is connected here."""
+        began = self.svc.app.sign_ins.session_of(callback_url)
+        if not began or began == session or not self.handovers.waits(began):
+            return None
+        said = parse_qs(urlsplit(callback_url).query)
+        if said.get("error") or not said.get("code"):
+            # nothing to fetch, and nothing the window has to know from a stranger
+            why = "cancelled" if said.get("error") == ["access_denied"] else "other"
+            return f"/#sign-in-failed={why}"
+        try:
+            return f"/#sign-in-code={self.handovers.put(began, callback_url)}"
+        except NoMatch as exc:
+            return f"/#sign-in-failed={exc.reason}"
+
+    async def finish_elsewhere(self, code: str, session: str) -> str:
+        """The window that began enters the code the browser shows."""
+        try:
+            callback_url = self.handovers.take(session, code)
+        except NoMatch as exc:
+            raise connectors.SignInFailed(exc.reason) from exc
+        return await self.finish_sign_in(callback_url, session)
+
     async def finish_sign_in(self, callback_url: str, session: str) -> str:
-        connector_id = await self.svc.app.sign_ins.finish(callback_url, session)
-        await self.add_mcp(connectors.server_body(connectors.entry(connector_id)))
+        """Raises :class:`connectors.SignInFailed`, whose reason the app puts into words."""
+        sign_ins = self.svc.app.sign_ins
+        try:
+            where = ""
+            if sign_ins.social.owns(callback_url):
+                try:
+                    connector_id, access = await sign_ins.social.finish(callback_url, session)
+                except (Refused, httpx.HTTPError) as exc:
+                    raise connectors.sign_in_failed(exc) from exc
+                where = sign_ins.social.address(connector_id)
+            else:
+                connector_id, access = await sign_ins.finish(callback_url, session)
+            body = connectors.server_body(connectors.entry(connector_id), where)
+            try:
+                await self.add_mcp({**body, "access": "read" if access == "read" else ""})
+            except (RuntimeError, ValueError) as exc:
+                raise connectors.SignInFailed("refused", str(exc), connector_id) from exc
+            await self._prove(connectors.entry(connector_id))
+        except connectors.SignInFailed as failed:
+            self.sign_in_failure = failed
+            raise
+        self.sign_in_failure = None
+        self._told_ended.discard(connector_id)
         return connector_id
+
+    async def _prove(self, row: dict[str, Any]) -> None:
+        """One reading call right after a sign-in, at a vendor that shows its tools to anybody:
+        an app that is not set up right would look connected otherwise."""
+        probe = row.get("probe")
+        if not probe:
+            return
+        said = "the service did not offer what Puck needs"
+        for tool in self.svc.app.tools:
+            if getattr(tool, "server", "") == row["id"] and (
+                getattr(tool, "original_name", "") == probe["tool"]
+            ):
+                try:
+                    result = await tool.execute(**probe["args"])
+                except Exception as exc:  # noqa: BLE001 - whatever the vendor answered
+                    said = str(exc) or type(exc).__name__
+                    break
+                if result.error is None:
+                    return
+                said = result.error
+                break
+        await self.remove_mcp(row["id"])
+        raise connectors.SignInFailed("refused", said, row["id"])
 
     async def _disconnect_mcp(self, name: str) -> None:
         """Retire a session under the edit lock, leaving its saved configuration alone."""
@@ -2138,6 +2364,8 @@ class Connections:
             self._save()
             self._publish()
             self._share_connectors()
+        if retired is not None and retired.service:
+            await self.svc.app.sign_ins.social.forget(retired.service)
         await self._stop_sharing(retired)
         return True
 

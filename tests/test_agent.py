@@ -19,6 +19,7 @@ from nanomuse.sentinel import AuditLog, Sentinel
 from nanomuse.tools import Goals, Remember, Terminate, ToolCollection
 from nanomuse.tools.base import BaseTool
 from nanomuse.ui import HeadlessUI
+from tests.noted import notes, words
 
 
 class Adder(BaseTool):
@@ -227,21 +228,6 @@ async def test_plain_answer_ends_turn(settings: Settings):
     assert len(llm.calls) == 1
 
 
-async def test_unattended_keeps_queued_remote_work_out_of_local_approval_scope(settings: Settings):
-    import asyncio
-
-    settings.sentinel.mode = "unattended_local"
-    agent, llm, *_ = make_agent(settings, [LLMResponse(content="Finished local work")])
-    agent.inbox = asyncio.Queue()
-    remote = Incoming("Remote request", run="hub")
-    agent.inbox.put_nowait(remote)
-
-    await agent.run("Local request")
-
-    assert agent.inbox.get_nowait() is remote
-    assert "Remote request" not in [m.content for m in llm.calls[0]["messages"]]
-
-
 async def test_a_queued_skill_message_expands_into_the_running_turn(settings: Settings):
     """A "/skill args" message typed while the agent works is folded into the run like
     the message that started it. Without the expansion the model saw the literal slash
@@ -259,7 +245,7 @@ async def test_a_queued_skill_message_expands_into_the_running_turn(settings: Se
     agent.inbox = asyncio.Queue()
     agent.inbox.put_nowait("/trip-plan Kyoto")
     await agent.run("first")
-    users = [m.content or "" for m in llm.calls[0]["messages"] if m.role == Role.USER]
+    users = [words(m) for m in llm.calls[0]["messages"] if m.role == Role.USER]
     assert users[0] == "first"
     assert users[-1].startswith("Kyoto\n\n[The user invoked the skill `trip-plan`.")
     assert "# Skill: trip-plan" in users[-1]
@@ -336,7 +322,7 @@ async def test_a_queued_skill_cannot_bypass_availability(settings: Settings, dis
     agent.inbox = asyncio.Queue()
     agent.inbox.put_nowait("/trip-plan Kyoto")
     await agent.run("first")
-    users = [m.content or "" for m in llm.calls[0]["messages"] if m.role == Role.USER]
+    users = [words(m) for m in llm.calls[0]["messages"] if m.role == Role.USER]
     assert users[-1] == "/trip-plan Kyoto"
 
 
@@ -410,7 +396,11 @@ async def test_sentinel_denial_reaches_model(settings: Settings):
 class TestTaskLedger:
     @staticmethod
     def notes(messages: list[Message]) -> list[Message]:
-        return [m for m in messages if (m.content or "").startswith("[Runtime note,")]
+        return [
+            m
+            for m in messages
+            if (m.content or "").startswith("[Runtime note, not from the user] Earlier")
+        ]
 
     @staticmethod
     def setup_agent(settings: Settings, script: list) -> tuple[MuseAgent, MockLLM]:
@@ -555,7 +545,7 @@ async def test_long_turn_keeps_the_request_and_its_work_in_view(settings: Settin
 
     assert await agent.run("Add each pair.") == "Summary."
     for request in llm.calls:
-        assert sum(m.content == "Add each pair." for m in request["messages"]) == 1
+        assert sum(words(m) == "Add each pair." for m in request["messages"]) == 1
     wrap_up = llm.calls[-1]["messages"]
     assert wrap_up[-1].content == prompts.MAX_STEPS_PROMPT
     assert sum(m.role == Role.TOOL for m in wrap_up) >= 2, "the wrap-up saw none of the work"
@@ -570,8 +560,8 @@ async def test_the_turn_after_a_long_one_sees_its_request_and_work(settings: Set
     await agent.run("Add each pair.")
     assert await agent.run("Carry on with what is left.") == "Finished."
     follow_up = llm.calls[-1]["messages"]
-    assert sum(m.content == "Add each pair." for m in follow_up) == 1
-    assert follow_up[-1].content == "Carry on with what is left."
+    assert sum(words(m) == "Add each pair." for m in follow_up) == 1
+    assert words(follow_up[-1]) == "Carry on with what is left."
     assert any(m.role == Role.TOOL for m in follow_up), "the follow-up saw none of the work"
 
 
@@ -585,8 +575,8 @@ async def test_the_turn_after_max_steps_sees_its_request_and_work(settings: Sett
     await agent.run("Add each pair.")
     assert await agent.run("Carry on with what is left.") == "Finished."
     follow_up = llm.calls[-1]["messages"]
-    assert sum(m.content == "Add each pair." for m in follow_up) == 1
-    assert follow_up[-1].content == "Carry on with what is left."
+    assert sum(words(m) == "Add each pair." for m in follow_up) == 1
+    assert words(follow_up[-1]) == "Carry on with what is left."
     assert any(m.role == Role.TOOL for m in follow_up), "the follow-up saw none of the work"
 
 
@@ -633,9 +623,11 @@ async def test_memory_and_goals_injected_into_prompt(settings: Settings):
     agent, llm, *_ = make_agent(settings, script)
     await agent.run("I love jazz and want to learn piano")
     await agent.run("what do you know about me?")
-    system = llm.calls[2]["messages"][0].content
-    assert "User loves jazz" in system
-    assert "Learn piano" in system and "next: 1. Find teacher" in system
+    asked = llm.calls[2]["messages"]
+    assert "jazz" not in asked[0].content and "piano" not in asked[0].content
+    said = notes(asked)
+    assert "User loves jazz" in said
+    assert "Learn piano" in said and "next: 1. Find teacher" in said
 
 
 async def test_max_steps_wraps_up(settings: Settings):
@@ -1139,11 +1131,13 @@ async def test_language_rule_prefers_the_clients_ui_language(settings: Settings)
     agent, llm, *_ = make_agent(settings, [LLMResponse(content="ok")] * 4)
     await agent.run("ok 谢谢")
     system = llm.calls[0]["messages"][0].content
-    assert "written in Chinese" in system and "app is set to" not in system
+    assert "runtime note with it names that language" in system and "app is set to" not in system
+    assert "written in: Chinese" in notes(llm.calls[0]["messages"])
 
     await agent.run("ok 谢谢", language="en")
     system = llm.calls[1]["messages"][0].content
-    assert "app is set to English" in system and "latest message is written in Chinese" in system
+    assert "app is set to English" in system
+    assert notes(llm.calls[1]["messages"]).count("written in: Chinese") == 2
     assert agent.ui_language == "en"
 
     # the language sticks to the conversation until a client says otherwise

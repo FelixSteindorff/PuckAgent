@@ -8,11 +8,48 @@ Runs Puck on one machine: the agent with its web app (`app`) and the relay the p
 
 `sudo bash server/install.sh`. To update: `git pull`, then the same command again. It keeps your answers, keys and data. `--help` lists the variables for an installation without questions.
 
+Puck already runs with a Compose file of your own? [UPGRADE.md](UPGRADE.md) moves it in two steps, with a backup and the way back.
+
+The images carry version and build, `puck-app:1.1.0_18` for example. The ones from before stay until you remove them (`docker image rm`), so going back is: put the old tag into `docker-compose.yml`, then `docker compose up -d --no-build`. Newer data may not fit an older version, so keep a backup.
+
+## Commands have a user of their own
+
+What the agent runs (commands, Python, programs of connectors) is a user of its own in the container and cannot read Puck's data or its browser ([docs/sentinel.md](../docs/sentinel.md#commands-of-their-own-user)). The first start after the update sets the permissions and moves the browser's sign-ins from the files to the data volume. It says so in the log when something could not be changed. Later starts change nothing.
+
+A workspace of your own folder instead of the volume: files the agent makes there belong to the user id 1500, with the group id 1500 allowed to write.
+
+To go back to a version from before this separation (1.1.0 up to build 22), or to turn it off. The tag is the version you go back to:
+
+```sh
+cd server && docker compose stop app
+docker run --rm --user 0:0 --entrypoint sh -v puck_app-data:/data -v puck_app-files:/workspace puck-app:1.1.0_18 -c \
+  'chown -R 1000:1000 /data /workspace; cd /data && [ ! -d browser-profile ] || { rm -rf /workspace/browser-profile; mv browser-profile /workspace/; }'
+```
+
+Then put the old tag into `docker-compose.yml`, or `environment: {NANOMUSE_COMMANDS_AS: ""}` for `app` into a `docker-compose.override.yml`, and `docker compose up -d --no-build`.
+
+## Commands and the home network
+
+In a new installation what the agent runs reaches the internet, but no device in your network, not this machine and not the relay ([docs/sentinel.md](../docs/sentinel.md#commands-and-the-home-network)). Puck itself still reaches the model, your mail server and your connections.
+
+An installation from before stays as it is: commands reach your network, and the log and *Settings → Safety* in the web app say so. To change that, add this to `config.toml`, then run `docker compose restart app`:
+
+```toml
+[network]
+guard_commands = true
+commands_may_reach = []
+```
+
+Look first whether something the agent runs needs a device at home. That is also true for connectors and MCP servers with a `command`, which run in the container. Release those by address, such as `["192.168.1.20:8123"]`; names do not work there. With `guard_commands = false` everything stays as it was, and the note is gone.
+
+The rules need `NET_ADMIN` and `SETPCAP` in `cap_add`, as in `docker-compose.yml`. Puck gives both up right after the start. Without them no command runs once the switch is on. With `network_mode: host` the rules would be set on the machine itself, for the user id 1500 there, and stay until it restarts.
+
 ## Ports
 
 - 8787: web app
 - 8790: relay, the server address for the apps
 - 80 and 443: only with a domain
+- 8800 to 8819, UDP: only with calls, on every address of the machine
 
 Without a domain the connection is plain HTTP. Use that in your own network or over a VPN only, never open to the internet.
 
@@ -23,6 +60,7 @@ Docker with the compose plugin (installed when missing), a language model with a
 ## Settings
 
 - `config.toml`: the agent. All options are in `config/config.example.toml`.
+- The browser runs with a window on a virtual screen. For the headless one, which takes less memory, add `environment: {NANOMUSE_BROWSER_HEADLESS: "1"}` to `app` in a `docker-compose.override.yml` ([docs](../docs/browser.md#headless-or-with-a-window)).
 - `app.env`: model and keys of the app. `.env`: addresses and ports.
 - `relay.env`: the relay. Lines below "yours, kept on every update" stay. More accounts: `ALLOWED_IDENTIFIERS=me@example.org,you@example.org`. Mail for the sign-in codes: `CODE_SENDER=smtp` and the `SMTP_` lines.
 
@@ -43,9 +81,19 @@ Apple only takes notifications from whoever built the app. For an app you built 
 
 If the app comes from somebody else, that person's relay can wake the phone: set `PUSH_GATEWAY` to its address. It only learns the phone's token and the kind of message, never a text.
 
+## Passwords
+
+Puck can ask you whether it may use a login from a Bitwarden or Vaultwarden account of its own. Off by default: answer *yes* in `install.sh`, then `sudo bash server/tresor-code.sh` shows the code that the web app asks for under *Connections*, *Passwords*. After your yes it signs in for you in its own browser and never sees the password. This needs [commands with a user of their own](#commands-have-a-user-of-their-own), which is how the server is set up. Step by step: [tresor/SETUP.md](../tresor/SETUP.md), [auf Deutsch](../tresor/SETUP.de.md). Rules and limits: [tresor/README.md](../tresor/README.md).
+
+## Calls
+
+Talking with Puck as on the phone. Off by default: answer *yes* in `install.sh`, then choose under *Models* what recognises speech and what reads aloud. It takes about 0.75 GB for the image, 65 to 125 MB of memory and the UDP ports 8800 to 8819. Addresses, limits and `measure-calls.sh`, which tells how long an answer takes: [docs/self-hosting.md](../docs/self-hosting.md#calls).
+
 ## Backup
 
 Stop with `docker compose stop`, then save this folder and the volumes `puck_app-data`, `puck_app-files` and `puck_relay-data`.
+
+With the password vault: leave out the volume `puck_tresor-data`. Together with the key in `server/tresor/` it gives your logins to whoever has the backup.
 
 ## Remove
 
@@ -53,8 +101,12 @@ Stop with `docker compose stop`, then save this folder and the volumes `puck_app
 
 ## Last verified
 
-2026-12-29 on Debian 13 and Ubuntu 26.04: first installation, web app, signing in a second device, chat through the relay, refusal of an unknown address; on Debian also a second run and a restart of the machine. Not tested yet: a domain with HTTPS, mail for the codes.
+2026-12-29 on Debian 13 and Ubuntu 26.04: first installation, web app, signing in a second device, chat through the relay, refusal of an unknown address; on Debian also a second run and a restart of the machine. 2026-12-30 on Fedora 45 with SELinux, in a throwaway folder: all three services start, commands run apart, going back and forward again. There also: commands kept out of the home network, over IPv4, IPv6 and names (`tests/image_apart_check.sh`), and the app and the relay started from this folder's Compose file with it on and off. Not tested yet: a domain with HTTPS, mail for the codes, Podman or Docker without root rights with that rule.
 
 ## CHANGELOG
 
+- 2026-12-31: Calls, `measure-calls.sh`.
+- 2026-12-30: Commands stay out of the home network in new installations.
+- 2026-12-30: `UPGRADE.md` for installations with a Compose file of their own.
+- 2026-12-30: The password vault, `tresor-code.sh`. Commands of the agent with a user of their own. The mounted files are readable where SELinux runs.
 - 2026-12-29: First version.

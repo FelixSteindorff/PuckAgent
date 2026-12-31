@@ -46,7 +46,7 @@ const STEPS: Record<string, string[]> = {
   telegram: [
     "In Telegram talk to @BotFather, send /newbot and copy the token.",
     "Direct messages work at once. For a group, add the bot to it; with Group Privacy on it only hears @-mentions and replies.",
-    "If api.telegram.org is out of reach from this computer, set a proxy below.",
+    "If api.telegram.org is out of reach from your server, set a proxy below.",
   ],
 };
 

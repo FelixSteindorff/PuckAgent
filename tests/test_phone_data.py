@@ -88,6 +88,20 @@ async def test_a_picture_comes_back_to_be_looked_at(tmp_path: Path) -> None:
     assert Path(r.images[0]).is_relative_to(tmp_path / "from-devices")
 
 
+async def test_where_the_phone_is_reaches_the_weather(tmp_path: Path) -> None:
+    said: list[str] = []
+    t = tool(tmp_path, IPHONE, answer={"ok": True, "output": '{"data": {}}'})
+    t.on_location = said.append
+    await t.execute(area="location", command="current")
+    assert said == ['{"data": {}}']
+    # a look-up of some other place is not where the person is
+    await t.execute(area="location", command="geocode --lat 1 --lng 2")
+    await t.execute(area="weather", command="current")
+    t.hub.answer = {"ok": False, "error": "denied"}
+    await t.execute(area="location", command="current")
+    assert len(said) == 1
+
+
 @pytest.mark.parametrize("device", [None, {**IPHONE, "online": False}])
 async def test_a_closed_puck_is_said_plainly(tmp_path: Path, device: Any) -> None:
     r = await tool(tmp_path, *([device] if device else [])).execute(

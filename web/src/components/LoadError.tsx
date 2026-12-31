@@ -1,4 +1,6 @@
 import { RefreshCw } from "lucide-react";
+import { useEffect } from "react";
+import { announce } from "../announce";
 import { useT } from "../i18n";
 
 /**
@@ -7,9 +9,12 @@ import { useT } from "../i18n";
  */
 export function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   const t = useT();
+  const words = t(message) || t("Could not load.");
+  // said once when it comes up; lists that fail together with the same sentence are one message
+  useEffect(() => announce(words), [words]);
   return (
     <div className="flex flex-col items-center gap-3 px-8 py-10 text-center">
-      <p className="text-[14px] text-rose-600 dark:text-rose-300">{t(message) || t("Could not load.")}</p>
+      <p className="text-[14px] text-rose-600 dark:text-rose-300">{words}</p>
       <button
         type="button"
         onClick={onRetry}

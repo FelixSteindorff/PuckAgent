@@ -74,17 +74,37 @@ def session_id(fallback: str) -> str:
     """The id to send for the current call: the conversation's, else ``fallback``. An id that
     is not a safe header value (spaces, non-ASCII, very long) is sent as a UUID derived from
     it, so it stays the same for the same conversation."""
-    raw = _conversation.get() or fallback
+    return header_safe(_conversation.get() or fallback)
+
+
+def header_safe(raw: str) -> str:
+    """``raw``, or a UUID that stands for it where it could not go into a header."""
     return raw if _HEADER_SAFE.match(raw) else str(uuid.uuid5(_NAMESPACE, raw))
 
 
+def takes_cache_key(base_url: str | None) -> bool:
+    """Whether this endpoint is OpenAI's own API, which groups requests by ``prompt_cache_key``.
+    Another vendor on the same shape may refuse a field it does not know."""
+    return (urlparse(base_url or "").hostname or "").lower() == "api.openai.com"
+
+
+def _own_gateway(base_url: str | None) -> bool:
+    """This runtime's own ``/models/v1`` (:mod:`nanomuse.server.model_roles`), which hands the
+    key on to the vendors that use it and to nobody else."""
+    url = urlparse(base_url or "")
+    return url.hostname == "127.0.0.1" and url.path.rstrip("/") == "/models/v1"
+
+
 def cache_key(base_url: str | None, fallback: str) -> str | None:
-    """Group a conversation's calls to OpenAI's own API for prompt caching. None for other
-    endpoints, since a gateway may refuse a field it does not know. Keep generated keys
-    within 64 characters, deriving a stable UUID for longer conversation ids."""
-    if (urlparse(base_url or "").hostname or "").lower() != "api.openai.com":
-        return None
+    """Group a conversation's calls for prompt caching at OpenAI. None for the endpoints that
+    are not told. Keep generated keys within 64 characters, deriving a stable UUID for longer
+    conversation ids; behind the own gateway always one, since it cannot be known here who
+    answers and a conversation's name can be personal."""
     key = session_id(fallback)
+    if _own_gateway(base_url):
+        return str(uuid.uuid5(_NAMESPACE, key))
+    if not takes_cache_key(base_url):
+        return None
     return key if len(key) <= 64 else str(uuid.uuid5(_NAMESPACE, key))
 
 
@@ -129,6 +149,8 @@ class Turn:
     run: str = "person"
     number: int = 0
     calls: int = 0
+    #: the person is on the phone with Puck
+    call: bool = False
 
 
 @dataclass
@@ -141,6 +163,7 @@ class Trajectory:
 
 _turn: ContextVar[Turn | None] = ContextVar("nanomuse_turn", default=None)
 _trajectory: ContextVar[Trajectory | None] = ContextVar("nanomuse_trajectory", default=None)
+_answering: ContextVar[bool] = ContextVar("nanomuse_answering", default=False)
 _run_only: ContextVar[str] = ContextVar("nanomuse_run", default="")
 #: the id the relay gave the last call made in this context, and where it ran
 #: ("cloud": the relay's `x-nanomuse-request`; "own": the id of the turn sent up from the
@@ -169,9 +192,11 @@ def turn(run: str, number: int) -> Iterator[Turn]:
         _turn.reset(token)
 
 
-def begin_turn(run: str, number: int) -> Token[Turn | None]:
+def begin_turn(run: str, number: int, call: bool = False) -> Token[Turn | None]:
     """:func:`turn` for a caller whose block is a ``try``: pass the token to :func:`end_turn`."""
-    return _turn.set(Turn(run=run if run in RUNS else "person", number=max(0, int(number))))
+    return _turn.set(
+        Turn(run=run if run in RUNS else "person", number=max(0, int(number)), call=call)
+    )
 
 
 def end_turn(token: Token[Turn | None]) -> None:
@@ -209,6 +234,30 @@ def set_trajectory_step(step: int) -> None:
 
 def current_turn() -> Turn | None:
     return _turn.get()
+
+
+@contextmanager
+def step() -> Iterator[None]:
+    """The call made inside the block is a step of the turn itself, not one of the helpers'
+    that run along with it."""
+    token = _answering.set(True)
+    try:
+        yield
+    finally:
+        _answering.reset(token)
+
+
+def answering() -> bool:
+    return _answering.get()
+
+
+def current_run() -> str:
+    """What :func:`run` said, "" outside such a block."""
+    return _run_only.get()
+
+
+def in_trajectory() -> bool:
+    return _trajectory.get() is not None
 
 
 def next_call() -> int:
@@ -335,15 +384,19 @@ __all__ = [
     "USER_AGENT",
     "Trajectory",
     "Turn",
+    "answering",
     "begin_turn",
     "cache_key",
     "clear_last_turn",
     "client_headers",
     "conversation",
     "current_conversation",
+    "current_run",
     "current_turn",
     "end_turn",
     "enter",
+    "header_safe",
+    "in_trajectory",
     "is_cloud",
     "last_turn",
     "leave",
@@ -360,6 +413,8 @@ __all__ = [
     "set_cloud_base",
     "set_device",
     "set_trajectory_step",
+    "step",
+    "takes_cache_key",
     "trajectory",
     "turn",
 ]

@@ -355,21 +355,6 @@ final class NanoMuseLogicTests: XCTestCase {
         XCTAssertEqual(NanoMuseModelMenu.lanes(relay[0]), ["gui", "chat"])
     }
 
-    func testHostedMediaRequiresTheCurrentModelAndSelfHostedRelaysMayAdvertiseOtherModels() {
-        XCTAssertEqual(NanoMuseModelMenu.defaultChatModel, "deepseek-v4.1-flash-1017")
-        XCTAssertEqual(NanoMuseModelMenu.defaultGuiModel, "qwen3.5-397b-a17b")
-        XCTAssertTrue(NanoMuseRelayMenu.allows(.image, at: NanoMuseCloud.defaultBase, model: "musesteamer-air-image"))
-        XCTAssertTrue(NanoMuseRelayMenu.allows(.video, at: NanoMuseCloud.defaultBase, model: "ernie-wizshot-me"))
-        XCTAssertFalse(NanoMuseRelayMenu.allows(.video, at: NanoMuseCloud.defaultBase, model: "wan2.2-i2v-flash"))
-        XCTAssertFalse(NanoMuseRelayMenu.allows(.image, at: NanoMuseCloud.defaultBase, model: "ernie-wizshot-me"))
-        XCTAssertFalse(NanoMuseRelayMenu.allows(.image, at: "https://puck-server.invalid/"))
-        XCTAssertFalse(NanoMuseRelayMenu.allows(.video, at: NanoMuseCloud.defaultBase))
-        XCTAssertTrue(NanoMuseRelayMenu.allows(.image, at: "https://relay.example/v1"))
-        XCTAssertTrue(NanoMuseRelayMenu.allows(.video, at: "https://relay.example"))
-        XCTAssertTrue(NanoMuseRelayMenu.allows(.chat, at: NanoMuseCloud.defaultBase))
-        XCTAssertTrue(NanoMuseRelayMenu.allows(.hands, at: NanoMuseCloud.defaultBase))
-    }
-
     func testDeepSeekVisionRule() {
         XCTAssertEqual(NanoMuseVision.deepSeekSees("deepseek-v4.1-flash"), true)
         XCTAssertEqual(NanoMuseVision.deepSeekSees("deepseek/deepseek-v4.1-flash"), true)
@@ -385,60 +370,28 @@ final class NanoMuseLogicTests: XCTestCase {
         XCTAssertNil(NanoMuseVision.guess(id: "some-unknown-model"))
     }
 
-    func testOwnKeyPresets() {
-        XCTAssertEqual(NanoMuseOwnKeyPreset.bailian.chatModel, "deepseek-v4.1-flash")
-        XCTAssertEqual(NanoMuseOwnKeyPreset.bailian.guiModel, "qwen3.8-27b")
-        XCTAssertEqual(NanoMuseOwnKeyPreset.openrouter.chatModel, "deepseek/deepseek-v4.1-flash")
-        XCTAssertEqual(NanoMuseOwnKeyPreset.openrouter.guiModel, "qwen/qwen3.8-27b")
-    }
-
     // MARK: - First run
 
     func testFirstRunLeadsToTheServer() {
-        // A key of one's own answers nothing: without the account's server the setup is there.
-        XCTAssertTrue(NanoMuseFirstRun.needed(signedIn: false, hasProviders: true, hasSessions: true, done: true))
-        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasProviders: false, hasSessions: true, done: true))
+        // Without the account's server nothing answers: the setup is there, whatever else the phone has.
+        XCTAssertTrue(NanoMuseFirstRun.needed(signedIn: false, hasSessions: true, done: true))
+        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasSessions: true, done: true))
+        XCTAssertTrue(NanoMuseFirstRun.needed(signedIn: true, hasSessions: false, done: false))
+        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasSessions: false, done: true))
+        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasSessions: true, done: false))
+    }
+
+    func testFirstRunStages() {
         func stage(signedIn: Bool, fresh: Bool = false, answered: Bool = false, notifications: Bool = false) -> NanoMuseFirstRun.Stage {
-            NanoMuseFirstRun.stage(signedIn: signedIn, hasProviders: true, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: fresh, passwordAnswered: answered, notificationsSeen: notifications)
+            NanoMuseFirstRun.stage(signedIn: signedIn, fresh: fresh, passwordAnswered: answered, notificationsSeen: notifications)
         }
         XCTAssertEqual(stage(signedIn: false), .welcome)
         XCTAssertEqual(stage(signedIn: true, fresh: true), .password)
         // No page asks for a model or a key.
         XCTAssertEqual(stage(signedIn: true, fresh: true, answered: true), .notifications)
         XCTAssertEqual(stage(signedIn: true, notifications: true), .meet)
-    }
-
-    func testFirstRunNeeded() {
-        // Neither a sign-in nor a key of one's own: nothing could answer, the setup comes back.
-        XCTAssertTrue(NanoMuseFirstRun.needed(signedIn: false, hasProviders: false, hasSessions: true, done: true, server: false))
-        // Signed out with a key of one's own, the chat stays; so does a signed-in phone whose Cloud models are off.
-        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: false, hasProviders: true, hasSessions: true, done: true, server: false))
-        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasProviders: false, hasSessions: true, done: true, server: false))
-        XCTAssertTrue(NanoMuseFirstRun.needed(signedIn: true, hasProviders: true, hasSessions: false, done: false, server: false))
-        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasProviders: true, hasSessions: false, done: true, server: false))
-        XCTAssertFalse(NanoMuseFirstRun.needed(signedIn: true, hasProviders: true, hasSessions: true, done: false, server: false))
-    }
-
-    func testFirstRunStages() {
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: false, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: false, passwordAnswered: false, server: false), .welcome)
-        // Signed out with a key of one's own: past the welcome, and the account's pages (password, source) are skipped.
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: false, hasProviders: true, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: false, passwordAnswered: false, server: false), .models)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: false, hasProviders: true, hasGroups: true, sourceChosen: false, modelsSkipped: false, fresh: false, passwordAnswered: false, server: false), .meet)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: true, passwordAnswered: false, server: false), .password)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: false, modelsSkipped: false, fresh: true, passwordAnswered: true, server: false), .source)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false, server: false), .models)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: true, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false, server: false), .meet)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: true, modelsSkipped: true, fresh: false, passwordAnswered: false, server: false), .meet)
-        // The phone page (notifications) sits between the model pages and Meet, as Android's Hands page does.
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: true, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false, notificationsSeen: false, server: false), .notifications)
-        XCTAssertEqual(NanoMuseFirstRun.stage(signedIn: true, hasGroups: false, sourceChosen: true, modelsSkipped: false, fresh: false, passwordAnswered: false, notificationsSeen: false, server: false), .models)
         // Three dots: account · phone · meet.
-        XCTAssertEqual(NanoMuseFirstRun.dot(.welcome), 0)
-        XCTAssertEqual(NanoMuseFirstRun.dot(.password), 0)
-        XCTAssertEqual(NanoMuseFirstRun.dot(.source), 0)
-        XCTAssertEqual(NanoMuseFirstRun.dot(.models), 0)
-        XCTAssertEqual(NanoMuseFirstRun.dot(.notifications), 1)
-        XCTAssertEqual(NanoMuseFirstRun.dot(.meet), 2)
+        XCTAssertEqual([NanoMuseFirstRun.Stage.welcome, .password, .notifications, .meet].map(NanoMuseFirstRun.dot), [0, 0, 1, 2])
     }
 
     // MARK: - Header status line (Android §2.2 order)
@@ -606,214 +559,6 @@ final class NanoMuseLogicTests: XCTestCase {
     }
 
     // MARK: - Video generation (pure parts)
-
-    func testVideoGenModelSiblingsAndParameters() {
-        XCTAssertEqual(NanoMuseVideoGen.model(for: "wan2.2-i2v-flash", fromImage: true), "wan2.2-i2v-flash")
-        XCTAssertEqual(NanoMuseVideoGen.model(for: "wan2.2-i2v-flash", fromImage: false), "wan2.2-t2v-plus", "Wan 2.2 has no text-to-video Flash")
-        XCTAssertEqual(NanoMuseVideoGen.model(for: "wan2.6-t2v", fromImage: true), "wan2.6-i2v")
-        XCTAssertEqual(NanoMuseVideoGen.model(for: "wan2.6-i2v", fromImage: false), "wan2.6-t2v")
-        XCTAssertEqual(NanoMuseVideoGen.model(for: "MiniMax/MiniMax-H3", fromImage: false), "MiniMax/MiniMax-H3")
-        XCTAssertEqual(NanoMuseVideoGen.model(for: "wan2.7-t2v-2026-06-12", fromImage: true), "wan2.7-i2v", "the dated snapshots differ between the two jobs")
-        XCTAssertEqual(NanoMuseVideoGen.model(for: "wan2.7-i2v-2026-04-25", fromImage: true), "wan2.7-i2v-2026-04-25")
-        XCTAssertEqual(NanoMuseVideoGen.model(for: "wan2.7-i2v", fromImage: false), "wan2.7-t2v")
-        XCTAssertTrue(NanoMuseVideoGen.knownDashScopeModels.contains("wan2.7-i2v") && NanoMuseVideoGen.knownDashScopeModels.contains("wan2.7-t2v"))
-
-        let wan27 = NanoMuseVideoGen.imageToVideoBody(model: "wan2.7-i2v", ossURL: "oss://x/y.png", prompt: "p", seconds: 4)
-        let media = ((wan27["input"] as? [String: Any])?["media"] as? [[String: Any]])?.first
-        XCTAssertEqual(media?["type"] as? String, "first_frame")
-        XCTAssertEqual(media?["url"] as? String, "oss://x/y.png")
-        XCTAssertNil((wan27["input"] as? [String: Any])?["img_url"])
-        XCTAssertEqual((wan27["parameters"] as? [String: Any])?["resolution"] as? String, "720P")
-        XCTAssertEqual((wan27["parameters"] as? [String: Any])?["duration"] as? Int, 4)
-        let wan22 = NanoMuseVideoGen.imageToVideoBody(model: "wan2.2-i2v-flash", ossURL: "oss://x/y.png", prompt: "p", seconds: 4)
-        XCTAssertEqual((wan22["input"] as? [String: Any])?["img_url"] as? String, "oss://x/y.png")
-        XCTAssertEqual((wan22["parameters"] as? [String: Any])?["resolution"] as? String, "480P")
-        XCTAssertNil((wan22["parameters"] as? [String: Any])?["duration"])
-        let t2v27 = NanoMuseVideoGen.textToVideoBody(model: "wan2.7-t2v", prompt: "p", seconds: 4, ratio: "21:9")
-        XCTAssertEqual((t2v27["parameters"] as? [String: Any])?["ratio"] as? String, "16:9")
-        XCTAssertEqual((t2v27["parameters"] as? [String: Any])?["resolution"] as? String, "720P")
-        XCTAssertNil((t2v27["parameters"] as? [String: Any])?["size"])
-        let t2v22 = NanoMuseVideoGen.textToVideoBody(model: "wan2.2-t2v-plus", prompt: "p", seconds: 4, ratio: "16:9")
-        XCTAssertEqual((t2v22["parameters"] as? [String: Any])?["size"] as? String, "1280*720")
-
-        XCTAssertEqual(NanoMuseVideoGen.wanResolution("wan2.2-i2v-flash"), "480P")
-        XCTAssertEqual(NanoMuseVideoGen.wanResolution("wan2.6-i2v"), "720P")
-
-        XCTAssertNil(NanoMuseVideoGen.duration(for: "wan2.2-i2v-flash", seconds: 4), "Wan 2.2 has a fixed length")
-        XCTAssertEqual(NanoMuseVideoGen.duration(for: "wan2.5-i2v-preview", seconds: 4), 5)
-        XCTAssertEqual(NanoMuseVideoGen.duration(for: "wan2.5-i2v-preview", seconds: 8), 10)
-        XCTAssertEqual(NanoMuseVideoGen.duration(for: "wan2.6-i2v", seconds: 1), 2)
-        XCTAssertEqual(NanoMuseVideoGen.duration(for: "wan2.6-i2v", seconds: 40), 15)
-        XCTAssertEqual(NanoMuseVideoGen.duration(for: "MiniMax/MiniMax-H3", seconds: 2), 4)
-
-        XCTAssertEqual(NanoMuseVideoGen.wanSize("16:9"), "1280*720")
-        XCTAssertEqual(NanoMuseVideoGen.wanSize("9:16"), "720*1280")
-        XCTAssertEqual(NanoMuseVideoGen.wanSize("1:1"), "960*960")
-    }
-
-    func testVideoGenHostsAndMessages() {
-        XCTAssertEqual(NanoMuseVideoGen.host(of: "https://dashscope.aliyuncs.com/compatible-mode/v1"), "https://dashscope.aliyuncs.com")
-        XCTAssertEqual(NanoMuseVideoGen.host(of: "https://dashscope.aliyuncs.com/api/v1/"), "https://dashscope.aliyuncs.com")
-        XCTAssertEqual(NanoMuseVideoGen.host(of: "https://relay.example/v1"), "https://relay.example")
-        XCTAssertEqual(NanoMuseVideoGen.host(of: "https://relay.example/"), "https://relay.example")
-        XCTAssertTrue(NanoMuseVideoGen.speaksDashScope("https://dashscope-intl.aliyuncs.com/compatible-mode/v1"))
-        XCTAssertFalse(NanoMuseVideoGen.speaksDashScope("https://api.openai.com/v1"))
-        XCTAssertTrue(NanoMuseVideoGen.looksLikeVideoModel("wan2.6-t2v"))
-        XCTAssertTrue(NanoMuseVideoGen.looksLikeVideoModel("MiniMax/MiniMax-H3"))
-        XCTAssertFalse(NanoMuseVideoGen.looksLikeVideoModel("qwen-image-3.0"))
-        XCTAssertEqual(NanoMuseVideoGen.knownDashScopeModels.first, "wan2.2-i2v-flash")
-
-        XCTAssertTrue(NanoMuseVideoGen.failureMessage(["code": "Arrearage", "message": "Model not activated for this account"]).contains("activate"))
-        XCTAssertEqual(NanoMuseVideoGen.failureMessage(["code": "InvalidParameter", "message": "bad size"]), "InvalidParameter: bad size")
-        XCTAssertTrue(NanoMuseVideoGen.failureMessage(["task_status": "CANCELED"]).contains("CANCELED"))
-        XCTAssertTrue(NanoMuseVideoGen.failureMessage([:]).contains("FAILED"))
-        XCTAssertEqual(NanoMuseVideoGen.apiMessage(Data("{\"message\":\"nope\"}".utf8)), "nope")
-        XCTAssertEqual(NanoMuseVideoGen.apiMessage(Data("{\"error\":{\"message\":\"clips used up\"}}".utf8)), "clips used up")
-        XCTAssertEqual(NanoMuseVideoGen.apiMessage(Data("not json".utf8)), "")
-        let refused = NanoMuseMediaWords.refused(status: 401, vendorMessage: "Invalid API-key provided.")
-        XCTAssertTrue(refused.contains("401") && refused.contains("Invalid API-key provided."))
-        XCTAssertFalse(NanoMuseMediaWords.refused(status: 503, vendorMessage: "").contains(":"))
-
-        XCTAssertNil(NanoMuseVideoGen.frameScale(width: 768, height: 768))
-        XCTAssertEqual(NanoMuseVideoGen.frameScale(width: 2048, height: 2048), 0.5)
-        XCTAssertEqual(NanoMuseVideoGen.frameScale(width: 128, height: 128), 2)
-    }
-
-    // MARK: - Nudges policy and the star gate (contract C1)
-
-    func testNudgePolicyParsesAndKeepsDefaults() {
-        let d = NanoMuseNudgePolicy.defaults
-        XCTAssertTrue(d.enabled)
-        XCTAssertEqual(d.tasks, [3, 10, 30])
-        XCTAssertEqual(d.daysUsed, [7, 30])
-        XCTAssertEqual(d.cooldownDays, 7)
-        XCTAssertEqual(d.maxAsks, 4)
-        XCTAssertEqual(NanoMuseNudgePolicy.parse([:]), d, "an empty reply is the defaults")
-        XCTAssertEqual(NanoMuseNudgePolicy.parse(d.json), d, "round trip")
-
-        let p = NanoMuseNudgePolicy.parse([
-            "version": 1,
-            "star": [
-                "enabled": false,
-                "url": "javascript:alert(1)",
-                "moments": ["tasks": [10, 3, 3, "x"], "days_used": [], "goal_done": false],
-                "cooldown_days": -2,
-                "max_asks": "2",
-            ] as [String: Any],
-        ])
-        XCTAssertFalse(p.enabled)
-        XCTAssertEqual(p.url, d.url, "only https links are taken")
-        XCTAssertEqual(p.tasks, [3, 10])
-        XCTAssertEqual(p.daysUsed, [])
-        XCTAssertFalse(p.goalDone)
-        XCTAssertTrue(p.signedIn, "a missing moment keeps its default")
-        XCTAssertEqual(p.cooldownDays, 0)
-        XCTAssertEqual(p.maxAsks, 2)
-    }
-
-    func testNudgePolicyReadsTheOperatorsSentence() {
-        let d = NanoMuseNudgePolicy.defaults
-        XCTAssertEqual(d.text, "")
-        XCTAssertEqual(d.textZh, "")
-        XCTAssertNil(d.sentence(chinese: false), "without a sentence the app's own line stays")
-        XCTAssertNil(d.sentence(chinese: true))
-
-        // A cached copy from before the fields: neither key, both empty, the same policy.
-        var old: [String: Any] = d.json
-        var star: [String: Any] = old["star"] as? [String: Any] ?? [:]
-        star.removeValue(forKey: "text")
-        star.removeValue(forKey: "text_zh")
-        old["star"] = star
-        XCTAssertEqual(NanoMuseNudgePolicy.parse(old), d)
-
-        let p = NanoMuseNudgePolicy.parse([
-            "star": ["text": "  Stars help.  ", "text_zh": "\n点个 star。\t"] as [String: Any],
-        ])
-        XCTAssertEqual(p.text, "Stars help.", "trimmed")
-        XCTAssertEqual(p.textZh, "点个 star。")
-        XCTAssertEqual(NanoMuseNudgePolicy.parse(p.json), p, "round trip through the cache")
-
-        let odd = NanoMuseNudgePolicy.parse(["star": ["text": 42, "text_zh": ["x"]] as [String: Any]])
-        XCTAssertEqual(odd.text, "", "not a string: empty, never a crash")
-        XCTAssertEqual(odd.textZh, "")
-    }
-
-    func testNudgePolicyDropsASentenceOver200Characters() {
-        let ok = String(repeating: "a", count: 200)
-        let tooLong = String(repeating: "a", count: 201)
-        let p = NanoMuseNudgePolicy.parse(["star": ["text": ok, "text_zh": tooLong] as [String: Any]])
-        XCTAssertEqual(p.text, ok)
-        XCTAssertEqual(p.textZh, "")
-        let padded = String(repeating: " ", count: 10) + ok + String(repeating: " ", count: 10)
-        XCTAssertEqual(NanoMuseNudgePolicy.parse(["star": ["text": padded] as [String: Any]]).text, ok, "the limit applies after trimming")
-    }
-
-    func testNudgePolicySentenceFallsBackInOrder() {
-        var both = NanoMuseNudgePolicy.defaults
-        both.text = "English line"
-        both.textZh = "中文句子"
-        XCTAssertEqual(both.sentence(chinese: true), "中文句子")
-        XCTAssertEqual(both.sentence(chinese: false), "English line")
-
-        var englishOnly = NanoMuseNudgePolicy.defaults
-        englishOnly.text = "English line"
-        XCTAssertEqual(englishOnly.sentence(chinese: true), "English line", "Chinese without text_zh takes text")
-        XCTAssertEqual(englishOnly.sentence(chinese: false), "English line")
-
-        var chineseOnly = NanoMuseNudgePolicy.defaults
-        chineseOnly.textZh = "中文句子"
-        XCTAssertEqual(chineseOnly.sentence(chinese: true), "中文句子")
-        XCTAssertNil(chineseOnly.sentence(chinese: false), "another language never takes text_zh")
-    }
-
-    func testStarGate() {
-        let policy = NanoMuseNudgePolicy.defaults
-        var ledger = NanoMuseStarLedger()
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-
-        XCTAssertTrue(NanoMuseStarGate.due(.signedIn, ledger: ledger, policy: policy, now: now))
-        XCTAssertFalse(NanoMuseStarGate.due(.tasks(2), ledger: ledger, policy: policy, now: now), "2 is not a threshold")
-        XCTAssertTrue(NanoMuseStarGate.due(.tasks(3), ledger: ledger, policy: policy, now: now))
-
-        ledger = NanoMuseStarGate.marked(.tasks(3), in: ledger, now: now)
-        XCTAssertEqual(ledger.asks, 1)
-        XCTAssertFalse(NanoMuseStarGate.due(.tasks(3), ledger: ledger, policy: policy, now: now), "once per threshold")
-        XCTAssertFalse(NanoMuseStarGate.due(.newLook, ledger: ledger, policy: policy, now: now.addingTimeInterval(86_400)), "cooldown")
-        XCTAssertTrue(NanoMuseStarGate.due(.newLook, ledger: ledger, policy: policy, now: now.addingTimeInterval(8 * 86_400)))
-        XCTAssertTrue(NanoMuseStarGate.due(.tasks(10), ledger: ledger, policy: policy, now: now.addingTimeInterval(8 * 86_400)), "the next threshold is its own moment")
-
-        var capped = ledger
-        capped.asks = policy.maxAsks
-        XCTAssertFalse(NanoMuseStarGate.due(.goalDone, ledger: capped, policy: policy, now: now.addingTimeInterval(30 * 86_400)), "lifetime cap")
-
-        var starred = ledger
-        starred.starred = true
-        XCTAssertFalse(NanoMuseStarGate.due(.exhausted, ledger: starred, policy: policy, now: now.addingTimeInterval(30 * 86_400)))
-
-        // "I already starred" on the first card: nothing shown, no cooldown, every ask left, still nothing
-        var done = NanoMuseStarLedger()
-        done.starred = true
-        var generous = policy
-        generous.cooldownDays = 0
-        generous.maxAsks = 99
-        let later = now.addingTimeInterval(365 * 86_400)
-        for moment: NanoMuseStarMoment in [.signedIn, .tasks(3), .newLook, .exhausted, .daysUsed(7), .goalDone] {
-            XCTAssertFalse(NanoMuseStarGate.due(moment, ledger: done, policy: generous, now: later), "\(moment.key) after I already starred")
-        }
-
-        var off = policy
-        off.enabled = false
-        XCTAssertFalse(NanoMuseStarGate.due(.signedIn, ledger: NanoMuseStarLedger(), policy: off, now: now))
-
-        let day1 = NanoMuseStarGate.dayOpened(NanoMuseStarLedger(), dayKey: "2026-10-05")
-        XCTAssertEqual(day1.days, 1)
-        XCTAssertEqual(NanoMuseStarGate.dayOpened(day1, dayKey: "2026-10-05").days, 1, "the same day counts once")
-        XCTAssertEqual(NanoMuseStarGate.dayOpened(day1, dayKey: "2026-10-06").days, 2)
-        XCTAssertEqual(NanoMuseStarMoment.daysUsed(7).key, "days_used.7")
-        XCTAssertEqual(NanoMuseStarMoment.tasks(30).key, "tasks.30")
-    }
-
-    // MARK: - Update check (contract C2)
 
     func testVersionCompare() {
         XCTAssertEqual(NanoMuseUpdateCheck.compareVersions("1.4.0", "1.4.0"), 0)

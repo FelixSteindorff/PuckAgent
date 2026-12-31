@@ -2,7 +2,7 @@
 
 > **本文部分内容属于旧版 Python 实现的设计记录**。Playwright 后端、工具动作、带登录态的 `fetch` 和测试说明仍适用于电脑上的 Python 运行时。手机部分，包括 `device` 后端、虚拟显示器及下文手机浏览器协议，属于旧版 Python Android App。当前 Android App 使用 OpenMinis 的 `browser_use` 工具，页面需要用户处理时通过 `hand_over` 动作交接，见 [android.md](android.md#what-the-phone-does)。
 
-智能体使用同一个浏览器工具，底层可连接两种浏览器：服务器电脑上由 Playwright 控制的 Chromium，以及 nanoMuse 手机 App 内的 WebView（内嵌浏览器）。两种后端提供相同的动作、网页元素编号、聊天画面和接管流程。因此，为其中一种编写的技能也适用于另一种，任务从电脑移到手机时无需修改技能。
+智能体使用同一个浏览器工具，底层可连接两种浏览器：服务器电脑上由 Playwright 控制的 Chromium，以及 Puck 手机 App 内的 WebView（内嵌浏览器）。两种后端提供相同的动作、网页元素编号、聊天画面和接管流程。因此，为其中一种编写的技能也适用于另一种，任务从电脑移到手机时无需修改技能。
 
 访问服务时，智能体先尝试 API（程序调用接口）、MCP 服务器（向智能体提供工具的服务）或命令行工具；其次使用带登录态的 `fetch`，也就是携带浏览器 cookie 直接发送请求，不渲染页面；然后才操作浏览器页面；最后才操作手机 App 的屏幕，见 [gui.md](gui.md)。浏览器工具负责其中第二和第三级。
 
@@ -10,24 +10,42 @@
 
 | | `playwright` | `device` |
 | --- | --- | --- |
-| 运行位置 | 服务器上的无头 Chromium，即不显示本地窗口的浏览器 | nanoMuse 手机 App 中的离屏 WebView |
+| 运行位置 | 服务器上的 Chromium：无头模式或带窗口，见[下文](#headless-or-with-a-window) | Puck 手机 App 中的离屏 WebView |
 | 使用条件 | `pip install "nanomuse[browser]" && playwright install chromium`，或使用 `-browser` Docker 镜像 | App 保持连接，两个构建变体都支持；local 构建始终具备此功能 |
-| 登录状态存放位置 | `<workspace>/browser-profile/` 持久配置目录，重启后可保留登录；不会被列出、下载或发送到其他设备 | 手机上的 App WebView cookie 存储 |
+| 登录状态存放位置 | `<workspace>/browser-profile/` 持久配置目录，重启后可保留登录（用 `server/install.sh` 安装的服务器上位于数据目录，智能体的命令无法访问）；不会被列出、下载或发送到其他设备 | 手机上的 App WebView cookie 存储 |
 | 接管方式 | 在浏览器卡片中点击画面、输入文字或按 Enter | 将原来的 WebView 移入 App 弹出面板，不重载页面，保留 cookie，可直接触摸真实网页 |
-| 网站识别到的客户端 | Linux Chrome，或配置指定的 user agent（浏览器身份标识） | Android WebView，或配置指定的 user agent |
+| 网站识别到的客户端 | 带窗口时为 Linux Chrome；无头模式为配置指定的 user agent（浏览器身份标识） | Android WebView，或配置指定的 user agent |
 
-默认的 `backend = "auto"` 会优先使用已连接且提供浏览器的 nanoMuse 手机 App，否则使用 Playwright。手机 local 构建中没有 Chromium，因为 PRoot 无法启动它，所以始终使用 WebView。
+默认的 `backend = "auto"` 会优先使用已连接且提供浏览器的 Puck 手机 App，否则使用 Playwright。手机 local 构建中没有 Chromium，因为 PRoot 无法启动它，所以始终使用 WebView。
 
 ```toml
 [browser]
 enabled    = true
 backend    = "auto"     # auto | playwright | device
 profile    = ""         # mobile | desktop | "" (the backend's own: mobile on the phone, desktop on a computer)
-headless   = true       # Playwright only
+headless   = true       # Playwright only; false: with a window
 timeout_ms = 30000
 ```
 
 `NANOMUSE_BROWSER_ENABLED=1` 用于启用工具，`NANOMUSE_BROWSER_BACKEND` 用于选择后端。手机环境 `NANOMUSE_DEVICE=android` 默认启用该工具。
+
+### 无头模式或带窗口 {#headless-or-with-a-window}
+
+`headless = true` 使用 Chromium 的小型无头版本。`headless = false` 使用带窗口的普通浏览器：机器有桌面时显示在桌面上，否则使用只有该浏览器能访问的虚拟屏幕（Xvfb，`apt install xvfb`；未安装时仍以无头模式运行，并在日志中说明）。虚拟屏幕只在浏览器运行期间存在。
+
+`-browser` Docker 镜像使用带窗口的方式。它设置了 `NANOMUSE_BROWSER_HEADLESS=0`，这个变量优先于 `config.toml`；设为 `NANOMUSE_BROWSER_HEADLESS=1` 即可改回无头模式。两种方式共用同一个配置目录，切换后登录状态保留。带窗口时，同一配置目录同一时间只能由一个运行中的实例使用。
+
+带窗口时，部分网站拒绝访问的次数更少，但占用的内存更多。以下数据于 2026 年 12 月 30 日在该镜像中测得，使用 Chromium 161、全新配置目录和家庭网络：
+
+| | 无头模式 | 带窗口 |
+| --- | --- | --- |
+| 浏览器及其附属进程的内存，未打开网页 | 254 MB | 380 MB |
+| 同上，打开一个新闻页面 | 454 MB | 590 MB |
+| 14 个知名网站各打开两次：被拒绝或要求验证 | 4 个 | 2 个 |
+
+这不是伪装。浏览器会表明自己由程序控制（`navigator.webdriver`），带窗口时 desktop 配置使用 Chromium 自己的 user agent。网站仍可能要求验证或拒绝访问。
+
+请求网页时使用你界面的语言；如果设置了回复语言，则使用回复语言。
 
 如果你把运行时嵌入自己的程序，并且已经有浏览器，例如远程浏览器服务，无需再增加一种配置值。给 `Browser` 工具传入 `backend_factory` 即可。它是一个返回 `BrowserBackend` 的可调用对象，接口定义在 `nanomuse/tools/browser_backends.py`，两个内置后端也实现了这个接口。新会话会使用工厂提供的后端，之后的行为相同：通过原有动作控制，App 显示画面并支持接管，`close` 或工具清理时关闭后端，每个 URL 打开前都经过哨兵（Sentinel）检查。首次会话前，App 收到的后端类型为 `custom`，此后为后端自身的 `kind`。只有旧后端关闭后才会再次调用工厂，因此一个会话始终使用同一个后端。
 
@@ -66,19 +84,70 @@ Python 运行时将明确请求保存的截图放入 `<workspace>/screenshots/`�
 - **服务器 Chromium**：点击卡片上的「接管」，或接受智能体主动交接。随后可以点击画面、滚动、后退、在当前输入框中打字、按 Enter，或打开其他 URL。点击「完成」后交回。画面中的点按会映射到真实网页；接管期间每秒刷新一次。网页控制台也支持键盘操作：用 Tab 将焦点移到画面，方向键和 Page 键滚动，Enter 向网页发送回车，画面下方按钮可完成其他操作，无需鼠标。
 - **手机 WebView**：点击「接管」后，真实 WebView 会移入 App 的底部面板，显示的是网页本身。你可以使用手机键盘、自动填充和密码管理器登录，再点击「完成」。WebView 随后移回屏幕外，智能体收到交还通知，下次查看时看到的就是操作后的页面。
 
-接管期间会建立一个 hold（等待用户完成操作的暂停状态），这段对话中的所有浏览器动作都会等待。智能体最多等待十分钟；超时后，会依据当前页面继续，并说明你尚未回来。聊天、实时舞台、胶囊和浏览器查看器都显示同一张「轮到你了 · <reason> · 完成」卡片。API 调用方式是向 `POST /api/browser/{thread}/control` 发送 `take_over` / `handed_back`，或调用 `POST /api/holds` 和 `POST /api/holds/{id}/done`；`GET /api/state` 会列出尚未结束的 hold。
+### 以文字和控件显示网页 {#the-page-as-text-and-controls}
 
-密码直接提交给网站，不经过模型。模型看到的是你完成后的页面画面。智能体只会通过 `ask_user` 询问需要知道的信息，例如使用哪个账号或哪个日期，不会向你索要密码或验证码。
+屏幕阅读器无法使用画面。点击「轮到你了」卡片上的打开页面按钮，或在浏览器视图中切换到文字和控件，同一个网页会以标题、文字、链接、按钮、输入框、选项和列表的形式显示在网页控制台中。每个控件都带有网站提供的名称、角色和状态；没有名称的会注明。全程只用键盘即可，操作会作用到真实网页。
+
+- 每次操作后以及每隔几秒会重新读取页面，焦点保持不动。网站的提示和错误、新页面、新打开的窗口会播报，其他变化不播报。
+- 嵌入的框架也包括在内，因此可以填写其中的登录或付款表单。网站打开的窗口会显示在最前，返回上一页会关闭它。
+- 网站的消息框（`alert`、`confirm`）不会弹出，其文字会播报。
+- 可以随时切换回画面，下次打开时沿用上次选择的方式。
+- 这里不能上传文件，也无法读出没有说明的图片内容。要求挑选图片的人机验证仍然需要看得见才能完成。
+
+### 接管期间 {#while-the-page-is-yours}
+
+接管期间会建立一个 hold（等待用户完成操作的暂停状态），这段对话中的所有浏览器动作都会等待，其他对话和例行任务也不会读取、使用或关闭这个页面。从你最后一次操作算起，智能体最多等待十分钟；超时后，会依据当前页面继续，并说明你尚未回来。智能体交接页面时，已开启通知的设备会收到一条说明原因的通知。聊天、实时舞台、胶囊和浏览器查看器都显示同一张「轮到你了 · <reason> · 完成」卡片。API 调用方式是向 `POST /api/browser/{thread}/control` 发送 `take_over` / `handed_back`，或调用 `POST /api/holds` 和 `POST /api/holds/{id}/done`；`GET /api/state` 会列出尚未结束的 hold。`GET` 和 `POST /api/browser/{thread}/page` 以控件形式读取和操作页面，仅在你接管期间可用。
+
+密码直接提交给网站，不经过模型，也不会写入对话、审计记录或日志。模型看到的是你完成后的页面。在你输入过内容的网站上，模型只知道某个字段已填写，不知道填了什么；这一限制持续到这个浏览器关闭。这类网站的画面，无论是对话中的还是保存到工作区的，都会遮住其中的字段。接管期间你看到的画面不遮挡，交还时这些画面会被删除。密码和验证码字段的值从不从页面读取，对模型和对你都一样。这个浏览器关闭了 Chromium 自带的密码和表单保存功能。智能体只会通过 `ask_user` 询问需要知道的信息，例如使用哪个账号或哪个日期，不会向你索要密码或验证码。
 
 登录 cookie 会持久保存。服务器上的 Playwright 使用真实 Chromium 配置目录；手机 WebView 在每次导航和 `fetch` 后将 cookie 写入磁盘。会话 cookie 不带过期时间，浏览器关闭后会丢失，两种后端在服务器重启后都无法保留它。因此，只使用会话 cookie 的网站会在 `nanomuse serve` 重启后要求重新登录。多数网站在勾选「记住我」后会设置有效期更长的 cookie。
 
+### 已登录的网站 {#signed-in-sites}
+
+「连接」页面中的已登录网站卡片，列出你在这个浏览器中输入过密码或验证码、并且仍有数据保存在这里的网站。退出登录会删除该网站及其子域名在这个浏览器中的 cookie 和存储数据。网站本身不会收到通知，所以它的会话列表中可能仍会显示这次登录，直到会话过期。只留下 cookie 的网站列在其他网站中，此功能出现之前的登录也在那里。API 为 `GET /api/browser-sites` 和 `DELETE /api/browser-sites/{site}`。不包括手机自带的浏览器。
+
+### 从密码库填写字段 {#filling-fields-from-a-vault}
+
+设置好密码保管库（`tresor/README.md`）后，经你同意，工具 `saved_login` 会替你登录：`fill` 把登录信息填入表单并提交，`code` 对一次性验证码做同样的事。`nanomuse/tools/browser_login.py` 在浏览器锁内一次完成：找到表单，就这个确切地址询问守卫，写入，提交，清空字段。在此期间，浏览器只能访问该网站。此功能只用于服务器自己的浏览器，并且要求命令有[自己的用户](sentinel.md#commands-of-their-own-user)。这个浏览器不记录访问历史，因为页面标题中可能出现密码。如果页面把填写的内容显示出来，返回的文字中该处为 `[hidden]`，并且不会截图。
+
+`nanomuse/tools/browser.py` 中的 `Browser.fill_private(fields, origin=…)` 供持有密钥的代码使用，不是工具动作，模型无法调用。它把每个值直接写入对应字段。字段用 `Browser.user_page()` 返回的 `ref` 指定，其中的 `purpose` 说明字段用途（`username`、`password`、`new-password`、`code`、`card`）。只有当字段所在文档此刻的 origin 与给定值完全一致时才会写入。调用返回之前，不会截图，也不会从页面读取任何内容。它不会提交表单，错误和日志中也不包含任何值。
+
+### 人机验证协助 {#help-with-a-captcha}
+
+很多人机验证是图片，看不见的人会被挡在门外。打开「连接」中的验证码协助（`browser.captcha_help`，默认关闭）后，智能体会在你提出时替你尝试。部分网站和验证服务商在条款中禁止这样做，可能会拒绝该浏览器或停用你的账号。
+
+有两种提出方式：在对话中说明，例如「帮我完成人机验证」，或在接管页面时按下旁边的按钮。Sentinel 会在每次尝试前检查，见 [sentinel.md](sentinel.md#captchas)：
+
+- 你的请求只适用于一个网站上的一次验证，本轮结束即失效。例行任务、目标和其他并非由人输入的运行都不能使用，网页、邮件或文档也不能提出这种请求。
+- 同一网站失败三次后，半小时内不再尝试，无论由谁提出。同一网站每小时最多完成三次。
+- 如果网站拒绝整个浏览器，一天内不再尝试。
+
+对话所用的模型只收到验证部分的图片，不包括整个页面，调用结束后图片即删除。不使用第三方打码服务，也不做伪装：点击就是普通点击，浏览器会表明自己由程序控制。支持 reCAPTCHA、hCaptcha 和 Turnstile 的复选框、前两者的图片测试，以及旁边带输入框的图片。最后一种情况只填入字符，提交表单由你完成，或作为单独的一步进行。不支持拖动拼图。
+
+之后会告诉你是否成功。未成功时，页面交给你，并说明其他途径：如有语音版会提示，hCaptcha 提供[视障人士通道](https://www.hcaptcha.com/accessibility)，也可以联系网站运营方。按钮方式还会用文字描述图片。reCAPTCHA 的语音版可以[在网页版中播放](#listening-to-a-captcha)；其他验证的声音在服务器上播放，不会传给你，需要在自己的设备上打开该页面。模型拒绝时不会再次询问，并会告诉你。不支持图片的模型只能点击复选框。
+
+API 为 `POST /api/browser/{thread}/captcha`，仅在你接管页面期间可用。需要服务器上的 Chromium，不包括手机的浏览器。
+
+### 收听验证语音 {#listening-to-a-captcha}
+
+reCAPTCHA 提供语音版，录音是一个文件。接管页面期间，按下网页版中页面旁边的「收听验证语音」，就会打开语音版，并在你这边播放录音。由你自己收听并输入，不经过模型，也不使用语音识别，因此不需要打开任何开关。
+
+焦点会进入「你听到的内容」输入框并留在那里。输入框为空时，回车键播放录音，否则提交已输入的内容；随时可按 Ctrl 加回车键重新播放。另有从头播放、暂停或继续、换一段录音和提交的按钮，以及「慢速」复选框。收听期间不会播报其他内容，只会回应你自己按下的操作。如果答案还不够，会获取新的录音并告诉你；reCAPTCHA 有时要求连续完成几段。
+
+- 服务器上的浏览器用当前页面的会话加载该文件，并且只从 `www.google.com` 或 `www.recaptcha.net` 的录音路径加载，必须与验证本身所在的主机一致。无法让它获取其他地址。
+- 最大 1 MB，最长一分钟。Puck 只负责传送，不缓存，也不写入文件、日志或审计日志（服务器上的浏览器像对待页面的其他内容一样处理它）。验证完成、关闭面板或交还页面时，网页版会将其丢弃。
+- reCAPTCHA 可能拒绝向它不信任的浏览器提供录音，例如数据中心的服务器。网页版会说明这一点，此时只能在自己的设备上打开该页面。
+- hCaptcha 没有语音版，改为提供[视障人士通道](https://www.hcaptcha.com/accessibility)。Turnstile 的文档中也未提到语音版。网站自带验证的录音不会获取。
+
+API 为 `POST /api/browser/{thread}/captcha/listen` 和 `/captcha/answer`，仅在你接管页面期间可用。
+
 ### 不支持的情况及原因 {#what-does-not-work-and-why}
 
-- **Google 账号不能在 WebView 中登录**。Google 禁止嵌入式登录，会返回 `disallowed_useragent`。接管面板的箭头可以在系统浏览器中打开相同 URL，但系统 Chrome 中的登录不会同步到 nanoMuse WebView。使用 Google 服务时，请采用 API 方式，例如日历私密 `.ics` 链接或邮箱应用专用密码。服务器 Chromium 可以登录 Google，但也可能被判定为「不安全」并要求额外验证。
+- **Google 账号不能在 WebView 中登录**。Google 禁止嵌入式登录，会返回 `disallowed_useragent`。接管面板的箭头可以在系统浏览器中打开相同 URL，但系统 Chrome 中的登录不会同步到 Puck WebView。使用 Google 服务时，请采用 API 方式，例如日历私密 `.ics` 链接或邮箱应用专用密码。服务器 Chromium 可以登录 Google，但也可能被判定为「不安全」并要求额外验证。
 - **同一部手机无法扫描自己屏幕中的登录二维码**。微信、支付宝、淘宝等网站要求用手机 App 扫码时，二维码已经显示在这部手机上，无法再用它的摄像头扫描。服务器 Chromium 则可以把二维码显示在聊天画面中，供手机扫描；这种情况使用服务器浏览器更方便。
 - **通行密钥无法通用**。passkey（通行密钥）保存在创建它的浏览器凭据存储中。手机 Chrome 创建的通行密钥不能由 WebView 读取，服务器无头 Chromium 也没有这些凭据。密码加验证码的方式则可以在各端使用。
 - **下载位置不同**。服务器 Playwright 将文件保存到 `<workspace>/downloads/`；手机 local 构建也保存到工作区，智能体可以读取。connect 构建的智能体在电脑上，下载则保存到手机「下载」文件夹。
-- **仅有一个标签页**。原本要求打开新窗口的链接，会改为在当前页面打开。
+- **一次只显示一个页面**。在服务器 Chromium 上，网站打开的窗口会显示在最前，返回时关闭；在手机上，要求打开新窗口的链接会在当前页面打开。
 
 ## 手机浏览器的实现方式 {#how-the-phone-s-browser-works}
 
@@ -107,7 +176,7 @@ profile   {user_agent, width, height, mobile}  → {}
 close     {}                                   → {}
 ```
 
-未知操作或执行失败时，返回 `{"ok": false, "error": "…"}`，错误文字可供模型理解。其他 App 若想向 nanoMuse 服务器提供自己的浏览器，需要实现这十四个操作及初始 hello 消息。
+未知操作或执行失败时，返回 `{"ok": false, "error": "…"}`，错误文字可供模型理解。其他 App 若想向 Puck 服务器提供自己的浏览器，需要实现这十四个操作及初始 hello 消息。
 
 ## 测试方式 {#testing-it}
 

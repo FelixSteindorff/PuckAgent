@@ -24,7 +24,7 @@ from typing import Any
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, InvalidURI
 
-from nanomuse import __version__
+from nanomuse import __version__, release
 from nanomuse.logger import logger
 
 PING_EVERY_S = 25.0
@@ -40,6 +40,8 @@ class HubError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+        #: at which step, for the log
+        self.where = ""
 
 
 @dataclass
@@ -143,6 +145,8 @@ class HubClient:
         self.on_connectors = on_connectors
         self.on_sync = on_sync
         self.devices: list[dict[str, Any]] = []
+        #: what the relay understands beyond the frames every version has
+        self.features: frozenset[str] = frozenset()
         self.connected = asyncio.Event()
         self.state = "stopped"
         self.state_detail = ""
@@ -308,7 +312,7 @@ class HubClient:
                 "name": self.name,
                 "kind": self.kind,
                 "os": f"{platform.system()} {platform.release()}".strip(),
-                "version": __version__,
+                "version": release.ID,
                 "actions": self.actions,
             }
             llm = self.llm_ids()
@@ -349,6 +353,10 @@ class HubClient:
         kind = frame.get("type")
         if kind == "welcome":
             self.devices = list(frame.get("devices") or [])
+            features = _dict(frame.get("server")).get("features")
+            self.features = (
+                frozenset(map(str, features)) if isinstance(features, list) else frozenset()
+            )
             self.connected.set()
             self._set_state("connected", str(frame.get("device_id") or self.device_id))
             self._devices_changed()
@@ -527,6 +535,17 @@ class HubClient:
             raise
         body = frame.get("body")
         return body if isinstance(body, dict) else {}
+
+    async def push(self, body: dict[str, Any]) -> bool:
+        """A card with no call behind it, to the phones of the account that answer any card
+        (docs/hub.md). False where the relay does not pass one on."""
+        if "event_push" not in self.features or not self.connected.is_set():
+            return False
+        try:
+            await self._send({"type": "event", "to": "*", "body": body})
+        except HubError:
+            return False
+        return True
 
     async def request_devices(self) -> None:
         await self._send({"type": "devices"})

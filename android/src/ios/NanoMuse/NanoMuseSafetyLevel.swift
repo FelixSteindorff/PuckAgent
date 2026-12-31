@@ -1,7 +1,10 @@
 import CryptoKit
 import Foundation
 
-enum NanoMuseSafetyLevel: String, CaseIterable {
+/// What the steps this phone decides itself go by. The person's setting is the server's
+/// (PuckAskLevel); here it only says whether this phone is careful. `unattended` can no longer
+/// be chosen, and a phone that had it is balanced.
+enum NanoMuseSafetyLevel: String {
     case cautious, balanced, unattended
 
     static let legacyKey = "nanomuse.safety_level"
@@ -10,13 +13,13 @@ enum NanoMuseSafetyLevel: String, CaseIterable {
     static var current: Self { choice(in: .standard) }
 
     static func choice(in defaults: UserDefaults) -> Self {
-        defaults.string(forKey: key).flatMap(Self.init(rawValue:))
-            ?? defaults.string(forKey: legacyKey).flatMap(Self.init(rawValue:))
-            ?? .balanced
+        if let server = PuckAskLevel.known(in: defaults) { return server == .cautious ? .cautious : .balanced }
+        let saved = defaults.string(forKey: key) ?? defaults.string(forKey: legacyKey)
+        return saved == Self.cautious.rawValue ? .cautious : .balanced
     }
 
     static func allowsNewLocalActions(in defaults: UserDefaults) -> Bool {
-        defaults.string(forKey: key) == Self.unattended.rawValue
+        choice(in: defaults) == .unattended
     }
 
     /// Each drained or injected batch is a new turn. A mixed queue never inherits the previous approval.
@@ -69,22 +72,6 @@ enum NanoMuseSafetyLevel: String, CaseIterable {
 """#
 
     static let needsPermission = "Unattended mode stopped this step. Report confirmed progress and the blocked step without asking a question. Do not ask for permission, hand it over, retry or work around it."
-
-    var title: String {
-        switch self {
-        case .cautious: return AppLocalized("Cautious")
-        case .balanced: return AppLocalized("Balanced")
-        case .unattended: return AppLocalized("Unattended")
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .cautious: return AppLocalized("Ask before accessing personal data or approving a step on another device.")
-        case .balanced: return AppLocalized("Use the usual approval rules and saved permissions.")
-        case .unattended: return AppLocalized("No approval cards. Only a local task missing sign-in details or a verification code can ask you to take over. Steps that need permission stop.")
-        }
-    }
 
     static func promptParagraph(
         level: Self = current,

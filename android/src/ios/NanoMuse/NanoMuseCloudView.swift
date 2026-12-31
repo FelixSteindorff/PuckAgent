@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Settings › Providers › nanoMuse Cloud. Signed out: a phone number or an e-mail address, a
-/// code, done. Signed in: what is left of the starter allowance, a refresh, the way out.
+/// code, done. Signed in: the account, a refresh, the way out.
 /// Mirror of the Android `CloudSignInScreen` / `CloudAccountScreen`.
 struct NanoMuseCloudView: View {
     @AppStorage(NanoMuseCloud.relayPreference) private var savedRelay = NanoMuseCloud.defaultBase
@@ -35,10 +35,7 @@ private struct NanoMuseCloudForm: View {
     /// The other way in: the account's password instead of a code.
     @State private var usePassword = false
     @State private var password = ""
-    /// A friend's invite code, optional, with the six digits.
-    @State private var invite = ""
-    @State private var inviteOpen = false
-    /// What the relay gives on sign-up (relay 0.15), for the line above the form.
+    /// What the relay says before anyone signs in: whether a phone number can get a code.
     @State private var config = NanoMuseConfig()
     @State private var busy = false
     @State private var message: String?
@@ -60,7 +57,7 @@ private struct NanoMuseCloudForm: View {
         Form {
             if signedIn {
                 // nanoMuse: the blocks and their order follow the Android account screen —
-                // identity, password, sessions, star, allowance, invite, usage, activity,
+                // identity, password, sessions, limit, usage, activity,
                 // devices, links, the ways out, the notice.
                 identitySection
                 NanoMuseAccountSections(account: $account)
@@ -129,35 +126,18 @@ private struct NanoMuseCloudForm: View {
     /// Where the account's pieces live in the rest of the app.
     @ViewBuilder
     private var linksSection: some View {
-        if let inst = NanoMuseCloud.instance {
+        if NanoMuseCloud.instance != nil {
             Section {
-                NavigationLink {
-                    NanoMuseMediaModelsView()
-                } label: {
-                    Label(AppLocalized("Image & video models"), systemImage: "photo.on.rectangle")
-                }
                 NavigationLink {
                     NanoMuseAvatarStudioView(embedded: true)
                 } label: {
                     Label(AppLocalized("Avatar"), systemImage: "face.smiling")
                 }
                 NavigationLink {
-                    ProviderInstanceDetailView(instanceId: inst.id)
-                } label: {
-                    Label(AppLocalized("Provider settings"), systemImage: "slider.horizontal.3")
-                }
-                NavigationLink {
-                    ModelGroupsView()
-                } label: {
-                    Label(AppLocalized("Model groups"), systemImage: "square.stack.3d.up")
-                }
-                NavigationLink {
                     NanoMuseDataControlsView()
                 } label: {
                     Label(AppLocalized("Data controls"), systemImage: "hand.raised")
                 }
-            } footer: {
-                Text(AppLocalized("Puck Server is an ordinary provider in this app: its models are listed under Providers and can be mixed with your own in a model group."))
             }
         }
     }
@@ -181,7 +161,7 @@ private struct NanoMuseCloudForm: View {
                 Label(AppLocalized("Delete the account"), systemImage: "trash")
             }
         } footer: {
-            Text(AppLocalized("This phone's key is revoked and the Cloud provider removed; the allowance stays with your account."))
+            Text(AppLocalized("Signing out revokes this phone's key and removes that server's models here; your account stays."))
         }
         .disabled(busy)
         // Delete: one confirmation. A sign-out: the sheet with its one question (C12).
@@ -223,12 +203,11 @@ private struct NanoMuseCloudForm: View {
     private var noticeSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 6) {
-                Text(AppLocalized("Free, open source, non-profit")).font(.subheadline.weight(.semibold))
-                Text(AppLocalized("Puck is a non-profit open-source community project, free, forever. The model comes with a free allowance paid by the developer; after that, your own key. Nothing is sold; what the relay keeps is in the privacy policy, and Settings → Data controls is yours."))
+                Text(AppLocalized("Puck is free software under the GPL-3.0 and built on nanoMuse. It has no central service: the server is your own, or that of somebody you trust."))
                     .font(.caption).foregroundStyle(.secondary)
                 Text(AppLocalized("Found a bug, want a feature, have a patch? The GitHub repository is the place."))
                     .font(.caption).foregroundStyle(.secondary)
-                Link(AppLocalized("Open on GitHub"), destination: NanoMuseStar.repoURL)
+                Link(AppLocalized("Open on GitHub"), destination: NanoMuseLinks.repo)
                     .font(.caption.weight(.medium))
             }
             .padding(.vertical, 4)
@@ -248,14 +227,9 @@ private struct NanoMuseCloudForm: View {
                 Label(AppLocalized("Your sign-in on this phone was ended. Sign in again to continue; your chats are kept on this device until then."), systemImage: "person.crop.circle.badge.clock")
                     .font(.subheadline)
             }
-            Text(AppLocalized("Sign in with a phone number or an e-mail address and start right away with a starter allowance, no key of your own needed. A provider of your own can be added at any time."))
+            Text(AppLocalized("The account is what lets your phone and computers work as one. It lives on your own Puck Server, or on one somebody lets you use."))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            if let allowance = config.allowanceCny, allowance > 0 {
-                let amount = "¥" + allowance.formatted(.number.precision(.fractionLength(allowance.rounded() == allowance ? 0 : 2)))
-                Label(String(format: AppLocalized("Free to start: %@ of credit comes with the account. No card."), amount), systemImage: "gift")
-                    .font(.subheadline)
-            }
         }
 
         Section {
@@ -268,15 +242,16 @@ private struct NanoMuseCloudForm: View {
             }
             .padding(.vertical, 8)
             .listRowBackground(Color.clear)
-            // SMS codes reach mainland-China numbers only: the placeholder says so, and a number
-            // from elsewhere gets the e-mail sentence while it is being typed, before any tap.
-            TextField(AppLocalized("Mainland China phone number or e-mail"), text: $identifier)
+            // A phone number is spoken of only on a server that sends SMS. Those reach
+            // mainland-China numbers only: the placeholder says so, and a number from elsewhere
+            // gets the e-mail sentence while it is being typed, before any tap.
+            TextField(addressLabel, text: $identifier)
                 .keyboardType(.emailAddress)
                 .textContentType(.username)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .disabled(busy || codeSent)
-            if !codeSent, NanoMuseCloud.needsEmailInstead(identifier: identifier) {
+            if !codeSent, config.takesPhone, NanoMuseCloud.needsEmailInstead(identifier: identifier) {
                 Text(NanoMuseCloud.phoneRegionSentence)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -290,23 +265,10 @@ private struct NanoMuseCloudForm: View {
                     .keyboardType(.numberPad)
                     .textContentType(.oneTimeCode)
                     .disabled(busy)
-                if inviteOpen {
-                    TextField(AppLocalized("Invite code (optional)"), text: $invite)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .disabled(busy)
-                } else {
-                    Button(AppLocalized("Have an invite code?")) { inviteOpen = true }
-                        .font(.subheadline)
-                        .disabled(busy)
-                }
             }
         } footer: {
             if let message {
                 Text(message).foregroundStyle(failed ? Color.red : Color.secondary)
-            } else if inviteOpen && codeSent && !usePassword {
-                let bonus = "¥" + (config.inviteeBonusCny ?? 5).formatted(.number.precision(.fractionLength(0)))
-                Text(String(format: AppLocalized("A friend’s code on a first sign-in adds %@ for both of you after your first request."), bonus))
             }
         }
 
@@ -350,7 +312,7 @@ private struct NanoMuseCloudForm: View {
                     message = nil
                 }
                 .disabled(busy)
-                Button(AppLocalized("Use another number or address")) {
+                Button(AppLocalized("Use another address")) {
                     stopResendCooldown()
                     codeSent = false
                     code = ""
@@ -447,10 +409,18 @@ private struct NanoMuseCloudForm: View {
         }
     }
 
+    /// The field's name: what the server can send a code to.
+    private var addressLabel: String {
+        if !config.takesPhone { return AppLocalized("E-mail address") }
+        return config.takesEmail
+            ? AppLocalized("E-mail or mainland China phone number")
+            : AppLocalized("Mainland China phone number")
+    }
+
     private func sendCode() async throws {
         // A number outside mainland China gets no text message; say so before asking the relay
         // (whose `phone_region` answer is the same sentence).
-        if NanoMuseCloud.needsEmailInstead(identifier: identifier) {
+        if config.takesPhone, NanoMuseCloud.needsEmailInstead(identifier: identifier) {
             failed = true
             message = NanoMuseCloud.phoneRegionSentence
             return
@@ -465,12 +435,10 @@ private struct NanoMuseCloudForm: View {
     }
 
     private func signIn() async throws {
-        account = try await NanoMuseCloud.verify(identifier: identifier, code: code, invite: invite)
+        account = try await NanoMuseCloud.verify(identifier: identifier, code: code)
         stopResendCooldown()
         message = nil
         code = ""
-        invite = ""
-        inviteOpen = false
         codeSent = false
     }
 
@@ -537,9 +505,8 @@ struct NanoMuseCloudRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(NanoMuseCloud.label)
                 if let account {
-                    // Who is signed in, and what is left by the same rule as the Settings card: the
-                    // yuan on a relay that prices in money, tokens on an older one, nothing to count
-                    // on a relay without a ceiling (where a token fraction would read 0 percent).
+                    // Who is signed in, and the limit by the same rule as the Settings card:
+                    // nothing on a server without one.
                     Text(account.leftLine.map { "\(account.hint) · \($0)" } ?? account.hint)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -548,7 +515,7 @@ struct NanoMuseCloudRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text(AppLocalized("Phone or e-mail sign-in, no key needed"))
+                    Text(AppLocalized("Not signed in"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

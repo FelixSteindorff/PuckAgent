@@ -1251,7 +1251,7 @@
     <string name="nm_wait_queued">%1$d înaintea ta, %2$d s până acum</string>
     <string name="nm_wait_next">Urmezi tu, %1$d s până acum</string>
     <string name="nm_fb_up">Răspuns bun</string>
-    <string name="nm_fb_down">Răspuns slab</string>
+    <string name="nm_fb_down">Răspuns prost</string>
     <string name="nm_fb_why">Ce a fost greșit?</string>
     <string name="nm_fb_reason_wrong">Greșit</string>
     <string name="nm_fb_reason_unhelpful">Nu a ajutat</string>
@@ -1579,4 +1579,14 @@
     <string name="nm_storage_clear_chats">Ștergerea fișierelor din conversațiile selectate este definitivă. Se păstrează mesajele, textul lipit și fișierele media folosite în alte conversații sau a căror origine nu poate fi stabilită.</string>
     <string name="nm_storage_delete_failed">Unele elemente nu au putut fi șterse. Verifică lista și încearcă din nou.</string>
     <string name="nm_storage_read_failed">Acest dosar nu a putut fi citit.</string>
+    <string name="nm_open_address_title">Deschizi această adresă?</string>
+    <string name="nm_open_address_open">Deschide</string>
+    <string name="nm_open_address_no_app">Nicio aplicație de pe acest telefon nu deschide această adresă.</string>
+    <string name="nm_own_page_old_webview">Această pagină rulează fără scripturile ei, pentru că nu este sigur că rămân pe acest telefon. Este nevoie de Android System WebView 152 sau mai nou.</string>
+    <string name="nm_picture">Imagine</string>
+    <string name="nm_picture_load">Încarcă imaginea de la %1$s</string>
+    <string name="nm_picture_load_named">Încarcă imaginea: %1$s, de la %2$s</string>
+    <string name="nm_picture_loading">Se încarcă imaginea: %1$s</string>
+    <string name="nm_picture_loaded">Imagine încărcată: %1$s</string>
+    <string name="nm_picture_failed">Imaginea nu a putut fi încărcată.</string>
 </resources>

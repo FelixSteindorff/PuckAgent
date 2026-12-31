@@ -28,6 +28,8 @@ jobs:
       mac_helper: ${{ steps.filter.outputs.mac_helper }}
       web: ${{ steps.filter.outputs.web }}
       relay: ${{ steps.filter.outputs.relay }}
+      tresor: ${{ steps.filter.outputs.tresor }}
+      voice: ${{ steps.filter.outputs.voice }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -40,6 +42,8 @@ jobs:
               - "nanomuse/**"
               - "tests/**"
               - "scripts/**"
+              - "web/src/i18n/**" # the iPhone's copy of the reasons is made from it (scripts/reasons_json.py)
+              - "android/src/ios/NanoMuse/Resources/reasons.json"
               - "config/**" # config.example.toml: the tests read it, the image carries it
               - "pyproject.toml"
               - "Dockerfile"
@@ -49,6 +53,28 @@ jobs:
               - "web/**"
               - "nanomuse/server/static/**"
               - "nanomuse/llm/providers.json" # bundled into the console (web/src/providers.ts)
+              - ".github/workflows/ci.yml"
+            tresor:
+              - "tresor/**"
+              - "nanomuse/launch.py"
+              - "nanomuse/apart.py"
+              - "nanomuse/fence.py"
+              - "nanomuse/workspace.py"
+              - "nanomuse/tools/shell.py"
+              - "nanomuse/tools/browser_backends.py"
+              - "nanomuse/tools/virtual_display.py"
+              - "nanomuse/tresor.py"
+              - "nanomuse/confirm.py"
+              - "Dockerfile"
+              - "server/docker-compose.yml"
+              - "tests/image_key_check.sh"
+              - "tests/image_apart_check.sh"
+              - "tests/image/**"
+              - ".github/workflows/ci.yml"
+            voice:
+              - "voice/**"
+              - "nanomuse/server/call_link.py"
+              - "server/docker-compose.yml"
               - ".github/workflows/ci.yml"
             relay:
               - "cloud/**"
@@ -61,6 +87,9 @@ jobs:
         run: |
           python3 scripts/mobile-public-watches.py --check
           node --test android/src/shared/public-watches/*.test.mjs scripts/tests/mobile-public-readers.test.mjs
+      # One source for version and build (nanomuse/version.json); everything else is written from it.
+      - name: Version and build agree everywhere
+        run: python3 scripts/version.py --check
       # Every npm lock file in the repository, on every pull request, whatever it touched:
       # a private mirror's host must never land in one. harness.yml repeats it for tag builds
       # and pages.yml for the site; pnpm-lock.yaml records integrity hashes, not URLs.
@@ -70,6 +99,51 @@ jobs:
             echo "a package-lock.json resolves packages from a host other than registry.npmjs.org (a private mirror leaked in); regenerate it against the public registry" >&2
             exit 1
           fi
+
+  tresor:
+    name: tresor
+    needs: changes
+    if: needs.changes.outputs.tresor == 'true' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tresor
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv venv --python 3.12 && uv pip install -e ".[dev]"
+      - run: uv run ruff check . && uv run ruff format --check . && uv run mypy
+      - run: uv run python -m pytest -q
+      - name: Against a throwaway Vaultwarden
+        run: TRESOR_LIVE=1 uv run python -m pytest -q tests/live
+      - name: The app's image, with the browser
+        working-directory: .
+        run: docker build -q --build-arg WITH_BROWSER=1 -t puck-app .
+      - name: The guard's key is out of reach in it
+        working-directory: .
+        run: tests/image_key_check.sh puck-app
+      - name: A command of the agent cannot reach Puck's data or its browser
+        working-directory: .
+        run: tests/image_apart_check.sh puck-app
+
+  voice:
+    name: voice
+    needs: changes
+    if: needs.changes.outputs.voice == 'true' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: voice
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv venv --python 3.12 && uv pip install -e ".[dev]"
+      - run: uv run ruff check . && uv run ruff format --check . && uv run mypy
+      - run: uv run python -m pytest -q
+      - name: A call into the container, as the server's Compose file starts it
+        run: uv run python tests/image_call_check.py
 
   test:
     name: ${{ matrix.os }} · py${{ matrix.python-version }}
@@ -321,4 +395,25 @@ jobs:
               assert page.title() == "nanoMuse browser check"
               assert page.locator("p").inner_text() == "ready"
               browser.close()
+          PY
+      - name: Start the browser with its window on the virtual screen
+        run: |
+          docker run --rm -i --cap-drop ALL --security-opt no-new-privileges:true \
+            --entrypoint python nanomuse:ci-browser - <<'PY'
+          import asyncio
+          from pathlib import Path
+
+          from nanomuse.config import load_settings
+          from nanomuse.tools.browser_backends import PlaywrightBackend
+
+          async def main() -> None:
+              headless = load_settings().browser.headless
+              browser = PlaywrightBackend(Path("/workspace/browser-profile"), headless=headless)
+              assert not browser.headless
+              await browser.ensure()
+              assert "Headless" not in await browser.evaluate("() => navigator.userAgent")
+              assert await browser.screenshot()
+              await browser.close()
+
+          asyncio.run(main())
           PY

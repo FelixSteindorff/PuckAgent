@@ -488,7 +488,8 @@ enum VoiceProviderResolver {
     /// TTS) — the latter use chat-based transcription at runtime.
     private static func usableEntry(_ entryId: String?, direction: VoiceDirection) -> ModelEntry? {
         let store = ProviderConfigStore.shared
-        guard let entryId, let entry = store.entry(for: entryId),
+        guard let entryId, isSystemEntry(entryId), // nanoMuse: Apple's engine only; a model that hears or speaks is the server's
+              let entry = store.entry(for: entryId),
               canServe(entry.model, direction: direction),
               let instance = store.instance(for: entry.providerInstanceId),
               instance.isEnabled, voiceCredentialOK(instance),
@@ -519,7 +520,8 @@ enum VoiceProviderResolver {
         let store = ProviderConfigStore.shared
         guard let groupId, let group = store.group(for: groupId) else { return [] }
         return group.memberEntryIds.compactMap { entryId -> ModelEntry? in
-            guard let entry = store.entry(for: entryId),
+            guard isSystemEntry(entryId), // nanoMuse: Apple's engine only, see usableEntry
+                  let entry = store.entry(for: entryId),
                   canServe(entry.model, direction: direction),
                   let instance = store.instance(for: entry.providerInstanceId),
                   instance.isEnabled, voiceCredentialOK(instance),

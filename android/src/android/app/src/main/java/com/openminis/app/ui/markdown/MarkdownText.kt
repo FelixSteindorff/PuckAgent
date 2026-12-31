@@ -744,6 +744,11 @@ private fun openMediaExternally(context: Context, file: File, mime: String) {
 
 @Composable
 private fun MinisImageBlock(block: MarkdownParser.Block.Image) {
+    // nanoMuse: a picture of another site loads only by hand here, nobody knows its address.
+    if (io.github.nanomuse.pictures.KnownPictures.isForeign(LocalContext.current, block.url)) {
+        io.github.nanomuse.pictures.ForeignPicture(block.url, block.alt)
+        return
+    }
     val surfaceBg = MaterialTheme.colorScheme.surfaceVariant
     val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
     AsyncImage(

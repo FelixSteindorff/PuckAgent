@@ -34,10 +34,10 @@ async def test_request_preparation_failure_does_not_leave_live_reservations(stre
 
 @pytest.mark.parametrize(
     ("stream", "failed_write"),
-    [(True, "charge_chat"), (True, "keep_sample"), (False, "charge_chat"), (True, "admit_request"), (False, "admit_request")],
+    [(True, "charge_chat"), (False, "charge_chat"), (True, "admit_request"), (False, "admit_request")],
 )
 async def test_storage_failure_releases_capacity_for_the_next_request(monkeypatch, stream, failed_write):
-    app, client, sender, _, cloud = make_stack(chat_concurrency=1, max_in_flight=1, improve_default=True)
+    app, client, sender, _, cloud = make_stack(chat_concurrency=1, max_in_flight=1)
     async with client:
         signed = await sign_up(client, sender, identifier="stream-storage@example.org")
         headers = {"Authorization": f"Bearer {signed['api_key']}"}

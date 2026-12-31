@@ -97,14 +97,13 @@ async def test_bootstrap_login_rbac_and_master_token_compatibility():
     # Analyst CAN read analytics/users/data/system
     assert (await client.get("/v1/admin/overview", headers=tok_hdr(alice_tok))).status_code == 200
     assert (await client.get("/v1/admin/accounts", headers=tok_hdr(alice_tok))).status_code == 200
-    assert (await client.get("/v1/admin/data", headers=tok_hdr(alice_tok))).status_code == 200
+    assert (await client.get("/v1/admin/record", headers=tok_hdr(alice_tok))).status_code == 200
     assert (await client.get("/v1/admin/controls", headers=tok_hdr(alice_tok))).status_code == 200
 
     # Analyst CANNOT write users, write system settings, write announcements, or manage admins
     for method, path, body in (
         ("POST", "/v1/admin/settings", {"signup_open": False}),
         ("POST", "/v1/admin/controls/sync", {"enabled": False}),
-        ("PUT", "/v1/admin/nudges", {"reset": True}),
         ("GET", "/v1/admin/admins", None),
         ("POST", "/v1/admin/disable", {"account_id": "x", "disabled": True}),
     ):
@@ -127,7 +126,7 @@ async def test_bootstrap_login_rbac_and_master_token_compatibility():
     comms_tok = (await client.post("/v1/admin/auth/login", json={"username": "comms", "password": "CommsPassword123!"})).json()["token"]
     assert (await client.get("/v1/admin/announcements", headers=tok_hdr(comms_tok))).status_code == 200
     assert (await client.get("/v1/admin/accounts", headers=tok_hdr(comms_tok))).status_code == 403
-    assert (await client.get("/v1/admin/data", headers=tok_hdr(comms_tok))).status_code == 403
+    assert (await client.get("/v1/admin/record", headers=tok_hdr(comms_tok))).status_code == 403
 
     # Last super_admin protection: cannot self-disable, self-delete, or demote last super_admin
     boss_id = boot["admin"]["id"]

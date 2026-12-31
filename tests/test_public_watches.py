@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timedelta
 
 import httpx
+import pytest
 
 from nanomuse.llm import MockLLM
 from nanomuse.schema import LLMResponse
@@ -323,3 +324,65 @@ async def test_waiting_evidence_tracks_a_corrected_title_and_retires_a_closed_is
     batch.clear()
     await refresh_row(row, now + timedelta(hours=12))
     assert row["pending"] == {}
+
+
+def test_a_phone_hands_over_what_it_followed_itself(settings):
+    """Once or twice makes no difference, and what was stopped here does not come back."""
+    svc = MuseService(settings, llm=MockLLM())
+    watches = svc.context_watch.watches
+    view = configure(watches, kind="github_repo", target="sample/stopped")
+    configure(watches, watch_id=view["watches"][0]["id"], action="dismiss")
+    configure(watches, kind="github_repo", target="sample/draw")
+    given = [
+        {"kind": "github_repo", "target": "https://github.com/sample/draw", "status": "active"},
+        {"kind": "github_repo", "target": "sample/stopped", "status": "active"},
+        {"kind": "feed", "target": "https://example.org/news", "status": "paused"},
+        {
+            "kind": "research_topic",
+            "target": "sea otters",
+            "status": "suggested",
+            "origin": "recurring",
+        },
+        {"kind": "github_repo", "target": "no repository", "status": "active"},
+        {"kind": "feed", "target": "https://example.org/x", "status": "dismissed"},
+        "rubbish",
+    ]
+    answer = watches.act({"op": "take_over", "watches": given})
+    assert answer["results"] == [
+        "known",
+        "known",
+        "taken",
+        "taken",
+        "invalid",
+        "invalid",
+        "invalid",
+    ]
+    assert {(r["target"], r["status"], r["origin"]) for r in answer["watches"]} == {
+        ("sample/draw", "active", "manual"),
+        ("https://example.org/news", "paused", "manual"),
+        ("sea otters", "suggested", "recurring"),
+    }
+    before = watches.revision(svc._chat_followup_scope())
+    again = watches.act({"op": "take_over", "watches": given[:4]})
+    assert again["results"] == ["known"] * 4 and len(again["watches"]) == 3
+    assert again["revision"] == before
+    many = [
+        {"kind": "github_repo", "target": f"sample/r{i}", "status": "active"} for i in range(20)
+    ]
+    results = watches.act({"op": "take_over", "watches": many})["results"]
+    assert results == ["taken"] * 15 + ["full"] * 5
+
+
+def test_a_phone_changes_what_is_followed(settings):
+    svc = MuseService(settings, llm=MockLLM())
+    watches = svc.context_watch.watches
+    revision = watches.view()["revision"]
+    body = {"op": "edit", "revision": revision, "kind": "github_repo", "target": "sample/draw"}
+    added = watches.act(body)
+    assert added["error"] == "" and added["watches"][0]["status"] == "active"
+    late = watches.act({**body, "target": "sample/other"})
+    assert late["error"] and len(late["watches"]) == 1
+    off = watches.act({"op": "edit", "revision": late["revision"], "enabled": False})
+    assert off["enabled"] is False
+    with pytest.raises(ValueError):
+        watches.act({"op": "take_over", "watches": "all"})

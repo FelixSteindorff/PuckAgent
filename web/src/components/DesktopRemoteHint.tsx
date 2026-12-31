@@ -8,9 +8,9 @@ import { readStorage, writeStorage } from "../util";
 const SEEN_KEY = "nm.desktop.remote_hint";
 
 /**
- * The desktop app's one first-run line: once this computer is on the hub with remote control
- * on (the default), the phone can drive it — say so once, with the way to Devices, and let it
- * be dismissed for good. Only in the Electron shell; a browser tab has no hands to speak of.
+ * The desktop app's one first-run line: once the server is on the hub with remote control
+ * on (the default), the phone can give it work. Said once, with the way to Devices, and dismissed
+ * for good. The window itself has no hands: what the hub calls this device is the server.
  */
 export function DesktopRemoteHint() {
   const { state, setTab } = useStore();
@@ -30,7 +30,7 @@ export function DesktopRemoteHint() {
     <div className="flex items-center gap-2.5 border-b border-border bg-accent/10 px-4 py-2 text-[12.5px] text-fg">
       <MonitorSmartphone size={16} className="shrink-0 text-accent" />
       <span className="min-w-0 flex-1">
-        {t("Your phone can now operate this computer: run commands, fetch files, hand over whole tasks. Each risky step still asks here first.")}
+        {t("Your phone can now give your server “{name}” work: run commands, fetch files, hand over whole tasks. Each risky step still asks first.", { name: hub.device.name })}
       </span>
       <button
         type="button"

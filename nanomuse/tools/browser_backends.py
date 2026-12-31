@@ -25,18 +25,29 @@ import asyncio
 import base64
 import ipaddress
 import json
+import os
+import re
 import socket
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
+from nanomuse import apart, unseen
 from nanomuse.background import spawn
 from nanomuse.logger import logger
+from nanomuse.tools import browser_page, virtual_display
+from nanomuse.workspace import copy_inside
 
 if TYPE_CHECKING:
     from nanomuse.phone.link import PhoneLink
+
+
+#: windows a page may open before the oldest is closed
+MAX_WINDOWS = 5
 
 
 # ---------------------------------------------------------------------- profiles
@@ -100,6 +111,16 @@ class BrowserBackend(ABC):
     profile: BrowserProfile = PROFILES["desktop"]
 
     @property
+    def page(self) -> Any:
+        """The Playwright page, for what needs its frames; None on a backend without one."""
+        return None
+
+    @property
+    def user_agent(self) -> str:
+        """The user agent sites are told; empty: the browser's own."""
+        return self.profile.user_agent
+
+    @property
     @abstractmethod
     def open(self) -> bool:
         """A page exists right now."""
@@ -139,6 +160,15 @@ class BrowserBackend(ABC):
     async def screenshot(self, quality: int = 55) -> bytes:
         """The viewport as JPEG."""
 
+    async def screenshot_covered(self, quality: int = 55) -> bytes:
+        """The viewport as JPEG with the fields covered, for a page somebody typed in. No
+        picture at all when they cannot be covered."""
+        await self.evaluate(browser_page.COVER_JS, browser_page.FILLED)
+        try:
+            return await self.screenshot(quality)
+        finally:
+            await self.evaluate(browser_page.UNCOVER_JS)
+
     @abstractmethod
     async def url(self) -> str: ...
 
@@ -164,6 +194,43 @@ class BrowserBackend(ABC):
 
     @abstractmethod
     async def close(self) -> None: ...
+
+    # ------------------------------------------------------------------ the page as controls
+    # What nanomuse.tools.browser_page needs beyond the above. As written here it covers the
+    # page itself; a backend that can reach into a page's frames does so.
+    def only(self, at_home: Callable[[str], bool]) -> AbstractAsyncContextManager[None]:
+        """Meanwhile the browser reaches the hosts ``at_home`` says yes to and no others."""
+        raise NotImplementedError("this browser cannot be kept to one site")
+
+    async def evaluate_frames(self, js: str, arg: Any = None) -> list[tuple[str, Any]]:
+        """``js`` in the page (its key is "") and in every frame, by the ref of its place."""
+        return [("", await self.evaluate(js, arg))]
+
+    async def evaluate_doc(self, doc: str, js: str, arg: Any = None) -> Any:
+        """``js`` in the one frame that shows the document ``doc``; None when none does."""
+        return await self.evaluate(js, arg)
+
+    async def click_doc(self, doc: str, arg: dict[str, Any]) -> bool:
+        """Press the element ``arg`` names; False when it is gone."""
+        point = await self.evaluate(browser_page.POINT_JS, arg)
+        if not point:
+            return False
+        if point.get("free"):
+            await self.click_at(float(point["x"]), float(point["y"]))
+            return True
+        return bool(await self.evaluate(browser_page.PRESS_JS, arg))
+
+    def take_dialogs(self) -> list[str]:
+        """What the page said in message boxes since the last time."""
+        return []
+
+    async def cookie_hosts(self) -> list[str] | None:
+        """The hosts that keep cookies here; None when this backend cannot say."""
+        return None
+
+    async def forget_site(self, site: str) -> None:
+        """Delete what ``site`` and the hosts under it keep here."""
+        raise NotImplementedError("this browser keeps its sign-ins itself")
 
     # ------------------------------------------------------------------ shared behaviour
     async def click_element(self, index: int) -> None:
@@ -228,6 +295,10 @@ _FILL_JS = """
 """
 
 
+class _KeptAway(Exception):
+    """A host that is out of reach while a login is filled in."""
+
+
 class _PinnedPublicSocksProxy:
     """A loopback SOCKS5 proxy that connects only to the public address it validated.
 
@@ -241,6 +312,10 @@ class _PinnedPublicSocksProxy:
     def __init__(self) -> None:
         self._server: asyncio.Server | None = None
         self.blocked_target = ""
+        # while a login is filled in: whether a host may be reached, and the last one refused
+        self.only: Callable[[str], bool] | None = None
+        self.kept_from = ""
+        self._open: dict[asyncio.StreamWriter, str] = {}
 
     @property
     def url(self) -> str:
@@ -260,6 +335,17 @@ class _PinnedPublicSocksProxy:
             await self._server.wait_closed()
             self._server = None
         self.blocked_target = ""
+
+    def keep_to(self, at_home: Callable[[str], bool]) -> None:
+        """Only these hosts from now on; connections to others end."""
+        self.only, self.kept_from = at_home, ""
+        for writer, host in list(self._open.items()):
+            if not at_home(host):
+                writer.close()
+
+    def _home(self, host: str) -> None:
+        if self.only is not None and not self.only(host):
+            raise _KeptAway
 
     async def _open_public(
         self, host: str, port: int
@@ -370,7 +456,14 @@ class _PinnedPublicSocksProxy:
                 return
 
             try:
+                self._home(host)
                 remote_reader, remote_writer = await self._open_public(host, port)
+                # it may have begun while the name was looked up
+                self._home(host)
+            except _KeptAway:
+                self.kept_from = host
+                await self._reply(writer, 2)
+                return
             except PermissionError:
                 self.blocked_target = f"{host}:{port}"
                 await self._reply(writer, 2)
@@ -378,12 +471,14 @@ class _PinnedPublicSocksProxy:
             except OSError:
                 await self._reply(writer, 4)
                 return
+            self._open[remote_writer] = host
             await self._reply(writer, 0)
             await self._relay(reader, writer, remote_reader, remote_writer)
         except (asyncio.IncompleteReadError, ConnectionError, TimeoutError, UnicodeError):
             return
         finally:
             if remote_writer is not None:
+                self._open.pop(remote_writer, None)
                 remote_writer.close()
                 try:
                     await remote_writer.wait_closed()
@@ -397,8 +492,109 @@ class _PinnedPublicSocksProxy:
 
 
 # ---------------------------------------------------------------------- playwright
+def _tells(file: Path) -> bool:
+    """Whether a download shows a login that was filled in. Looks at the first 20 MB."""
+    with file.open("rb") as raw:
+        return unseen.holds(raw.read(20_000_000).decode("utf-8", "replace"))
+
+
+def _keep_nothing_typed(profile_dir: Path) -> None:
+    """Switch off the ordinary browser's own memory for forms and passwords. It would write what
+    a person types, a code from a message included, into the profile and suggest it later. The
+    list of visited pages goes too: a title can show what was typed. *Back* needs neither."""
+    file = profile_dir / "Default" / "Preferences"
+    try:
+        prefs = json.loads(file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        prefs = {}
+    except (OSError, ValueError) as exc:
+        logger.warning("browser preferences could not be read: {}", type(exc).__name__)
+        prefs = {}
+    wanted: dict[str, Any] = {
+        "autofill": {"profile_enabled": False, "credit_card_enabled": False},
+        "credentials_enable_service": False,
+        "profile": {"password_manager_enabled": False},
+        "history": {"saving_disabled": True},
+    }
+    before = json.dumps(prefs)
+    for key, value in wanted.items():
+        if isinstance(value, dict):
+            old = prefs.get(key)
+            prefs[key] = {**(old if isinstance(old, dict) else {}), **value}
+        else:
+            prefs[key] = value
+    if json.dumps(prefs) != before:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(prefs), encoding="utf-8")
+
+
+class _ProfileLock:
+    """One browser with a window per profile, also across containers that share the folder.
+
+    Chromium leaves a lock that names its machine. A container that was replaced has another
+    name, so the next Chromium would take the profile for one in use elsewhere and not start.
+    The lock held here ends with the process that holds it: whoever has it knows that a mark
+    from another machine is left over.
+    """
+
+    NAME = "puck.lock"
+    MARKS = ("SingletonLock", "SingletonSocket", "SingletonCookie")
+
+    def __init__(self, profile_dir: Path) -> None:
+        self.profile_dir = profile_dir
+        self._file: IO[bytes] | None = None
+
+    async def acquire(self, wait_s: float = 5.0) -> None:
+        if self._file is not None:
+            return
+        try:
+            import fcntl
+        except ImportError:  # Windows: Chromium's lock there ends with the process
+            return
+        file = (self.profile_dir / self.NAME).open("ab")
+        deadline = asyncio.get_running_loop().time() + wait_s
+        while True:
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if asyncio.get_running_loop().time() >= deadline:
+                    file.close()
+                    raise RuntimeError(
+                        "the browser's profile is in use by another running copy of the app"
+                    ) from None
+                await asyncio.sleep(0.2)
+            except OSError as exc:  # a file system without locks
+                logger.debug("browser profile lock: {}", exc)
+                file.close()
+                return
+        self._file = file
+        self._clear_left_over()
+
+    def _clear_left_over(self) -> None:
+        try:
+            # "<host name>-<process id>"
+            host = os.readlink(self.profile_dir / self.MARKS[0]).rpartition("-")[0]
+        except OSError:
+            return
+        if host == socket.gethostname():
+            return  # Chromium looks itself whether that process still runs
+        for name in self.MARKS:
+            (self.profile_dir / name).unlink(missing_ok=True)
+
+    def release(self) -> None:
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+
+
 class PlaywrightBackend(BrowserBackend):
-    """Chromium through Playwright, with a persistent profile so logins survive restarts."""
+    """Chromium through Playwright, with a persistent profile so logins survive restarts.
+
+    With ``headless=False`` it is the ordinary browser with a window: on the desktop when there
+    is one, else on a virtual screen (Xvfb). It then names itself as what it is, without the
+    desktop profile's user agent. Where neither exists it runs headless.
+    """
 
     kind = "playwright"
 
@@ -408,20 +604,39 @@ class PlaywrightBackend(BrowserBackend):
         headless: bool = True,
         timeout_ms: int = 30_000,
         profile: BrowserProfile | None = None,
+        locale: str = "",
+        downloads_dir: Path | None = None,
     ):
+        self.locale = locale
         self.profile_dir = profile_dir
+        if not headless and not (virtual_display.has_screen() or virtual_display.available()):
+            logger.warning(
+                "browser.headless=false needs a screen: install Xvfb. The browser runs headless."
+            )
+            headless = True
         self.headless = headless
         self.timeout_ms = timeout_ms
         self.profile = profile or PROFILES["desktop"]
-        # where a file the page offers ends up: <workspace>/downloads next to the profile
-        self.downloads_dir = profile_dir.parent / "downloads"
+        # where a file the page offers ends up: <workspace>/downloads
+        self.downloads_dir = downloads_dir or profile_dir.parent / "downloads"
         self._pw: Any = None
         self._context: Any = None
         self._page: Any = None
+        # the open pages, the one in front last
+        self._watched: list[Any] = []
+        self._dialogs: list[str] = []
         self._url_guard: Callable[[str], Awaitable[bool]] | None = None
         self._guard_installed = False
         self._blocked_url = ""
         self._network_proxy = _PinnedPublicSocksProxy()
+        self._display: virtual_display.VirtualDisplay | None = None
+        self._profile_lock = _ProfileLock(profile_dir)
+
+    @property
+    def user_agent(self) -> str:
+        """The user agent sites are told; empty: the browser's own."""
+        ua = self.profile.user_agent
+        return "" if not self.headless and ua == DESKTOP_UA else ua
 
     @staticmethod
     def available() -> bool:
@@ -430,6 +645,10 @@ class PlaywrightBackend(BrowserBackend):
         except ImportError:
             return False
         return True
+
+    @property
+    def page(self) -> Any:
+        return self._page
 
     @property
     def open(self) -> bool:
@@ -444,35 +663,112 @@ class PlaywrightBackend(BrowserBackend):
             self._pw = await async_playwright().start()
         if self._context is None:
             self.profile_dir.mkdir(parents=True, exist_ok=True)
-            await self._network_proxy.start()
             try:
+                env = await self._prepare_window()
+                await self._network_proxy.start()
                 self._context = await self._pw.chromium.launch_persistent_context(
                     str(self.profile_dir),
                     headless=self.headless,
                     viewport=self.profile.viewport,
-                    user_agent=self.profile.user_agent or None,
+                    env=env,
+                    user_agent=self.user_agent or None,
                     is_mobile=self.profile.mobile,
                     has_touch=self.profile.mobile,
                     device_scale_factor=self.profile.scale,
-                    locale=None,
+                    locale=self.locale or None,
+                    # calls between browsers would go past the proxy, straight out over UDP. The
+                    # first name is Chromium's, the second its headless build's
+                    args=[
+                        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+                        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                    ],
                     proxy={"server": self._network_proxy.url, "bypass": "<-loopback>"},
                 )
-            except Exception:
-                await self._network_proxy.close()
+            except BaseException:
+                await self._release()
                 raise
             self._context.set_default_timeout(self.timeout_ms)
             await self._install_url_guard()
+            self._context.on("page", self._on_new_page)
         pages = self._context.pages
-        self._page = pages[0] if pages else await self._context.new_page()
-        self._page.set_default_timeout(self.timeout_ms)
-        self._page.on("download", self._on_download)
+        if pages:
+            self._show(pages[0])
+        else:
+            self._show(await self._context.new_page())
+
+    def _show(self, page: Any) -> None:
+        """Make ``page`` the one that is driven and shown."""
+        self._page = page
+        if page not in self._watched:
+            self._watched.append(page)
+            page.set_default_timeout(self.timeout_ms)
+            page.on("download", self._on_download)
+            page.on("dialog", self._on_dialog)
+            page.on("close", self._on_page_closed)
+
+    def _on_new_page(self, page: Any) -> None:
+        """A page opened a window, as "Sign in with ..." does: it is in front until it closes."""
+        self._show(page)
+        if len(self._watched) > MAX_WINDOWS:
+            spawn(self._watched[0].close(), "closing the oldest browser window")
+
+    def _on_page_closed(self, page: Any) -> None:
+        self._watched = [p for p in self._watched if p is not page]
+        if self._page is page and self._watched:
+            self._page = self._watched[-1]
+
+    async def _on_dialog(self, dialog: Any) -> None:
+        # nobody can press a message box here: a question is answered with no, as before
+        if dialog.type != "beforeunload" and dialog.message:
+            self._dialogs = [*self._dialogs[-4:], unseen.clean(str(dialog.message))[:500]]
+        try:
+            await (dialog.accept() if dialog.type == "beforeunload" else dialog.dismiss())
+        except Exception as exc:  # noqa: BLE001 - it went with its page
+            logger.debug("browser dialog: {}", type(exc).__name__)
+
+    def take_dialogs(self) -> list[str]:
+        said, self._dialogs = self._dialogs, []
+        return said
+
+    async def _prepare_window(self) -> dict[str, str | float | bool] | None:
+        """Lock the profile and start the screen a window needs; the browser's environment."""
+        if self.headless:
+            return None
+        await self._profile_lock.acquire()
+        await asyncio.to_thread(_keep_nothing_typed, self.profile_dir)
+        if virtual_display.has_screen():
+            return None
+        self._display = virtual_display.VirtualDisplay()
+        await self._display.start()
+        return dict(self._display.env)
+
+    async def _release(self) -> None:
+        """Give back what ran beside the browser."""
+        await self._network_proxy.close()
+        display, self._display = self._display, None
+        if display is not None:
+            await display.stop()
+        self._profile_lock.release()
 
     def _on_download(self, download: Any) -> None:
         async def save() -> None:
             try:
                 self.downloads_dir.mkdir(parents=True, exist_ok=True)
                 name = Path(download.suggested_filename or "download").name or "download"
-                await download.save_as(str(self.downloads_dir / name))
+                if unseen.anything() and (
+                    unseen.holds(name) or await asyncio.to_thread(_tells, await download.path())
+                ):
+                    logger.warning("browser: a download held a filled-in login and was not kept")
+                    await download.delete()
+                    return
+                if apart.on():
+                    # the browser's helper would follow a link that a command left there
+                    kept = Path(await download.path())
+                    target = self.downloads_dir / name
+                    root = self.downloads_dir.parent
+                    await asyncio.to_thread(copy_inside, kept, root, target)
+                else:
+                    await download.save_as(str(self.downloads_dir / name))
                 logger.info("browser: downloaded {} into the workspace", name)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("browser: download failed: {}", exc)
@@ -490,6 +786,9 @@ class PlaywrightBackend(BrowserBackend):
 
         async def check(route: Any) -> None:
             url = str(route.request.url)
+            if not self._may_go(route.request):
+                await route.abort("blockedbyclient")
+                return
             if await guard(url):
                 await route.continue_()
                 return
@@ -498,6 +797,36 @@ class PlaywrightBackend(BrowserBackend):
 
         await self._context.route("**/*", check)
         self._guard_installed = True
+
+    def _may_go(self, request: Any) -> bool:
+        """Nothing goes to another site while a login is filled in, and what was filled in
+        does not go to one afterwards either."""
+        parts = urlparse(str(request.url))
+        host = parts.hostname or ""
+        if parts.scheme not in ("http", "https"):
+            return True
+        only = self._network_proxy.only
+        if only is not None and not only(host):
+            self._network_proxy.kept_from = host
+            return False
+        if not unseen.anything():
+            return True
+        body = (request.post_data_buffer or b"").decode("utf-8", "replace")
+        return unseen.may_go(host, str(request.url), body, *request.headers.values())
+
+    @asynccontextmanager
+    async def only(self, at_home: Callable[[str], bool]) -> AsyncIterator[None]:
+        proxy = self._network_proxy
+        proxy.keep_to(at_home)
+        try:
+            yield
+        finally:
+            proxy.only = None
+
+    @property
+    def kept_from(self) -> str:
+        """The last host that was out of reach while a login was filled in."""
+        return self._network_proxy.kept_from
 
     async def goto(self, url: str) -> None:
         self._blocked_url = ""
@@ -531,10 +860,101 @@ class PlaywrightBackend(BrowserBackend):
         await self._page.wait_for_timeout(300)
 
     async def back(self) -> None:
-        await self._page.go_back(wait_until="domcontentloaded")
+        page = self._page
+        before = page.url
+        if await page.go_back(wait_until="domcontentloaded") is None:
+            # nothing before it: a window another page opened closes
+            if len(self._watched) > 1 and page.url == before:
+                await page.close()
+
+    # ------------------------------------------------------------------ the page as controls
+    async def evaluate_frames(self, js: str, arg: Any = None) -> list[tuple[str, Any]]:
+        page = self._page
+        results: list[tuple[str, Any]] = [("", await page.evaluate(js, arg))]
+
+        async def one(frame: Any) -> tuple[str, Any] | None:
+            element = await frame.frame_element()
+            ref = await element.evaluate(browser_page.NUMBER_JS)
+            return (ref, await frame.evaluate(js, arg)) if ref else None
+
+        # level by level: a frame has a place only once the page around it was read
+        level = [page.main_frame]
+        for _ in range(4):
+            level = [child for frame in level for child in frame.child_frames][:20]
+            if not level:
+                break
+            # a frame that hangs or goes away must not keep the page from being read
+            answers = await asyncio.gather(
+                *(asyncio.wait_for(one(f), 3) for f in level), return_exceptions=True
+            )
+            results += [a for a in answers if isinstance(a, tuple)]
+        return results
+
+    async def _frame_of(self, doc: str) -> Any:
+        for frame in self._page.frames:
+            try:
+                if await asyncio.wait_for(frame.evaluate(browser_page.DOC_JS), 3) == doc:
+                    return frame
+            except Exception as exc:  # noqa: BLE001 - a frame on its way out
+                logger.debug("browser frame: {}", type(exc).__name__)
+        return None
+
+    async def evaluate_doc(self, doc: str, js: str, arg: Any = None) -> Any:
+        frame = await self._frame_of(doc)
+        return await frame.evaluate(js, arg) if frame is not None else None
+
+    async def click_doc(self, doc: str, arg: dict[str, Any]) -> bool:
+        frame = await self._frame_of(doc)
+        if frame is None:
+            return False
+        element = (await frame.evaluate_handle(browser_page.PICK_JS, arg)).as_element()
+        if element is None:
+            return False
+        try:
+            await element.click(timeout=3000)
+        except Exception as exc:  # noqa: BLE001 - covered or moving: press it without a pointer
+            logger.debug("browser click: {}", type(exc).__name__)
+            return bool(await frame.evaluate(browser_page.PRESS_JS, arg))
+        return True
+
+    # ------------------------------------------------------------------ sign-ins
+    async def cookie_hosts(self) -> list[str] | None:
+        return [str(c.get("domain") or "") for c in await self._context.cookies()]
+
+    async def forget_site(self, site: str) -> None:
+        def ours(host: str) -> bool:
+            host = host.strip(".").lower()
+            return host == site or host.endswith("." + site)
+
+        hosts = {h.strip(".") for h in await self.cookie_hosts() or [] if ours(h)}
+        await self._context.clear_cookies(
+            domain=re.compile(r"^\.?([^.]+\.)*" + re.escape(site) + "$", re.IGNORECASE)
+        )
+        page = await self._context.new_cdp_session(self._page)
+        try:
+            for host in hosts | {site, f"www.{site}"}:
+                for scheme in ("https", "http"):
+                    await page.send(
+                        "Storage.clearDataForOrigin",
+                        {"origin": f"{scheme}://{host}", "storageTypes": "all"},
+                    )
+        finally:
+            await page.detach()
+        for open_page in list(self._watched):
+            if ours(urlparse(open_page.url).hostname or ""):
+                await open_page.goto("about:blank")
 
     async def screenshot(self, quality: int = 55) -> bytes:
         return await self._page.screenshot(type="jpeg", quality=quality, scale="css")
+
+    async def screenshot_covered(self, quality: int = 55) -> bytes:
+        return await self._page.screenshot(
+            type="jpeg", quality=quality, scale="css", mask=self._typed_fields(), mask_color="#777"
+        )
+
+    def _typed_fields(self) -> list[Any]:
+        """The fields to cover, in every frame of the page."""
+        return [f.locator(browser_page.FILLED) for f in self._page.frames if not f.is_detached()]
 
     async def url(self) -> str:
         return str(self._page.url)
@@ -575,7 +995,9 @@ class PlaywrightBackend(BrowserBackend):
             url = await self.url() if self.open else ""
             await self._context.close()
             self._context = self._page = None
+            self._watched = []
             self._guard_installed = False
+            await self._release()
             await self.ensure()
             if url and url != "about:blank":
                 await self.goto(url)
@@ -594,8 +1016,9 @@ class PlaywrightBackend(BrowserBackend):
                     logger.debug("playwright cleanup: {}", exc)
         finally:
             self._context = self._page = self._pw = None
+            self._watched = []
             self._guard_installed = False
-            await self._network_proxy.close()
+            await self._release()
 
 
 # ---------------------------------------------------------------------- the phone's WebView

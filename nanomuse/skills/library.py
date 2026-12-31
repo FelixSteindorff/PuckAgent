@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from nanomuse import apart
 from nanomuse.logger import logger
 
 if TYPE_CHECKING:
@@ -35,6 +36,14 @@ if TYPE_CHECKING:
 BUILTIN_DIR = Path(__file__).parent / "builtin"
 BUILT_IN = "built-in"
 YOURS = "yours"
+#: Skill → the names its MCP server may have; a server of that name is somebody who set it up.
+OPTIONAL: dict[str, tuple[str, ...]] = {
+    "amap": ("amap",),
+    "feishu": (),
+    "kuaidi100": ("kuaidi100",),
+    "tencent-meeting": (),
+    "train-tickets": ("12306",),
+}
 NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
 # how a skill reaches the service — the rungs of the ladder in docs/gui.md, lowest cost first
 CHANNELS = ("api", "cli", "web", "browser", "gui", "mixed")
@@ -303,6 +312,7 @@ class SkillLibrary:
 
     # ---------------------------------------------------------------- loading
     def reload(self) -> None:
+        apart.readable(self.own_dir)
         skills: dict[str, Skill] = {}
         errors: dict[str, str] = {}
         for source, root in ((BUILT_IN, self.builtin_dir), (YOURS, self.own_dir)):
@@ -317,11 +327,17 @@ class SkillLibrary:
                     errors[folder.name] = str(exc)
                     logger.warning("skill {} skipped: {}", folder.name, exc)
                     continue
-                skill.enabled = skill.name not in self.settings.disabled
+                skill.enabled = self._on(skill)
                 skills[skill.name] = skill  # yours come second and replace a built-in
         self._skills = skills
         self.errors = errors
         self._loaded = time.time()
+
+    def _on(self, skill: Skill) -> bool:
+        if skill.name in self.settings.disabled:
+            return False
+        optional = skill.source == BUILT_IN and skill.name in OPTIONAL
+        return not optional or skill.name in self.settings.on
 
     def _fresh(self) -> None:
         """Pick up folders edited by hand (cheap: one stat per skill folder, at most every
@@ -456,8 +472,16 @@ class SkillLibrary:
         disabled = set(self.settings.disabled)
         (disabled.discard if enabled else disabled.add)(skill.name)
         self.settings.disabled = sorted(disabled)
+        if skill.name in OPTIONAL:
+            on = set(self.settings.on)
+            (on.add if enabled else on.discard)(skill.name)
+            self.settings.on = sorted(on)
         skill.enabled = enabled
         return skill
+
+    def choices(self) -> dict[str, Any]:
+        """What ``app-settings.json`` keeps under ``skills``."""
+        return {"disabled": list(self.settings.disabled), "on": list(self.settings.on)}
 
     def status(self) -> dict[str, Any]:
         skills = self.all()

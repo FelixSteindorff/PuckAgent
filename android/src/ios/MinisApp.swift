@@ -132,9 +132,8 @@ struct MinisApp: App {
         Task { @MainActor in NanoMuseHub.shared.autoStart() }
         // nanoMuse: routines and goal check-ins — the BGAppRefreshTask must be registered before launch finishes.
         NanoMuseScheduler.registerBackgroundTask()
-        Task { @MainActor in NanoMuseModelMenu.startFollowingPicks() } // nanoMuse: a pick in a chat's picker moves to the front of the Cloud group
         Task { @MainActor in PuckBars.install(); PuckCaret.shared.install() } // nanoMuse: a form's buttons and the line being written stay in sight
-        Task { @MainActor in NanoMuseProxy.refreshHosts() } // nanoMuse: the provider hosts Settings → Network's proxy routes
+        Task { @MainActor in NanoMuseHosts.refresh(); NanoMuseProxyRemains.delete() } // nanoMuse: the relay's host; what the former proxy setting kept
         // [T-auto-grouping-default-on] Auto-grouping ships ON. `bool(forKey:)`
         // returns false for an unregistered key, so the default has to be
         // registered here rather than expressed at the (multiple) read sites —
@@ -199,8 +198,10 @@ struct MinisApp: App {
                     .overlay(alignment: .top) {
                         BackgroundInterruptionBanner()
                     }
+                    .modifier(PuckCallRoom()) // nanoMuse: room for the running call
                     .accessibilityElement(children: .contain) // nanoMuse: VoiceOver: the app first, then what floats over it
                     .accessibilitySortPriority(PuckReading.content) // nanoMuse:
+                PuckCallBar() // nanoMuse: the running call, first for VoiceOver
                 AudioPiPCapsule()
                 // Global read-replies capsule — a SINGLE app-root instance driven by
                 // VoiceOutputState, so it persists across chat → home (no per-session
@@ -392,13 +393,8 @@ struct MinisApp: App {
                     // in BackupRunController.finished(token:).
                     // Migrate legacy provider config on first launch after upgrade
                     ProviderMigration.migrateIfNeeded(store: ProviderConfigStore.shared)
-                    // Refresh model lists once per day to keep them current
-                    ProviderConfigStore.shared.refreshAllModelsIfNeeded()
-                    // [T-mimo-shadow-voice] One-time upgrade fix: force-refresh
-                    // mixed-modality providers (MiMo/DashScope) mis-classified by
-                    // the old voice-only whitelist, so their text models + shadow
-                    // voice rows recover promptly without waiting for a natural refresh.
-                    ProviderConfigStore.shared.migrateVoiceModalityIfNeeded()
+                    // nanoMuse: no daily refresh of model lists; the server keeps them
+                    // nanoMuse: nor the one-time refresh of [T-mimo-shadow-voice], for the same reason
                     // For existing users with no model groups, create a default group silently
                     Task { await ProviderConfigStore.shared.createDefaultGroupIfNeeded() }
                     shareLog.info("[Share] onAppear — checking for pending share")

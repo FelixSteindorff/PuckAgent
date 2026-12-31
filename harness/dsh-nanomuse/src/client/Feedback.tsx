@@ -11,6 +11,10 @@
  * reply's tail, where our quote button already is; the turn's number is counted from the
  * person's messages above the tail (each opens a turn), so a thumb on an earlier reply names
  * its own turn; when the flow cannot be read the host takes the latest.
+ *
+ * The mark itself belongs to the reply (relay 0.36): the host keeps it by the reply's id and
+ * every device of the account shows it, so a reply from another device (RemoteBubbles.ts)
+ * has the same thumbs, and one set there is set here.
  */
 import { createElement as h, Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { call, type Translate } from './api.ts'
@@ -24,8 +28,25 @@ export const STOP_REASONS = ['wrong', 'slow', 'changed_mind', 'done', 'other'] a
 /** The stop question is withdrawn on its own after this long. */
 export const STOP_ASK_MS = 90_000
 
-/** What was set on each reply, by session and turn, for the page's lifetime: a thumb is not asked again. */
-const votes = new Map<string, { vote: Vote; reason: string }>()
+interface Rated { vote: Vote; reason: string }
+
+/** The session's thumbs as the host has them, by reply; read again when its sync state moves. */
+const votes = new Map<string, Record<string, Rated>>()
+const readers = new Set<() => void>()
+let read = ''
+
+function loadVotes(session: string, rev: number): void {
+  const key = `${session}\n${rev}`
+  if (read === key) return
+  read = key
+  call<{ votes?: Record<string, Rated> }>(`feedback?session=${encodeURIComponent(session)}`)
+    .then((found) => {
+      if (read !== key) return
+      votes.set(session, found.votes ?? {})
+      for (const redraw of readers) redraw()
+    })
+    .catch(() => { if (read === key) read = '' })
+}
 
 /** The turn a reply closed: the person's messages above it in the flow, counted; 0 when the flow cannot be read. */
 export function turnNoOf(from: Element): number {
@@ -41,6 +62,9 @@ export function turnNoOf(from: Element): number {
 export interface FeedbackBody {
   session: string
   turn_no?: number
+  /** The reply: its message ID when it was written here, its `mid` when it came from another device. */
+  message?: string
+  mid?: string
   vote?: Vote
   reason?: string
   stop_reason?: string
@@ -52,22 +76,32 @@ export function sendFeedback(body: FeedbackBody, send: (body: FeedbackBody) => P
 }
 
 export function makeThumbs(t: Translate, send?: (body: FeedbackBody) => Promise<unknown>) {
-  return function Thumbs(): ReactNode {
+  return function Thumbs({ messageId, mid, session }: { messageId?: string; mid?: string; session?: string }): ReactNode {
     const self = useRef<HTMLSpanElement | null>(null)
-    const { current } = useWin()
+    const win = useWin()
+    const current = session ?? win.current
     const live = useLive()
+    const rev = live.sync?.rev ?? 0
     const [turnNo, setTurnNo] = useState(0)
     const [, redraw] = useState(0)
     const [asking, setAsking] = useState(false)
     useEffect(() => {
       if (self.current) setTurnNo(turnNoOf(self.current))
     }, [])
+    useEffect(() => {
+      const again = () => redraw((n) => n + 1)
+      readers.add(again)
+      return () => { readers.delete(again) }
+    }, [])
+    useEffect(() => {
+      if (current) loadVotes(current, rev)
+    }, [current, rev])
     if (!current || !live.cloud.signedIn) return null
-    const key = `${current}\n${turnNo}`
-    const set = votes.get(key) ?? { vote: '' as Vote, reason: '' }
+    const key = mid ?? messageId ?? `turn ${turnNo}`
+    const set = votes.get(current)?.[key] ?? { vote: '' as Vote, reason: '' }
     const post = (vote: Vote, reason = '') => {
-      votes.set(key, { vote, reason })
-      sendFeedback({ session: current, ...(turnNo ? { turn_no: turnNo } : {}), vote, ...(reason ? { reason } : {}) }, send)
+      votes.set(current, { ...votes.get(current), [key]: { vote, reason } })
+      sendFeedback({ session: current, ...(turnNo && !mid ? { turn_no: turnNo } : {}), ...(mid ? { mid } : messageId ? { message: messageId } : {}), vote, ...(reason ? { reason } : {}) }, send)
       redraw((n) => n + 1)
     }
     const thumb = (vote: 'up' | 'down') => {
@@ -120,7 +154,7 @@ export function StopAsk({ t, sessionId, send }: StopAskProps): ReactNode {
     sendFeedback({ session: sessionId, turn_no: stop.turn, stop_reason: reason }, send)
   }
   return h('div', { className: 'nm-stopask', role: 'group', 'aria-label': t('stopWhy'), 'data-testid': 'nm-stopask' },
-    h('span', { className: 'nm-stopask-text' }, t('stopWhy')),
+    h('span', { className: 'nm-stopask-text', role: 'heading', 'aria-level': 3 }, t('stopWhy')),
     h(Fragment, null, ...STOP_REASONS.map((reason) => h('button', { key: reason, type: 'button', className: 'nm-chip nm-fb-chip', onClick: () => answer(reason) }, t(`stopReason_${reason}`)))),
     h('button', { type: 'button', className: 'nm-ob-link nm-inline', onClick: () => answer('skipped') }, t('fbSkip')))
 }

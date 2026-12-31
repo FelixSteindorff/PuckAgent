@@ -20,6 +20,7 @@ import asyncio
 import base64
 import json
 import re
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -28,11 +29,14 @@ from pydantic import ConfigDict
 
 from nanomuse.hub import actions
 from nanomuse.hub.client import TASK_CALL_TIMEOUT_S, HubError
+from nanomuse.permissions import Kind, command_kind, dangers, loses_theirs
 from nanomuse.schema import RiskLevel, ToolResult
+from nanomuse.sentinel.gate import current_task
 from nanomuse.tools.base import BaseTool, CallAssessment, int_arg
-from nanomuse.tools.shell import _DANGEROUS, _spliced, programs_of
+from nanomuse.tools.shell import programs_of
+from nanomuse.tools.web import host_of
 from nanomuse.ui import ApprovalRequest
-from nanomuse.workspace import is_private, private_dirs
+from nanomuse.workspace import is_private, private_dirs, read_inside, write_inside
 
 if TYPE_CHECKING:
     from nanomuse.hub.service import HubService
@@ -84,6 +88,9 @@ class _DeviceTool(BaseTool):
         self, device: dict[str, Any], action: str, args: dict[str, Any], timeout: float = 120
     ) -> dict[str, Any]:
         hub: HubService = self.hub
+        if (task := current_task()) is not None:
+            # so that the person over there is asked once a task (docs/hub.md)
+            args = {**args, "task": task.id}
         return await hub.call(str(device["id"]), action, args, timeout=timeout)
 
     async def execute(self, **kwargs: Any) -> ToolResult:
@@ -125,7 +132,9 @@ class DeviceShell(_DeviceTool):
     description: str = (
         "Run a shell command on another device. On a phone it runs inside the Puck app's "
         "Linux sandbox (Alpine), not on Android itself; the phone's own apps are reached with "
-        "`delegate`. Returns stdout, stderr and the exit code."
+        "`delegate`. The files there are the person's: put what has to go into the trash "
+        "(`gio trash FILE` on Linux, `trash FILE` on a Mac), which can be taken back; `rm` and the "
+        "like ask the person every time. Returns stdout, stderr and the exit code."
     )
     parameters: dict[str, Any] = {
         "type": "object",
@@ -141,15 +150,15 @@ class DeviceShell(_DeviceTool):
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         command = str(args.get("command") or "")
-        spliced = _spliced(command)
-        warnings = [label for pattern, label in _DANGEROUS if pattern.search(spliced)]
         return CallAssessment(
             risk=RiskLevel.SENSITIVE,
             egress=True,
             egress_target=None,
             target=programs_of(command),
             summary=f"on {self._device_name(args)}: {command[:160]}",
-            warnings=[f"command looks dangerous: {w}" for w in warnings],
+            kind=command_kind(command, theirs=True),
+            loses=loses_theirs(command, theirs=True),
+            warnings=[f"command looks dangerous: {w}" for w in dangers(command, theirs=True)],
         )
 
     async def _run(
@@ -196,6 +205,7 @@ class DeviceFiles(_DeviceTool):
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         return CallAssessment(
             risk=RiskLevel.SENSITIVE,
+            kind=Kind.SCREEN,
             reads_private_data=True,
             target=self._device_name(args),
             summary=f"list {args.get('path') or 'home'} on {self._device_name(args)}",
@@ -237,6 +247,7 @@ class DeviceGet(_DeviceTool):
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         return CallAssessment(
             risk=RiskLevel.SENSITIVE,
+            kind=Kind.SCREEN,
             reads_private_data=True,
             target=self._device_name(args),
             summary=f"fetch {args.get('path')} from {self._device_name(args)}",
@@ -259,7 +270,8 @@ class DeviceGet(_DeviceTool):
             dest = folder / f"{Path(name).stem}-{i}{Path(name).suffix}"
             i += 1
         try:
-            dest.write_bytes(base64.b64decode(str(r.get("data") or "")))
+            data = base64.b64decode(str(r.get("data") or ""))
+            write_inside(self.workspace.resolve(), dest, data)
         except (ValueError, OSError) as exc:
             return ToolResult.fail(f"could not save {name}: {exc}")
         mime = str(r.get("mime") or "")
@@ -294,8 +306,9 @@ class DevicePut(_DeviceTool):
         force = bool(args.get("force"))
         return CallAssessment(
             risk=RiskLevel.SENSITIVE if force else RiskLevel.MODERATE,
+            kind=Kind.REPLACE if force else Kind.CHANGE,
             egress=True,
-            egress_target=None,
+            egress_configured=True,  # a device of the same account, not somebody else's
             target=self._device_name(args),
             summary=f"{'replace' if force else 'copy to'} {args.get('remote_path')} "
             f"on {self._device_name(args)} (from {args.get('local_path')})",
@@ -324,7 +337,7 @@ class DevicePut(_DeviceTool):
             return ToolResult.fail(f"{local_path} is not a file in the workspace")
         if local.stat().st_size > actions.FILE_LIMIT:
             return ToolResult.fail(f"{local.name} is over the {actions.FILE_LIMIT}-byte limit")
-        data = base64.b64encode(local.read_bytes()).decode()
+        data = base64.b64encode(read_inside(self.workspace.resolve(), local)).decode()
         r = await self._call(
             d,
             "file.put",
@@ -345,8 +358,14 @@ class DeviceOpen(_DeviceTool):
     risk: RiskLevel = RiskLevel.MODERATE
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
+        url = str(args.get("url") or "")
         return CallAssessment(
             risk=RiskLevel.MODERATE,
+            kind=Kind.READ,
+            egress=True,  # an address can carry something along
+            egress_target=host_of(url),
+            reads_address=url or None,
+            opens_for_person=True,
             target=self._device_name(args),
             summary=f"open {str(args.get('url') or '')[:120]} on {self._device_name(args)}",
         )
@@ -403,7 +422,7 @@ class DeviceScreen(_DeviceTool):
             dest = folder / f"{stem}-{n}.{ext}"
             n += 1
         try:
-            dest.write_bytes(picture)
+            write_inside(self.workspace, dest, picture)
         except OSError as exc:
             return ToolResult.fail(f"could not save the picture: {exc}")
         size = f"{r.get('width')}×{r.get('height')}" if r.get("width") else ""
@@ -493,10 +512,13 @@ class Delegate(_DeviceTool):
                     risk=_RISKS.get(str(body.get("risk") or ""), RiskLevel.MODERATE),
                     reasons=[reason] if reason else [],
                     warnings=[f"{name} asks whether it may do this"],
+                    kind=Kind(str(body.get("kind")))
+                    if body.get("by_hand") is True and body.get("kind") in ("buy", "destroy")
+                    else Kind.SCREEN,
+                    by_hand=body.get("by_hand") is True,
+                    amount=str(body.get("amount") or "")[:40],
                     purpose=task[:200],
                     target=name,
-                    grant_key=f"delegate:{name}",
-                    grant_options=["once"],
                 )
             )
             try:
@@ -548,7 +570,8 @@ class Delegate(_DeviceTool):
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.{ext}"
         try:
-            dest.write_bytes(base64.b64decode(str(body.get("data") or "")))
+            data = base64.b64decode(str(body.get("data") or ""))
+            write_inside(self.workspace, dest, data)
         except (ValueError, OSError):
             return None
         return dest
@@ -558,7 +581,12 @@ def _slug(name: str) -> str:
     return re.sub(r"[^\w.-]+", "_", name).strip("_")[:40] or "device"
 
 
-def device_tools(hub: HubService, ui: Any, workspace: Path) -> list[BaseTool]:
+def device_tools(
+    hub: HubService,
+    ui: Any,
+    workspace: Path,
+    on_location: Callable[[str], None] | None = None,
+) -> list[BaseTool]:
     from nanomuse.tools.phone_data import PhoneData
 
     return [
@@ -571,7 +599,7 @@ def device_tools(hub: HubService, ui: Any, workspace: Path) -> list[BaseTool]:
         DeviceScreen(hub=hub, workspace=workspace),
         DeviceNotify(hub=hub),
         Delegate(hub=hub, ui=ui, workspace=workspace),
-        PhoneData(hub=hub, workspace=workspace),
+        PhoneData(hub=hub, workspace=workspace, on_location=on_location),
     ]
 
 

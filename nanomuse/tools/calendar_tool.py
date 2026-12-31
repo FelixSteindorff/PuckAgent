@@ -10,8 +10,10 @@ from typing import Any
 
 from nanomuse.calendar import CalendarFeeds, make_ics
 from nanomuse.calendar.caldav import CalDavAccount, CalDavError
+from nanomuse.permissions import Kind
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.tools.base import BaseTool, CallAssessment, int_arg
+from nanomuse.workspace import open_inside
 
 
 def _parse_day(value: str | None, today: date) -> date:
@@ -104,6 +106,7 @@ class Calendar(BaseTool):
             a.summary = f"calendar: {action} {title} {args.get('start') or ''}".strip()
         elif action == "delete":
             a.risk = RiskLevel.SENSITIVE
+            a.kind = Kind.CHANGE  # `undo` brings it back
             a.summary = f"calendar: delete event {args.get('id', '')}"
         elif action == "search":
             a.summary = f"calendar: search “{args.get('query', '')}”"
@@ -207,7 +210,7 @@ class Calendar(BaseTool):
         n = 2
         while True:
             try:
-                with path.open("x", encoding="utf-8") as fh:
+                with open_inside(self.workspace, path, "x", encoding="utf-8") as fh:
                     fh.write(ics)
                 break
             except FileExistsError:

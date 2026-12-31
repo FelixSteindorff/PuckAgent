@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { MuseRoundButton } from "../components/MuseHeader";
 import { TabHeader } from "../components/TabHeader";
+import { ConfirmError, confirmByHand, whyNot } from "../confirm";
 import { describeCadence } from "../goals";
 import { localLabel, localReason, useT } from "../i18n";
 import { useStore, type TasksView } from "../store";
@@ -68,14 +69,22 @@ export function NowView() {
 
   const run = async (row: TaskRow, action: TaskAction) => {
     if (!action.change) return action.go?.();
+    const handed = row.by_hand && action.change.approved === true;
+    const from = handed ? (document.activeElement as HTMLElement | null) : null;
     setBusy(row.id);
     try {
-      await changeRooms(action.change);
+      const byHand = handed ? await confirmByHand(row.id) : "plain";
+      if (byHand === "left") {
+        // the buttons were off while the dialog was open
+        window.setTimeout(() => (from?.isConnected ? from : top.current)?.focus());
+        return;
+      }
+      if (byHand === "plain") await changeRooms(action.change);
       if (action.said) toast(action.said);
       // the row is gone or has moved: a keyboard or a screen reader goes on from the top of the list
       top.current?.focus();
     } catch (e) {
-      toast((e as Error).message);
+      toast(e instanceof ConfirmError ? whyNot(e, t) : (e as Error).message);
     } finally {
       setBusy("");
     }
@@ -84,8 +93,8 @@ export function NowView() {
   const actionsOf = (row: TaskRow): TaskAction[] => {
     const out: TaskAction[] = [];
     if (row.kind === "approval") {
-      out.push({ label: "Allow", primary: true, change: { op: "approval_decide", id: row.id, approved: true }, said: "Allowed" });
-      out.push({ label: "Decline", change: { op: "approval_decide", id: row.id, approved: false }, said: "Declined" });
+      out.push({ label: "Yes", primary: true, change: { op: "approval_decide", id: row.id, approved: true }, said: "Allowed" });
+      out.push({ label: "No", change: { op: "approval_decide", id: row.id, approved: false }, said: "Declined" });
     } else if (row.kind === "proposal") {
       out.push({ label: "Use the new plan", primary: true, change: { op: "proposal_decide", id: row.id, approved: true }, said: "Plan updated" });
       out.push({ label: "Keep my plan", change: { op: "proposal_decide", id: row.id, approved: false }, said: "Kept your plan" });
@@ -165,7 +174,7 @@ function Task({ row, actions, busy, onAction }: { row: TaskRow; actions: TaskAct
   ].filter(Boolean);
   const detail =
     row.state === "elsewhere" ? ""
-    : row.kind === "approval" ? [row.purpose ? localLabel(row.purpose) : "", ...row.detail.split("\n").map(localReason)].filter((x, i, all) => x && !(i === 0 && row.goal) && all.indexOf(x) === i).join("\n")
+    : row.kind === "approval" ? [row.purpose ? localLabel(row.purpose) : "", ...row.detail.split("\n").map(localReason)].filter((x, i, all) => x && !(i === 0 && row.goal) && all.indexOf(x) === i).concat(row.covers ? t(row.covers === "task" ? "A yes holds for this task and this kind of step." : "A yes counts for this one step.") : []).join("\n")
     : row.detail;
   const id = `task-${row.id}`;
   return (

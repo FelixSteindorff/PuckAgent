@@ -93,6 +93,9 @@ class Provider:
     #: the header the vendor's docs want one stable id per conversation in (OpenCode Go:
     #: ``x-opencode-session``); empty for the vendors that ask for none
     session_header: str = ""
+    #: how long the models think: ``wire`` (the request's field), ``rules`` (which models have
+    #: which levels), ``listed`` (the vendor's model list names them); see llm/effort.py
+    reasoning: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Provider | None:
@@ -103,6 +106,9 @@ class Provider:
         data: dict[str, Any] = {}
         for key, value in raw.items():
             if key not in known or value is None:
+                continue
+            if key == "reasoning":
+                data[key] = dict(value) if isinstance(value, dict) else {}
                 continue
             if isinstance(value, list):
                 data[key] = [str(v) for v in value]
@@ -170,6 +176,7 @@ class Provider:
             "verified": self.verified,
             "user_capabilities": self.user_capabilities,
             "session_header": self.session_header,
+            "reasoning": self.reasoning,
         }
 
 

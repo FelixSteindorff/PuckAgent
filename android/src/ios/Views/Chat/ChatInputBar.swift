@@ -250,9 +250,9 @@ private struct AttachmentChip: View {
         Group {
             switch attachment.loadState {
             case .loading:
-                loadingChip
+                loadingChip.modifier(PuckChip(attachment: attachment)) // nanoMuse:
             case .failed:
-                failedChip
+                failedChip.modifier(PuckChip(attachment: attachment, remove: onRemove)) // nanoMuse:
             case .ready:
                 readyChip
             }
@@ -273,7 +273,7 @@ private struct AttachmentChip: View {
         }
         .onAppear { loadThumbnailIfNeeded() }
         .onTapGesture { showPreview = true }
-        .accessibilityAddTraits(.isButton) // nanoMuse: a tap gesture alone is not announced
+        .modifier(PuckChip(attachment: attachment, open: { showPreview = true }, remove: onRemove)) // nanoMuse: one element with its name
         .sheet(isPresented: $showPreview) {
             NavigationStack {
                 AttachmentPreviewView(url: attachment.cacheURL)
@@ -713,6 +713,7 @@ struct UserAttachmentList: View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: meta.nmSpoken)) // nanoMuse: "File: plan.pdf", not the icon's name first
         // WebApp entry point — only for .html / .htm. Long-press → context
         // menu → "Add to Home Screen". The sheet resolves the minis://
         // URL to a host URL via resolveMinisFileURLCached and hands off
@@ -786,6 +787,8 @@ struct QueuedAttachmentPreview: View {
                 case .image:
                     AsyncCacheURLImageTile(cacheURL: attachment.cacheURL, tileSize: tileSize)
                         .opacity(0.7)
+                        .accessibilityElement(children: .ignore) // nanoMuse: one stop with its name
+                        .accessibilityLabel(Text(verbatim: PuckLink.spoken(.image, attachment.fileName))) // nanoMuse:
                 case .video:
                     placeholderTile(icon: "film", fileName: attachment.fileName)
                 case .document:
@@ -809,6 +812,8 @@ struct QueuedAttachmentPreview: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(Color(.systemGray5)))
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .opacity(0.7)
+        .accessibilityElement(children: .ignore) // nanoMuse: one stop with its name
+        .accessibilityLabel(Text(verbatim: PuckLink.spoken(icon == "film" ? .video : .file, fileName))) // nanoMuse:
     }
 }
 

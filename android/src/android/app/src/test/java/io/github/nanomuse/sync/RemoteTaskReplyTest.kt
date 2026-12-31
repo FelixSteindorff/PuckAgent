@@ -39,4 +39,15 @@ class RemoteTaskReplyTest {
         assertNull(RemoteTaskReply.answer(JSONObject().put("text", "  ")))
         assertEquals("answer", RemoteTaskReply.answer(JSONObject().put("text", " answer ")))
     }
+
+    @Test fun `the pictures come with the finished text and with the result`() {
+        val reply = RemoteTaskReply("pc")
+        reply.event(JSONObject("""{"stage":"text","text":"![a](https://a.example/1)"}"""))
+        assertEquals(emptySet<String>(), reply.pictures)
+        reply.event(JSONObject("""{"stage":"text","text":"x","pictures":["https://a.example/1",5,null]}"""))
+        reply.result(JSONObject("""{"text":"x","pictures":["https://a.example/1","https://a.example/2"]}"""))
+        assertEquals(setOf("https://a.example/1", "https://a.example/2"), reply.pictures)
+        reply.result(JSONObject("""{"pictures":"https://a.example/3"}"""))
+        assertEquals(2, reply.pictures.size)
+    }
 }

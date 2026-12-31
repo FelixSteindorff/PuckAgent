@@ -29,6 +29,8 @@ struct NanoMuseServerOutbox: Codable, Equatable {
         var sha256: String?
         var mime: String?
         var size: Int?
+        /// A recording of a voice message, and its length.
+        var voice: Double?
     }
 
     struct Message: Codable, Equatable {

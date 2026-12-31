@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# nanoMuse Cloud — your own relay in one command.
+# Puck Server — your own relay in one command.
 #
 #   bash scripts/self-host.sh           # a server with a domain: Caddy fetches the certificate
 #   bash scripts/self-host.sh --local   # this machine only: http://127.0.0.1:8787, codes in the log
@@ -19,7 +19,7 @@
 #   --no-start         write cloud/.env only
 #
 # Needs: docker with the compose plugin (or docker-compose), curl. docs/self-hosting.md
-# explains the three ways to run nanoMuse yourself; this script is the second.
+# explains the three ways to run Puck yourself; this script is the second.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -124,7 +124,6 @@ chmod 600 "$ENV_FILE"
 # --- 1. domain -----------------------------------------------------------------------------
 cur_domain="$(get CLOUD_DOMAIN)"
 [ "$cur_domain" = "cloud.example.com" ] && cur_domain=""
-prev_base="$(get PUBLIC_BASE)"
 if [ "$LOCAL" = 1 ]; then
   DOMAIN=local
   say
@@ -193,7 +192,7 @@ if [ "$SENDER" = smtp ] || [ "$SENDER" = both ]; then
   ask V "     SMTP user" "$(get SMTP_USER)"; set_kv SMTP_USER "$V"
   ask_secret V "     SMTP password" "$([ -n "$(get SMTP_PASSWORD)" ] && echo 1 || echo 0)"
   [ -n "$V" ] && set_kv SMTP_PASSWORD "$V"
-  ask V "     From (e.g. nanoMuse <no-reply@$DOMAIN>)" "$(get SMTP_FROM)"; set_kv SMTP_FROM "$V"
+  ask V "     From (e.g. Puck <no-reply@$DOMAIN>)" "$(get SMTP_FROM)"; set_kv SMTP_FROM "$V"
 fi
 if [ "$SENDER" = aliyun ] || [ "$SENDER" = both ]; then
   ask V "     Aliyun AccessKey id" "$(get ALIYUN_ACCESS_KEY_ID)"; set_kv ALIYUN_ACCESS_KEY_ID "$V"
@@ -231,11 +230,6 @@ fi
 # CLOUD_SECRET keys the hashes every account is stored under; it is generated once and never
 # rotated by this script (rotating it would orphan every account).
 [ -z "$(get CLOUD_SECRET)" ] && set_kv CLOUD_SECRET "$(random_hex)"
-# A private relay for a few people: say so in INVITE_URL so invitations point here, and
-# follow the address when a second run changes it (--local first, --bind 0.0.0.0 later).
-case "$(get INVITE_URL)" in
-  "https://nanomuse.cn/web/?invite="|"$prev_base/app/?invite=") set_kv INVITE_URL "$BASE/app/?invite=" ;;
-esac
 
 say
 say "Wrote $ENV_FILE (mode 600). Back it up together with cloud/data/; see docs/self-hosting.md."
@@ -401,7 +395,7 @@ if [ "$RUNTIME" = 1 ]; then
 fi
 
 say
-say "nanoMuse Cloud is up."
+say "Puck Server is up."
 say
 say "  Console   $BASE/app/           sign in here; the web console lives on the relay"
 say "  Admin     $BASE/app/admin/     accounts, allowance, usage"

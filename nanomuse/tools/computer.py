@@ -10,13 +10,13 @@ Risk is judged like the phone's: looking is safe but private; a click is *modera
 the words under the cursor say pay, transfer, send, delete, confirm — then it is *sensitive*
 and asked every time. Every pointed action carries a model ``label`` for the audit log, but
 risk comes only from the screen-reported element under the pointer; no such element means a
-conservative ask. The window in front is the *target* of a standing approval, so "always
-allow in Terminal" never covers the bank's site in a browser.
+conservative ask. A yes to such a step counts once.
 
-Applications are asked for one by one: the first action in an application in a conversation
-asks "Let <Muse> use <App>?" (once, this conversation, always — a ``computer_app:<id>``
-grant the Permissions page lists). On macOS the hands can work in one application's window
-(``[hands] mode``, :mod:`nanomuse.computer.mac_window`): ``computer_target`` names it, or
+Using the screen is one kind of step (:mod:`nanomuse.permissions`): the first action asks where
+the level says so, and the yes covers the applications of that task. A rule for
+``computer_app`` can still hold one of them back. On macOS the hands can work in one
+application's window (``[hands] mode``, :mod:`nanomuse.computer.mac_window`):
+``computer_target`` names it, or
 ``app`` on any ``computer_act`` call; the screenshot the model sees is then that window and
 the person keeps the cursor.
 """
@@ -24,8 +24,7 @@ the person keeps the cursor.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import ConfigDict
 
@@ -35,6 +34,7 @@ from nanomuse.computer.hands import looks_like_an_application
 from nanomuse.computer.link import ACTIONS, POINTED, ComputerLink
 from nanomuse.computer.mac_window import normalise_key
 from nanomuse.config import GUISettings
+from nanomuse.permissions import Kind, names_a_loss
 from nanomuse.phone.link import STOP_MARKER, DeviceError, DeviceStopped
 from nanomuse.phone.screen import Screen
 from nanomuse.schema import RiskLevel, ToolResult
@@ -44,8 +44,12 @@ from nanomuse.tools.surface import (
     hand_over,
     inside,
     num,
+    on_keyboard,
+    on_screen_sum,
+    said_on_screen,
     screen_result,
     trusted_node_words,
+    types_a_search,
     wait_hold,
 )
 
@@ -85,6 +89,7 @@ class ComputerScreen(BaseTool):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     name: str = "computer_screen"
+    on_call: Literal["too", "only", "never"] = "never"
     description: str = (
         "Look at this computer's screen: a screenshot, which window is in front and the "
         "picture's size as W×H. Coordinates for `computer_act` are pixels of that picture, "
@@ -125,6 +130,7 @@ class ComputerAct(BaseTool):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     name: str = "computer_act"
+    on_call: Literal["too", "only", "never"] = "never"
     description: str = (
         "One action on this computer's screen, then a fresh look. `click`, `double_click`, "
         "`right_click`, `middle_click` or `move` at `x`/`y`, pixels of the last screenshot, "
@@ -186,14 +192,13 @@ class ComputerAct(BaseTool):
         "required": ["action"],
     }
     risk: RiskLevel = RiskLevel.MODERATE
+    live: bool = True
     link: ComputerLink
     gui: GUISettings
     holds: Any = None
     hand_over_timeout: float = HAND_OVER_TIMEOUT_S
     # the per-app gate: async (app_id, label) -> bool; None = no per-app asks (tests)
     app_gate: Any = None
-    unattended: Callable[[], bool] | None = None
-    can_hand_over: Callable[[], bool] | None = None
 
     # ------------------------------------------------------------------ risk
     def assess(self, args: dict[str, Any]) -> CallAssessment:
@@ -248,6 +253,7 @@ class ComputerAct(BaseTool):
 
         words = list(self.gui.sensitive_words)
         risk, warnings, egress = RiskLevel.MODERATE, [], False
+        kind = Kind.SCREEN
         hit: list[str] = []
         # The label is the model's claim and cannot make a coordinate safe. Only a node the
         # screen reported under the point is trusted; without one, ask conservatively.
@@ -262,28 +268,39 @@ class ComputerAct(BaseTool):
                     "the screen reported no element under the pointer; the target cannot be "
                     "verified from the screen"
                 )
+                kind = Kind.DESTROY  # it may be any button, the worst one too
             else:
                 hit = [w for w in words if w.lower() in trusted.lower()]
+                kind = said_on_screen(screen, trusted) or (Kind.SEND if hit else kind)
         if action in POINTED and action != "move" and not label:
             warnings.append("a click with no `label`: the action has no useful audit description")
         if action == "type" and args.get("submit"):
             risk, egress = RiskLevel.SENSITIVE, True
+            kind = kind if types_a_search(screen) else Kind.SEND
         if action == "key":
             combo = tuple(str(k).lower() for k in args.get("keys") or [])
-            if combo == ("enter",) or combo == ("return",):
+            if combo[-1:] in (("enter",), ("return",)):
                 risk, egress = RiskLevel.SENSITIVE, True
+                kind = kind if types_a_search(screen) else Kind.SEND
             elif combo in _HEAVY_COMBOS:
                 risk = RiskLevel.SENSITIVE
                 warnings.append(_HEAVY_COMBOS[combo])
+                if "delete" in combo:
+                    kind = Kind.DESTROY
         if hit:
             risk, egress = RiskLevel.SENSITIVE, True
             warnings.append(f"the words under the cursor say: {', '.join(hit)}")
         wanted_app = str(args.get("app") or "").strip()
         if action == "open_app" and wanted_app and not looks_like_an_application(wanted_app):
-            risk = RiskLevel.SENSITIVE
+            risk, kind = RiskLevel.SENSITIVE, Kind.DESTROY
             warnings.append(f"{wanted_app!r} is a command to the machine, not an application")
         return CallAssessment(
             risk=risk,
+            kind=kind,
+            loses=kind == Kind.DESTROY
+            and names_a_loss(trusted or "")
+            and not on_keyboard(screen, _point(args, "x", "y")),
+            amount=on_screen_sum(screen) if kind == Kind.BUY else "",
             reads_private_data=True,
             egress=egress,
             target=app,
@@ -308,8 +325,7 @@ class ComputerAct(BaseTool):
 
     # ------------------------------------------------------------------ doing
     async def execute(self, **kwargs: Any) -> ToolResult:
-        unattended = self.unattended is not None and self.unattended()
-        return await self._execute(kwargs, unattended=unattended)
+        return await self._execute(kwargs, unattended=False)
 
     async def execute_unattended(self, **kwargs: Any) -> ToolResult:
         """Apply unattended input checks for a trusted bridge request."""
@@ -318,15 +334,7 @@ class ComputerAct(BaseTool):
     async def _execute(self, kwargs: dict[str, Any], *, unattended: bool) -> ToolResult:
         action = str(kwargs.get("action") or "")
         if action == "hand_over":
-            from nanomuse.agent.holds import login_handoff
-
-            allow_handoff = (
-                self.holds is not None
-                and self.can_hand_over is not None
-                and self.can_hand_over()
-                and login_handoff(kwargs.get("reason"))
-            )
-            if unattended and not allow_handoff:
+            if unattended:
                 return ToolResult.fail(
                     "Unattended mode cannot hand over the screen without an interactive local "
                     "session and an explicit sign-in or verification reason."
@@ -509,14 +517,10 @@ class ComputerAct(BaseTool):
             app_id, label = opening, opening
         else:
             app_id, label = self.link.app_in_front()
-        if not app_id and (self.unattended is None or not self.unattended()):
+        if not app_id:
             return None
         if await self.app_gate(app_id, label):
             return None
-        if self.unattended and self.unattended():
-            return ToolResult.fail(
-                f"Unattended mode stopped because the hands lack permission for {label or 'this application'}."
-            )
         return ToolResult.fail(
             f"the user did not allow the hands in {label}. Do not retry; ask them, or do the "
             "job another way."
@@ -529,6 +533,7 @@ class ComputerTask(BaseTool):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     name: str = "computer_task"
+    on_call: Literal["too", "only", "never"] = "never"
     description: str = (
         "Hand a job on this computer's screen to the operator: it opens the application, looks "
         "at the screen, clicks, types and scrolls step by step until the job is done, then "
@@ -564,6 +569,7 @@ class ComputerTask(BaseTool):
         app = str(args.get("app") or "").strip() or None
         return CallAssessment(
             risk=self.risk,
+            kind=Kind.SCREEN,
             reads_private_data=True,
             target=app,
             summary=f"computer_task: {goal[:80]}" + (f" ({app})" if app else ""),

@@ -522,9 +522,7 @@ async def test_cli_interrupt_and_service_storage_failure_isolation(settings: Set
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_stop_thread_leaves_unstarted_deliveries_and_source_stores_unchanged(
-    settings: Settings, enabled: bool
-) -> None:
+def test_stop_thread_keeps_what_comes_at_its_time(settings: Settings, enabled: bool) -> None:
     settings.server.token = "secret-token"
     settings.agent.goal_shadow_eval = enabled
 
@@ -534,9 +532,10 @@ def test_stop_thread_leaves_unstarted_deliveries_and_source_stores_unchanged(
             self.entered = asyncio.Event()
 
         async def ask(self, messages: Any, tools: Any = None, **kwargs: Any) -> LLMResponse:
-            self.entered.set()
-            await asyncio.sleep(10)
-            return LLMResponse(content="unreachable")
+            if not self.entered.is_set():
+                self.entered.set()
+                await asyncio.sleep(10)
+            return LLMResponse(content="Here it is.")
 
     blocking = BlockingLLM()
     service = MuseService(settings, llm=blocking)
@@ -567,15 +566,16 @@ def test_stop_thread_leaves_unstarted_deliveries_and_source_stores_unchanged(
             label=reminder.text,
         )
         assert client.post("/api/threads/main/stop").status_code == 200
-        _wait_idle(service)
+        # what was written is dropped, and more work on a goal; a check-in and a reminder
+        # were not what the person stopped
+        _wait_for(lambda: {d.kind for d in service.deliveries.pending()} == {"goal"})
 
         updated_checkin = service.app.goals.get(checkin_goal.id)
         assert updated_checkin is not None
-        assert updated_checkin.next_check_in == checkin_at
+        assert updated_checkin.next_check_in != checkin_at
         updated_reminder = service.app.reminders.get(reminder.id)
         assert updated_reminder is not None
-        assert updated_reminder.status == "active" and updated_reminder.fired == 0
-        assert {d.kind for d in service.deliveries.pending()} == {"goal", "goal_check", "reminder"}
+        assert updated_reminder.status == "done" and updated_reminder.fired == 1
 
     assert settings.goal_shadow_db.exists() is enabled
 

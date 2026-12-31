@@ -1,7 +1,7 @@
 import { ArrowRight, CloudCog, KeyRound, Loader2, LogIn } from "lucide-react";
 import { useEffect, useId, useState, useRef } from "react";
 import { api } from "../api";
-import { passwordMinLength } from "../cloud-config";
+import { passwordMinLength, useCloudConfig, useServerOffersModels } from "../cloud-config";
 import { useT } from "../i18n";
 import { useFocusTrap } from "./useFocusTrap";
 import { useStore } from "../store";
@@ -9,7 +9,6 @@ import { cx } from "../util";
 import { ownKeyWay } from "../region";
 import { openOwnKeySetup } from "./AllowanceWays";
 import { inputCls, primaryBtn, secondaryBtn } from "./Form";
-import { useCloudConfig } from "./StarNudge";
 
 /**
  * Two short, skippable steps right after an account is *created* (the relay said
@@ -65,6 +64,7 @@ export function FirstSignInSteps() {
   const minimum = passwordMinLength(useCloudConfig());
   const { toast, refreshHub, setTab, state } = useStore();
   const way = ownKeyWay(state.hub?.account);
+  const offers = useServerOffersModels(true);
   const [step, setStep] = useState<"password" | "source">("password");
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
@@ -159,25 +159,25 @@ export function FirstSignInSteps() {
               </span>
               <div>
                 <h2 id={titleId} className="text-[20px] font-bold tracking-tight">{t("Which model answers?")}</h2>
-                <p className="mt-1 text-[13.5px] leading-relaxed text-muted">{t("Your account already brings one. You can add your own API key as well and switch at any time.")}</p>
+                <p className="mt-1 text-[13.5px] leading-relaxed text-muted">{offers ? t("This server offers models of its own. You can add your own API key as well and switch at any time.") : t("This server offers no models of its own. Add your own API key, or do it later under Models.")}</p>
               </div>
             </div>
             <ul className="space-y-2 text-[13px] leading-snug">
-              <li className="flex items-start gap-2.5 rounded-2xl bg-surface-2 px-3 py-2.5">
+              {offers && <li className="flex items-start gap-2.5 rounded-2xl bg-surface-2 px-3 py-2.5">
                 <CloudCog size={16} className="mt-0.5 shrink-0 text-accent" />
                 <span>
                   <span className="font-medium">{t("Use the Puck Server model")}</span>
-                  <span className="block text-muted">{t("DeepSeek for the chat and Qwen for the hands, with a free allowance per account paid by the developer. Nothing to configure.")}</span>
+                  <span className="block text-muted">{t("The models the operator of this server has set up. Nothing to configure.")}</span>
                 </span>
-              </li>
+              </li>}
               <li className="flex items-start gap-2.5 rounded-2xl bg-surface-2 px-3 py-2.5">
                 <KeyRound size={16} className="mt-0.5 shrink-0 text-accent" />
                 <span>
                   <span className="font-medium">{t("I have my own API key")}</span>
                   <span className="block text-muted">
                     {way.preset === "qwen"
-                      ? t("Alibaba Cloud Bailian first (one key covers chat, the hands, pictures and clips), then DeepSeek, Kimi, Zhipu, OpenAI, OpenRouter and any OpenAI-compatible endpoint. The key stays on this device.")
-                      : t("OpenRouter first (one account, one key, pay as you go), then OpenAI, Anthropic, Gemini, DeepSeek and any OpenAI-compatible endpoint. The key stays on this device.")}
+                      ? t("Alibaba Cloud Bailian first (one key covers chat, the hands, pictures and clips), then DeepSeek, Kimi, Zhipu, OpenAI, OpenRouter and any OpenAI-compatible endpoint. The key stays on your server.")
+                      : t("OpenRouter first (one account, one key, pay as you go), then OpenAI, Anthropic, Gemini, DeepSeek and any OpenAI-compatible endpoint. The key stays on your server.")}
                   </span>
                 </span>
               </li>
@@ -194,7 +194,7 @@ export function FirstSignInSteps() {
                 {t("I have my own API key")}
               </button>
               <button type="button" disabled={busy} onClick={() => void done()} className={cx(primaryBtn, "flex-1 py-3")}>
-                {t("Use the Puck Server model")} <ArrowRight size={16} />
+                {offers ? t("Use the Puck Server model") : t("Later")} <ArrowRight size={16} />
               </button>
             </div>
           </div>

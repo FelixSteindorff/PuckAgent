@@ -13,6 +13,8 @@ import { createElement as h, useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { introLines, showsIntro } from '../firstrun.ts'
 import type { Translate } from './api.ts'
+import { HEADING } from './row-text.ts'
+import { useLive } from './live.ts'
 import { useRooms } from './rooms.ts'
 import { useWin } from './win.ts'
 
@@ -68,6 +70,7 @@ function useIntroHost(sessionId: string | null): HTMLElement | null {
 
 export function makeFirstRunIntro(t: Translate) {
   return function FirstRunIntro(): ReactNode {
+    const live = useLive()
     const rooms = useRooms()
     const win = useWin()
     const { firstRun } = rooms
@@ -87,9 +90,10 @@ export function makeFirstRunIntro(t: Translate) {
     }, [naming])
     if (!host || !bound) return null
     const lang = rooms.lang || (typeof navigator !== 'undefined' ? navigator.language : 'en')
-    const lines = introLines(lang)
+    const lines = introLines(lang, firstRun.opening)
     return createPortal(
       h('div', { className: 'nm-intro', 'data-chat-flow-kind': 'nm-intro' },
+        h('h3', { className: HEADING }, live.profile.name || 'Puck'),
         lines.map((line, i) => h('div', { key: i, className: 'nm-intro-bubble' }, line))),
       host)
   }

@@ -1,7 +1,8 @@
-import type { ComponentPropsWithoutRef } from "react";
-import ReactMarkdown from "react-markdown";
+import { createElement, useMemo, type ComponentPropsWithoutRef } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { safeDecodeURIComponent } from "../util";
+import { InLink, Picture, Pictures, picturesIn } from "./Picture";
 
 /**
  * Which of the files the agent made does this text name?
@@ -93,12 +94,32 @@ export function splitBlocks(text: string): Array<{ text: string; bare: boolean }
   return out;
 }
 
+/** Headings `shift` levels further down (never past h6), drawn as the level they were written at. */
+function shiftedHeadings(shift: number): Components {
+  const at = (level: number) =>
+    function Heading({ node: _node, ...props }: ComponentPropsWithoutRef<"h1"> & { node?: unknown }) {
+      return createElement(`h${Math.min(6, Math.max(1, level + shift))}`, { ...props, "data-level": level });
+    };
+  return { h1: at(1), h2: at(2), h3: at(3), h4: at(4), h5: at(5), h6: at(6) };
+}
+// one set per shift: a new component on every render would build the headings anew each time
+const HEADINGS = new Map([-2, -1, 1, 2, 3].map((shift) => [shift, shiftedHeadings(shift)]));
+
 export function Markdown({
   text,
   files = [],
   onOpenFile,
+  shift = 0,
+  pictures,
+  writing = false,
 }: {
   text: string;
+  /** addresses whose pictures load by themselves; any other waits for the person */
+  pictures?: readonly string[];
+  /** the text is still being written: a picture is only its description until it stands */
+  writing?: boolean;
+  /** how far the headings in the text move down, for a text that sits under a heading itself */
+  shift?: number;
   /** workspace paths of files this reply may refer to (the thread's artifacts) */
   files?: readonly string[];
   onOpenFile?: (path: string) => void;
@@ -108,12 +129,16 @@ export function Markdown({
     onOpenFile && text && files.length > 0 ? matchFile(text, files) : null;
   const open = (path: string) => onOpenFile?.(path);
   const source = onOpenFile && files.length > 0 ? markFiles(text, files) : text;
+  const shown = useMemo(() => ({ known: pictures ?? [], writing }), [pictures, writing]);
   return (
+    <Pictures.Provider value={shown}>
     <div className="md text-[15px] leading-[1.5] break-words">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          a: ({ href, children, ...props }) => {
+          ...HEADINGS.get(shift),
+          img: Picture,
+          a: ({ href, children, node, ...props }) => {
             const path = href && !/^[a-z]+:/i.test(href) ? fileFor(safeDecodeURIComponent(href)) : null;
             if (path) {
               return (
@@ -122,11 +147,14 @@ export function Markdown({
                 </button>
               );
             }
-            return (
+            const link = (
               <a href={href} {...props} target="_blank" rel="noreferrer noopener">
-                {children}
+                <InLink.Provider value={true}>{children}</InLink.Provider>
               </a>
             );
+            // a button inside a link is neither: what waits to be loaded stands after it
+            const inside = picturesIn(node);
+            return inside.length ? <>{link}{inside.map((p, i) => <Picture key={i} {...p} afterLink />)}</> : link;
           },
           code: ({ children, ...props }) => {
             const path = inlineCode({ children, ...props }) && typeof children === "string" ? fileFor(children) : null;
@@ -144,5 +172,6 @@ export function Markdown({
         {source}
       </ReactMarkdown>
     </div>
+    </Pictures.Provider>
   );
 }

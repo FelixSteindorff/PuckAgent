@@ -26,6 +26,8 @@ struct NanoMuseRemotePost: Codable, Identifiable, Equatable {
     var liked: Bool?
     var createdAt: Date
     var deviceName: String
+    /// The addresses in the text a picture may be loaded from without being asked; nil from an older server.
+    var pictures: [String]?
 
     var day: String { NanoMuseDay.key(createdAt) }
 
@@ -38,6 +40,7 @@ struct NanoMuseRemotePost: Codable, Identifiable, Equatable {
         area = row["area"] as? String ?? ""
         quiet = row["quiet"] as? Bool ?? false
         liked = row["liked"] as? Bool ?? false
+        pictures = row["pictures"] as? [String]
         createdAt = Date(timeIntervalSince1970: Double(NanoMuseFeedSync.int(row["created_at"])))
         let name = row["device_name"] as? String ?? ""
         deviceName = name.isEmpty ? (row["device"] as? String ?? "") : name
@@ -299,6 +302,7 @@ struct NanoMuseRemotePostCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let day = entry.dayWords { Text("☀️ \(day)").font(.caption.weight(.semibold)).foregroundStyle(NanoMuseTones.action) }
             Text(entry.title).font(.body.weight(.semibold)).lineLimit(2)
             NanoMuseInlineMarkdown(text: entry.text).font(.subheadline).lineLimit(6)
             HStack(spacing: 14) {
@@ -330,11 +334,15 @@ struct NanoMuseRemotePostCard: View {
         .onTapGesture(perform: onOpen)
         // One stop per card for VoiceOver, as on an own post: the buttons are actions.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text([entry.title, NanoMuseSpoken.plain(entry.text), origin, time].joined(separator: ", ")))
+        .accessibilityLabel(Text(entry.spoken(origin: origin, time: time)))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onOpen() }
+        .modifier(PuckFeedCard(title: entry.title, links: PuckFeed.links(entry.text), liked: liked, saved: rooms.data != nil && rooms.saved(title: entry.title, body: entry.text) != nil))
         .accessibilityAction(named: Text(AppLocalized("Discuss")), onDiscuss)
-        .accessibilityAction(named: Text(likeLabel), like)
+        .accessibilityAction(named: Text(likeLabel)) {
+            PuckFeed.said(liked: !liked)
+            like()
+        }
         .modifier(NanoMuseSaveAction(label: rooms.data == nil ? nil : saveLabel, save: save))
         .accessibilityAction(named: Text(AppLocalized("Remove this post")), remove)
     }
@@ -352,8 +360,11 @@ struct NanoMuseRemotePostDetail: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if let day = entry.dayWords { Text(day).font(.subheadline.weight(.semibold)).foregroundStyle(NanoMuseTones.action) }
                     Text(entry.title).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
                     NanoMuseInlineMarkdown(text: entry.text).font(.body).textSelection(.enabled)
+                    PuckPostPictures(text: entry.text, known: entry.pictures)
+                    PuckFeedSources(links: PuckFeed.links(entry.text))
                     Divider()
                     Text(String(format: AppLocalized("From %@"), entry.deviceName))
                     Text(entry.createdAt.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)

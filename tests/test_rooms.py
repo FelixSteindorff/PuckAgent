@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from nanomuse.config import Settings
 from nanomuse.llm.mock import MockLLM
-from nanomuse.schema import LLMResponse, RiskLevel
+from nanomuse.schema import Function, LLMResponse, RiskLevel, ToolCall
 from nanomuse.server import create_app
 from nanomuse.server.rooms import same_idea
 from nanomuse.server.service import MuseService
@@ -43,9 +44,11 @@ def world(settings: Settings) -> tuple[MuseService, Any]:
     return svc, ask
 
 
-def ideas(svc: MuseService, *rows: dict[str, Any]) -> None:
-    import json
+def call(name: str, **args: Any) -> ToolCall:
+    return ToolCall(function=Function(name=name, arguments=json.dumps(args)))
 
+
+def ideas(svc: MuseService, *rows: dict[str, Any]) -> None:
     data = {"generated_at": "2026-01-01T00:00:00+00:00", "source": "model", "ideas": list(rows)}
     svc._ideas_file().write_text(json.dumps(data), "utf-8")
 
@@ -85,6 +88,22 @@ async def test_an_approval_waits_in_one_list_and_is_answered_once(world):
         svc.shared_plan.apply({"op": "approval_decide", "id": row["id"], "approved": False})
     after = svc.rooms.badge()
     assert after["waiting"] == 0 and after["stamp"] != before["stamp"]
+
+
+async def test_another_device_gives_the_answers_the_card_offers(world):
+    svc, _ = world
+    request = ApprovalRequest(
+        tool="email", args={}, summary="Send a mail to Kim", risk=RiskLevel.SENSITIVE,
+    )  # fmt: skip
+    asking = asyncio.create_task(svc.ui.ask_approval(request))
+    await asyncio.sleep(0)
+    row = svc.tasks.view()["waiting"][0]
+    assert row["scopes"] == ["once"] and row["covers"] == "once"
+    assert row["timeout"] == int(svc.ui.approval_timeout)
+    change = {"op": "approval_decide", "id": row["id"], "approved": True}
+    # an app of an earlier version may still say how long; a yes means what the card says
+    svc.shared_plan.apply({**change, "scope": "conversation"})
+    assert (await asking).approved
 
 
 def test_a_card_nobody_listens_to_is_not_waiting(world):
@@ -412,3 +431,45 @@ def test_an_event_routine_is_paused_named_and_resumed_from_a_device(world):
     assert (row["status"], row["title"], row["text"]) == ("active", "Post", "My own words")
     ask("trigger_delete", id=mail.id)
     assert svc.rooms.view()["triggers"]["items"] == []
+
+
+def test_one_level_for_every_device(world):
+    svc, ask = world
+    assert svc.shared_plan.view()["safety_level"] == "balanced"
+    ask("safety_level_set", level="independent")
+    assert svc.settings.sentinel.mode == "auto"
+    assert svc.shared_plan.view()["safety_level"] == "independent"
+    settings = ask.client.get("/api/settings", headers=ask.web).json()
+    assert settings["sentinel"]["mode"] == "auto"
+    ask("safety_level_set", expect=400, level="unattended")
+    ask.client.put("/api/settings", json={"sentinel_mode": "unattended_local"}, headers=ask.web)
+    assert svc.settings.sentinel.mode == "auto"
+    # without a sign-in nobody changes it
+    change = {"op": "safety_level_set", "level": "cautious"}
+    assert ask.client.post("/models/v1/plan", json=change).status_code == 401
+    assert ask.client.put("/api/settings", json={"sentinel_mode": "strict"}).status_code == 401
+
+
+async def test_a_routine_goes_on_while_a_step_waits(settings: Settings):
+    llm = MockLLM(
+        [
+            LLMResponse(tool_calls=[call("shell", command="echo tidy")]),
+            LLMResponse(content="The rest is done, one step is waiting."),
+            LLMResponse(content="Now that is done as well."),
+        ]
+    )
+    svc = MuseService(settings, llm=llm)
+    svc.send("main", "Tidy up", source="routine", label="Tidy up")
+    async with asyncio.timeout(20):
+        while svc.threads["main"].busy or len(llm.calls) < 2:
+            await asyncio.sleep(0.02)
+        [card] = svc.tasks.view()["waiting"]
+        assert (card["covers"], card["kind_of_step"]) == ("task", "command")
+        assert card["timeout"] >= 3600
+        svc.shared_plan.apply({"op": "approval_decide", "id": card["id"], "approved": True})
+        while len(llm.calls) < 3 or svc.threads["main"].busy:
+            await asyncio.sleep(0.02)
+    heard = json.dumps([m.content for m in llm.calls[2]["messages"]], ensure_ascii=False)
+    assert "tidy" in heard
+    texts = [e["text"] for e in svc.timeline("main").events if e["type"] == "assistant"]
+    assert texts[-1] == "Now that is done as well."

@@ -1,0 +1,559 @@
+{
+ "shapes": [
+  {
+   "like": "^'([^']+)' is in always_ask_tools$",
+   "say": "{tool} is on your always-ask list",
+   "parts": [
+    "tool"
+   ]
+  },
+  {
+   "like": "^'([^']+)' is in always_allow_tools$",
+   "say": "{tool} is on your always-allow list",
+   "parts": [
+    "tool"
+   ]
+  },
+  {
+   "like": "^'([^']+)' is in sentinel\\.deny_tools$",
+   "say": "{tool} is switched off in your settings",
+   "parts": [
+    "tool"
+   ]
+  },
+  {
+   "like": "^private data was read earlier in this conversation and '([^']+)' can send data to (.+), which is not on sentinel\\.egress_allowlist$",
+   "say": "private data was read earlier in this conversation, and {tool} could send it to {target}, which is not on your allowed list",
+   "parts": [
+    "tool",
+    "target"
+   ],
+   "words": [
+    "target"
+   ]
+  },
+  {
+   "like": "^command looks dangerous: (.+)$",
+   "say": "command looks dangerous: {what}",
+   "parts": [
+    "what"
+   ],
+   "words": [
+    "what"
+   ]
+  },
+  {
+   "like": "^code (.+)$",
+   "say": "the script {what}",
+   "parts": [
+    "what"
+   ],
+   "words": [
+    "what"
+   ]
+  },
+  {
+   "like": "^the same call already ran in this conversation: (.+)$",
+   "say": "the same step already ran in this conversation: {step}",
+   "parts": [
+    "step"
+   ]
+  },
+  {
+   "like": "^the same call may already have run in this conversation, its outcome is unknown: (.+)$",
+   "say": "the same step may already have run in this conversation, and how it ended is not known: {step}",
+   "parts": [
+    "step"
+   ]
+  },
+  {
+   "like": "^Your earlier reason for declining this permission: (.+)$",
+   "say": "your reason when you said no before: {reason}",
+   "parts": [
+    "reason"
+   ]
+  },
+  {
+   "like": "^the words under the cursor say: (.+)$",
+   "say": "the button says: {words}",
+   "parts": [
+    "words"
+   ]
+  },
+  {
+   "like": "^this step touches (.+); paying, transferring, sending or deleting is not undone by pressing back$",
+   "say": "this step touches {words}. Paying, transferring, sending or deleting is not undone by going back",
+   "parts": [
+    "words"
+   ]
+  },
+  {
+   "like": "^(.+) is a command to the machine, not an application$",
+   "say": "{name} is a command to the computer, not an app",
+   "parts": [
+    "name"
+   ]
+  },
+  {
+   "like": "^not in the address book: (.+)$",
+   "say": "not in your contacts: {who}",
+   "parts": [
+    "who"
+   ]
+  },
+  {
+   "like": "^(.+) is not in the address book$",
+   "say": "not in your contacts: {who}",
+   "parts": [
+    "who"
+   ]
+  },
+  {
+   "like": "^(.+) asks whether it may do this$",
+   "say": "{name} asks whether it may do this",
+   "parts": [
+    "name"
+   ]
+  },
+  {
+   "like": "^asked by another device \\((.+)\\)$",
+   "say": "asked by another device ({name})",
+   "parts": [
+    "name"
+   ]
+  }
+ ],
+ "labels": [
+  {
+   "like": "^Working on your goal: (.*)$",
+   "say": "Working on your goal: {title}",
+   "parts": [
+    "title"
+   ]
+  },
+  {
+   "like": "^Check-in: (.*)$",
+   "say": "Check-in: {title}",
+   "parts": [
+    "title"
+   ]
+  },
+  {
+   "like": "^Reminder: (.*)$",
+   "say": "Reminder: {title}",
+   "parts": [
+    "title"
+   ]
+  },
+  {
+   "like": "^Routine: (.*)$",
+   "say": "Routine: {title}",
+   "parts": [
+    "title"
+   ]
+  },
+  {
+   "like": "^New mail: (.*)$",
+   "say": "New mail: {title}",
+   "parts": [
+    "title"
+   ]
+  },
+  {
+   "like": "^Coming up: (.*)$",
+   "say": "Coming up: {title}",
+   "parts": [
+    "title"
+   ]
+  },
+  {
+   "like": "^Webhook: (.*)$",
+   "say": "Webhook: {title}",
+   "parts": [
+    "title"
+   ]
+  }
+ ],
+ "words": {
+  "{tool} is on your always-ask list": {
+   "de": "{tool} steht auf deiner Liste „Immer fragen“",
+   "ja": "{tool} は「常に聞く」リストに入っています",
+   "zh-Hans": "{tool} 在你的「总是询问」列表里"
+  },
+  "{tool} is on your always-allow list": {
+   "de": "{tool} steht auf deiner Liste „Immer erlauben“",
+   "ja": "{tool} は「常に許可」リストに入っています",
+   "zh-Hans": "{tool} 在你的「总是允许」列表里"
+  },
+  "{tool} is switched off in your settings": {
+   "de": "{tool} ist in deinen Einstellungen ausgeschaltet",
+   "ja": "{tool} は設定でオフになっています",
+   "zh-Hans": "{tool} 已在你的设置里关闭"
+  },
+  "private data was read earlier in this conversation, and {tool} could send it to {target}, which is not on your allowed list": {
+   "de": "in diesem Gespräch wurden zuvor private Daten gelesen, und {tool} könnte sie an {target} senden, das nicht auf deiner Liste erlaubter Ziele steht",
+   "ja": "この会話の早い段階で非公開のデータが読まれていて、{tool} がそれを {target} に送る可能性があります。その宛先は許可リストに入っていません",
+   "zh-Hans": "这段对话早些时候读取过私密数据，而 {tool} 可能把它发给 {target}，这个地址不在你的允许列表里"
+  },
+  "command looks dangerous: {what}": {
+   "de": "gefährlicher Befehl: {what}",
+   "ja": "危険なコマンド: {what}",
+   "zh-Hans": "危险命令：{what}"
+  },
+  "the script {what}": {
+   "de": "das Skript {what}",
+   "ja": "このスクリプトは{what}",
+   "zh-Hans": "脚本会{what}"
+  },
+  "the same step already ran in this conversation: {step}": {
+   "de": "derselbe Schritt lief in diesem Gespräch schon: {step}",
+   "ja": "同じ手順がこの会話ですでに実行されています：{step}",
+   "zh-Hans": "同样的步骤在这次对话里已经执行过：{step}"
+  },
+  "the same step may already have run in this conversation, and how it ended is not known: {step}": {
+   "de": "derselbe Schritt lief in diesem Gespräch vielleicht schon, sein Ergebnis ist unbekannt: {step}",
+   "ja": "同じ手順がこの会話ですでに実行された可能性があり、結果はわかりません：{step}",
+   "zh-Hans": "同样的步骤可能在这次对话里已经执行过，结果未知：{step}"
+  },
+  "your reason when you said no before: {reason}": {
+   "de": "dein Grund beim letzten Nein: {reason}",
+   "ja": "前回断ったときの理由：{reason}",
+   "zh-Hans": "你上次拒绝的理由：{reason}"
+  },
+  "the button says: {words}": {
+   "de": "auf der Schaltfläche steht: {words}",
+   "ja": "ボタンの表示：{words}",
+   "zh-Hans": "按钮上写着：{words}"
+  },
+  "this step touches {words}. Paying, transferring, sending or deleting is not undone by going back": {
+   "de": "dieser Schritt berührt {words}. Bezahlen, Überweisen, Senden oder Löschen lässt sich mit „Zurück“ nicht rückgängig machen",
+   "ja": "この手順は{words}に触れます。支払い、送金、送信、削除は「戻る」では取り消せません",
+   "zh-Hans": "这一步涉及{words}。付款、转账、发送或删除不能靠返回撤销"
+  },
+  "{name} is a command to the computer, not an app": {
+   "de": "{name} ist ein Befehl an den Rechner, keine App",
+   "ja": "{name} はコンピュータへのコマンドで、アプリではありません",
+   "zh-Hans": "{name} 是给电脑的命令，不是应用"
+  },
+  "not in your contacts: {who}": {
+   "de": "nicht in deinen Kontakten: {who}",
+   "ja": "連絡先にありません：{who}",
+   "zh-Hans": "不在你的通讯录里：{who}"
+  },
+  "{name} asks whether it may do this": {
+   "de": "{name} fragt, ob es das tun darf",
+   "ja": "{name} が実行してよいか確認しています",
+   "zh-Hans": "{name} 询问能否这样做"
+  },
+  "asked by another device ({name})": {
+   "de": "ein anderes Gerät hat darum gebeten ({name})",
+   "ja": "別のデバイスからの依頼です（{name}）",
+   "zh-Hans": "由另一台设备提出（{name}）"
+  },
+  "Working on your goal: {title}": {
+   "de": "Arbeitet an deinem Ziel: {title}",
+   "ja": "目標に取り組み中: {title}",
+   "zh-Hans": "推进目标：{title}"
+  },
+  "Check-in: {title}": {
+   "de": "Check-in: {title}",
+   "ja": "チェックイン: {title}",
+   "zh-Hans": "跟进：{title}"
+  },
+  "Reminder: {title}": {
+   "de": "Erinnerung: {title}",
+   "ja": "リマインダー: {title}",
+   "zh-Hans": "提醒：{title}"
+  },
+  "Routine: {title}": {
+   "de": "Routine: {title}",
+   "ja": "ルーティン: {title}",
+   "zh-Hans": "例程：{title}"
+  },
+  "New mail: {title}": {
+   "de": "Neue Mail: {title}",
+   "ja": "新しいメール: {title}",
+   "zh-Hans": "新邮件：{title}"
+  },
+  "Coming up: {title}": {
+   "de": "Steht an: {title}",
+   "ja": "もうすぐ: {title}",
+   "zh-Hans": "即将开始：{title}"
+  },
+  "Webhook: {title}": {
+   "de": "Webhook: {title}",
+   "ja": "Webhook: {title}",
+   "zh-Hans": "Webhook：{title}"
+  },
+  "Tidied memory": {
+   "de": "Gedächtnis aufgeräumt",
+   "ja": "記憶を整理しました",
+   "zh-Hans": "整理了记忆"
+  },
+  "recursive force delete": {
+   "de": "löscht Ordner samt Inhalt ohne Nachfrage",
+   "ja": "フォルダーを中身ごと強制削除",
+   "zh-Hans": "强制删除文件夹及其全部内容"
+  },
+  "privilege escalation (sudo)": {
+   "de": "verlangt Verwalterrechte (sudo)",
+   "ja": "管理者権限を使う（sudo）",
+   "zh-Hans": "使用管理员权限（sudo）"
+  },
+  "disk-level operation": {
+   "de": "greift direkt auf ein Laufwerk zu",
+   "ja": "ディスクを直接操作",
+   "zh-Hans": "直接操作磁盘"
+  },
+  "world-writable permissions": {
+   "de": "gibt Dateien für alle zum Schreiben frei",
+   "ja": "だれでも書き込めるようにする",
+   "zh-Hans": "让所有人都能写入文件"
+  },
+  "system-level command": {
+   "de": "greift ins System ein",
+   "ja": "システムを操作",
+   "zh-Hans": "系统级命令"
+  },
+  "force push": {
+   "de": "überschreibt fremde Stände mit git push",
+   "ja": "強制プッシュ",
+   "zh-Hans": "强制推送"
+  },
+  "deletes many files": {
+   "de": "löscht viele Dateien",
+   "ja": "多くのファイルを削除",
+   "zh-Hans": "删除大量文件"
+  },
+  "deletes files from a script": {
+   "de": "löscht Dateien aus einem Skript heraus",
+   "ja": "スクリプトでファイルを削除",
+   "zh-Hans": "用脚本删除文件"
+  },
+  "empties the trash": {
+   "de": "leert den Papierkorb",
+   "ja": "ゴミ箱を空にする",
+   "zh-Hans": "清空回收站"
+  },
+  "throws away unsaved work": {
+   "de": "verwirft ungespeicherte Arbeit",
+   "ja": "保存していない作業を破棄",
+   "zh-Hans": "丢弃未保存的改动"
+  },
+  "deletes a database": {
+   "de": "löscht eine Datenbank",
+   "ja": "データベースを削除",
+   "zh-Hans": "删除数据库"
+  },
+  "deletes every scheduled job": {
+   "de": "löscht alle geplanten Aufträge",
+   "ja": "予約ジョブをすべて削除",
+   "zh-Hans": "删除所有计划任务"
+  },
+  "touches Puck's own settings or secrets": {
+   "de": "fasst Pucks eigene Einstellungen oder Geheimnisse an",
+   "ja": "Puck 自身の設定や秘密情報に触れる",
+   "zh-Hans": "触碰 Puck 自身的设置或密钥"
+  },
+  "deletes a folder with everything in it": {
+   "de": "löscht einen Ordner mit allem darin",
+   "ja": "フォルダーを中身ごと削除",
+   "zh-Hans": "删除文件夹及其全部内容"
+  },
+  "deletes many files, or some outside Puck's own folder": {
+   "de": "löscht viele Dateien oder welche außerhalb von Pucks eigenem Ordner",
+   "ja": "多くのファイル、または Puck のフォルダーの外のファイルを削除",
+   "zh-Hans": "删除大量文件，或 Puck 自己文件夹之外的文件"
+  },
+  "deletes files you or a device put there": {
+   "de": "löscht Dateien, die du oder ein Gerät dort abgelegt hat",
+   "ja": "あなたやデバイスが置いたファイルを削除",
+   "zh-Hans": "删除你或某台设备放在那里的文件"
+  },
+  "deletes files outside Puck's own folder": {
+   "de": "löscht Dateien außerhalb von Pucks eigenem Ordner",
+   "ja": "Puck のフォルダーの外のファイルを削除",
+   "zh-Hans": "删除 Puck 自己文件夹之外的文件"
+  },
+  "runs what it downloads": {
+   "de": "führt aus, was es herunterlädt",
+   "ja": "ダウンロードしたものを実行",
+   "zh-Hans": "运行下载的内容"
+  },
+  "deletes files for good": {
+   "de": "löscht Dateien endgültig",
+   "ja": "ファイルを完全に削除",
+   "zh-Hans": "永久删除文件"
+  },
+  "it writes an instruction later work goes by, and something from outside was read in this conversation, or nobody started this run": {
+   "de": "es schreibt eine dauerhafte Anweisung, und in diesem Gespräch wurde etwas von außen gelesen oder niemand hat den Lauf gestartet",
+   "ja": "今後の作業が従う指示を書き込みます。この会話で外部の内容を読んだか、人が始めた作業ではありません",
+   "zh-Hans": "要写入以后会遵循的指令，而本对话读过外来内容，或者这次运行不是由人发起的"
+  },
+  "it looks something up": {
+   "de": "es schlägt etwas nach",
+   "ja": "何かを調べます",
+   "zh-Hans": "要查找一些内容"
+  },
+  "it creates or changes something": {
+   "de": "es legt etwas an oder ändert etwas",
+   "ja": "何かを作成または変更します",
+   "zh-Hans": "要新建或改动内容"
+  },
+  "it changes something that was there before": {
+   "de": "es ändert etwas, das schon da war",
+   "ja": "既にあるものを変更します",
+   "zh-Hans": "要改动已有的内容"
+  },
+  "it runs a command": {
+   "de": "es führt einen Befehl aus",
+   "ja": "コマンドを実行します",
+   "zh-Hans": "要运行一条命令"
+  },
+  "it uses a screen or another device": {
+   "de": "es bedient einen Bildschirm oder ein anderes Gerät",
+   "ja": "画面または別のデバイスを操作します",
+   "zh-Hans": "要操作屏幕或另一台设备"
+  },
+  "it can pass on private data": {
+   "de": "es kann private Daten weitergeben",
+   "ja": "個人データを渡す可能性があります",
+   "zh-Hans": "可能会把私密数据传出去"
+  },
+  "it sends or publishes in your name": {
+   "de": "es sendet oder veröffentlicht in deinem Namen",
+   "ja": "あなたの名前で送信または公開します",
+   "zh-Hans": "要以你的名义发送或发布"
+  },
+  "it buys or books": {
+   "de": "es kauft oder bucht",
+   "ja": "購入または予約します",
+   "zh-Hans": "要购买或预订"
+  },
+  "it deletes for good or can do damage": {
+   "de": "es löscht endgültig oder kann Schaden anrichten",
+   "ja": "完全に削除するか、損害を与える可能性があります",
+   "zh-Hans": "要永久删除，或可能造成损坏"
+  },
+  "an unknown destination": {
+   "de": "ein unbekanntes Ziel",
+   "ja": "不明な送信先",
+   "zh-Hans": "未知的地方"
+  },
+  "private data was read earlier in this conversation, and this address was not among what was read or written here: the agent put it together, so it could carry some of that data": {
+   "de": "in diesem Gespräch wurden private Daten gelesen, und diese Adresse kam hier nirgends vor: Puck hat sie selbst zusammengesetzt, sie könnte also etwas davon mitnehmen",
+   "ja": "この会話で個人データを読みましたが、このアドレスはどこにも出ていません。Puck が組み立てたもので、データの一部を含むおそれがあります",
+   "zh-Hans": "本对话读过私密数据，而这个地址从未在这里出现过：它是 Puck 自己拼出来的，可能带出其中一部分"
+  },
+  "another address from private sources was already opened in this task; which of several is opened can tell a stranger something too": {
+   "de": "in dieser Aufgabe wurde schon eine andere Adresse aus privaten Quellen geöffnet, und welche von mehreren geöffnet wird, kann Fremden auch etwas verraten",
+   "ja": "この作業では個人的な情報源の別のアドレスを既に開いています。どれを開くかだけでも他人に何かが伝わることがあります",
+   "zh-Hans": "这个任务已经打开过另一个来自私密来源的地址；打开哪一个，本身也可能向外人透露信息"
+  },
+  "opening this address may already do something in your name, such as confirming, signing in or signing off": {
+   "de": "schon das Öffnen dieser Adresse kann in deinem Namen etwas auslösen, etwa bestätigen, anmelden oder abmelden",
+   "ja": "このアドレスは開くだけで、確認、サインイン、登録解除などがあなたの名前で行われることがあります",
+   "zh-Hans": "仅打开这个地址就可能以你的名义做出操作，例如确认、登录或退订"
+  },
+  "this conversation read something that is only there when you ask for it, and this would keep some of it or hand it on": {
+   "de": "in diesem Gespräch wurde etwas gelesen, das es nur auf deine Nachfrage gibt, und hiermit würde etwas davon gespeichert oder weitergegeben",
+   "ja": "この会話では、あなたが頼んだときだけ読めるものを読みました。この操作はその一部を保存するか、ほかへ渡します",
+   "zh-Hans": "本对话读过只在你要求时才可读取的内容，这一步会把其中一部分保存下来或转交出去"
+  },
+  "reaches the network": {
+   "de": "greift auf das Netz zu",
+   "ja": "ネットワークに接続します",
+   "zh-Hans": "访问网络"
+  },
+  "starts other programs": {
+   "de": "startet andere Programme",
+   "ja": "ほかのプログラムを起動します",
+   "zh-Hans": "启动其他程序"
+  },
+  "reads environment variables": {
+   "de": "liest Umgebungsvariablen",
+   "ja": "環境変数を読み取ります",
+   "zh-Hans": "读取环境变量"
+  },
+  "loads code or modules by name": {
+   "de": "lädt Code nach, den man hier nicht sieht",
+   "ja": "ここに見えないコードを読み込みます",
+   "zh-Hans": "加载这里看不到的代码"
+  },
+  "deletes files": {
+   "de": "löscht Dateien",
+   "ja": "ファイルを削除します",
+   "zh-Hans": "删除文件"
+  },
+  "touches paths outside the workspace": {
+   "de": "greift auf Dateien außerhalb von Pucks eigenem Ordner zu",
+   "ja": "Puck 自身のフォルダの外にあるファイルに触れます",
+   "zh-Hans": "访问 Puck 自己文件夹之外的文件"
+  },
+  "closes the window": {
+   "de": "schließt das Fenster",
+   "ja": "ウィンドウを閉じます",
+   "zh-Hans": "关闭窗口"
+  },
+  "quits the application": {
+   "de": "beendet die App",
+   "ja": "アプリを終了します",
+   "zh-Hans": "退出应用"
+  },
+  "closes the tab or window": {
+   "de": "schließt den Tab oder das Fenster",
+   "ja": "タブまたはウィンドウを閉じます",
+   "zh-Hans": "关闭标签页或窗口"
+  },
+  "saves a file": {
+   "de": "speichert eine Datei",
+   "ja": "ファイルを保存します",
+   "zh-Hans": "保存文件"
+  },
+  "clears browsing data": {
+   "de": "löscht Browserdaten",
+   "ja": "閲覧データを消去します",
+   "zh-Hans": "清除浏览数据"
+  },
+  "a click with no `label`: the action has no useful audit description": {
+   "de": "Puck hat nicht gesagt, was es hier anklickt",
+   "ja": "Puck は何をクリックするかを示していません",
+   "zh-Hans": "Puck 没有说明这里点击的是什么"
+  },
+  "a tap with no `label`: the action has no useful audit description": {
+   "de": "Puck hat nicht gesagt, was es hier antippt",
+   "ja": "Puck は何をタップするかを示していません",
+   "zh-Hans": "Puck 没有说明这里轻点的是什么"
+  },
+  "replaces a file on that device": {
+   "de": "ersetzt eine Datei auf diesem Gerät",
+   "ja": "そのデバイスのファイルを置き換えます",
+   "zh-Hans": "替换那台设备上的一个文件"
+  },
+  "the device reported no element under the finger; the target cannot be verified from the screen": {
+   "de": "an dieser Stelle meldet das Gerät keine Schaltfläche, das Ziel lässt sich nicht prüfen",
+   "ja": "この位置にデバイスの要素が見つからず、対象を確認できません",
+   "zh-Hans": "设备在这个位置没有报告任何控件，无法核实目标"
+  },
+  "the screen reported no element under the pointer; the target cannot be verified from the screen": {
+   "de": "an dieser Stelle meldet der Bildschirm keine Schaltfläche, das Ziel lässt sich nicht prüfen",
+   "ja": "この位置に画面上の要素が見つからず、対象を確認できません",
+   "zh-Hans": "屏幕在这个位置没有报告任何控件，无法核实目标"
+  },
+  "the service itself asks this before it goes on": {
+   "de": "der Dienst fragt das selbst, bevor er weitermacht",
+   "ja": "続ける前にサービス自体が確認しています",
+   "zh-Hans": "服务本身在继续之前询问这一点"
+  },
+  "this replaces one of the built-in skills": {
+   "de": "das ersetzt eine der mitgelieferten Fähigkeiten",
+   "ja": "付属のスキルの一つを置き換えます",
+   "zh-Hans": "这会替换一个自带的技能"
+  },
+  "this types and submits in one step; the text goes out (a message, a search, an order) before anyone sees the screen": {
+   "de": "Puck schreibt und schickt in einem Schritt ab. Der Text geht hinaus, bevor jemand den Bildschirm sieht",
+   "ja": "入力と送信を一度に行います。誰かが画面を見る前にテキストが送られます",
+   "zh-Hans": "输入和提交在同一步完成，文字会在有人看到屏幕之前发出"
+  }
+ }
+}

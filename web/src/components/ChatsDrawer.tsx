@@ -1,11 +1,13 @@
 import { FileText, Home, MessageSquare, Monitor, MonitorSmartphone, Search, Settings, Smartphone, SquarePen, Terminal, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { useStore } from "../store";
+import { UnsentNote } from "./Unsent";
 import type { HubDevice, ThreadMeta } from "../types";
 import { chatTitle, intlLocale, useT } from "../i18n";
 import { cx } from "../util";
 import { useFocusTrap } from "./useFocusTrap";
+import { focusLost, useEscape } from "./useLayer";
 
 /**
  * The chats drawer the Android app slides in from the left: the agent's name, the main chat,
@@ -19,15 +21,14 @@ export function ChatsDrawer() {
   const open = state.drawer;
   const [query, setQuery] = useState("");
   const [confirm, setConfirm] = useState<string | null>(null);
-  const panel = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   useFocusTrap(panel, open);
 
+  useEscape(open, () => setDrawer(false));
+  // the row a question or a deletion took away had the focus: on to the chats that are left
   useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrawer(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, setDrawer]);
+    if (open && focusLost()) panel.current?.querySelector<HTMLElement>('[aria-current="true"], button')?.focus();
+  }, [open, state.threads]);
   useEffect(() => {
     if (!open) {
       setQuery("");
@@ -80,13 +81,13 @@ export function ChatsDrawer() {
   };
   const kindOf = (id: string) => state.hub?.devices.find((d) => d.id === id)?.kind ?? "phone";
 
-  const devicesLine = !hubOn ? t("Off") : othersOnline === 0 ? t("Only this one") : t("{n} online", { n: othersOnline });
+  const devicesLine = !hubOn ? t("Off") : othersOnline === 0 ? t("Only your server") : t("{n} online", { n: othersOnline });
 
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50">
       <div className="rise absolute inset-0 bg-black/40" onClick={() => setDrawer(false)} />
-      <nav ref={panel} role="dialog" aria-modal="true" aria-label={t("Chats")} className="drawer-in safe-top safe-bottom absolute inset-y-0 left-0 flex w-[82vw] max-w-[320px] flex-col bg-bg shadow-2xl">
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={t("Chats")} className="drawer-in safe-top safe-bottom absolute inset-y-0 left-0 flex w-[82vw] max-w-[320px] flex-col bg-bg shadow-2xl">
         <div className="px-5 pt-5 pb-2 text-[24px] font-bold leading-7 tracking-tight">{name}</div>
 
         {/* the main chat, Devices and the coding agents: rows, one tap away like a chat */}
@@ -151,7 +152,7 @@ export function ChatsDrawer() {
             <SquarePen size={20} />
           </button>
         </div>
-      </nav>
+      </div>
     </div>
   );
 }
@@ -161,6 +162,7 @@ function Row({ icon, label, detail, selected, onClick }: { icon: ReactNode; labe
     <button
       type="button"
       onClick={onClick}
+      aria-current={selected ? "true" : undefined}
       className={cx("mx-2 flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left", selected ? "bg-surface-2" : "hover:bg-surface-2/60")}
     >
       <span className="text-fg">{icon}</span>
@@ -190,14 +192,25 @@ function SideRow({
   onKeep: () => void;
 }) {
   const t = useT();
+  const title = chatTitle(thread.title);
+  const questionId = useId();
+  const bin = useRef<HTMLButtonElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  // the question takes the place of the button that was pressed, and gives it back
+  const asked = useRef(false);
+  useEffect(() => {
+    if (confirming) keep.current?.focus();
+    else if (asked.current) bin.current?.focus();
+    asked.current = confirming;
+  }, [confirming]);
   if (confirming) {
     return (
       <li className="mx-2 flex items-center gap-2 rounded-2xl bg-surface-2 px-3 py-2">
-        <span className="min-w-0 flex-1 truncate text-[13.5px]">{t("Delete this side chat and its history?")}</span>
-        <button type="button" onClick={onDelete} className="rounded-full bg-rose-500 px-3 py-1 text-[12.5px] font-semibold text-white">
+        <span id={questionId} className="min-w-0 flex-1 text-[13.5px]">{t("Delete “{title}” and its history?", { title })}</span>
+        <button type="button" onClick={onDelete} aria-describedby={questionId} className="rounded-full bg-rose-500 px-3 py-1 text-[12.5px] font-semibold text-white">
           {t("Delete")}
         </button>
-        <button type="button" onClick={onKeep} className="rounded-full px-2 py-1 text-[12.5px] text-muted">
+        <button ref={keep} type="button" onClick={onKeep} aria-describedby={questionId} className="rounded-full px-2 py-1 text-[12.5px] text-muted">
           {t("Keep")}
         </button>
       </li>
@@ -205,7 +218,7 @@ function SideRow({
   }
   return (
     <li className={cx("group mx-2 flex items-center gap-2 rounded-2xl px-3", selected ? "bg-surface-2" : "hover:bg-surface-2/60")}>
-      <button type="button" onClick={onPick} className="flex min-w-0 flex-1 items-center gap-2 py-2.5 text-left">
+      <button type="button" onClick={onPick} aria-current={selected ? "true" : undefined} className="flex min-w-0 flex-1 items-center gap-2 py-2.5 text-left">
         {thread.device ? (
           <span className="shrink-0 text-accent">{kind === "computer" ? <Monitor size={15} /> : <Smartphone size={15} />}</span>
         ) : thread.remote_from ? (
@@ -213,14 +226,26 @@ function SideRow({
         ) : null}
         {/* a chat started on another device of the account is a normal chat here (C8): no
             badge in the list — the turns written elsewhere carry their caption instead */}
-        <span className="min-w-0 flex-1 truncate text-[15px]">{chatTitle(thread.title)}</span>
-        {thread.busy && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-400" />}
+        <span className="min-w-0 flex-1 truncate text-[15px]">{title}</span>
+        <UnsentNote thread={thread.id} />
+        {thread.busy && <BusyDot />}
         <span className="shrink-0 text-[12px] text-muted">{relativeDay(thread.updated_at)}</span>
       </button>
-      <button type="button" aria-label={t("Delete")} onClick={onAskDelete} className="p-1.5 text-muted/70 opacity-70 hover:text-rose-500 focus:opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
+      <button ref={bin} type="button" aria-label={t("Delete “{title}”", { title })} onClick={onAskDelete} className="p-1.5 text-muted/70 opacity-70 hover:text-rose-500 focus:opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
         <Trash2 size={15} />
       </button>
     </li>
+  );
+}
+
+/** The dot of a chat that is working, with the words for it. */
+export function BusyDot() {
+  const t = useT();
+  return (
+    <>
+      <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-400" />
+      <span className="sr-only">{t("Running now")}</span>
+    </>
   );
 }
 

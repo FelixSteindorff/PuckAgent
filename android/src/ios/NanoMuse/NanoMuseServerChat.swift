@@ -136,6 +136,108 @@ final class NanoMuseServerChat {
         }
     }
 
+    /// The chat is on the screen: a recording made in it finds it again.
+    func opened(_ vm: AIChatViewModel) { register(vm) }
+
+    /// A recording becomes the person's message in its chat. When this returns it is stored with
+    /// the chat, and the file it was recorded into is no longer needed.
+    func speak(_ recording: URL, seconds: Double, chat key: String) async throws {
+        guard let vm = chats.values.compactMap(\.vm).first(where: { $0.nmSessionKey == key }) else {
+            throw NanoMuseVoiceNotStored()
+        }
+        let draft = vm.nmSessionKey
+        await vm.ensureSession()
+        if draft != vm.nmSessionKey { vm.nmRebind(from: draft, to: vm.nmSessionKey) }
+        guard let session = vm.sessionId else { throw NanoMuseVoiceNotStored() }
+        if !vm.isProcessing { outbox.forget(session: session, failedOnly: true) }
+        let stopsBefore = stops(session)
+        let folder = AIChatViewModel.minisUploadsDir(for: session)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = "voice-\(Int(Date().timeIntervalSince1970 * 1000)).wav"
+        let to = folder.appendingPathComponent(name)
+        try FileManager.default.copyItem(at: recording, to: to)
+        let sha = try await Task.detached(priority: .userInitiated) {
+            SHA256.hash(data: try Data(contentsOf: to, options: .mappedIfSafe)).map { String(format: "%02x", $0) }.joined()
+        }.value
+        var note = NanoMuseVoiceNote(path: NanoMuseVoiceNote.folder + name, seconds: seconds, sha: sha)
+
+        let line = ChatMessage(role: .user, content: "")
+        line.nmVoice = note
+        replies[session]?.split()
+        vm.messages.append(line)
+        vm.scrollToBottomSignal.send()
+        await replies[session]?.store()
+        let before = vm.agentHistory.count
+        await vm.nmRecord([AgentMessage(role: .user, parts: [.text(note.row)])])
+        guard vm.agentHistory.count > before, let id = vm.agentHistory[before...].last(where: { $0.role == .user })?.dbMessageId else {
+            vm.messages.removeAll { $0 === line }
+            try? FileManager.default.removeItem(at: to)
+            throw NanoMuseVoiceNotStored()
+        }
+        note.mid = id.lowercased()
+        line.nmVoice = note
+        await enter(row: id, again: false, stops: stopsBefore)
+        guard outbox.message(note.mid) != nil else { return } // stopped before it was ready
+        // From here on it goes its way without the recorder waiting for it.
+        if vm.isProcessing { Task { @MainActor in await deliver(session) } } else { begin(vm) }
+    }
+
+    /// The same voice message once more, from the message itself.
+    func again(voice mid: String) {
+        Task { @MainActor in
+            guard let (row, _) = await NanoMuseVoiceRows.find(mid), let vm = chat(row.sessionId) else { return }
+            let stopsBefore = stops(row.sessionId)
+            await NanoMuseVoiceRows.change(mid) { $0.code = "" }
+            await enter(row: row.id, again: true, stops: stopsBefore)
+            if vm.isProcessing { await deliver(row.sessionId) } else { begin(vm) }
+        }
+    }
+
+    /// A voice message changed in the store: the open chats show it.
+    func show(_ note: NanoMuseVoiceNote, session: String) {
+        for vm in chats.values.compactMap(\.vm) where vm.sessionId == session {
+            if let at = vm.agentHistory.firstIndex(where: { $0.dbMessageId?.lowercased() == note.mid }) {
+                vm.agentHistory[at].parts = [.text(note.row)]
+            }
+            guard let line = vm.messages.first(where: { $0.nmVoice?.mid == note.mid }) else { continue }
+            line.nmVoice = note
+            line.content = note.words
+            NotificationCenter.default.post(name: .minisUserAttachmentsMounted, object: line.id)
+        }
+    }
+
+    /// It is no longer on its way: the message says so.
+    private func settled(voice mid: String) {
+        Task { @MainActor in
+            if let (row, note) = await NanoMuseVoiceRows.find(mid) { show(note, session: row.sessionId) }
+        }
+    }
+
+    /// Whether this voice message still waits for its words.
+    func hearing(_ mid: String) -> Bool { outbox.message(mid)?.open == true }
+
+    /// One piece of a text as sound, and how many pieces there are (`voice.speak`).
+    /// `voice` and `speed` try another choice than the server's.
+    func voice(_ text: String, part: Int, language: String, voice: String? = nil, speed: Double? = nil) async throws -> (parts: Int, sound: Data) {
+        guard let server else { throw NanoMuseVoiceFailure(code: "unreachable") }
+        do {
+            var args: [String: Any] = ["text": text, "part": part, "language": language]
+            args["voice"] = voice
+            args["speed"] = speed
+            let reply = try await NanoMuseHub.shared.call(to: server.id, action: "voice.speak", args: args, timeout: 75)
+            return (reply["parts"] as? Int ?? 0, (reply["audio"] as? String).flatMap { Data(base64Encoded: $0) } ?? Data())
+        } catch let error as HubError {
+            throw NanoMuseVoiceFailure(error)
+        }
+    }
+
+    /// The recording goes, here and on every device; its words stay.
+    func deleteRecording(_ mid: String) async throws {
+        guard let server else { throw NanoMuseVoiceFailure(code: "unreachable") }
+        _ = try await NanoMuseHub.shared.call(to: server.id, action: "voice.delete", args: ["mid": mid], timeout: 30)
+        await NanoMuseVoiceRows.removeRecording(mid)
+    }
+
     /// *Retry*, *Resume* and asking an older message again.
     func again(_ vm: AIChatViewModel, asked: Bool) {
         guard !vm.isProcessing, let session = vm.sessionId else { return }
@@ -174,6 +276,8 @@ final class NanoMuseServerChat {
     func loaded(_ vm: AIChatViewModel) {
         guard let session = vm.sessionId, !vm.isProcessing else { return }
         register(vm)
+        // Words that came while the chat was being read are in the store and not in the chat.
+        for note in vm.messages.compactMap(\.nmVoice) where note.words.isEmpty { settled(voice: note.mid) }
         if outbox.open(in: session, account: account).contains(where: { !$0.stop }) {
             begin(vm)
         } else if let failed = outbox.messages.last(where: { $0.session == session && $0.account == account && !$0.open }),
@@ -278,6 +382,7 @@ final class NanoMuseServerChat {
                     state = try await first(message, on: server, reply: reply)
                     continue
                 }
+                await heard(message, known["heard"])
                 switch NanoMuseServerOutbox.next(for: message, state: known["state"] as? String ?? "unknown", attempt: known["attempt"] as? Int ?? 0) {
                 case .send:
                     state = try await send(message, to: server, reply: reply)
@@ -286,7 +391,11 @@ final class NanoMuseServerChat {
                     reply.open()
                     if message.stage != .accepted { change(mid) { $0.stage = .accepted } }
                     let connection = NanoMuseHub.shared.connectionScope()
-                    state = try await call(server, "chat.watch", ["mid": mid], timeout: 660, reply: reply) { body in
+                    state = try await call(server, "chat.watch", ["mid": mid], timeout: 660, reply: reply) { [weak self] body in
+                        if body["stage"] as? String == "heard" {
+                            Task { @MainActor in await self?.heard(message, body) }
+                            return
+                        }
                         reply.apply(body, from: server, connection: connection)
                     }
                     misses = 0
@@ -310,6 +419,12 @@ final class NanoMuseServerChat {
             }
         }
         return .done
+    }
+
+    /// What was recognised in a voice message goes into its row, or why nothing was.
+    private func heard(_ message: NanoMuseServerOutbox.Message, _ body: Any?) async {
+        guard message.files.first?.voice != nil, let body = body as? [String: Any] else { return }
+        await NanoMuseVoiceRows.change(message.mid) { _ = $0.take(heard: body) }
     }
 
     /// What the server knows of the message; a message that never left is simply unknown.
@@ -379,15 +494,19 @@ final class NanoMuseServerChat {
         switch state {
         case "completed":
             let answer = (outcome["mid"] as? String ?? "").lowercased()
+            let spoken = message.files.first?.voice != nil, personal = outcome["stays_here"] as? Bool == true
+            NanoMuseSync.shared.learnPictures(outcome["pictures"], of: answer)
             if !answer.isEmpty, await ChatStore.shared.loadSingleMessage(id: answer) != nil {
                 // Two messages of one run have one answer, and the sync may have been faster.
-                reply.answered("")
+                reply.answered("", mid: answer)
+                reply.readAloud(text, mid: answer, spoken: spoken, personal: personal)
             } else {
                 let row = await NanoMuseSync.shared.prepareAnswer(
                     mid: answer, text: text, attachments: outcome["attachments"] as? [[String: Any]] ?? [], session: message.session
                 )
                 guard !reply.stopped else { return .stopped }
-                reply.answered(row.text)
+                reply.answered(row.text, mid: row.mid)
+                reply.readAloud(text, mid: row.mid, spoken: spoken, personal: personal)
                 await reply.store()
                 if await NanoMuseSync.shared.writeAnswer(row, session: message.session) { reply.remember(answer: row.mid, text: row.text) }
             }
@@ -400,11 +519,14 @@ final class NanoMuseServerChat {
         case "cancelled":
             outbox.remove(message.mid)
             save()
+            if message.files.first?.voice != nil { settled(voice: message.mid) }
             reply.stop()
             await reply.store()
             return .done
         default:
-            fail(message, Self.explain(state: state, code: outcome["error"] as? String ?? "", text: text), reply: reply)
+            let code = outcome["error"] as? String ?? ""
+            if code.hasPrefix("voice_") { await NanoMuseVoiceRows.change(message.mid) { if $0.words.isEmpty { $0.code = String(code.dropFirst(6)) } } }
+            fail(message, Self.explain(state: state, code: code, text: text), reply: reply)
             await reply.store()
             return .done
         }
@@ -415,6 +537,7 @@ final class NanoMuseServerChat {
             $0.stage = .failed
             $0.reason = reason
         }
+        if message.files.first?.voice != nil { settled(voice: message.mid) }
         reply.failed(reason)
     }
 
@@ -443,6 +566,7 @@ final class NanoMuseServerChat {
                 case .drop:
                     stopped(mid)
                 case .finish:
+                    await heard(message, known["heard"])
                     // In the store by way of the sync: nothing is left to do.
                     if let mid = known["mid"] as? String, await ChatStore.shared.loadSingleMessage(id: mid.lowercased()) != nil {
                         outbox.remove(message.mid)
@@ -491,14 +615,21 @@ final class NanoMuseServerChat {
     /// `stops` is the count from when the person sent it: after a later stop it stays out.
     private func enter(row id: String, again: Bool, stops before: Int) async {
         guard let row = await ChatStore.shared.loadSingleMessage(id: id), stops(row.sessionId) == before else { return }
-        let (text, paths) = NanoMuseUserRow.read(row.parts)
-        guard !text.isEmpty || !paths.isEmpty else { return }
+        let voice = NanoMuseVoiceNote(row)
+        let (words, paths) = NanoMuseUserRow.read(row.parts)
+        guard !words.isEmpty || !paths.isEmpty else { return }
+        // Of a voice message the server gets the recording; the words are its own.
+        let text = voice == nil ? words : ""
         let mid = row.id.lowercased()
         var message = NanoMuseServerOutbox.Message(
             mid: mid, account: account, session: row.sessionId, text: text,
             files: paths.map { NanoMuseServerOutbox.File(name: ($0 as NSString).lastPathComponent, path: $0) },
             language: NanoMuseLocale.tag, createdAt: row.createdAt
         )
+        if let voice {
+            message.files = [NanoMuseServerOutbox.File(name: voice.name, path: voice.path, sha256: voice.sha.isEmpty ? nil : voice.sha,
+                                                       mime: NanoMuseVoiceNote.mime, voice: voice.seconds)]
+        }
         if let before = outbox.message(mid) {
             message.files = before.files
             message.server = before.server
@@ -516,6 +647,11 @@ final class NanoMuseServerChat {
         var out: [[String: Any]] = []
         for (at, file) in message.files.enumerated() {
             let session = message.session
+            // A recording that is not on this phone any more: the server has its words.
+            if let seconds = file.voice, let sha = file.sha256, NanoMuseSync.resolveLocalMediaURL(file.path, sessionId: session) == nil {
+                out.append(["name": file.name, "mime": NanoMuseVoiceNote.mime, "size": file.size ?? 0, "sha256": sha, "voice": true, "seconds": seconds])
+                continue
+            }
             let ready = try await Task.detached(priority: .userInitiated) { () -> (NanoMuseUserRow.Payload, String) in
                 let payload = try NanoMuseUserRow.payload(path: file.path, session: session)
                 return (payload, SHA256.hash(data: payload.data).map { String(format: "%02x", $0) }.joined())
@@ -532,7 +668,12 @@ final class NanoMuseServerChat {
                 $0.files[at].mime = payload.mime
                 $0.files[at].size = payload.data.count
             }
-            out.append(["name": payload.name, "mime": payload.mime, "size": payload.data.count, "sha256": sha])
+            var entry: [String: Any] = ["name": payload.name, "mime": payload.mime, "size": payload.data.count, "sha256": sha]
+            if let seconds = file.voice {
+                entry["voice"] = true
+                entry["seconds"] = seconds
+            }
+            out.append(entry)
         }
         return out
     }
@@ -558,7 +699,9 @@ final class NanoMuseServerChat {
 
     nonisolated static func explain(state: String, code: String, text: String) -> String {
         if state == "interrupted" { return AppLocalized("Puck Server was restarted while it worked on this. Nothing is running any more; Retry asks again.") }
+        if code.hasPrefix("voice_") { return NanoMuseVoiceNote.reason(String(code.dropFirst(6))) }
         switch code {
+        case "no_recogniser": return NanoMuseVoiceNote.reason("none")
         case "no_model": return AppLocalized("Puck Server has no model yet. Set one up there, then tap Retry.")
         case "file_missing", "file_too_large": return AppLocalized("Puck Server could not take one of the files.")
         case "unknown_action": return AppLocalized("Puck Server is too old for this app. Update it, then tap Retry.")
@@ -583,4 +726,9 @@ final class NanoMuseServerChat {
         guard let data = try? JSONEncoder().encode(outbox) else { return }
         try? data.write(to: Self.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
+}
+
+/// The chat could not take the recording; it is kept.
+struct NanoMuseVoiceNotStored: LocalizedError {
+    var errorDescription: String? { AppLocalized("The chat could not take it.") }
 }

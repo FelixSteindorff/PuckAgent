@@ -4,9 +4,7 @@ import {
   Bell,
   Box,
   Brain,
-  Check,
   ChevronRight,
-  Clapperboard,
   Cloud,
   Code2,
   DatabaseZap,
@@ -15,14 +13,13 @@ import {
   LogOut,
   MessageSquare,
   MessageSquareWarning,
+  Mic,
   Monitor,
   Moon,
   Palette,
   Plug,
   Puzzle,
   Search,
-  Shield,
-  ShieldAlert,
   ShieldCheck,
   Smile,
   Sparkles,
@@ -31,6 +28,7 @@ import {
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { androidApp, keepRunningStatus, type KeepRunningStatus } from "../android";
+import { forgetWritten } from "../drafts";
 import { api, setToken } from "../api";
 import { DRAGON } from "../avatars";
 import { desktopBridge, isDesktopApp } from "../desktop";
@@ -42,41 +40,24 @@ import { AVATAR_COLORS } from "../components/AvatarPicker";
 import { IdentityForm, identityBody, identityOf, type Identity } from "../components/IdentityForm";
 import { PageBar } from "../components/BackBar";
 import { CommunityNotice } from "../components/CommunityNotice";
+import { DeviceVersions, puckLabel } from "../components/PuckVersion";
 import { DataControls, PRIVACY_URL } from "../components/DataControls";
-import { getLocale, LOCALES, setLocaleSetting, useLocaleSetting, useT } from "../i18n";
-import { has, regionOf, unavailableLine, useProviders } from "../providers";
+import { LOCALES, setLocaleSetting, useLocaleSetting, useT } from "../i18n";
 import { isMainland, ownKeyWay } from "../region";
 import { setThemeSetting, useThemeSetting } from "../theme";
-import { disablePush, enablePush, pushState, type PushState } from "../push";
+import { disablePush, enablePush, isPhone, pushState, type PushState } from "../push";
 import { useStore } from "../store";
-import type { Proactivity, PushInfo, UpdateView } from "../types";
+import type { Proactivity, PushInfo, SettingsView, UpdateView } from "../types";
 import { MuseCaption, MuseCard, MuseDivider, MuseRow } from "../components/MuseList";
+import { ConfirmSettings } from "../components/ConfirmSettings";
+import { ALWAYS_ASKED, SAFETY_LEVELS } from "../safety";
 import { useWide } from "../useWide";
 import { cx, relativeTime } from "../util";
+import { feedPace } from "../components/FeedDiscovery";
 import { Toggle } from "../components/Form";
+import { VoiceSettings } from "../components/VoiceSettings";
 
 const settingsInput = "w-full rounded-2xl bg-surface-2 px-3.5 py-2.5 outline-none focus:ring-2 focus:ring-accent/40";
-
-const MODES: Array<{ id: "ask" | "strict" | "unattended_local"; title: string; text: string; icon: ReactNode }> = [
-  {
-    id: "ask",
-    title: "Balanced",
-    text: "Browse, read and write files freely; stop for anything hard to undo: email, purchases, shell commands.",
-    icon: <ShieldCheck size={18} />,
-  },
-  {
-    id: "strict",
-    title: "Cautious",
-    text: "Also ask before moderate actions like fetching web pages or writing files.",
-    icon: <Shield size={18} />,
-  },
-  {
-    id: "unattended_local",
-    title: "Unattended",
-    text: "No permission cards or questions. Only sign-in or verification on this device can prompt you to take over. Steps that lack permission are skipped and explained.",
-    icon: <ShieldAlert size={18} />,
-  },
-];
 
 export function SettingsScreen() {
   const { state, refreshSettings, setTab, toast } = useStore();
@@ -159,6 +140,7 @@ export function SettingsScreen() {
     { id: "notifications", title: t("Notifications") },
     ...(keepRunningStatus() ? [{ id: "keep-running" as const, title: t("Keep it running") }] : []),
     { id: "model", title: t("Model") },
+    ...(s?.voice ? [{ id: "voice" as const, title: t("Voice messages") }] : []),
     { id: "appearance", title: t("Appearance") },
     ...(isDesktopApp() ? [{ id: "desktop" as const, title: t("Desktop app") }] : []),
     { id: "data", title: t("Data controls") },
@@ -341,42 +323,35 @@ export function SettingsScreen() {
         {/* Sentinel */}
         {show("sentinel") && (
         <Section title={t("Safety · Sentinel")} id="sentinel" plain={!wide}>
-          <p className="text-[13px] text-muted -mt-1">
-            {t("A separate gatekeeper reviews every action. Pick how often it should check in with you.")}
-          </p>
-          <div className="space-y-2">
-            {MODES.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => void update({ sentinel_mode: m.id })}
-                aria-pressed={s?.sentinel.mode === m.id}
+          <fieldset className="space-y-2" aria-describedby="safety-always">
+            <legend className="mb-2 text-[15px] font-medium">{t("How often should Puck ask?")}</legend>
+            {SAFETY_LEVELS.map((level) => (
+              <label
+                key={level.mode}
                 className={cx(
-                  "w-full text-left rounded-2xl border px-3.5 py-3 flex items-start gap-3 transition",
-                  s?.sentinel.mode === m.id ? "border-accent bg-accent/8" : "border-border",
+                  "flex w-full items-start gap-3 rounded-2xl border px-3.5 py-3",
+                  s?.sentinel.mode === level.mode ? "border-accent bg-accent/8" : "border-border",
                 )}
               >
-                <div className="mt-0.5 text-accent">{m.icon}</div>
-                <div className="flex-1">
-                  <div className="font-medium text-[14.5px]">{t(m.title)}</div>
-                  <div className="text-[12.5px] text-muted leading-snug mt-0.5">{t(m.text)}</div>
-                </div>
-                {s?.sentinel.mode === m.id && <Check size={18} className="text-accent mt-0.5" />}
-              </button>
+                <input
+                  type="radio"
+                  name="safety-level"
+                  checked={s?.sentinel.mode === level.mode}
+                  onChange={() => void update({ sentinel_mode: level.mode })}
+                  aria-labelledby={`safety-${level.mode}`}
+                  aria-describedby={`safety-${level.mode}-text`}
+                  className="mt-1"
+                />
+                <span className="flex-1">
+                  <span id={`safety-${level.mode}`} className="block text-[14.5px] font-medium">{t(level.title)}</span>
+                  <span id={`safety-${level.mode}-text`} className="mt-0.5 block text-[12.5px] leading-snug text-muted">{t(level.text)}</span>
+                </span>
+              </label>
             ))}
-          </div>
-          {s?.sentinel.mode === "auto" && (
-            <p className="text-[12.5px] text-muted">{t("Current setting: Hands-off (from the runtime configuration).")}</p>
-          )}
-          {s?.sentinel.mode === "unattended" && (
-            <p className="text-[12.5px] text-muted">{t("Select Unattended again to allow first-use actions.")}</p>
-          )}
-          {s && s.sentinel.mode !== "unattended" && s.sentinel.mode !== "unattended_local" && (
-            <div className="text-[12.5px] text-muted leading-relaxed">
-              {t("Always asks before: {tools}.", { tools: s.sentinel.always_ask_tools.map((tool) => t(tool)).join(", ") || t("none") })}{" "}
-              {s.sentinel.taint_tracking && t("After reading private data, new network destinations need approval.")}
-            </div>
-          )}
+          </fieldset>
+          <p id="safety-always" className="text-[12.5px] leading-relaxed text-muted">{t(ALWAYS_ASKED)}</p>
+          <p className="text-[12.5px] leading-relaxed text-muted">{t("The setting holds for every device of yours. Only you can change it, Puck cannot.")}</p>
+          <ConfirmSettings />
           {s?.sandbox && (
             <div className="flex items-start gap-2.5 rounded-2xl bg-surface-2/60 px-3.5 py-2.5 text-[12.5px] leading-snug">
               <Box size={15} className={cx("shrink-0 mt-[2px]", s.sandbox.active ? "text-emerald-500" : "text-muted")} />
@@ -395,6 +370,7 @@ export function SettingsScreen() {
               </div>
             </div>
           )}
+          {s?.network && s.network.state !== "none" && <CommandsAndTheNetwork network={s.network} />}
         </Section>
         )}
 
@@ -433,7 +409,15 @@ export function SettingsScreen() {
         {/* Notifications */}
         {show("notifications") && (
         <Section title={t("Notifications")} id="notifications" plain={!wide}>
-          {androidApp() ? <PhoneAppSettings name={state.profile?.name ?? "Puck"} /> : <PushSettings name={state.profile?.name ?? "Puck"} />}
+          {androidApp() ? <PhoneAppSettings name={state.profile?.name ?? "Puck"} /> : isDesktopApp() ? <DesktopNotifications name={state.profile?.name ?? "Puck"} /> : <PushSettings name={state.profile?.name ?? "Puck"} />}
+          {s?.notify_mail_text !== undefined && (
+            <Toggle
+              label={t("Beginning of a mail's text in the notification")}
+              hint={t("When Puck asks whether to send a mail, an iPhone or Apple Watch reads how it begins, and that part passes through Apple in readable form.")}
+              checked={s.notify_mail_text}
+              onChange={(v) => void update({ notify_mail_text: v })}
+            />
+          )}
         </Section>
         )}
 
@@ -448,7 +432,7 @@ export function SettingsScreen() {
         {show("model") && (
         <Section title={t("Model")} id="model" plain={!wide}>
           {s && (
-            <button type="button" onClick={() => setTab("connections")} className="w-full text-[13.5px] flex items-center justify-between">
+            <button type="button" onClick={() => setTab("models")} className="w-full text-[13.5px] flex items-center justify-between">
               <span className="text-muted">{t("Provider / model")}</span>
               <span className="font-mono text-[12.5px] flex items-center gap-1">
                 {s.llm.model} <ChevronRight size={14} className="text-muted" />
@@ -469,6 +453,13 @@ export function SettingsScreen() {
               {t("E-mail, calendar, browser, MCP servers")} <ChevronRight size={14} />
             </span>
           </button>
+        </Section>
+        )}
+
+        {/* Voice messages: absent from a server before them */}
+        {s?.voice && show("voice") && (
+        <Section title={t("Voice messages")} id="voice" plain={!wide}>
+          <VoiceSettings voice={s.voice} onKeep={(days) => void update({ voice_keep_days: days })} onModels={() => setTab("models")} />
         </Section>
         )}
 
@@ -563,7 +554,7 @@ export function SettingsScreen() {
         <Section title={t("Developer")} id="developer" plain={!wide}>
           <Toggle
             label={t("Developer tools")}
-            hint={t("The Coding screen (Cursor, Codex and the other coding agents on this computer) in the sidebar, and the runtime's address below. This device only.")}
+            hint={t("The Coding screen (Cursor, Codex and the other coding agents on your server) in the sidebar, and the runtime's address below. This device only.")}
             checked={developer}
             onChange={setDeveloperTools}
           />
@@ -590,7 +581,8 @@ export function SettingsScreen() {
         {show("about") && (
         <Section title={t("About")} id="about" plain={!wide}>
           <CommunityNotice />
-          <VersionRows installed={state.version} release={release} checking={checking} onCheck={() => void checkRelease(true)} />
+          <VersionRows installed={puckLabel({ version: state.version, build: state.build }, t)} base={state.base} release={release} checking={checking} onCheck={() => void checkRelease(true)} />
+          <DeviceVersions devices={state.hub?.devices ?? []} builds={state.builds} />
           <div className="text-[13px] text-muted space-y-1">
             {s && <div className="break-all">{t("Data:")} {s.data_dir}</div>}
             {s && <div className="break-all">{t("Workspace:")} {s.agent.workspace}</div>}
@@ -601,6 +593,7 @@ export function SettingsScreen() {
             onClick={() => {
               const phone = androidApp();
               if (phone) {
+                forgetWritten();
                 phone.disconnect();
                 return;
               }
@@ -619,8 +612,8 @@ export function SettingsScreen() {
   );
 }
 
-type SectionId = "who" | "sentinel" | "proactivity" | "notifications" | "keep-running" | "model" | "appearance" | "desktop" | "data" | "developer" | "about";
-const SECTION_IDS: SectionId[] = ["who", "sentinel", "proactivity", "notifications", "keep-running", "model", "appearance", "desktop", "data", "developer", "about"];
+type SectionId = "who" | "sentinel" | "proactivity" | "notifications" | "keep-running" | "model" | "voice" | "appearance" | "desktop" | "data" | "developer" | "about";
+const SECTION_IDS: SectionId[] = ["who", "sentinel", "proactivity", "notifications", "keep-running", "model", "voice", "appearance", "desktop", "data", "developer", "about"];
 
 /**
  * The Version card (contract C2): the installed release, and the latest one as the runtime
@@ -628,7 +621,44 @@ const SECTION_IDS: SectionId[] = ["who", "sentinel", "proactivity", "notificatio
  * not check" with a try again. Permanent: both lines are there whatever the answer. A phone
  * shell checks on its own, so the latest line says so instead.
  */
-function VersionRows({ installed, release, checking, onCheck }: { installed: string; release: UpdateView | null; checking: boolean; onCheck: () => void }) {
+/** Whether commands reach the home network, as the server's container has it, and what to do. */
+function CommandsAndTheNetwork({ network }: { network: NonNullable<SettingsView["network"]> }) {
+  const t = useT();
+  const { state, problem, may_reach: released, ignored } = network;
+  const title =
+    state === "on"
+      ? t("Commands stay out of your home network")
+      : state === "failed"
+        ? t("No command runs at the moment")
+        : t("Commands can reach your home network");
+  return (
+    <div className="flex items-start gap-2.5 rounded-2xl bg-surface-2/60 px-3.5 py-2.5 text-[12.5px] leading-snug">
+      <Box size={15} aria-hidden="true" className={cx("shrink-0 mt-[2px]", state === "on" ? "text-emerald-500" : "text-muted")} />
+      <div className="min-w-0 break-words">
+        <div className="font-medium text-fg">{title}</div>
+        <div className="text-muted mt-0.5">
+          {state === "on" && t("They reach the internet, and no device, router or server in your network.")}
+          {state === "open" &&
+            t("This installation is from before the rule. To keep commands on the internet only, write guard_commands = true under [network] in config.toml on your server and restart Puck.")}
+          {state === "off" && t("You decided it this way: guard_commands = false in config.toml on your server.")}
+          {state === "failed" &&
+            t("The rules that keep commands out of your home network could not be set. The container needs the rights NET_ADMIN and SETPCAP, as in server/docker-compose.yml.")}
+        </div>
+        {state === "failed" && problem && <div className="text-muted mt-0.5">{problem}</div>}
+        {state === "on" && released.length > 0 && (
+          <div className="text-muted mt-0.5">{t("Released in your network: {places}", { places: released.join(", ") })}</div>
+        )}
+        {ignored.length > 0 && (
+          <div className="text-muted mt-0.5">
+            {t("Not understood under commands_may_reach, which takes addresses and no names: {places}", { places: ignored.join(", ") })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function VersionRows({ installed, base, release, checking, onCheck }: { installed: string; base?: string; release: UpdateView | null; checking: boolean; onCheck: () => void }) {
   const t = useT();
   const phone = Boolean(androidApp());
   const checkNow = (
@@ -654,7 +684,8 @@ function VersionRows({ installed, release, checking, onCheck }: { installed: str
   else latest = <>{t("Could not check")} · {checkNow}</>;
   return (
     <div className="rounded-2xl bg-surface-2/60 px-3.5 py-2.5 text-[13px]">
-      <div className="font-medium">{t("Puck {version}", { version: installed })}</div>
+      <div className="font-medium">{installed}</div>
+      {base && <div className="mt-0.5 text-muted">{t("Based on {base}", { base })}</div>}
       <div className="mt-0.5 text-muted">{latest}</div>
       {!phone && release?.latest && release.newer && <div className="mt-1 text-[12px] text-muted">{t("To update: pip install -U nanomuse, pull the new image, or use the desktop app's Update.")}</div>}
       {!phone && release?.checked_at && <div className="mt-1 text-[12px] text-muted">{t("Checked {when}", { when: relativeTime(release.checked_at) })}</div>}
@@ -684,15 +715,13 @@ function SettingsHome({
   const t = useT();
   const s = state.settings;
   const hub = state.hub;
-  // what the configured providers cover (contract C11), from the runtime; null on an older one
-  const providers = useProviders();
   const name = state.profile?.name ?? "Puck";
   const themeSetting = useThemeSetting();
   const others = hub?.devices.filter((d) => !d.this && d.kind !== "web") ?? [];
   const computers = others.filter((d) => d.kind === "computer");
   const coding = others.filter((d) => d.online && d.actions?.includes("coding.sessions"));
-  const mode = s?.sentinel.mode;
-  const modeLabel = mode === "ask" ? t("Balanced") : mode === "strict" ? t("Cautious") : mode === "unattended" || mode === "unattended_local" ? t("Unattended") : mode === "auto" ? t("Hands-off") : "";
+  const safety = SAFETY_LEVELS.find((level) => level.mode === s?.sentinel.mode);
+  const modeLabel = safety ? t(safety.title) : "";
   const level = state.profile?.proactivity ?? "default";
   const levelLabel = level === "off" ? t("Off") : level === "low" ? t("Low") : level === "high" ? t("High") : t("Default");
   const themeLabel = themeSetting === "dark" ? t("Dark") : themeSetting === "light" ? t("Light") : t("Follow the system");
@@ -762,7 +791,7 @@ function SettingsHome({
       <div className="flex-1 overflow-y-auto pb-8 pt-2">
         {/* the model: where Muse's plan card stands */}
         <MuseCard className="mb-3">
-          <button type="button" onClick={() => setTab("connections")} className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-surface-2/60">
+          <button type="button" onClick={() => setTab("models")} className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-surface-2/60">
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[16px] font-medium leading-[21px]">{s?.llm.model || t("No model yet")}</span>
               <span className="mt-0.5 block truncate text-[12.5px] leading-4 text-muted">
@@ -773,19 +802,6 @@ function SettingsHome({
           </button>
           <MuseDivider />
           <MuseRow icon={<Cloud size={22} />} label="Puck Server" value={hub?.account.signed_in ? hub.account.hint : t("Sign in")} onClick={() => setTab("account")} />
-          <MuseDivider />
-          <MuseRow
-            icon={<Clapperboard size={22} />}
-            label={t("Image & video models")}
-            value={
-              has(providers, "image") === false
-                ? unavailableLine(t, "image", regionOf(hub?.account), getLocale())
-                : has(providers, "video") === false
-                  ? unavailableLine(t, "video", regionOf(hub?.account), getLocale())
-                  : undefined
-            }
-            onClick={() => setTab("connections")}
-          />
           <MuseDivider />
           <MuseRow icon={<BarChart3 size={22} />} label={t("Usage")} onClick={() => setTab("account")} />
         </MuseCard>
@@ -820,6 +836,12 @@ function SettingsHome({
           <MuseRow icon={<Zap size={22} />} label={t("Proactivity")} value={levelLabel} onClick={() => onOpen("proactivity")} />
           <MuseDivider />
           <MuseRow icon={<Bell size={22} />} label={t("Notifications")} onClick={() => onOpen("notifications")} />
+          {s?.voice && (
+            <>
+              <MuseDivider />
+              <MuseRow icon={<Mic size={22} />} label={t("Voice messages")} onClick={() => onOpen("voice")} />
+            </>
+          )}
           {keepRunningStatus() && (
             <>
               <MuseDivider />
@@ -851,7 +873,7 @@ function SettingsHome({
           <MuseDivider />
           <MuseRow icon={<MessageSquareWarning size={22} />} label={t("Feedback")} onClick={() => window.open("https://github.com/FelixSteindorff/PuckAgent/issues/new/choose", "_blank", "noopener")} external />
         </MuseCard>
-        <MuseCaption>Puck {state.version}</MuseCaption>
+        <MuseCaption>{puckLabel({ version: state.version, build: state.build }, t)}</MuseCaption>
       </div>
     </div>
   );
@@ -999,6 +1021,30 @@ function Row({
 }
 
 /** Web Push: on / off, what stands in the way, and a test button. */
+/** A window has no Web Push. The desktop app shows notifications itself: this is its own switch. */
+export function DesktopNotifications({ name }: { name: string }) {
+  const { toast } = useStore();
+  const [on, setOn] = useState<boolean | "unknown" | null>(null);
+  const t = useT();
+  const bridge = desktopBridge();
+  useEffect(() => {
+    void bridge?.notifications?.().then(setOn, () => setOn("unknown"));
+    return bridge?.onNotifications?.(setOn) ?? undefined;
+  }, [bridge]);
+  if (!bridge?.notifications || on === "unknown") {
+    return <div className="text-[12.5px] text-muted">{t("This app shows notifications itself. The switch is in the menu Puck, under Settings.")}</div>;
+  }
+  return (
+    <Toggle
+      label={t("Let {name} notify this device", { name })}
+      hint={t("Approvals, questions, finished background work and check-ins; nothing while the app is on screen.")}
+      checked={on === true}
+      disabled={on === null}
+      onChange={(next) => void bridge.notifications!(next).then(setOn, (e: Error) => toast(e.message))}
+    />
+  );
+}
+
 function PushSettings({ name }: { name: string }) {
   const { toast } = useStore();
   const [info, setInfo] = useState<PushInfo | null>(null);
@@ -1031,7 +1077,9 @@ function PushSettings({ name }: { name: string }) {
       const err = e as Error;
       toast(
         err.name === "AbortError"
-          ? t("This browser has no push service (embedded browsers often don't). Use Chrome, Edge, Firefox or Safari 16.4+ on the phone.")
+          ? isPhone()
+            ? t("This browser has no push service. On this phone use Chrome, Edge or Firefox, or Safari from iOS 16.4 on with the app on the home screen.")
+            : t("This browser has no push service. On this computer use Chrome, Edge, Firefox or Safari 16 or later.")
           : err.message,
       );
     } finally {
@@ -1079,7 +1127,7 @@ function PushSettings({ name }: { name: string }) {
           </button>
         </div>
       )}
-      {!isDesktopApp() && (
+      {isPhone() && (
         <div className="text-[12.5px] text-muted">{t("On a phone, add the app to the home screen first; the icon then shows a badge and notifications open the right chat.")}</div>
       )}
     </>
@@ -1099,7 +1147,7 @@ export function ProactivityDial({ value, onChange }: { value: Proactivity; onCha
   return (
     <div>
       <div className="flex items-center gap-3">
-        <div className="flex-1 text-[13px] text-muted leading-snug">{t(current.text)}</div>
+        <div className="flex-1 text-[13px] text-muted leading-snug">{t(current.text)} {feedPace(current.id)}</div>
       </div>
       <div className="mt-2 grid grid-cols-4 gap-1 rounded-2xl bg-surface-2 p-1">
         {LEVELS.map((l) => (
@@ -1108,6 +1156,7 @@ export function ProactivityDial({ value, onChange }: { value: Proactivity; onCha
             type="button"
             onClick={() => onChange(l.id)}
             aria-pressed={value === l.id}
+            aria-describedby={`proactivity-${l.id}`}
             className={cx(
               "rounded-xl py-1.5 text-[13px] font-medium transition",
               value === l.id ? "bg-surface shadow-sm text-accent" : "text-muted",
@@ -1117,6 +1166,7 @@ export function ProactivityDial({ value, onChange }: { value: Proactivity; onCha
           </button>
         ))}
       </div>
+      {LEVELS.map((l) => <span key={l.id} id={`proactivity-${l.id}`} hidden>{t(l.text)} {feedPace(l.id)}</span>)}
     </div>
   );
 }
@@ -1157,8 +1207,10 @@ export function QuietHours({ value, onChange }: { value: string; onChange: (v: s
   );
 }
 
-/** The Electron shell's switches (desktop/app/src/main/index.ts): start with the computer, the shortcuts. */
-function DesktopAppSettings() {
+const SYSTEMS: Record<string, string> = { darwin: "macOS", win32: "Windows", linux: "Linux" };
+
+/** The desktop app's window: what it runs, and of its switches and shortcuts those it offers. */
+export function DesktopAppSettings() {
   const t = useT();
   const bridge = desktopBridge();
   const [openAtLogin, setOpenAtLogin] = useState<boolean | null>(null);
@@ -1171,18 +1223,17 @@ function DesktopAppSettings() {
       live = false;
     };
   }, [bridge]);
-  const mac = bridge?.platform === "darwin";
-  const shortcuts: Array<[string, string]> = [
-    [t("Quick chat"), mac ? "⌥ Space" : "Ctrl+Shift+Space"],
-    [t("Show the window"), mac ? "⌘⇧M" : "Ctrl+Shift+M"],
-    [t("Stop the hands"), mac ? "⌘⇧Esc" : "Ctrl+Shift+Esc"],
-  ];
+  if (!bridge) return null;
+  const facts = [
+    [t("This window"), bridge.version && puckLabel({ version: bridge.version, build: bridge.build }, t)],
+    [t("System"), SYSTEMS[bridge.platform] ?? bridge.platform],
+    [t("Quick chat"), bridge.onQuickChat && (bridge.platform === "darwin" ? "⌥ Space" : "Ctrl+Shift+Space")],
+  ].filter(([, value]) => value);
   return (
     <>
-      {bridge?.setLoginItem && openAtLogin !== null && bridge.platform !== "linux" && (
+      {bridge.setLoginItem && openAtLogin !== null && (
         <Toggle
           label={t("Start with the computer")}
-          hint={t("Opens in the tray at sign-in; the agent's goals and check-ins run from then on.")}
           checked={openAtLogin}
           onChange={(v) => {
             setOpenAtLogin(v);
@@ -1190,19 +1241,14 @@ function DesktopAppSettings() {
           }}
         />
       )}
-      <div className="text-[13.5px]">
-        {t("In the tray")}
-        <span className="block text-[12px] text-muted">{t("The icon by the clock shows what the hands are doing and has Stop; closing the window keeps the agent running.")}</span>
-      </div>
-      <div className="space-y-1">
-        <div className="text-[13.5px]">{t("Shortcuts")}</div>
-        {shortcuts.map(([label, keys]) => (
-          <div key={label} className="flex items-center justify-between text-[13px]">
-            <span className="text-muted">{label}</span>
-            <kbd className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 font-sans text-[12px] text-fg/80">{keys}</kbd>
+      <dl className="space-y-1 text-[13.5px]">
+        {facts.map(([label, value]) => (
+          <div key={label} className="flex items-center justify-between gap-3">
+            <dt className="text-muted">{label}</dt>
+            <dd>{value}</dd>
           </div>
         ))}
-      </div>
+      </dl>
     </>
   );
 }

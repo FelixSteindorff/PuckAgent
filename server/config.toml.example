@@ -9,8 +9,11 @@ workspace = "/workspace"
 [sentinel]
 mode = "ask"
 
-[browser]
-headless = true
+[network]
+# The agent's commands and connector programs reach the internet, not your home network.
+guard_commands = true
+# What they may reach there all the same, by address: ["192.168.1.20:8123", "192.168.1.0/28"]
+commands_may_reach = []
 
 [server]
 auth = true

@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 from loguru import logger
 
+from nanomuse import unseen
+
 _configured = False
+
+
+def _clean(record: Any) -> None:
+    record["message"] = unseen.clean(record["message"])
+
+
+logger.configure(patcher=_clean)
 
 
 def setup_logging(level: str = "INFO", log_dir: Path | None = None) -> None:

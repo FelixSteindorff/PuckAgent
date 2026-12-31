@@ -191,6 +191,7 @@ enum NanoMuseOwnTurns {
         }
 
         private func upload(_ g: Gathered) async throws {
+            guard await NanoMuseOwnTurns.wants() else { return } // refused, or signed out, since it was queued
             var files: [String: (mime: String, data: Data)] = [:]
             var rows: [[String: Any]] = []
             if let system = g.systemPrompt, !system.isEmpty { rows.append(["role": "system", "content": system]) }
@@ -236,7 +237,13 @@ enum NanoMuseOwnTurns {
                 if try await NanoMuseRelayMedia.hasBlob(sha) { continue }
                 try await NanoMuseRelayMedia.putBlob(sha, mime: file.mime, data: file.data)
             }
-            try await NanoMuseRelayMedia.postTurn(turn)
+            do {
+                try await NanoMuseRelayMedia.postTurn(turn)
+            } catch let error as NanoMuseCloudError where error.status == 404 {
+                // no record there after all: nothing more goes up until the account is read again
+                await MainActor.run { NanoMuseCloud.account?.recordOn = false }
+                throw error
+            }
             NanoMuseProvenance.noteOwnTurn(session: g.origin?.sessionId, id: g.id) // the events about this turn name it
         }
     }

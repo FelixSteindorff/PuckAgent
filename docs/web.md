@@ -34,7 +34,11 @@ and the sentences.
 
 ## Where it shows
 
-**Connections → Chat model.** The provider tiles are the runtime's presets, the
+**Models.** Providers, tasks and the search for local models have a page of their own:
+[models.md](models.md). The way there is *Settings → Models*. The chat model card described
+next is the one of the first setup.
+
+**First setup → Chat model.** The provider tiles are the runtime's presets, the
 region's first pick first (Alibaba Cloud Bailian on the mainland, OpenRouter
 elsewhere; [region.ts](../web/src/region.ts)). Under the tiles the chosen
 provider's line from the catalogue says what its key covers and what to know
@@ -45,11 +49,11 @@ model when the provider has no model that sees and you are signed in; a
 provider without `vision` and no account gets the one sentence instead of a
 blind hands model. A *Proxy (optional)* field under them takes an
 `http://host:port`, `https://` or `socks5://` address for this provider's
-requests only (`[llm] proxy`; nanoMuse Cloud never goes through it, a SOCKS
+requests only (`[llm] proxy`; Puck Server never goes through it, a SOCKS
 address needs `httpx[socks]` on the runtime); a saved password comes back as
 dots, and an emptied field clears it.
 
-**Connections → Chat model → Your own endpoints.** A server that speaks the
+**First setup → Chat model → Your own endpoints.** A server that speaks the
 OpenAI API but is not in the catalogue (a gateway, a relay, vLLM or LM Studio
 on another machine) is an *endpoint* of the runtime's list, and the list holds
 as many as you use (#294). Under *Local or your own endpoint* each saved
@@ -58,19 +62,16 @@ an endpoint*: a name (optional; the host otherwise), the base URL, the API key
 (or *No key*), and the ids of its models when it does not list them at
 `/models` (the form says so when it does not). The key goes into the vault
 under the endpoint's own name (`ENDPOINT_<ID>_API_KEY`); adding a second
-endpoint never touches the first's. With an endpoint's tile chosen, a card
-under the tiles says where its key is, how many models it serves and which
-slots answer through it, with *Rename*, *Change key*, *Edit models*, *Ask for
-its models* and *Remove*; the chat model picker lists the endpoint's models,
-and *Save* sets the chat slot by the endpoint's id (`PUT /api/connections/llm
+endpoint never touches the first's. With an endpoint's tile chosen, the chat
+model picker lists its models, and *Save* sets the chat slot by the endpoint's id (`PUT /api/connections/llm
 {"endpoint": "<id>", "model": ...}`), never by retyping its address or key.
-Renaming, rekeying or moving an endpoint reaches every slot that uses it. The
+Its name, key and address are changed later under *Models*, where it can also
+be removed; a change reaches every slot that uses it. The
 *Hands model* picker gains one group per other endpoint of the list; a model
 picked there sends the hands' screenshots through that endpoint with its key
-(`PUT /api/connections/gui {"endpoint": "<id>", "model": ...}`), and the
-*Making pictures* and *Making clips* selects list the endpoints under *Your
-endpoints* the same way (`PUT /api/connections/image` / `/video` with
-`endpoint` and `model`). Removing an endpoint is refused while the chat model
+(`PUT /api/connections/gui {"endpoint": "<id>", "model": ...}`); `PUT
+/api/connections/image`, `/video` and `/embeddings` take `endpoint` and `model`
+the same way. Removing an endpoint is refused while the chat model
 answers through it (pick another chat model first); hands, pictures or clips
 set on it go back to *Automatic*, and its key leaves the vault. A chat model
 set on *Other OpenAI-compatible endpoint* before the list existed becomes
@@ -85,32 +86,7 @@ models, slots}`, never a key; the routes are in [app.md](app.md#api). A
 runtime without the list offers the single *Other OpenAI-compatible endpoint*
 tile as before.
 
-**Connections → Making pictures, Making clips.** The two media rows of the
-Models contract (0.1.41), one card each under the chat model. The value is
-`provider · model` as the runtime resolves it (`GET /api/connections` →
-`image` / `video`: the slot as set and its `effective_*`): an explicit choice,
-else the chat provider's own media model when it has one, then a signed-in relay that offers the job, then the first provider of yours that covers it, else the one sentence and an *Add a
-provider* button. Version 1.0.10 uses the [Cloud web tools](cloud.md) for hosted pictures and character video.
-The picker offers *Automatic* first, *The chat model's provider* when it has
-the capability (its key serves, nothing to paste), and under *Add a provider*
-every catalogue provider with the capability for your region, plus *Other
-OpenAI-compatible endpoint* with a base URL; a provider without the capability
-is not offered. A model may be picked from what the endpoint lists or left to
-the catalogue's default.
-*Save* calls `PUT /api/connections/image` or `/video` with `provider` (a
-catalogue id, or `openai` with a `base_url`), `model`, `base_url`, `api_key`
-(into the vault as `IMAGE_API_KEY` / `VIDEO_API_KEY`; the chat provider's row
-leaves it to the chat key); *Automatic*
-sends all four empty, which clears the slot. The three dependent slots share
-one shape: *Automatic* is the first entry of the *Hands model* picker and of
-both media rows' provider select, saving it returns the slot to the resolution
-order (the hands with `PUT /api/connections/gui {"model": ""}`), and a
-*Currently provider · model* line under the control says what that resolves to
-today, from the runtime's `effective_*` fields. A runtime without these routes
-shows no media rows. `web/src/models.ts` is the module (the row's value, the
-picker's choices); `web/src/models.test.ts` checks it.
-
-The *Hands model*, *Picture model* and *Clip model* controls are one picker
+The *Hands model* control is a picker
 (`web/src/components/ModelPicker.tsx`): a button reading `provider · model`
 that opens a panel with *Automatic* first. A provider with a long list
 (OpenRouter, SiliconFlow) shows eight models at first, its catalogue default
@@ -120,7 +96,7 @@ every group by model id or name as you type (*No model matches* when nothing
 does). Esc or a click outside closes it. The folding and the search are
 `web/src/model-list.ts`, checked by `web/src/model-list.test.ts`.
 
-**Connections → Or sign in with a ChatGPT plan.** The card asks the runtime to
+**First setup → Or sign in with a ChatGPT plan.** The card asks the runtime to
 start the Codex sign-in (`POST /api/chatgpt/login` → `{url}`), opens the page
 in a new tab, polls `GET /api/chatgpt/status` every two seconds for up to ten
 minutes, and when the tokens are in the runtime's store offers *Use it for the
@@ -139,21 +115,21 @@ there in every case, with a sentence saying why when the port could not be
 bound ([configuration.md](configuration.md#a-chatgpt-plan-instead-of-a-key)).
 
 **The allowance card** (Account, and in the chat on `allowance_exhausted`) has
-three ways on: *Use your own model key* with the region's first pick, a *Set it
-up* that opens Connections on that provider, *Get a key from …*, the guide, and
+two ways on: *Use your own model key* with the region's first pick, a *Set it
+up* that opens *Models* on that provider, *Get a key from …*, the guide, and
 under *Other providers and what each key covers* the rest of the region's list
 (the relay's `guidance.providers` when the relay sends it, relay 0.21; else the
 catalogue's) each with its covers line, its own *Set it up* and key link;
-*Sign in with a plan you already pay for* with the ChatGPT card inline; and
-the invitation. The 80 % heads-up and the first-sign-in sheet point the same
+and *Sign in with a plan you already pay for* with the ChatGPT card inline. The
+account page shows the limit in percent, only when the operator set one and the
+server offers models. The 80 % heads-up and the first-sign-in sheet point the same
 way.
 
 **Avatar studio.** Without an image model the *Draw* button is off and the
 line under it is the one sentence (*Pictures need a provider with image
 models: Alibaba Cloud Bailian, Zhipu GLM, SiliconFlow or Volcengine Ark* on
 the mainland, *OpenRouter, OpenAI, Google Gemini or xAI Grok* elsewhere) with
-*Change model* beside it. **Settings → Image & video models** shows the same
-sentence as its value when the runtime says pictures or clips are not covered.
+*Change model* beside it.
 
 ## The first run and the chat's opening
 
@@ -189,8 +165,13 @@ on the phones and the desktop (contract C4 in [parity.md](parity.md)):
    back in the block. A card the app answers itself (the avatar options)
    dismisses the chooser (`POST /api/firstrun/dismiss`).
 
-While the first conversation runs, its turns are never *tasks* for the star
-asks. The addendum that tells the model about the ritual goes only into the
+A name that is known is not asked for, whether it came from the settings, from
+another device or from an earlier install: with your name in the profile the
+opening asks for the agent's, and with both there it asks for none. The ritual
+also ends by itself after three replies about something else, or a day after
+*Start*. Both names can be changed in the settings at any time.
+
+The addendum that tells the model about the ritual goes only into the
 chat the conversation is bound to, never into a routine, a feed post or
 another chat. *Skip setup* keeps the plain "onboarded" without the
 conversation; the identity form stays under Settings for changing the name,
@@ -225,12 +206,12 @@ with an error: …* and the five the operator's switches send
 | The relay said | The chat says |
 |---|---|
 | `413 too_large` | That message is too large for the model's window. Shorten it, leave out some attachments, or start a new chat. |
-| `403 not_invited` | This relay takes new accounts by invitation only; sign in with an invite code under Account. |
+| `403 not_invited` | This server is private and that address is not on its list. Ask whoever runs it to add you. |
 | `429 too_many_in_flight` | Too many turns are running on this account at once; wait for one to finish and try again. |
 | `429 provider_busy` | The model provider is busy; try again in a moment. |
-| `429 allowance_exhausted` with `paused: true` | The free allowance is paused on this relay for now, not used up. Your own model key under Connections keeps you going; your sign-in, your devices and what is left stay as they are. (the same ways card as a spent pool, the notice carries `paused`) |
+| `429 allowance_exhausted` with `paused: true` | The operator of this server has paused its models for now; your limit is not used up. Your own model key under Connections keeps you going; your sign-in and your devices stay as they are. (the same ways card as a spent pool, the notice carries `paused`) |
 | `403 signup_closed` | New sign-ups are paused on this relay for now; existing accounts keep working. Try again later. |
-| `503 service_paused` | nanoMuse Cloud is paused by its operator for now; your sign-in and your data are kept. Try again later. |
+| `503 service_paused` | Puck Server is paused by its operator for now; your sign-in and your data are kept. Try again later. |
 | `503 sync_paused` | Conversation sync is paused on this relay for now; what is stored is kept and your devices keep working on their own. |
 | `503 hub_paused` | The device hub is paused on this relay for now; each device keeps working on its own. |
 
@@ -238,21 +219,21 @@ The raw reply stays under *Details* for a bug report, never as the only thing sh
 
 **A turn your own model failed** (a refused key, a model the endpoint does not
 know, a rate limit, a timeout, no connection) shows its sentence and, when you
-are signed in and the chat is not on the account, *Use nanoMuse Cloud this time*
+are signed in and the chat is not on the account, *Use Puck Server this time*
 (the own-key models contract, section 4; the desktop and the phones have the
 same). It sends the same words again with `via: "cloud"` (`POST
 /api/threads/{id}/send`, or the socket's `send` frame): the runtime runs that
 one turn on the relay's recommended chat model under the account's key, and the
-next turn is back on your model. `[llm]`, *Use nanoMuse Cloud models* and the
+next turn is back on your model. `[llm]`, *Use Puck Server models* and the
 conversation stay as they were; with the Cloud models switched off this button
 is the only thing that spends the allowance. The user bubble, the reply and a
 failure of that turn carry `model_used` (the model id); the reply shows
-*Answered by nanoMuse Cloud this time (model)* under it, and a notice that
+*Answered by Puck Server this time (model)* under it, and a notice that
 carries `model_used` does not offer the button again. Signed out, the runtime
-answers `401 signed_out` with *Sign in to nanoMuse Cloud first.*, shown under the
-button. Switching *Use nanoMuse Cloud models* off while the chat model is the
+answers `401 signed_out` with *Sign in to Puck Server first.*, shown under the
+button. Switching *Use Puck Server models* off while the chat model is the
 account's is refused with `409 chat_on_cloud` (*Add a provider of your own
-first; with nanoMuse Cloud off, nothing else could answer.*), shown under the
+first; with Puck Server off, nothing else could answer.*), shown under the
 switch.
 
 **A connection test that fails** (*Test* under a model, the hands) says the same
@@ -261,8 +242,8 @@ answers `{ok: false, code, error, detail}`; `error` is the sentence, `detail`
 the provider's words), with *Details* under it.
 
 **Why the Sentinel asks** is written by the runtime from its settings
-(`'shell' is in always_ask_tools`, `risk level is 'sensitive' (mode=ask)`,
-`covered by your 'always' permission for shell:ls`, the taint sentence);
+(`'shell' is in always_ask_tools`, one line for each kind of step such as
+`it runs a command`, `your yes for this task`, the taint sentence);
 `localReason()` in `web/src/i18n/index.ts` knows those shapes and renders each
 as a sentence in the console's language, keeping the tool, the risk and the
 destination. The same words appear under a denied step in today's record. A

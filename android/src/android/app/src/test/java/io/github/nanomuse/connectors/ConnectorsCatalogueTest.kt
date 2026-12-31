@@ -27,7 +27,7 @@ class ConnectorsCatalogueTest {
 
     @Test
     fun `other OAuth services still allow clients with no secret`() {
-        val auth = connectors.single { it.id == "github" }.auth as ConnectorAuth.OAuth
+        val auth = connectors.single { it.id == "discord" }.auth as ConnectorAuth.OAuth
         assertTrue(auth.needsClient(null, null))
         assertFalse(auth.needsClient("fixture-app", null))
     }

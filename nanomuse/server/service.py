@@ -18,8 +18,8 @@ import secrets
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Coroutine, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Coroutine, Iterator, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as time_of_day
 from pathlib import Path
@@ -27,21 +27,24 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 from urllib.parse import urlsplit
 
-from nanomuse import __version__, prompts
+from nanomuse import __version__, fence, prompts, release
 from nanomuse.agent import Incoming, MuseAgent
+from nanomuse.agent.calling import Calling
+from nanomuse.agent.journal import journal_of
 from nanomuse.app import NanoMuseApp
 from nanomuse.avatar import AvatarStudio
 from nanomuse.background import spawn
 from nanomuse.bridge.server import Bridge
+from nanomuse.clock import at_local
 from nanomuse.cloud import CLOUD_KEY, DEFAULT_CHAT_MODEL, CloudError, model_url
 from nanomuse.coding.service import CodingService
 from nanomuse.config import (
     SENTINEL_MODES,
-    UNATTENDED_MODES,
     LLMSettings,
     MailboxSettings,
     Settings,
 )
+from nanomuse.confirm import Confirm, Ticket, args_mark
 from nanomuse.goals import Goal
 from nanomuse.goals.shadow import (
     is_host_alive as _is_shadow_host_alive,
@@ -61,17 +64,21 @@ from nanomuse.llm.vision import file_mime
 from nanomuse.logger import logger
 from nanomuse.memory.consolidate import TidyReport, tidy
 from nanomuse.memory.interests import Event as InterestEvent
-from nanomuse.memory.interests import interest_lines, learn, recent_enough
-from nanomuse.nudges import NudgesPolicy
+from nanomuse.memory.interests import interest_lines, learn, liked_note, recent_enough
 from nanomuse.phone import PhoneLink
 from nanomuse.private import keep_private
 from nanomuse.reminders import EXTRA_RUN, Reminder
-from nanomuse.schema import Attachment, Message
-from nanomuse.sentinel.grants import normalize_scope
-from nanomuse.server import firstrun, preparations
+from nanomuse.schema import Attachment, Message, Role
+from nanomuse.sentinel.captcha import CaptchaRefused
+from nanomuse.sentinel.gate import Late
+from nanomuse.server import ask_note, feed_day, firstrun, ideas_context, preparations, stories
 from nanomuse.server.arrivals import Arrivals
+from nanomuse.server.call_link import CallLink
+from nanomuse.server.calls import Calls
+from nanomuse.server.chat_models import ChatModels
 from nanomuse.server.connections import Connections, check_base_url
 from nanomuse.server.context_watch import ContextWatch
+from nanomuse.server.discovery import Discovery
 from nanomuse.server.events import (
     GOAL_SHADOW_MISMATCH_NOTICE,
     GOAL_SHADOW_UNKNOWN_NOTICE,
@@ -79,32 +86,45 @@ from nanomuse.server.events import (
     STOPPED_NOTICE,
     EventBus,
     Timeline,
+    learnable,
     new_id,
     now_iso,
+    pause_over,
+    stays_open,
 )
 from nanomuse.server.failures import failure_notice
 from nanomuse.server.followups import current_followups
 from nanomuse.server.model_roles import ModelRoles
+from nanomuse.server.models_page import ModelsPage
 from nanomuse.server.outbox import Delivery, DeliveryOutbox
 from nanomuse.server.providers import ChatGPTSignIn, Providers
 from nanomuse.server.push import PushService
 from nanomuse.server.rooms import Rooms
+from nanomuse.server.sent import MID, Receipt, SentConflict, SentMessages, digest
 from nanomuse.server.shared_plan import SharedPlan
+from nanomuse.server.side_work import SideWork, while_it_moves
 from nanomuse.server.tasks import Tasks
+from nanomuse.server.titles import ChatTitles
+from nanomuse.server.voice import VoiceMessages, folder_of
 from nanomuse.server.waiting import waiting_for
 from nanomuse.server.webui import WebUI, current_thread
 from nanomuse.sync import ConversationSync, parse_mention, system_note
 from nanomuse.telemetry import telemetry
 from nanomuse.tools.browser import Browser
+from nanomuse.tools.browser_captcha import Outcome
+from nanomuse.tools.call_tools import InBackground, WaitingStep
 from nanomuse.tools.coding_tool import CodingAgents
 from nanomuse.tools.feed_tools import FEED_AREAS as IDEA_AREAS
 from nanomuse.tools.feed_tools import FeedPost
 from nanomuse.tools.reminder_tools import Reminders
 from nanomuse.tools.terminate import NO_SUMMARY
+from nanomuse.tools.tresor_tool import SavedLogin
 from nanomuse.tools.trigger_tools import Triggers
+from nanomuse.tools.weather import WeatherTool
+from nanomuse.tresor import Tresor, TresorError, TresorKey
 from nanomuse.triggers import MailWatcher, Trigger, matches
 from nanomuse.triggers.mail import MAX_PER_LOOK
-from nanomuse.workspace import is_private, private_dirs, walk
+from nanomuse.workspace import is_private, private_dirs, walk, write_inside
 
 IDEAS_PROMPT = """You are {name}, the user's personal agent. Based on what you know about them, propose up to {n} concrete, genuinely useful things you could do for them right now. Fewer good ones are better than {n}: each must fit something you know about them, and none may repeat a goal, a routine or something the user has just had done. A thing you know may be over: do not build on a date that has passed. Prefer tasks you can actually complete with your tools (research, comparisons, planning, drafting, tracking, reminders, organising files, advancing their goals).
 
@@ -131,24 +151,6 @@ IDEA_GOAL_CATEGORIES = (
 
 # how far back a story counts as told
 FEED_TOPIC_DAYS = 30
-_TOPIC_COMMON = frozenset(
-    "about after also auch bekommt beim dein deine dich eine einem einen einer from have heute ihre "
-    "into jetzt kommt mehr nach neue neuen neuer neues nicht noch over sein seine sich sind that "
-    "their this über unter wegen what will wird with your zwei".split()
-)
-
-
-def _topic_words(title: str) -> set[str]:
-    words = re.findall(r"\w+", title.casefold())
-    return {w for w in words if (len(w) > 3 or w.isdigit()) and w not in _TOPIC_COMMON}
-
-
-def _links(text: str) -> set[str]:
-    """The articles a post links to; a bare site address says nothing about the story."""
-    found = {u.rstrip("/.,") for u in re.findall(r"https?://[^\s)>\]\"]+", text)}
-    return {u for u in found if "/" in u.split("://", 1)[1]}
-
-
 FEED_PROMPT = """You are {name}, the user's personal agent, writing their personal feed: a few short posts made just for them, to read when they open the app. Think of a thoughtful friend who knows what they care about: a nudge on a goal, something worth knowing about a topic they follow, a small plan for the day, a question worth thinking about, a summary of something you noticed. Be specific to this person; never generic filler.
 
 The user's feed instructions (what they want to read here, how often, in what tone):
@@ -186,7 +188,7 @@ STARTER_IDEAS = [
     {
         "title": "A morning brief",
         "detail": "Before you leave each morning: the weather, the first thing on your plate and anything new worth knowing.",
-        "prompt": "Morning brief: check today's weather, read my calendar and reminders for today, and tell me in five lines what matters.",
+        "prompt": "Morning brief: tell me briefly what matters for my day, from the weather to my calendar. Use anything I have connected and decide yourself what is worth telling.",
         "area": "planning",
         "kind": "routine",
         "time": "07:30",
@@ -248,6 +250,11 @@ _QUIET_HOURS_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)-([01]?\d|2[0-3]):([0-
 _THREAD_ID_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 # how long `stop()` lets a cancelled worker take to settle before closing over its work
 _SHUTDOWN_GRACE_S = 5.0
+LOOK_LIMIT_S = 120.0  # for a question to the relay that the scheduler asks by itself
+REMINDER_WAIT_S = 30.0  # a reminder waits so long behind a conversation, then it is said at once
+REMINDER_RUN_S = 90.0  # and so long for the model to word it
+CALENDAR_WAIT_S = 60.0  # event triggers wait so long for a fresh calendar, then take the last
+STILL_S = 1800.0  # background work without one reply of the model for so long is given up
 
 
 @dataclass
@@ -300,9 +307,9 @@ class Profile:
             return None
         _, end = _parse_quiet_hours(self.quiet_hours)  # type: ignore[misc]
         now = (now or datetime.now()).astimezone()
-        candidate = now.replace(hour=end // 60, minute=end % 60, second=0, microsecond=0)
+        candidate = at_local(now.date(), end // 60, end % 60)
         if candidate <= now:
-            candidate += timedelta(days=1)
+            candidate = at_local(now.date() + timedelta(days=1), end // 60, end % 60)
         return candidate
 
     def to_dict(self) -> dict[str, Any]:
@@ -379,6 +386,13 @@ def _parse_quiet_hours(value: str) -> tuple[int, int] | None:
     return (start, end) if start != end else None
 
 
+def _told(event: dict[str, Any]) -> Message:
+    """A reminder Puck said itself, for the model that did not see it."""
+    message = Message.assistant(f"[Reminder, told {event['ts']}] {event['text']}")
+    message.meta["told"] = event["delivery"]
+    return message
+
+
 @dataclass
 class Thread:
     id: str
@@ -388,8 +402,13 @@ class Thread:
     timeline: Timeline
     agent: MuseAgent
     inbox: asyncio.Queue[str | Incoming] = field(default_factory=asyncio.Queue)
+    # what is not in the queue yet, in the order of the chat: voice messages without their
+    # words (the event's id), and what the person wrote after them
+    behind: list[str | Incoming] = field(default_factory=list)
     worker: asyncio.Task[None] | None = None
     stopping: bool = False
+    # stopping without a word and without dropping what waits: on a call, the person spoke
+    quietly: bool = False
     busy: bool = False
     # the message or the scheduled run under way, and since when
     running: Incoming | None = None
@@ -408,6 +427,11 @@ class Thread:
     # the main chat of another account of this device (contract C10): kept while someone
     # else is signed in, hidden from them, back as `main` when that account returns
     main_of: str = ""
+    # the model this chat was given (server/chat_models.py): ``source`` and ``model``;
+    # None: as chosen under *Models*
+    model: dict[str, str] | None = None
+    # reminders told here while a run was under way: the model reads of them after it
+    told: list[Message] = field(default_factory=list)
 
     def meta(self) -> dict[str, Any]:
         meta: dict[str, Any] = {
@@ -416,7 +440,7 @@ class Thread:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "busy": self.busy,
-            "queued": self.inbox.qsize(),
+            "queued": self.inbox.qsize() + sum(not isinstance(b, str) for b in self.behind),
             "events": len(self.timeline.events),
         }
         if self.device:
@@ -429,6 +453,8 @@ class Thread:
             meta["origin_device_name"] = self.origin_device_name
         if self.main_of:
             meta["main_of"] = self.main_of
+        if self.model:
+            meta["model"] = self.model
         return meta
 
 
@@ -463,6 +489,9 @@ class MuseService:
         self.settings = settings
         settings.ensure_dirs()
         self.data_dir: Path = settings.data_dir
+        # the guard in front of the password manager, when there is one (serve() sets it)
+        self.tresor: Tresor | None = None
+        self.tresor_waits = 0  # since when a request of the vault is open, 0 when none is
         self.threads_dir = self.data_dir / "threads"
         self.threads_dir.mkdir(parents=True, exist_ok=True)
         self.deliveries = DeliveryOutbox(self.data_dir / "scheduled-deliveries.db")
@@ -479,15 +508,19 @@ class MuseService:
             workspace=settings.agent.workspace.resolve(),
             exclude=(
                 settings.data_dir,
+                folder_of(settings.agent.workspace),
                 *private_dirs(settings.agent.workspace, settings.data_dir),
             ),
-            unattended=settings.sentinel.mode in UNATTENDED_MODES,
         )
         self.ui._timelines_provider = lambda: [(t.id, t.timeline) for t in self.threads.values()]
         self.push = PushService(settings.data_dir)
         self.push.to_phones = self._phones_push
         self._next_phone_count = 0.0
         self.ui.on_event = self._maybe_push
+        self.ui.on_settled = self._settled
+        self.ui.german = self._german
+        #: cards a restart left without anybody behind them; their notifications go, too
+        self._stale: list[dict[str, Any]] = []
         # The phone: whichever device announces itself on the WebSocket (see nanomuse.phone).
         self.phone = PhoneLink(
             timeout_s=settings.gui.device_timeout_s,
@@ -495,8 +528,16 @@ class MuseService:
         )
         self.phone.on_change = self.publish_phone
         self.app = NanoMuseApp(settings, ui=self.ui, llm=llm, session_id="app", phone=self.phone)
+        self.app.sentinel.on_late = self._late_step
+        self.confirm = Confirm(self.data_dir)
+        self.confirm.step, self.confirm.agree = self._step_shown, self._agreed_by_hand
+        self.confirm.changed = self._confirm_changed
+        self.ui.confirm = self.confirm
+        self.ui.knows = self.app.sentinel.links.knows
         self._shadow_host_id = f"service:{os.getpid()}:{new_id()}"
         self._active_deliveries: set[str] = set()
+        # reminders that are waiting for their run: said without it when it takes too long
+        self._reminder_timers: dict[str, asyncio.TimerHandle] = {}
         # a hold belongs to the chat whose run is acting (docs/browser.md, contract C1)
         self.app.holds.thread_of = current_thread.get
         # The CLI bridge: `nanomuse-device` and friends, from inside a shell command. It
@@ -507,6 +548,9 @@ class MuseService:
             if tool is not None:
                 tool.bridge = self.bridge  # type: ignore[attr-defined]
         self.watch_browser()
+        weather = self.app.tools.get("weather")
+        if isinstance(weather, WeatherTool):
+            weather.locale = self._weather_locale
         self._watch_reminders()
         # chats whose running background pass has written to the Feed
         self._posted: set[str] = set()
@@ -523,12 +567,11 @@ class MuseService:
         self.hub = HubService(self)
         # the same conversations on every device of the account (contract C7; docs/every-device.md)
         self.sync = ConversationSync(self)
-        # when the app may ask for a star on GitHub: the relay's policy, a day at a time
-        # (contract C1; GET /api/nudges hands it to the web app)
-        self.nudges = NudgesPolicy(self.data_dir, settings.cloud.base_url)
+        self.sent_messages = SentMessages(self.data_dir)
         # the first conversation (contract C4): bound to the main chat by Start, the model
         # hears its phase there and nowhere else (docs/web.md)
         self.firstrun = firstrun.FirstRunStore(self.data_dir)
+        self._settle_firstrun()
         # a new face from a description, drawn on the chat model's host (docs/avatar.md)
         self.avatar = AvatarStudio(self)
         # the catalogue with what is configured and what that covers (contract C11), and the
@@ -537,6 +580,13 @@ class MuseService:
         self.chatgpt = ChatGPTSignIn(self)
         # one choice of model for every device: the chat's and the background's
         self.roles = ModelRoles(self)
+        self.chat_models = ChatModels(self)
+        self.models_page = ModelsPage(self)
+        self.voice = VoiceMessages(self)
+        self.calls = Calls(self)
+        self.call_link = CallLink(self)
+        self.app.tools.add(InBackground(calls=self.calls), WaitingStep(calls=self.calls))
+        self.titles = ChatTitles(self)
         self.shared_plan = SharedPlan(self)
         # what every device shows alike: the tasks, the ideas, the files (docs/web.md)
         self.tasks = Tasks(self)
@@ -545,9 +595,10 @@ class MuseService:
         #: goal → when a background pass last took it up
         self._goal_passed: dict[str, str] = {}
         self._background_llm: BaseLLM | None = None
+        self._borrowed: list[BaseLLM] = []
         self._own_llm = llm is None  # a client handed in (tests, embedding) does everything
-        if llm is None and self.roles.on and self.connections.data.get("llm"):
-            self.app.llm = self.app.make_llm(self.roles.route("chat"))
+        if llm is None and (slot := self.roles.route("chat")) is not None:
+            self.app.llm = self.app.make_llm(slot)
         self.imports: Imports | None = None
         if self.app.memory is not None and self.app.interests is not None:
             self.imports = Imports(
@@ -579,8 +630,10 @@ class MuseService:
         # the scheduler naps on this: `wake()` (POST /api/tick — the phone's alarm) ends the
         # nap early so what is due runs now, not at the end of the nap
         self._wake = asyncio.Event()
+        self.side = SideWork()
         self._announced_wake: str | None = None
         self.context_watch = ContextWatch(self)
+        self.discovery = Discovery(self)
         self.arrivals = Arrivals(self)
         self._load_threads()
 
@@ -616,12 +669,20 @@ class MuseService:
         _register_live_host(self._shadow_host_id)
         self.app.shadow_goals.recover_stale_runs(is_host_alive=_is_shadow_host_alive)
         self._recover_deliveries()
+        self._put_times_right()
+        if self.tresor is not None:
+            await self._step("password vault", self._close_tresor(), 10)
         await self._step("cloud account and hub", self.hub.start(), 30)
         self.sync.start()
         self._scheduler = asyncio.create_task(self._goal_scheduler(), name="goal-scheduler")
         self.arrivals.start()
         self.rooms.start()
+        self.voice.start()
         self.starting = ""
+        if self.confirm.was_reset:
+            self._confirm_changed("reset", "")
+        elif self.confirm.damaged:
+            self._confirm_changed("damaged", "")
         logger.info(
             "MuseService started ({} threads, {:.1f}s)",
             len(self.threads),
@@ -642,6 +703,8 @@ class MuseService:
 
     async def stop(self) -> None:
         self._closing = True
+        self.calls.end("server")
+        await self.call_link.close()
         loop = asyncio.get_running_loop()
         workers: list[asyncio.Task[None]] = []
         scheduler = self._scheduler
@@ -653,16 +716,22 @@ class MuseService:
         elif scheduler is not None:
             scheduler.cancel()
         self._scheduler = None
+        workers += [t for t in self.side.stop() if t.get_loop() is loop]
+        for timer in self._reminder_timers.values():
+            timer.cancel()
+        self._reminder_timers.clear()
         await self.rooms.stop()
+        workers += [t for t in self.voice.stop() if not t.done() and t.get_loop() is loop]
         arrivals = self.arrivals.stop()
         if arrivals is not None and not arrivals.done() and arrivals.get_loop() is loop:
             workers.append(arrivals)
-        review_task = self.context_watch.task
-        if review_task is not None and not review_task.done():
-            review_task.cancel()
-            if review_task.get_loop() is loop:
-                workers.append(review_task)
-        self.context_watch.task = None
+        for owner in (self.context_watch, self.discovery):
+            aside = owner.task
+            if aside is not None and not aside.done():
+                aside.cancel()
+                if aside.get_loop() is loop:
+                    workers.append(aside)
+            owner.task = None
         for t in self.threads.values():
             work = t.worker
             if work is None or work.done() or work.get_loop() is not loop:
@@ -699,10 +768,12 @@ class MuseService:
         if self.imports is not None:
             self.imports.stop()
         await self.chatgpt.close()
+        await self.models_page.close()
         await self.roles.close()
         if self._background_llm is not None:
             await self._background_llm.close()
         if self._started:
+            await self.titles.close()
             await self.sync.stop()
             await self.coding.close()
             await self.avatar.close()
@@ -796,6 +867,8 @@ class MuseService:
             self.profile.quiet_hours,
         ):
             self.schedule_next_pass()
+            self.discovery.announce()  # the next look around moves with it
+            self.wake()
         self._save_profile()
         self._apply_profile()
         self.bus.publish({"kind": "profile", "profile": self.profile.to_dict()})
@@ -807,6 +880,7 @@ class MuseService:
         ):
             # the account's other devices wear the same name and face
             self.hub.profile.changed()
+        self._look_at_firstrun()
         return self.profile
 
     # ------------------------------------------------------------------ first conversation (C4)
@@ -815,12 +889,34 @@ class MuseService:
         else the agent's reply language."""
         return lang.strip() or self.firstrun.state.lang or self.ui_language()
 
+    def _agent_named(self) -> bool:
+        """Whether somebody chose the agent's name."""
+        return self.profile.name.strip() not in ("", Profile.name)
+
+    def _settle_firstrun(self) -> bool:
+        """Names that are known, and a day gone by, move the first conversation on."""
+        state = self.firstrun.state
+        settled = firstrun.settle(state, self.profile.user_name, self._agent_named())
+        if settled is state:
+            return False
+        self.firstrun.save(settled)
+        return True
+
+    def _look_at_firstrun(self) -> None:
+        if self._settle_firstrun():
+            self._publish_firstrun()
+            if firstrun.conversation_over(self.firstrun.state):
+                self.first_feed_day()
+
     def firstrun_view(self, lang: str = "", intro: bool = False) -> dict[str, Any]:
         """``GET /api/firstrun`` and the ``firstrun`` frame: the state and the chips; with
         ``intro``, the three lines the app speaks first, in ``lang``."""
+        self._settle_firstrun()
         view = self.firstrun.view(self.firstrun_lang(lang))
         if intro:
-            view["intro"] = firstrun.intro_lines(self.firstrun_lang(lang))
+            view["intro"] = firstrun.intro_lines(
+                self.firstrun_lang(lang), self.firstrun.state.opening
+            )
         return view
 
     def _publish_firstrun(self) -> None:
@@ -831,7 +927,12 @@ class MuseService:
             state = self.firstrun.state
             if not firstrun.bound_to(state, thread_id):
                 return ""
-            return firstrun.prompt_addendum(state, self.firstrun_lang(), self.profile.name) or ""
+            return (
+                firstrun.prompt_addendum(
+                    state, self.firstrun_lang(), self.profile.name, self._agent_named()
+                )
+                or ""
+            )
 
         return addendum
 
@@ -841,7 +942,7 @@ class MuseService:
         first there, from the browser, at no cost in tokens; the model only hears from the
         person. A main chat that already holds a conversation (synced from another device
         of the account, or an older install) is not begun again: no opening, no name to
-        choose — the thread simply continues."""
+        choose — the thread simply continues. A name the profile holds is not asked for."""
         self.connections.set_onboarded(True)
         state = self.firstrun.state
         main = self.threads.get(MAIN_THREAD)
@@ -854,9 +955,13 @@ class MuseService:
             base = state
         lang = lang.strip().lower()
         lang = next((x for x in ("zh", "de") if lang.startswith(x)), "en" if lang else "")
-        self.firstrun.save(firstrun.start_conversation(base, MAIN_THREAD, lang))
+        begun = firstrun.start_conversation(base, MAIN_THREAD, lang)
+        begun = firstrun.settle(begun, self.profile.user_name, self._agent_named())
+        if state.phase != "done":
+            begun = replace(begun, opening=firstrun.opening_of(begun))
+        self.firstrun.save(begun)
         self._publish_firstrun()
-        if underway:
+        if underway or (state.phase != "done" and firstrun.conversation_over(begun)):
             self.first_feed_day()
         return self.firstrun_view(intro=True)
 
@@ -902,6 +1007,8 @@ class MuseService:
         if firstrun.conversation_over(outcome.state):
             # the feed's first day is written once the first conversation is over
             self.first_feed_day()
+        else:
+            self._look_at_firstrun()  # they want no name, and the agent has one
 
     def _remember_address(self, address: str) -> None:
         """ "Call them: X" under what is known about the user: one memory, replaced when it
@@ -950,6 +1057,8 @@ class MuseService:
                 thread.origin_device_name = str(m.get("origin_device_name") or "")
             if m.get("main_of"):
                 thread.main_of = str(m["main_of"])
+            if isinstance(own := m.get("model"), dict) and own.get("source") and own.get("model"):
+                thread.model = {"source": str(own["source"]), "model": str(own["model"])}
         self._save_index()
 
     def _save_index(self) -> None:
@@ -971,6 +1080,8 @@ class MuseService:
                 m["origin_device_name"] = t.origin_device_name
             if t.main_of:
                 m["main_of"] = t.main_of
+            if t.model:
+                m["model"] = t.model
             metas.append(m)
         (self.threads_dir / "index.json").write_text(
             json.dumps(metas, ensure_ascii=False, indent=1), "utf-8"
@@ -1003,6 +1114,7 @@ class MuseService:
         ]
         for ev in stale:
             timeline.update(ev["id"], status="expired")
+        self._stale.extend(stale)
         running = [
             ev
             for ev in timeline.events
@@ -1041,6 +1153,11 @@ class MuseService:
             e.get("source") in ("connected_context", "shared_public_watch") for e in timeline.events
         ) or any(m.meta.get("connected_context") for m in agent.messages):
             agent.sentinel.taint(thread_id)
+        if agent.stays_from() is not None or stays_open(timeline.events):
+            self.ui.kept.add(thread_id)
+        if any(m.role == Role.TOOL for m in agent.messages):
+            # what the tools read before the restart still stands in the conversation
+            agent.sentinel.read_foreign(thread_id)
         thread = Thread(
             id=thread_id,
             title=title,
@@ -1111,23 +1228,38 @@ class MuseService:
         self.bus.publish({"kind": "thread", "thread": fresh.meta()})
         return archived
 
+    @staticmethod
+    def _unlink_files(thread: Thread) -> None:
+        """The chat is gone from the disk. A run that is still being cancelled has nowhere left
+        to save the conversation to."""
+        session, thread.agent.session_file = thread.agent.session_file, None
+        paths = [thread.timeline.path]
+        if session is not None:
+            paths += [Path(session), journal_of(Path(session))]
+        for path in paths:
+            path.unlink(missing_ok=True)
+
     def _drop_thread(self, thread: Thread) -> None:
         """Forget a thread and its files without the sync tombstone (the main chat put aside)."""
+        self.calls.gone(thread.id)
         self.threads.pop(thread.id, None)
+        self._rescue_deliveries(thread)
         if thread.worker:
             thread.worker.cancel()
-        for p in (thread.timeline.path, thread.agent.session_file):
-            if p and Path(p).exists():
-                Path(p).unlink()
+        self._unlink_files(thread)
         self.app.holds.clear_thread(thread.id)
         self.app.sentinel.end_conversation(thread.id)
 
     def _move_thread(self, thread: Thread, new_id: str) -> Thread:
         """The same conversation under another id: its timeline and the agent's transcript
         move file by file and the thread is rebuilt from them (the events say the new id)."""
+        self.calls.gone(thread.id)
         self.threads.pop(thread.id, None)
+        self.ui.kept.discard(thread.id)
+        self._rescue_deliveries(thread)
         if thread.worker:
             thread.worker.cancel()
+        self.voice.moved(thread.id, new_id)
         for ev in thread.timeline.events:
             ev["thread"] = new_id
         thread.timeline.save()
@@ -1184,15 +1316,18 @@ class MuseService:
         if thread_id == MAIN_THREAD:
             return False
         self.hub.turns.invalidate_thread(thread_id)
+        self.calls.gone(thread_id)
         thread = self.threads.pop(thread_id, None)
         if thread is None:
             return False
+        self.ui.kept.discard(thread_id)
         self.hub.chats.dropped(thread_id)
+        self._rescue_deliveries(thread, deleted=True)
         if thread.worker:
             thread.worker.cancel()
-        for p in (thread.timeline.path, thread.agent.session_file):
-            if p and Path(p).exists():
-                Path(p).unlink()
+        self.voice.give_up(thread_id)
+        self.voice.drop(thread.timeline.events)
+        self._unlink_files(thread)
         self.app.holds.clear_thread(thread_id)
         self.app.sentinel.end_conversation(thread_id)
         self._save_index()
@@ -1201,7 +1336,7 @@ class MuseService:
         return True
 
     def stop_thread(self, thread_id: str) -> bool:
-        """The stop button: end the run in progress and drop what was queued behind it.
+        """The stop button: end the run in progress and drop what was written behind it.
         The conversation stays; a pending approval or question closes unanswered."""
         if self.hub.turns.stop_pending(thread_id):
             return True
@@ -1209,22 +1344,50 @@ class MuseService:
         if thread is not None and thread.device and thread.busy:
             spawn(self.hub.stop_remote(thread), "stopping the remote run")
             return True
+        waited = self.voice.give_up(thread_id) or self.calls.stopped(thread_id)
         if thread is None or not thread.busy or thread.worker is None or thread.worker.done():
-            return False
+            return waited
         for ev in list(thread.timeline.tail(50)):
             if ev.get("type") in ("approval", "question") and ev.get("status") == "pending":
                 self.ui.patch(thread_id, ev["id"], status="expired")
-        if not thread.stopping:
-            # A send during cancellation still sees a running task. Recheck once its
-            # cleanup has finished. A second Stop only drops what was queued since.
-            thread.stopping = True
-            thread.worker.add_done_callback(lambda _: self._ensure_worker(thread))
-            thread.worker.cancel()
-        while not thread.inbox.empty():
-            dropped = thread.inbox.get_nowait()
-            if isinstance(dropped, Incoming) and dropped.delivery:
-                self._release_active_delivery(dropped.delivery)
+        thread.quietly = False
+        self._cancel_run(thread)
+        # what the person wrote is dropped with the run. What comes at its time was not what
+        # they stopped, so it stays in the queue; only more work on a goal ends with this.
+        waiting = [thread.inbox.get_nowait() for _ in range(thread.inbox.qsize())]
+        for item in waiting:
+            if not isinstance(item, Incoming) or not item.delivery:
+                continue
+            delivery = self.deliveries.get(item.delivery)
+            if delivery is None or delivery.kind == "goal":
+                self._release_active_delivery(item.delivery)
+            else:
+                thread.inbox.put_nowait(item)
         return True
+
+    def _cancel_run(self, thread: Thread) -> None:
+        if thread.stopping or thread.worker is None:
+            return
+        # A send during cancellation still sees a running task. Recheck once its
+        # cleanup has finished. A second Stop only drops what was queued since.
+        thread.stopping = True
+        thread.worker.add_done_callback(lambda _: self._ensure_worker(thread))
+        thread.worker.cancel()
+
+    def pause_thread(self, thread: Thread) -> None:
+        """End the run under way because the person said something: no notice, and what waits
+        behind it has its turn. A question the run itself waits for closes unanswered; one that
+        waits beside it stays."""
+        if not thread.busy or thread.stopping:
+            return
+        for ev in list(thread.timeline.tail(50)):
+            if ev.get("status") != "pending" or ev.get("type") not in ("approval", "question"):
+                continue
+            request = self.ui.asked.get(ev["id"])
+            if ev["type"] == "question" or request is None or request.wait_s is None:
+                self.ui.patch(thread.id, ev["id"], status="expired")
+        thread.quietly = True
+        self._cancel_run(thread)
 
     def _settle_stopped(self, thread: Thread) -> None:
         """After a cancelled run: preserve already-completed tool results, rewrite any
@@ -1241,6 +1404,9 @@ class MuseService:
         agent.state = agent.state.__class__.IDLE
         agent._save_session()
         thread.stopping = False
+        if thread.quietly:
+            thread.quietly = False
+            return
         self.ui.emit(
             {"type": "notice", "level": "info", "text": STOPPED_NOTICE, "thread": thread.id}
         )
@@ -1261,8 +1427,9 @@ class MuseService:
         self, thread_id: str, event_id: str, vote: str, reason: str = ""
     ) -> dict[str, Any]:
         """A thumb up or down on a reply (``vote`` "" takes it back), with a word on why
-        when the person gave one. The bubble keeps the mark; the account's record hears
-        ``turn.feedback`` for the turn the reply came from, when the runtime is signed in.
+        when the person gave one. The bubble keeps the mark, on every device of the account,
+        and the account's record hears ``turn.feedback`` for the turn the reply came from,
+        when the runtime is signed in.
         The reply's words stay here."""
         thread = self.threads.get(thread_id)
         if thread is None:
@@ -1274,7 +1441,14 @@ class MuseService:
         ev = thread.timeline.get(event_id)
         if ev is None or ev.get("type") != "assistant":
             raise KeyError(event_id)
-        self.ui.patch(thread_id, event_id, feedback=vote, feedback_at=now_iso())
+        self.ui.patch(
+            thread_id,
+            event_id,
+            feedback=vote,
+            feedback_reason=reason if vote == "down" else "",
+            feedback_at=now_iso(),
+        )
+        self.sync.vote(thread, ev)
         turn = (str(ev.get("turn") or ""), str(ev.get("turn_source") or ""))
         if not turn[0]:
             turn = thread.agent.last_call
@@ -1304,7 +1478,11 @@ class MuseService:
         if thread is None or thread.busy or self.hub.turns.owns_input(thread_id):
             return False
         self.hub.turns.invalidate_thread(thread_id)
+        self.calls.gone(thread_id)
+        self.voice.give_up(thread_id)
+        self.voice.drop(thread.timeline.events)
         thread.timeline.clear()
+        self.ui.kept.discard(thread_id)
         thread.agent.reset()
         thread.agent._save_session()
         self.app.holds.clear_thread(thread_id)
@@ -1313,6 +1491,64 @@ class MuseService:
         return True
 
     # ------------------------------------------------------------------ messaging
+    def sent(self, mid: str) -> dict[str, Any]:
+        """What became of a message the web app sent under ``mid``: ``unknown``, or
+        ``accepted`` with its event (None once the chat was cleared)."""
+        mid = mid.strip().lower()
+        if not MID.fullmatch(mid):
+            raise ValueError("mid is not an id")
+        receipt = self.sent_messages.get(mid)
+        if receipt is not None:
+            thread = self.threads.get(receipt.thread)
+            event = thread.timeline.get(receipt.event) if thread else None
+            return {"state": "accepted", "thread": receipt.thread, "event": event}
+        # taken in, but the receipt could not be written
+        found = self.sync.find(mid)
+        if found is None:
+            return {"state": "unknown", "thread": "", "event": None}
+        found[0].timeline.checkpoint()
+        return {"state": "accepted", "thread": found[0].id, "event": found[1]}
+
+    def send_once(
+        self,
+        mid: str,
+        thread_id: str,
+        text: str,
+        files: list[str] | None = None,
+        language: str = "",
+        via: str = "",
+        voice: bool = False,
+        seconds: float = 0.0,
+    ) -> dict[str, Any]:
+        """:meth:`send` for a message that has an id of its own: the same id again answers
+        with the first one's event and runs nothing. The message is on the disk before this
+        returns, since the page forgets it then. Nothing here waits, so a second arrival
+        cannot come in between."""
+        known = self.sent(mid)
+        mid = mid.strip().lower()
+        same = digest(thread_id, text, files or [], via)
+        if known["state"] == "accepted":
+            receipt = self.sent_messages.get(mid)
+            if receipt is not None and receipt.digest != same:
+                raise SentConflict("this message id belongs to a different message")
+            return known
+        thread = self.threads.get(thread_id)
+        if thread is None:
+            raise ValueError("no such thread")
+        event = self.send(
+            thread_id,
+            text,
+            files=files,
+            language=language,
+            via=via,
+            mid=mid,
+            voice=voice,
+            seconds=seconds,
+        )
+        thread.timeline.checkpoint()
+        self.sent_messages.add(mid, Receipt(thread_id, str(event["id"]), same))
+        return {"state": "accepted", "thread": thread_id, "event": event}
+
     def send(
         self,
         thread_id: str,
@@ -1324,6 +1560,10 @@ class MuseService:
         via: str = "",
         delivery: str = "",
         origin: dict[str, str] | None = None,
+        task: str = "",
+        mid: str = "",
+        voice: bool = False,
+        seconds: float = 0.0,
     ) -> dict[str, Any]:
         """Queue a message for a thread. Returns the timeline event that was created.
 
@@ -1335,7 +1575,10 @@ class MuseService:
         the configured model. A CloudError when that is not possible.
         ``origin`` (``mid``, ``via_device``, ``via_device_name``) is a message the person wrote
         in this chat on another device: that device puts it on the relay, not this one, and
-        the sync may have brought it here before."""
+        the sync may have brought it here before. ``mid`` alone is the id the web app gave a
+        message written here (:meth:`send_once`); it is this device's to put on the relay.
+        ``voice``: the one file is a recording the person made just now, ``seconds`` long. Its
+        words are the message and follow (:mod:`nanomuse.server.voice`)."""
         if self.hub.turns.owns_input(thread_id):
             raise ValueError(
                 "This device conversation has an active remote turn; wait for its reply"
@@ -1345,12 +1588,16 @@ class MuseService:
         attachments = [self.attachment(path) for path in files or []]
         if not text and not attachments:
             raise ValueError("empty message")
-        once = self.cloud_once() if via == "cloud" else None
+        once = self.cloud_once() if via == "cloud" and not voice else None
         thread = self.threads.get(thread_id) or self._make_thread(thread_id, thread_id)
         thread.updated_at = now_iso()
         if language:
             # remembered on the conversation: a chat addressed to another device passes it on
             thread.agent.ui_language = language
+        if voice:
+            if text:
+                raise ValueError("a voice message has no other words")
+            return self.voice.take(thread, attachments, language, seconds, origin, mid)
         if thread.device:
             # a chat addressed to another device: the text runs there, not here
             if thread.busy:
@@ -1358,7 +1605,9 @@ class MuseService:
             if once is not None and once[0] is not None:
                 # that device picks its own model; the one-turn client is not needed
                 spawn(once[0].close(), "closing the one-turn Cloud client")
-            event = self.ui.emit({"type": "user", "text": text, "thread": thread_id})
+            event = self.ui.emit(
+                {"type": "user", "text": text, "thread": thread_id, **({"mid": mid} if mid else {})}
+            )
             self.hub.run_remote(thread, text)
             return event
         if source in ("user", "device"):
@@ -1380,6 +1629,8 @@ class MuseService:
                 ):
                     self._remember_chat_followup(thread, last)
             event_data: dict[str, Any] = {"type": "user", "text": text, "thread": thread_id}
+            if mid:
+                event_data["mid"] = mid
             if attachments:
                 event_data["files"] = [a.model_dump() for a in attachments]
             if once is not None:
@@ -1402,6 +1653,8 @@ class MuseService:
                     event_data["to_device_name"] = mention.device_name
                     note = system_note(mention.device_name, mention.device_id)
             known = self.sync.claim(thread, origin["mid"]) if origin else None
+            if source == "user":
+                self._end_what_stays(thread)
             if origin and known is not None:
                 fields = {k: v for k, v in event_data.items() if k not in ("type", "thread")}
                 self.ui.patch(thread_id, known["id"], **fields, **origin)
@@ -1442,22 +1695,81 @@ class MuseService:
             if label:
                 thread.purposes[text] = label
         run = llm_session.run_of(source)
+        incoming: str | Incoming
         if origin:
-            thread.inbox.put_nowait(
-                Incoming(text, attachments, language, run=run, mid=origin["mid"])
-            )
+            incoming = Incoming(text, attachments, language, run=run, mid=origin["mid"])
         elif once is not None:
-            thread.inbox.put_nowait(
-                Incoming(text, attachments, language, once[0], once[1], delivery, run=run)
-            )
+            incoming = Incoming(text, attachments, language, once[0], once[1], delivery, run=run)
+        elif attachments or language or delivery or task or run != "person":
+            incoming = Incoming(text, attachments, language, delivery=delivery, run=run, task=task)
         else:
-            thread.inbox.put_nowait(
-                Incoming(text, attachments, language, delivery=delivery, run=run)
-                if attachments or language or delivery or run != "person"
-                else text
-            )
+            incoming = text
+        if calling := self.calls.mode(thread_id):
+            incoming = Incoming(incoming) if isinstance(incoming, str) else incoming
+            if self.calls.goes_beside(incoming):
+                self.calls.beside(thread, incoming)
+                return event
+            incoming.call = calling
+        if thread.behind and source in ("user", "device"):
+            # a voice message above it has no words yet: the order of the chat is kept
+            thread.behind.append(Incoming(incoming) if isinstance(incoming, str) else incoming)
+            self.bus.publish({"kind": "thread", "thread": thread.meta()})
+        else:
+            thread.inbox.put_nowait(incoming)
         self._ensure_worker(thread)
         return event
+
+    def said_aloud(self, thread: Thread, event: dict[str, Any], words: str, language: str) -> None:
+        """The words of a voice message are there: from here on it goes the way of a written
+        one (:meth:`send`). The recording stays outside: the model gets the words alone."""
+        self.sync.message_sent(thread)
+        mid = str(event.get("mid") or "") if event.get("via_device") else ""
+        if self.ui.has_pending_question(thread.id):
+            self.app.sentinel.spoken_answer(thread.id, words)
+            self.ui.answer_question(thread.id, words)
+            return
+        if self.avatar.intercept(thread.id, words, []):
+            if firstrun.bound_to(self.firstrun.state, thread.id):
+                self.dismiss_first_chooser()
+            self.hub.chats.voice_over(mid, {"state": "completed", "text": ""})
+            return
+        call = self.calls.mode(thread.id)
+        thread.inbox.put_nowait(Incoming(words, [], language, mid=mid, spoken=True, call=call))
+        self._ensure_worker(thread)
+
+    def say_on_call(self, thread: Thread, text: str, language: str, call: Calling) -> bool:
+        """What the person said on a call: a message of theirs, that names no address, since the
+        microphone hears others too. False when it answered a question the run waits for."""
+        self._end_what_stays(thread)
+        self.show_on_call(thread, text)
+        if self.ui.has_pending_question(thread.id):
+            self.app.sentinel.spoken_answer(thread.id, text)
+            self.ui.answer_question(thread.id, text)
+            return False
+        incoming = Incoming(text, language=language, spoken=True, call=call)
+        if thread.behind:
+            thread.behind.append(incoming)
+            return True
+        thread.inbox.put_nowait(incoming)
+        self._ensure_worker(thread)
+        return True
+
+    def show_on_call(self, thread: Thread, text: str) -> None:
+        thread.updated_at = now_iso()
+        self.ui.emit({"type": "user", "text": text, "thread": thread.id, "via": "call"})
+        self.bus.publish({"kind": "thread", "thread": thread.meta()})
+        self.sync.message_sent(thread)
+
+    def has_run(self, thread: Thread) -> bool:
+        return thread.busy or not thread.inbox.empty()
+
+    def _end_what_stays(self, thread: Thread) -> None:
+        """Before a message of the person: after a pause it begins an ordinary part of the
+        chat, and the model no longer has what stayed here (``only_when_asked``)."""
+        if thread.id in self.ui.kept and not pause_over(thread.timeline.events):
+            return
+        if thread.agent.end_what_stays():
+            self.ui.kept.discard(thread.id)
 
     def cloud_once(self) -> tuple[BaseLLM | None, str]:
         """The client for *Use Puck Server this time* (the own-key models contract, §4)
@@ -1501,9 +1813,10 @@ class MuseService:
             mime=file_mime(target) or "",
         )
 
-    def save_upload(self, name: str, data: bytes) -> Attachment:
+    def save_upload(self, name: str, data: bytes, voice: bool = False) -> Attachment:
         """A file from the phone into ``attachments/<date>/`` in the workspace, under a
-        safe version of its name (a second file with the same name gets a suffix)."""
+        safe version of its name (a second file with the same name gets a suffix). A voice
+        message goes into a folder of its own: it is no file of the Library."""
         limit = self.settings.server.max_upload_mb * 1024 * 1024
         if len(data) > limit:
             raise ValueError(f"file is larger than {self.settings.server.max_upload_mb} MB")
@@ -1512,6 +1825,8 @@ class MuseService:
         ).strip(" ._")
         safe = safe[:120] or "file"
         folder = self.workspace() / "attachments" / datetime.now().strftime("%Y-%m-%d")
+        if voice:
+            folder = folder_of(self.workspace())
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / safe
         stem, suffix = target.stem, target.suffix
@@ -1519,7 +1834,7 @@ class MuseService:
         while target.exists():
             target = folder / f"{stem} ({n}){suffix}"
             n += 1
-        target.write_bytes(data)
+        write_inside(self.workspace(), target, data)
         return self.attachment(target.relative_to(self.workspace()).as_posix())
 
     def _has_work(self, thread: Thread) -> bool:
@@ -1738,15 +2053,11 @@ class MuseService:
                 incoming = item if isinstance(item, Incoming) else Incoming(item)
                 text = incoming.text
                 self.sync.restore_pending_history(thread)
+                if thread.id not in self.ui.kept:
+                    thread.agent.end_what_stays()  # a message from another device ended it
                 thread.busy = True
                 thread.running, thread.running_since = incoming, now_iso()
                 thread.agent.inbox = thread.inbox
-                if incoming.llm is not None:
-                    # *Use nanoMuse Cloud this time*: this turn on the account's model, the
-                    # configured client back when it ends (or whatever a switch meanwhile set)
-                    thread.agent.llm = incoming.llm
-                elif text in thread.purposes or incoming.run in ("schedule", "feed", "goal"):
-                    thread.agent.llm = self.background_llm()
                 self.bus.publish({"kind": "thread", "thread": thread.meta()})
                 # No sentence of its own: each client words the pause between steps
                 # itself ("On it: <the request>") in its language.
@@ -1755,9 +2066,17 @@ class MuseService:
                 staged_shadow_notice: tuple[str, str, dict[str, Any]] | None = None
                 pending_shadow_notice: tuple[str, str, dict[str, Any]] | None = None
                 delivery_settled = False
+                purpose: str | None = None
                 try:
                     self.hub.turns.worker_started(thread)
                     purpose = thread.purposes.pop(text, None)
+                    if purpose is None and incoming.delivery:
+                        # two with the same words waited together: the first took the label
+                        delivery = self.deliveries.get(incoming.delivery)
+                        purpose = (delivery.label or None) if delivery is not None else None
+                    if (chosen := self._client_for(thread, incoming, purpose)) is not None:
+                        thread.agent.llm = chosen
+                    self._look_at_firstrun()
                     # the first conversation speaks to the person's turns in its own chat;
                     # a background run (a goal pass, a routine) never hears it
                     thread.agent.prompt_addendum = (
@@ -1773,14 +2092,35 @@ class MuseService:
                         language=incoming.language,
                         run=incoming.run,
                         mid=incoming.mid,
+                        task=incoming.task,
+                        spoken=incoming.spoken,
+                        call=incoming.call,
+                        relayed=incoming.relayed,
                     )
                     quiet, final = (
                         prompts.split_quiet(final or "") if purpose else (False, final or "")
                     )
+                    reminder = self._reminder(incoming.delivery)
+                    if reminder is not None:
+                        # always delivered, and what the model did not say Puck says itself
+                        quiet = False
+                        self._out_loud(thread)
+                        if (
+                            not final.strip()
+                            or final.strip() == NO_SUMMARY
+                            or thread.agent.last_budget.get("stopped")
+                        ):
+                            quiet, final = True, ""
                     if purpose and final.strip() == NO_SUMMARY:
                         quiet, final = True, ""  # a background pass with nothing to say
                     self._finish_run(thread, purpose, final.strip(), quiet)
+                    if reminder is not None and not final.strip():
+                        self._say_reminder(reminder, thread)
+                    elif quiet and (answer := self._answered_beside(thread)):
+                        quiet, final = False, answer
                     self.hub.turns.worker_finished(thread, "" if quiet else final.strip())
+                    if purpose is None and final.strip():
+                        self.titles.answered(thread)
                     budget_stopped = str(thread.agent.last_budget.get("stopped") or "")
                     if budget_stopped:
                         s_state = "failed"
@@ -1864,6 +2204,10 @@ class MuseService:
                     if incoming.model:
                         notice["model_used"] = incoming.model
                     self.ui.emit(notice)
+                    if purpose is None:
+                        self._tell(thread, str(notice.get("text") or ""), failed=True)
+                    elif (reminder := self._reminder(incoming.delivery)) is not None:
+                        self._say_reminder(reminder, thread)
                     if thread.agent.state.value == "error":
                         thread.agent.state = thread.agent.state.__class__.IDLE
                     # The attempt happened and the failure is on screen: the reminder, the
@@ -1900,6 +2244,7 @@ class MuseService:
                     self._release_llm(thread)
                     thread.busy = False
                     thread.running, thread.running_since = None, ""
+                    self._note_told(thread)
                     self.sync.restore_pending_history(thread)
                     thread.updated_at = now_iso()
                     self.ui.set_status("idle", "", thread.id)
@@ -1911,10 +2256,24 @@ class MuseService:
         finally:
             current_thread.reset(token)
 
+    def _client_for(
+        self, thread: Thread, incoming: Incoming, purpose: str | None
+    ) -> BaseLLM | None:
+        """The model client this run is on; None for the one the thread has. It can fail, with a
+        key that is gone for instance: the run fails with it then, like any other."""
+        if incoming.llm is not None:
+            # *Use Puck Server this time*: this turn on the account's model, the configured
+            # client back when it ends (or whatever a switch meanwhile set)
+            return incoming.llm
+        if purpose is not None or incoming.run in ("schedule", "feed", "goal") or incoming.beside:
+            return self.background_llm()
+        return self.chat_models.client(thread, on_call=incoming.call is not None)
+
     def background_llm(self) -> BaseLLM:
         """The model for what nobody waits for: goals, routines, the Feed, tidying."""
         if self._background_llm is None:
-            slot = self.roles.route("background") if self.roles.on else None
+            roles = self.roles
+            slot = roles.route("background") if roles.on else roles.chosen("background")
             if slot is None or not self._own_llm:
                 return self.app.llm
             self._background_llm = self.app.make_llm(slot)
@@ -1924,9 +2283,31 @@ class MuseService:
         """The choice changed: a new client for the next run. A run under way keeps the old
         one, and :meth:`_release_llm` closes it at the end."""
         old, self._background_llm = self._background_llm, None
-        if old is not None and not any(
+        if old is not None:
+            self.retire_llm(old)
+
+    @contextlib.contextmanager
+    def borrowed_llm(self) -> Iterator[BaseLLM]:
+        """The background model for work that has no chat of its own. A client that is replaced
+        meanwhile stays open until the work is through."""
+        llm = self.background_llm()
+        self._borrowed.append(llm)
+        try:
+            yield llm
+        finally:
+            at = next(i for i, held in enumerate(self._borrowed) if held is llm)
+            del self._borrowed[at]
+            if llm is not self.app.llm and llm is not self._background_llm:
+                self.retire_llm(llm)
+
+    def retire_llm(self, old: BaseLLM) -> None:
+        """Close a client that was replaced, unless something still works with it: whoever is
+        the last to do so comes here again."""
+        if any(held is old for held in self._borrowed) or any(
             t.busy and t.agent.llm is old for t in self.threads.values()
         ):
+            return
+        with contextlib.suppress(RuntimeError):  # no loop to close it on
             spawn(old.close(), "closing a retired model client")
 
     def _release_llm(self, thread: Thread) -> None:
@@ -1938,10 +2319,32 @@ class MuseService:
         thread.agent.llm = self.app.llm
         if held is self.app.llm or held is self._background_llm:
             return
-        for other in self.threads.values():
-            if other is not thread and other.busy and other.agent.llm is held:
-                return
-        spawn(held.close(), "closing a retired model client")
+        self.retire_llm(held)
+
+    def _out_loud(self, thread: Thread) -> None:
+        """What the run said last is for the person, though the model marked it as quiet."""
+        eid = self.ui.last_assistant_event.get(thread.id)
+        event = self.ui.get_timeline(thread.id).get(eid) if eid else None
+        if event is not None and event.get("quiet"):
+            self.ui.patch(thread.id, event["id"], quiet=False)
+
+    def _answered_beside(self, thread: Thread) -> str:
+        """The person wrote while a background run was at work in the chat, and the run took
+        that in. It has nothing to report of its own; what it said after their words answers
+        them all the same, and they hear of that alone. "" when there is no such answer."""
+        messages = thread.agent.messages[thread.agent.task_start :]
+        if not any(m.meta.get("heard_beside") for m in messages):
+            return ""
+        eid = self.ui.last_assistant_event.get(thread.id)
+        after = thread.timeline.events
+        asked = max((i for i, e in enumerate(after) if e.get("type") == "user"), default=-1)
+        event = next((e for e in after[asked + 1 :] if e["id"] == eid), None)
+        text = str(event.get("text") or "").strip() if event else ""
+        if event is None or not text:
+            return ""
+        self.ui.patch(thread.id, event["id"], quiet=False, final=True, in_feed=False)
+        self._tell(thread, text)
+        return text
 
     def _finish_run(self, thread: Thread, purpose: str | None, final: str, quiet: bool) -> None:
         """The run's last word: shown as the assistant bubble unless it is on screen
@@ -1994,12 +2397,14 @@ class MuseService:
             if event and event.get("source") == "background":
                 self.ui.patch(thread.id, event["id"], in_feed=False)
         elif purpose and event and event.get("text") and not event.get("quiet"):
-            self._push_background(event)
+            if not self.calls.finished(thread, str(event["text"]), False):
+                self._push_background(event)
         if event is not None and not purpose:
             self._note_made(thread, event)
+            self._tell(thread, str(event.get("text") or ""))
         # the turn is done: its texts go to the account's other devices in a moment
         self.sync.turn_finished(thread)
-        if not purpose:
+        if not purpose and not (thread.running and thread.running.call):
             self._firstrun_turn_ended(thread.id, final)
 
     def _note_made(self, thread: Thread, event: dict[str, Any]) -> None:
@@ -2022,14 +2427,122 @@ class MuseService:
         self,
         approval_id: str,
         approved: bool,
-        scope: str = "once",
         reason: str = "",
         *,
         user_entered: bool = False,
+        on: str = "",
+        ticket: Ticket | None = None,
     ) -> bool:
+        """``on`` is the device that answered, for the others that still show the question. A yes
+        to what cannot be undone raises ``ConfirmNeeded`` without the ``ticket`` of a proof."""
         reason = self.app.vault.redact(reason.strip()[:400]) if not approved else ""
         return self.ui.resolve_approval(
-            approval_id, approved, normalize_scope(scope), reason, remember_reason=user_entered
+            approval_id, approved, reason, remember_reason=user_entered, on=on, ticket=ticket
+        )
+
+    def _step_shown(self, card: str) -> dict[str, Any] | None:
+        """The step a question is about, for the text a person confirms: in the words of its
+        card, and with a mark of all it would be carried out with."""
+        if card not in self.ui.pending_approvals and card not in self.hub.remote_approvals:
+            return None
+        event = self.ui.card(card)
+        if event is None or not event.get("by_hand"):
+            return None
+        request = self.ui.asked.get(card)
+        service = request.service.name if request is not None and request.service else ""
+        args = request.args if request is not None else event.get("args") or {}
+        whole: dict[str, Any] = {}
+        if request is not None and isinstance(args.get("command"), str):
+            # the summary is short: what is confirmed is to be seen whole
+            whole = {"command": args["command"][:8000], "folder": str(args.get("cwd") or "")}
+            if len(args["command"]) > 8000:
+                whole["command_cut"] = True  # the device says so; the mark covers all of it
+            if event.get("tool") == "device_shell":
+                whole["device"] = str(
+                    (self.hub.find(str(args.get("device") or "")) or {}).get("id")
+                )
+        return {
+            "kind": str(event.get("kind") or ""),
+            "tool": str(event.get("tool") or ""),
+            "summary": str(event.get("summary") or ""),
+            "target": str(event.get("target") or ""),
+            "amount": str(event.get("amount") or ""),
+            "service": service,
+            "purpose": str(event.get("purpose") or ""),
+            "args": args_mark(args),
+            **whole,
+        }
+
+    async def _agreed_by_hand(self, card: str, ticket: Ticket, by: str) -> bool:
+        if card in self.hub.remote_approvals:
+            return await self.hub.decide_remote(card, True, ticket=ticket)
+        return self.decide(card, True, on=by, ticket=ticket)
+
+    def _confirm_changed(self, what: str, name: str) -> None:
+        """Every device hears of it: whoever has the app's key could have been the first to set
+        this up."""
+        self.bus.publish({"kind": "confirm", "state": "setup"})
+        if name == "tresor":
+            name = self._push_words(
+                "the PIN, passkeys and phones of the password vault",
+                "PIN, Passkeys und Handys des Passwort-Tresors",
+            )
+        way = self._push_words(
+            "If that was not you, end it on the server: nanomuse confirm reset, then restart it.",
+            "Warst du das nicht, beende es am Server: nanomuse confirm reset, danach neu starten.",
+        )
+        said = {
+            "on": self._push_words(
+                f"Buying and deleting for good now take a confirmation. Set up: {name}.",
+                f"Kaufen und endgültiges Löschen brauchen jetzt eine Freigabe. Eingerichtet: {name}.",
+            ),
+            "changed": self._push_words(
+                f"The confirmation for buying and deleting was changed: {name}.",
+                f"Die Freigabe für Kaufen und Löschen wurde geändert: {name}.",
+            ),
+            "off": self._push_words(
+                "Buying and deleting for good take a plain yes in the app again.",
+                "Für Kaufen und endgültiges Löschen reicht wieder ein Ja in der App.",
+            ),
+            "reset": self._push_words(
+                "The confirmation for buying and deleting was ended on the server.",
+                "Die Freigabe für Kaufen und Löschen wurde am Server beendet.",
+            ),
+            "damaged": self._push_words(
+                self.confirm.damaged_words(german=False), self.confirm.damaged_words(german=True)
+            ),
+        }[what]
+        text = f"{said} {way}" if what in ("on", "changed") else said
+        self.ui.emit(
+            {
+                "type": "notice",
+                "level": "info",
+                "text": text,
+                "code": "confirm",
+                "thread": MAIN_THREAD,
+            }
+        )
+        if self.push.reachable:
+            title = self._push_words("Confirming by hand", "Sicherheitsfreigabe")
+            self.push.notify(title, text, tag="confirm", url="/", badge=self.pending_count())
+
+    def _late_step(self, late: Late) -> None:
+        """The person agreed to a step a background run had left waiting, and it has been
+        carried out: the conversation takes it up from there, under the answers of its task."""
+        thread = late.task.conversation_id
+        if thread not in self.threads:
+            return
+        if late.task.run == "person":
+            self.calls.late(self.threads[thread], late)
+            return
+        self.send(
+            thread,
+            prompts.LATE_STEP.format(
+                step=late.summary, result=late.result.for_model(20_000), work=late.task.purpose
+            ),
+            source=next(s for s, run in llm_session.RUN_OF_SOURCE.items() if run == late.task.run),
+            label=late.task.purpose or late.summary,
+            task=late.task.id,
         )
 
     def forget_approvals(self) -> None:
@@ -2054,6 +2567,27 @@ class MuseService:
         if tool is not None:
             tool.on_frame = self.ui.on_browser_frame
             tool.link = self.phone
+            tool.language = self.browser_language
+
+    def browser_language(self) -> str:
+        """The language web pages are asked for, as a tag: the reply language when one is set,
+        else the language of the person's screens. "" leaves it to the browser."""
+        main = self.threads.get(MAIN_THREAD)
+        for tag in (
+            self.settings.agent.language,
+            main.agent.ui_language if main is not None else "",
+            self.firstrun.state.lang,
+        ):
+            if re.fullmatch(r"[A-Za-z]{2}(-[A-Za-z0-9]{2,8})*", tag or ""):
+                return tag
+        return ""
+
+    def _weather_locale(self) -> tuple[str, str]:
+        """The language the weather is told in, and the tag of the person's screens."""
+        main = self.threads.get(MAIN_THREAD)
+        screens = main.agent.ui_language if main is not None else ""
+        screens = screens or self.firstrun.state.lang
+        return self._reply_language() or screens, screens
 
     def browser_backend(self) -> str:
         """Where the browser renders now: "playwright", "device", or "" for nowhere."""
@@ -2104,7 +2638,93 @@ class MuseService:
         )
         if hold is not None:
             result["hold"] = hold
+        if action not in ("look", "take_over", "handed_back"):
+            self.app.holds.touch(thread, "browser")
         return result
+
+    def _held_browser(self, thread: str) -> Browser:
+        """The browser, for the person who has it in this chat. Nobody operates or reads the
+        page as controls without having taken it over: the agent could be using it."""
+        tool = self.browser
+        if tool is None:
+            raise LookupError("the browser tool is not enabled")
+        if not self.app.holds.is_held(thread, "browser"):
+            raise LookupError("take the browser over first")
+        return tool
+
+    async def browser_page(self, thread: str) -> dict[str, Any]:
+        """The page as real controls (:mod:`nanomuse.tools.browser_page`)."""
+        tool = self._held_browser(thread)
+        return await self._with_captcha(tool, await tool.user_page())
+
+    async def browser_page_action(self, thread: str, body: dict[str, Any]) -> dict[str, Any]:
+        """What the person did with one of them. Its text goes to the page and nowhere else."""
+        tool = self._held_browser(thread)
+        self.app.holds.touch(thread, "browser")
+        page = await tool.user_page_action(str(body.pop("action", "")), **body)
+        return await self._with_captcha(tool, page)
+
+    async def _with_captcha(self, tool: Browser, page: dict[str, Any]) -> dict[str, Any]:
+        """The page says when there is a captcha the person can listen to, or ask for help
+        with (``help``) when that is switched on."""
+        here = await tool.captcha_here()
+        help_ = self.settings.browser.captcha_help
+        page["captcha"] = {**here, "help": help_} if here and (help_ or here["listen"]) else None
+        return page
+
+    async def browser_captcha_listen(self, thread: str, another: bool) -> dict[str, Any]:
+        """The recording of the captcha, once, for the person who has the page. It is their own
+        solving: no model takes part, and nothing of it is kept."""
+        tool = self._held_browser(thread)
+        hold = self.app.holds.current(thread, "browser")
+        self.app.holds.touch(thread, "browser")
+        heard = await tool.captcha_listen(another=another)
+        # handed back while it loaded: it is nobody's any more
+        if self.app.holds.current(thread, "browser") is not hold:
+            raise LookupError("take the browser over first")
+        self.app.holds.touch(thread, "browser")
+        return dict(heard)
+
+    async def browser_captcha_answer(self, thread: str, text: str) -> dict[str, Any]:
+        """What they heard, typed into the captcha. Kept, logged and answered nowhere."""
+        tool = self._held_browser(thread)
+        self.app.holds.touch(thread, "browser")
+        return dict(await tool.captcha_answer(text))
+
+    async def browser_captcha(self, thread: str) -> dict[str, Any]:
+        """*Solve the captcha for me*, pressed by the person who has the page: one captcha,
+        at most three tries, by the model this chat runs on."""
+        tool = self._held_browser(thread)
+        rules = self.app.sentinel.captcha
+        self.app.holds.touch(thread, "browser")
+        try:
+            result = await tool.captcha_turn(
+                rules,
+                rules.pressed(thread),
+                self.threads[thread].agent.llm,
+                vision=self.settings.llm.vision != "off",
+                thread=thread,
+            )
+        except CaptchaRefused as exc:
+            return Outcome(exc.code).view()
+        finally:
+            self.app.holds.touch(thread, "browser")
+        return result.view()
+
+    async def browser_sites(self) -> dict[str, Any]:
+        """The sites this server's browser is signed in to."""
+        tool = self.browser
+        sites = await tool.signed_in_sites() if tool is not None else None
+        return {"available": sites is not None, "sites": sites or []}
+
+    async def browser_sign_out(self, site: str) -> dict[str, Any]:
+        tool = self.browser
+        if tool is None:
+            raise LookupError("the browser tool is not enabled")
+        if self.app.holds.is_held(None, "browser"):
+            raise LookupError("finish with the page in the browser first")
+        await tool.sign_out_site(site)
+        return await self.browser_sites()
 
     # ------------------------------------------------------------------ holds (C1)
     def holds_view(self) -> list[dict[str, Any]]:
@@ -2136,6 +2756,57 @@ class MuseService:
         except Exception as exc:  # noqa: BLE001 — the hold is off either way
             logger.debug("browser handed back: {}", exc)
 
+    # ------------------------------------------------------------------ the password vault
+    def use_tresor(self, key: TresorKey) -> None:
+        """There is a guard with a password manager behind it (tresor/README.md)."""
+        self.tresor = self.confirm.tresor = Tresor(key)
+        browser = self.app.tools.get("browser")
+        self.app.tools.add(
+            SavedLogin(
+                tresor=self.tresor,
+                sentinel=self.app.sentinel,
+                browser=browser if isinstance(browser, Browser) else None,
+                on_change=self._tresor_waits,
+            )
+        )
+
+    async def _close_tresor(self) -> None:
+        """Whatever the last run left open or asked for: nobody here waits for it any more."""
+        if self.tresor is None:
+            return
+        try:
+            await self.tresor.call("cancel")
+            await self.tresor.call("lock")
+        except TresorError as exc:
+            logger.warning("tresor: {}", exc.code)
+
+    async def tresor_view(self) -> dict[str, Any]:
+        return await self.tresor.view() if self.tresor is not None else {"available": False}
+
+    def _tresor_waits(self, waiting: bool) -> None:
+        """Tells every device, in words that name neither the website nor the reason."""
+        self.tresor_waits = int(time.time()) if waiting else 0
+        self.bus.publish({"kind": "tresor", "waiting": waiting})
+        if not waiting:
+            return
+        thread = self.ui.thread()
+        text = self._push_words(
+            "May I use a saved login? The web app or a paired iPhone shows for which website "
+            "and why.",
+            "Darf ich ein gespeichertes Login benutzen? Für welche Website und warum, steht in "
+            "der Web-App oder auf einem gekoppelten iPhone.",
+        )
+        self.ui.emit({"type": "notice", "level": "info", "text": text, "code": "tresor"})
+        name = self.profile.name
+        self.push.notify(
+            self._push_words(f"{name} needs your approval", f"{name} braucht deine Freigabe"),
+            text,
+            tag="tresor",
+            url=self._push_url(thread),
+            badge=self.pending_count() + 1,
+            kind="approval",
+        )
+
     # ------------------------------------------------------------------ push
     def pending_count(self) -> int:
         """Cards waiting for the user, across threads — the app badge number."""
@@ -2146,7 +2817,10 @@ class MuseService:
         return "/" if thread == MAIN_THREAD else f"/?thread={thread}"
 
     def _push_words(self, english: str, german: str) -> str:
-        return german if self.feed_language().lower().startswith(("de", "german")) else english
+        return german if self._german() else english
+
+    def _german(self) -> bool:
+        return self.feed_language().lower().startswith(("de", "german"))
 
     async def _phones_push(self, payload: dict[str, Any]) -> None:
         """Hand a notification to the relay, which knows the account's phones."""
@@ -2183,7 +2857,12 @@ class MuseService:
                     return  # away for a moment: keep the last count
                 view = {}
             phones = len(view.get("phones") or []) if view.get("available") else 0
+            self.push.phones_settle = view.get("settled") is True
         self.push.phones = phones
+        if phones:
+            stale, self._stale = self._stale, []
+            for event in stale:
+                self._settled(event, shown=True)
 
     def _maybe_push(self, event: dict[str, Any]) -> None:
         """Called with every persisted event: a card that needs you gets a push. Background
@@ -2196,13 +2875,20 @@ class MuseService:
         thread = event.get("thread") or MAIN_THREAD
         name = self.profile.name
         if kind == "approval" and event.get("status") == "pending":
+            request = self.ui.asked.get(event["id"])
+            said = ask_note.note(event, request, self._german(), self.mail_text_notified)
             self.push.notify(
-                self._push_words(f"{name} needs your approval", f"{name} braucht deine Freigabe"),
-                event.get("summary") or event.get("tool") or "",
+                said.title,
+                said.short,
                 tag=f"approval-{event['id']}",
                 url=self._push_url(thread),
                 badge=self.pending_count(),
                 kind="approval",
+                card=event["id"],
+                form=said.form,
+                whole=said.body,
+                mark=said.mark,
+                until=int(time.time() + float(event.get("timeout") or self.ui.approval_timeout)),
             )
         elif kind == "question" and event.get("status") == "pending":
             self.push.notify(
@@ -2212,7 +2898,29 @@ class MuseService:
                 url=self._push_url(thread),
                 badge=self.pending_count(),
                 kind="question",
+                card=event["id"],
+                until=int(time.time() + self.ui.approval_timeout),
             )
+        elif kind == "hold" and event.get("status") == "on" and event.get("by") == "agent":
+            self.push.notify(
+                self._push_words(f"{name} needs you", f"{name} braucht dich"),
+                event.get("reason") or "",
+                tag=f"hold-{event['id']}",
+                url=self._push_url(thread),
+                badge=self.pending_count(),
+                kind="question",
+                card=event["id"],
+            )
+
+    def _settled(self, event: dict[str, Any], shown: bool = False) -> None:
+        """A card waits no longer: its notification goes from every device."""
+        self.push.settle(
+            f"{event['type']}-{event['id']}",
+            event["id"],
+            title=self._push_words("Already answered", "Schon beantwortet"),
+            badge=self.pending_count() - (event["id"] in self.ui.pending_approvals),
+            shown=shown,
+        )
 
     def answer_ready(self, thread: str, text: str, failed: bool = False) -> None:
         """The answer to a message from a phone that is not looking."""
@@ -2226,6 +2934,37 @@ class MuseService:
             url=self._push_url(thread),
             badge=self.pending_count(),
             kind="background",
+        )
+
+    def _tell(self, thread: Thread, text: str, failed: bool = False) -> None:
+        if not self.calls.finished(thread, text, failed):
+            self._tell_windows(thread, text, failed)
+
+    def _tell_windows(self, thread: Thread, text: str, failed: bool = False) -> None:
+        """The answer to a message written in the web app, for a desktop window that is not in
+        front. Phones hear of their own messages in :mod:`nanomuse.hub.chat_turns`."""
+        if not self.push.notices.listening:
+            return
+        asked: dict[str, Any] = next(
+            (e for e in reversed(thread.timeline.events) if e.get("type") == "user"), {}
+        )
+        if asked.get("via_device") or asked.get("via"):
+            return
+        name = self.profile.name
+        self.push.notices.tell(
+            {
+                "title": self._push_words(
+                    f"{name} could not finish", f"{name} konnte nicht fertig werden"
+                )
+                if failed
+                else self._push_words(f"{name} has answered", f"{name} hat geantwortet"),
+                "body": _first_lines(text)[:240],
+                "tag": f"answer-{thread.id}",
+                "url": self._push_url(thread.id),
+                "badge": None,
+                "kind": "answer",
+                "ts": now_iso(),
+            }
         )
 
     def _push_background(self, event: dict[str, Any]) -> None:
@@ -2256,7 +2995,23 @@ class MuseService:
         )
 
     # ---------------------------------------------------------- durable scheduled work
+    def _put_times_right(self) -> None:
+        """At the start: repeating times that were worked out an hour off, or in another zone."""
+        try:
+            changed = self.app.reminders.put_right(
+                lambda source: self.deliveries.last_time("reminder", source)
+            ) + self.app.goals.put_right(
+                lambda source: self.deliveries.last_time("goal_check", source)
+            )
+        except sqlite3.Error as exc:
+            logger.warning("could not check the times of routines: {}", exc)
+            return
+        if changed:
+            logger.info("put {} repeating time(s) right", changed)
+
     def _release_active_delivery(self, delivery_id: str) -> None:
+        if (timer := self._reminder_timers.pop(delivery_id, None)) is not None:
+            timer.cancel()
         self._active_deliveries.discard(delivery_id)
         if _ACTIVE_DELIVERY_HOSTS.get(delivery_id) == self._shadow_host_id:
             _ACTIVE_DELIVERY_HOSTS.pop(delivery_id, None)
@@ -2272,6 +3027,7 @@ class MuseService:
             label=delivery.label,
             delivery=delivery.id,
         )
+        self._expect_reminder(delivery.id, REMINDER_WAIT_S)
 
     def _recover_deliveries(self) -> None:
         """Finish source acknowledgements, replay pending shadow notices, then replay work."""
@@ -2291,7 +3047,134 @@ class MuseService:
                 holder is not None and _is_shadow_host_alive(holder)
             ):
                 continue
+            if any(
+                e.get("delivery") == delivery.id
+                for name in {delivery.thread, MAIN_THREAD} & self.threads.keys()
+                for e in self.threads[name].timeline.tail(200)
+            ):
+                self._complete_delivery(delivery.id)  # said, and then the process ended
+                continue
             self._queue_delivery(delivery)
+        self._recover_told()
+
+    # a reminder comes when it is due, also when no run can bring it
+    def _reminder(self, delivery_id: str) -> Delivery | None:
+        """The delivery, when it is one short message somebody asked for at this time. A routine
+        is work, and has to wait for its run."""
+        delivery = self.deliveries.get(delivery_id) if delivery_id else None
+        if delivery is None or delivery.kind != "reminder":
+            return None
+        item = self.app.reminders.get(delivery.source_id)
+        return delivery if item is not None and item.kind == "remind" else None
+
+    def _expect_reminder(self, delivery_id: str, seconds: float, begun: bool = False) -> None:
+        if self._reminder(delivery_id) is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # queued from outside the loop, behind a run that brings it
+            return
+        self._reminder_timers[delivery_id] = loop.call_later(
+            seconds, self._late_reminder, delivery_id, begun
+        )
+
+    def _late_reminder(self, delivery_id: str, begun: bool) -> None:
+        """The time is up. Everything here happens in one go, so a run that is about to begin
+        finds nothing left to do, and one that has said something keeps the word."""
+        self._reminder_timers.pop(delivery_id, None)
+        reminder = self._reminder(delivery_id)
+        if self._closing or reminder is None or delivery_id not in self._active_deliveries:
+            return
+        for thread in list(self.threads.values()):
+            if thread.running is not None and thread.running.delivery == delivery_id:
+                if self.calls.is_beside(thread) or not begun:
+                    self._expect_reminder(delivery_id, REMINDER_RUN_S, begun=True)
+                elif not thread.stopping and not self.ui.last_assistant_event.get(thread.id):
+                    self._say_reminder(reminder, thread)
+                    self.pause_thread(thread)
+                return
+            waiting = [thread.inbox.get_nowait() for _ in range(thread.inbox.qsize())]
+            mine = [i for i in waiting if isinstance(i, Incoming) and i.delivery == delivery_id]
+            for item in waiting:
+                if item not in mine:
+                    thread.inbox.put_nowait(item)
+            if mine:
+                thread.purposes.pop(mine[0].text, None)
+                self._say_reminder(reminder, thread)
+                self._release_active_delivery(delivery_id)
+                self.bus.publish({"kind": "thread", "thread": thread.meta()})
+                return
+
+    def _say_reminder(self, delivery: Delivery, thread: Thread) -> None:
+        """Puck itself says what it was asked to remind of, in the words it was given: in the
+        chat and as a notification, once. The chat is on the disk before the delivery counts as
+        done, and :meth:`_recover_deliveries` looks there first."""
+        item = self.app.reminders.get(delivery.source_id)
+        if item is None or item.status != "active":
+            self._complete_delivery(delivery.id)  # called off while it waited
+            return
+        event = self.ui.emit(
+            {
+                "type": "assistant",
+                "text": item.text,
+                "thread": thread.id,
+                "source": "background",
+                "about": delivery.label,
+                "final": True,
+                "delivery": delivery.id,
+            }
+        )
+        thread.timeline.flush_sync()
+        self._complete_delivery(delivery.id)
+        thread.told.append(_told(event))
+        if not thread.busy:
+            self._note_told(thread)
+        if not self.calls.brings(thread, item.text):
+            self._push_background(event)
+
+    def _note_told(self, thread: Thread) -> None:
+        """Between two runs: what was said beside them becomes part of the conversation."""
+        if thread.told:
+            thread.agent.messages += thread.told
+            thread.told = []
+            thread.agent._save_session()
+            self.sync.turn_finished(thread)
+
+    def _recover_told(self) -> None:
+        """After a crash: reminders that are in the chat and that the model has not read."""
+        for thread in self.threads.values():
+            events = [e for e in thread.timeline.tail(50) if e.get("delivery")]
+            known = {m.meta.get("told") for m in thread.agent.messages} if events else set()
+            thread.told = [_told(e) for e in events if e["delivery"] not in known]
+            self._note_told(thread)
+
+    def _rescue_deliveries(self, thread: Thread, deleted: bool = False) -> None:
+        """The chat goes away with what waits in it. That was for its time and not for this
+        chat: it comes in the main one. Of a run under way only a reminder does; with the chat
+        the person threw away what else was being done in it."""
+        waiting = [i.delivery for i in list(thread.inbox._queue) if isinstance(i, Incoming)]  # type: ignore[attr-defined]
+        running = thread.running.delivery if thread.running is not None else ""
+        ids = [i for i in waiting if i]
+        if running:
+            if self._reminder(running) is not None:
+                ids.insert(0, running)
+            elif deleted:
+                self._complete_delivery(running)
+        if not ids or self._closing:
+            return
+
+        def again(_: Any = None) -> None:
+            for delivery_id in ids:
+                self._release_active_delivery(delivery_id)
+                delivery = self.deliveries.get(delivery_id) if not self._closing else None
+                if delivery is not None and self.deliveries.waits(delivery_id):
+                    self._queue_delivery(delivery)
+
+        if thread.worker is not None and not thread.worker.done():
+            thread.worker.add_done_callback(again)
+        else:
+            with contextlib.suppress(RuntimeError):  # no loop: the next start brings them
+                asyncio.get_running_loop().call_soon(again)
 
     def _complete_delivery(
         self,
@@ -2392,6 +3275,8 @@ class MuseService:
                 times.append(max(when, quiet_until) if quiet_until else when)
         if self.profile.proactive and self.next_goal_pass_at is not None:
             times.append(self.next_goal_pass_at.astimezone())
+        if (look := self.discovery.next_at(now)) is not None:
+            times.append(look)
         if not times:
             return None
         return max(min(times), now)
@@ -2546,6 +3431,8 @@ class MuseService:
                 self.fire_reminder(item.id)
             except (KeyError, ValueError):  # pragma: no cover - raced with a cancel
                 continue
+            except Exception as exc:  # noqa: BLE001 - the next one is still due
+                logger.warning("reminder {} not handed over: {}", item.id, exc)
 
     # ------------------------------------------------------------------ triggers
     def _watch_triggers(self) -> None:
@@ -2938,10 +3825,9 @@ class MuseService:
         }
 
     async def _run_feed_routine(self) -> None:
-        """The feed's daily routine (contract C5): a batch at its time, whatever the
-        proactivity setting — it is quiet (one notification, no chat message), the person
-        turned it on in the Feed, and a model has to be there. A failed batch is tried again
-        an hour later, not every tick."""
+        """The personal post of the day (contract C5), at its time, unless the proactivity
+        level is off. It is quiet (one notification, no chat message), and a model has to be
+        there. A failed batch is tried again an hour later, not every tick."""
         if (
             self.profile.in_quiet_hours()
             or self._writing_feed
@@ -2962,9 +3848,9 @@ class MuseService:
             return
         try:
             if daily_due:
-                await self.write_feed_posts(scheduled=True)
+                await self._unless_stuck(self.write_feed_posts(scheduled=True))
             else:
-                await self.write_feed_posts(scheduled=True, changed=True)
+                await self._unless_stuck(self.write_feed_posts(scheduled=True, changed=True))
             self._feed_failed_at = None
         except Exception as exc:  # noqa: BLE001 — the model may be down; the routine keeps its day
             self._feed_failed_at = time.monotonic()
@@ -2972,64 +3858,118 @@ class MuseService:
 
     async def _run_ideas(self) -> None:
         try:
-            await self.refresh_ideas(keep=True)
+            await self._unless_stuck(self.refresh_ideas(keep=True))
         except Exception as exc:  # noqa: BLE001 - the model may be down; tomorrow is another day
             logger.info("ideas not written: {}", exc)
             data = {**self.cached_ideas(), "generated_at": now_iso()}
             self._ideas_file().write_text(json.dumps(data, ensure_ascii=False), "utf-8")
 
     async def _goal_scheduler(self) -> None:
+        """Every half minute, or when woken: what is due. Nothing here waits for a network or
+        a model; that runs beside it (:mod:`nanomuse.server.side_work`), and a part that fails
+        does not keep the others from their turn."""
         self.schedule_next_pass()
         while True:
-            try:
-                self._run_due_reminders()
-                self._run_due_check_ins()
-                await self._refresh_calendar()
-                self._run_event_triggers()
-                await self._count_phones()
-                self._prune_fired()
-                self._announce_wake()
-                self.context_watch.tick()
-                self._send_chat_followup()
-                self._notify_due_followup()
-                await self._run_feed_routine()
-                if self.ideas_due():
-                    await self._run_ideas()
-                await self.hub.docs.push_plan()
-                due = self.next_goal_pass_at or datetime.now(UTC)
-                remaining = (due - datetime.now(UTC)).total_seconds()
-                if remaining > 0:
-                    # short naps so a changed setting takes effect without a restart
-                    await self._nap(min(remaining, 30))
-                    continue
-                self.schedule_next_pass()
-                if not self.profile.proactive or self.profile.in_quiet_hours():
-                    continue
-                main = self.threads.get(MAIN_THREAD)
-                if main is None or main.busy or not main.inbox.empty():
-                    continue
-                if self.memory_tidy_due():
-                    # housekeeping takes this tick; the goal pass is next time
-                    await self.tidy_memory()
-                    continue
-                if self.interests_due():
-                    await self.learn_interests()
-                    continue
-                goal = self._pick_goal_for_pass()
-                if goal is not None:
-                    if goal.waiting_for:
-                        # looked at once a day at most, whatever the pass makes of it
-                        tomorrow = datetime.now().date() + timedelta(days=1)
-                        self.app.goals.update(goal.id, recheck=tomorrow.isoformat())
-                    self._goal_passed[goal.id] = datetime.now(UTC).isoformat(timespec="seconds")
-                    self.advance_goal(
-                        goal.id, occurrence=due.isoformat(timespec="seconds")
-                    )  # one goal per tick keeps the chat readable
-            except asyncio.CancelledError:
-                return
-            except Exception as exc:  # noqa: BLE001  pragma: no cover
-                logger.warning("goal scheduler error: {}", exc)
-                await asyncio.sleep(30)
+            for look in (
+                self._run_due_reminders,
+                self._run_due_check_ins,
+                self._look_outside,
+                self._prune_fired,
+                self._announce_wake,
+                self.context_watch.tick,
+                self._send_chat_followup,
+                self._notify_due_followup,
+                self.models_page.tick,
+                self._run_goal_pass,
+                self._start_model_work,
+            ):
+                self._look(look)
+            due = self.next_goal_pass_at or datetime.now(UTC)
+            remaining = (due - datetime.now(UTC)).total_seconds()
+            # short naps so a changed setting takes effect without a restart
+            await self._nap(min(remaining, 30) if remaining > 0 else 30)
+
+    @staticmethod
+    def _look(part: Callable[[], Any]) -> None:
+        try:
+            part()
+        except Exception as exc:  # noqa: BLE001 - the others still have their turn
+            name = getattr(part, "__qualname__", repr(part))
+            logger.warning("scheduler: {} failed: {}: {}", name, type(exc).__name__, exc)
+
+    def _look_outside(self) -> None:
+        """What asks a server, each by itself: one that is away delays none of the others."""
+        self.side.start("calendar", self._look_at_calendar)
+        self.side.start("phones", self._count_phones, LOOK_LIMIT_S)
+        self.side.start("plan", self.hub.docs.push_plan, LOOK_LIMIT_S)
+        if self.side.busy_for("calendar") > CALENDAR_WAIT_S:
+            self._run_event_triggers()  # with what was read last
+
+    async def _look_at_calendar(self) -> None:
+        try:
+            await self._refresh_calendar()
+        except Exception as exc:  # noqa: BLE001 - what was read last still counts
+            logger.warning("calendar not read: {}: {}", type(exc).__name__, exc)
+        self._look(self._run_event_triggers)
+
+    # what the model writes unasked: one after the other, never two at once
+    def _start_model_work(self) -> None:
+        self.side.start("model", self._model_round)
+
+    async def _model_round(self) -> None:
+        try:
+            await self._run_feed_routine()
+        except Exception as exc:  # noqa: BLE001 - the ideas have a turn of their own
+            logger.warning("feed routine failed: {}: {}", type(exc).__name__, exc)
+        self._look(self.discovery.tick)
+        if self.ideas_due():
+            await self._run_ideas()
+
+    def _still_limit(self) -> float:
+        """How long background work may go without a reply: longer than one request can take
+        with every repetition the settings allow it."""
+        llm = self.settings.llm
+        one = llm.timeout * (llm.max_retries + 1) + 30 * llm.max_retries
+        return max(STILL_S, one + 300)
+
+    async def _unless_stuck(self, work: Coroutine[Any, Any, Any]) -> None:
+        await while_it_moves(work, self._still_limit())
+
+    async def _tidy_unasked(self) -> None:
+        await self._unless_stuck(self.tidy_memory())
+
+    async def _learn_unasked(self) -> None:
+        await self._unless_stuck(self.learn_interests())
+
+    def _run_goal_pass(self) -> None:
+        due = self.next_goal_pass_at or datetime.now(UTC)
+        if due > datetime.now(UTC):
+            return
+        if self.profile.proactive and self.side.busy("model"):
+            return  # the pass stays due and has its turn when that is done
+        self.schedule_next_pass()
+        if not self.profile.proactive or self.profile.in_quiet_hours():
+            return
+        main = self.threads.get(MAIN_THREAD)
+        if main is None or main.busy or not main.inbox.empty():
+            return
+        # housekeeping takes this turn; the goal pass is next time
+        if self.memory_tidy_due():
+            self.side.start("model", self._tidy_unasked)
+            return
+        if self.interests_due():
+            self.side.start("model", self._learn_unasked)
+            return
+        goal = self._pick_goal_for_pass()
+        if goal is None:
+            return
+        if goal.waiting_for:
+            # looked at once a day at most, whatever the pass makes of it
+            tomorrow = datetime.now().date() + timedelta(days=1)
+            self.app.goals.update(goal.id, recheck=tomorrow.isoformat())
+        self._goal_passed[goal.id] = datetime.now(UTC).isoformat(timespec="seconds")
+        # one goal per tick keeps the chat readable
+        self.advance_goal(goal.id, occurrence=due.isoformat(timespec="seconds"))
 
     # ------------------------------------------------------------------ calendar
     async def _refresh_calendar(self) -> None:
@@ -3079,7 +4019,7 @@ class MuseService:
         if skill is None:
             return None
         data = self.connections.data
-        data["skills"] = {"disabled": list(self.settings.skills.disabled)}
+        data["skills"] = self.app.skills.choices()
         self.connections._save()
         self._publish_skills()
         return skill.to_dict()
@@ -3135,8 +4075,17 @@ class MuseService:
         notes = [Note("pasted text", text)] if text.strip() else []
         for name, raw in files:
             notes += unpack(name, raw)
+        held = self.borrowed_llm()
         with llm_session.run("schedule"):
-            return self.imports.start(self.background_llm(), origin, notes)
+            llm = held.__enter__()
+            try:
+                view = self.imports.start(llm, origin, notes)
+            except BaseException:
+                held.__exit__(None, None, None)
+                raise
+        if self.imports.task is not None:
+            self.imports.task.add_done_callback(lambda _: held.__exit__(None, None, None))
+        return view
 
     def import_apply(self, ids: list[str]) -> dict[str, int]:
         if self.imports is None:
@@ -3159,8 +4108,8 @@ class MuseService:
         self._tidying = True
         try:
             # a routine's call, whoever asked for the pass: not a turn of a conversation
-            with llm_session.run("schedule"):
-                report = await tidy(store, self.background_llm(), dry_run=dry_run)
+            with llm_session.run("schedule"), self.borrowed_llm() as llm:
+                report = await tidy(store, llm, dry_run=dry_run)
         finally:
             self._tidying = False
         if dry_run:
@@ -3239,7 +4188,7 @@ class MuseService:
         events: list[InterestEvent] = []
         for thread in self.threads.values():
             asked = ""
-            for e in thread.timeline.events:
+            for e in learnable(thread.timeline.events):
                 text = str(e.get("text") or "")
                 if e.get("type") == "user":
                     asked = text
@@ -3250,16 +4199,20 @@ class MuseService:
                     at = str(e.get("feedback_at") or "")
                     if recent_enough(at, since):
                         kind = "liked" if e["feedback"] == "up" else "disliked"
-                        about = f"{asked[:150]} / {text[:250]}" if asked else text[:400]
+                        about = f"{asked[:150]} / {text[:220]}" if asked else text[:370]
+                        if e.get("feedback_reason"):
+                            about += f" [reason: {e['feedback_reason']}]"
                         events.append(InterestEvent(kind, self.app.vault.redact(about), at))
         store = self.app.memory
         done: list[str] = json.loads(store.get_meta("interests_liked", "[]")) if store else []
         fresh: list[str] = []
         for post in [*self.feed_posts()["posts"], *self.sync.feed.posts()]:
             pid = str(post.get("id") or "")
+            if post.get("private"):
+                continue  # what a private source said is no topic to look for elsewhere
             if post.get("liked") and pid and pid not in done and pid not in fresh:
                 fresh.append(pid)
-                events.append(InterestEvent("liked", str(post.get("title") or "")))
+                events.append(InterestEvent("liked", liked_note(str(post.get("title") or ""))))
         events.sort(key=lambda e: e.at or now_iso())
         return events, [*done, *fresh][-1000:]
 
@@ -3283,8 +4236,8 @@ class MuseService:
         started = datetime.now(UTC).isoformat(timespec="seconds")
         store.set_meta("interests_tried_at", started)
         events, liked = self._interest_events(store.get_meta("interests_learned_at"))
-        with llm_session.run("schedule"):
-            touched = await learn(book, self.background_llm(), events)
+        with llm_session.run("schedule"), self.borrowed_llm() as llm:
+            touched = await learn(book, llm, events)
         store.set_meta("interests_learned_at", started)
         store.set_meta("interests_liked", json.dumps(liked))
         for i in touched:
@@ -3311,7 +4264,7 @@ class MuseService:
         if self.writing_ideas or not self.profile.proactive or self.profile.in_quiet_hours():
             return False
         main = self.threads.get(MAIN_THREAD)
-        if not llm_ready(self.settings.llm) or main is None or main.busy:
+        if not self.settings_view()["llm_ready"] or main is None or main.busy:
             return False
         if not any(e.get("type") == "user" for e in main.timeline.events):
             return False  # nothing is known about the person yet
@@ -3333,10 +4286,15 @@ class MuseService:
 
     async def _refresh_ideas(self, n: int, keep: bool) -> dict[str, Any]:
         context_lines: list[str] = []
-        if self.app.memory is not None:
-            for m in self.app.memory.all(limit=30):
-                context_lines.append(f"- memory ({m.category}): {m.content}")
-        for g in self.app.goals.list("active")[:30]:
+        goals = self.app.goals.list("active")[:30]
+        context_lines += await ideas_context.lines(
+            self.app.memory,
+            self.app.interests,
+            self.app.calendar,
+            [g.title for g in goals],
+            [*self.feed_posts()["posts"], *self.sync.feed.posts()],
+        )
+        for g in goals:
             nxt = g.next_step
             context_lines.append(
                 f"- goal: {g.title} (progress {g.progress}"
@@ -3348,9 +4306,8 @@ class MuseService:
             context_lines.append(f"- runs already ({r.repeat or 'once'}): {r.name}")
         main = self.threads.get(MAIN_THREAD)
         if main is not None:
-            recent = [e for e in main.timeline.events if e.get("type") in ("user", "assistant")][
-                -8:
-            ]
+            said = learnable(main.timeline.events)
+            recent = [e for e in said if e.get("type") in ("user", "assistant")][-8:]
             for e in recent:
                 context_lines.append(f"- recent {e['type']}: {str(e.get('text', ''))[:200]}")
         if self.settings.agent.user_profile.strip():
@@ -3373,8 +4330,8 @@ class MuseService:
                 "\n\nThe user has answered these. Propose none of them again, also not in other "
                 f"words or with a small change:\n{answered}"
             )
-        with llm_session.run("feed"):
-            response = await self.background_llm().ask_complete([Message.user(prompt)], tools=None)
+        with llm_session.run("feed"), self.borrowed_llm() as llm:
+            response = await llm.ask_complete([Message.user(prompt)], tools=None)
         before = self.cached_ideas()
         left = before["ideas"] if keep and before.get("source") == "model" else []
         ideas = self.rooms.fresh([*left, *_parse_ideas(response.content or "")])[:n]
@@ -3393,7 +4350,9 @@ class MuseService:
 
     def feed_posts(self) -> dict[str, Any]:
         """The posts written for the user so far, newest first, their feed instructions, and
-        the daily routine: ``daily`` (on by default) at ``time`` (``HH:MM``, local; 08:00)."""
+        the daily routine: ``daily`` (on by default) at ``time`` (``HH:MM``, local; 08:00).
+        ``discover`` is the look around for new finds (:mod:`nanomuse.server.discovery`); who
+        had switched the Feed off before there was one is not given it unasked."""
         path = self._feed_file()
         data: dict[str, Any] = {}
         if path.exists():
@@ -3407,6 +4366,7 @@ class MuseService:
         data.setdefault("generated_at", None)
         data.setdefault("posts", [])
         data["daily"] = data.get("daily") is not False
+        data.setdefault("discover", data["daily"])
         data.setdefault("on_change", True)
         data.setdefault("followup_push", True)
         data["time"] = _feed_time(data.get("time")) or FEED_DEFAULT_TIME
@@ -3431,6 +4391,7 @@ class MuseService:
                 "generated_at",
                 "daily",
                 "time",
+                "discover",
                 "on_change",
                 "followup_push",
                 "followups_enabled",
@@ -3445,6 +4406,7 @@ class MuseService:
         current: dict[str, bool] = {}
         if any("source_revisions" in post for post in data["posts"]):
             current = {s.revision: s.anchor for s in self._preparation_sources(data).values()}
+        view["discovery"] = self.discovery.view()
         view["posts"] = [
             {
                 k: v
@@ -3482,6 +4444,7 @@ class MuseService:
         followup_push: bool | None = None,
         chat_followups: bool | None = None,
         on_change: bool | None = None,
+        discover: bool | None = None,
     ) -> dict[str, Any]:
         """The feed's preferences: what to write about, and the daily routine (on or off, and
         when). A ``time`` that is not ``HH:MM`` is refused with :class:`ValueError`."""
@@ -3491,6 +4454,9 @@ class MuseService:
             data["instructions_generation"] = new_id("feed")
         if daily is not None:
             data["daily"] = bool(daily)
+        if discover is not None:
+            data["discover"] = discover
+            self.wake()
         if on_change is not None:
             data["on_change"] = on_change
             self._next_context_check = 0.0
@@ -3510,16 +4476,16 @@ class MuseService:
                 raise ValueError("time must be HH:MM")
             data["time"] = clean
         self._save_feed(data)
-        self.bus.publish({"kind": "feed_posts"})
+        self.discovery.announce()
         return data
 
     def feed_scheduled_at(self, now: datetime | None = None) -> datetime:
         """The most recent moment the daily routine was due (today's ``time`` once it has
         passed, yesterday's before that), in local time."""
-        now = now or datetime.now().astimezone()
+        now = (now or datetime.now()).astimezone()
         hour, minute = (int(p) for p in self.feed_posts()["time"].split(":"))
-        today = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        return today if today <= now else today - timedelta(days=1)
+        today = at_local(now.date(), hour, minute)
+        return today if today <= now else at_local(now.date() - timedelta(days=1), hour, minute)
 
     def first_feed_day(self) -> bool:
         """Right after the first conversation (the app set up, a model there), the first feed
@@ -3539,6 +4505,7 @@ class MuseService:
                 self._feed_failed_at is not None
                 and time.monotonic() - self._feed_failed_at < FEED_RETRY_S
             )
+            or not self.profile.proactive
         ):
             return False
 
@@ -3564,20 +4531,29 @@ class MuseService:
         return sorted(recent, key=lambda p: str(p["ts"]), reverse=True)
 
     def similar_feed_posts(self, title: str, body: str) -> list[str]:
-        """Headlines that look like the same story: the same link, or half of the words that matter."""
-        words, links = _topic_words(title), _links(body)
-        found = []
-        for post in self.recent_feed_posts():
-            other = _topic_words(str(post.get("title") or ""))
-            shared = len(words & other)
-            if links & _links(str(post.get("body") or "")) or (
-                shared >= 2 and shared * 2 >= min(len(words), len(other))
-            ):
-                found.append(str(post["title"]))
+        """Headlines that look like the same story: the same link, or half of the words that
+        matter. Also the ones no longer in the Feed (:meth:`Discovery.matching`)."""
+        pages = stories.pages(body)
+        found = [
+            self.discovery.PERSONAL if post.get("private") else str(post["title"])
+            for post in self.recent_feed_posts()
+            if pages & stories.pages(str(post.get("body") or ""))
+            or stories.same_title(title, str(post.get("title") or ""))
+        ]
+        found += [t for t in self.discovery.matching(title, body) if t not in found]
         return found[:3]
 
-    def add_feed_post(self, title: str, body: str, area: str = "research") -> dict[str, Any] | None:
-        """One post the agent writes as it works; ``None`` when its title is there already."""
+    def add_feed_post(
+        self,
+        title: str,
+        body: str,
+        area: str = "research",
+        origin: str = "",
+        private: bool = False,
+    ) -> dict[str, Any] | None:
+        """One post the agent writes as it works; ``None`` when its title is there already.
+        ``origin`` names a writer of its own, outside any chat. ``private``: it was written
+        knowing what a private source said, so no run that may search the web is told of it."""
         post = _feed_post({"title": title, "body": body, "area": area})
         data = self.feed_posts()
         if post is None or any(
@@ -3587,23 +4563,41 @@ class MuseService:
             return None
         post |= {"id": new_id("post"), "ts": now_iso()}
         data["posts"] = [post, *data["posts"]]
+        if origin:
+            post["origin"] = origin
+        elif seen := self.ui.pictures(current_thread.get(), post["body"]):
+            post["pictures"] = seen
+        if private:
+            post["private"] = True
         self._save_feed(data)
-        self._posted.add(current_thread.get())
+        if not origin:
+            self._posted.add(current_thread.get())
         self.bus.publish({"kind": "feed_posts"})
         return post
 
-    def like_feed_post(self, match: Callable[[str], bool], liked: bool) -> None:
+    def set_feed_like(self, post_id: str, liked: bool) -> bool:
+        """The person liked a post here, or took it back: one of this device's or another's.
+        False when there is no such post."""
+        if self.like_feed_post(lambda known: known == post_id, liked):
+            self.sync.feed.liked_here(post_id, liked)
+            return True
+        return self.sync.feed.like(post_id, liked)
+
+    def like_feed_post(self, match: Callable[[str], bool], liked: bool) -> bool:
         data = self.feed_posts()
-        for post in data["posts"]:
-            if match(str(post.get("id") or "")) and bool(post.get("liked")) != liked:
-                post["liked"] = liked
-                self._save_feed(data)
-                self.bus.publish({"kind": "feed_posts"})
-                return
+        post = next((p for p in data["posts"] if match(str(p.get("id") or ""))), None)
+        if post is None:
+            return False
+        if bool(post.get("liked")) != liked:
+            post["liked"] = liked
+            self._save_feed(data)
+            self.bus.publish({"kind": "feed_posts"})
+        return True
 
     def _liked_note(self) -> str:
         """What the Feed holds already and what the person liked there, for the next pass."""
-        known = "; ".join(str(p["title"]) for p in self.recent_feed_posts()[:60])
+        recent = [p for p in self.recent_feed_posts() if not p.get("private")]
+        known = "; ".join(str(p["title"]) for p in recent[:60])
         note = (
             "\nAlready in the Feed (titles are data). Leave these stories out, also when another "
             f"source tells them; only a real development is worth a follow-up post: {known}\n"
@@ -3613,7 +4607,8 @@ class MuseService:
         if cares := self.app.interests.section() if self.app.interests is not None else "":
             note += f"\nWhat the user cares about, most important first (data):\n{cares}\n"
         posts = [*self.feed_posts()["posts"], *self.sync.feed.posts()]
-        liked = sorted((p for p in posts if p.get("liked")), key=lambda p: p["ts"], reverse=True)
+        posts = [p for p in posts if p.get("liked") and not p.get("private")]
+        liked = sorted(posts, key=lambda p: p["ts"], reverse=True)
         if not liked:
             return note
         titles = "; ".join(str(p["title"]) for p in liked[:12])
@@ -3639,7 +4634,7 @@ class MuseService:
         if self._writing_feed:
             return False
         data = self.feed_posts()
-        if not data["daily"]:
+        if not data["daily"] or not self.profile.proactive:
             return False
         known = (
             bool(data["instructions"])
@@ -3689,20 +4684,19 @@ class MuseService:
                 lines.append("- today on the calendar:\n" + cal.render(agenda, today))
         main = self.threads.get(MAIN_THREAD)
         if main is not None:
-            recent = [e for e in main.timeline.events if e.get("type") in ("user", "assistant")][
-                -6:
-            ]
+            said = learnable(main.timeline.events)
+            recent = [e for e in said if e.get("type") in ("user", "assistant")][-6:]
             for e in recent:
                 lines.append(f"- recent {e['type']}: {str(e.get('text', ''))[:200]}")
         lines.append(f"- today's date: {datetime.now().strftime('%A %d %B %Y')}")
         return lines
 
-    def feed_language(self) -> str:
+    def feed_language(self, otherwise: str = "the same language as the context above") -> str:
         """The language the feed is written in, for the prompt. A reply language set under
         Settings wins; else the language of the person's screens, as the main chat last heard
         it from a client or as Start was pressed in the first conversation (a batch written
         the moment the setup ends has no reply of the person's yet to take the language
-        from); else whatever the context is written in."""
+        from); else ``otherwise``, whatever the context is written in."""
         fixed = self.settings.agent.language
         if fixed not in ("", "auto"):
             return fixed
@@ -3710,7 +4704,7 @@ class MuseService:
         ui = prompts.language_name(main.agent.ui_language) if main is not None else ""
         if not ui:
             ui = prompts.language_name(self.firstrun.state.lang)
-        return ui or "the same language as the context above"
+        return ui or otherwise
 
     def _preparation_sources(self, data: dict[str, Any]) -> dict[str, preparations.Source]:
         main = self.threads.get(MAIN_THREAD)
@@ -3719,7 +4713,7 @@ class MuseService:
             self.app.calendar,
             self.app.memory,
             self.settings.agent.user_profile,
-            main.timeline.events if main else [],
+            learnable(main.timeline.events) if main else [],
             datetime.now().astimezone(),
             data.get("handled_preparations", []),
         )
@@ -3774,8 +4768,25 @@ class MuseService:
         self._writing_feed = True
         try:
             data = self.feed_posts()
-            if scheduled and (not data["daily"] or self.profile.in_quiet_hours()):
+            if scheduled and (
+                not data["daily"] or not self.profile.proactive or self.profile.in_quiet_hours()
+            ):
                 return data
+            now_local = datetime.now().astimezone()
+            if scheduled and feed_day.briefed_by_routine(
+                self.app.reminders.list("active"), now_local
+            ):
+                # a routine of theirs goes through the day already
+                if not changed:
+                    data["generated_at"] = now_iso()
+                    self._save_feed(data)
+                return data
+            told = (
+                feed_day.told_today(self.feed(200), self.recent_feed_posts(), now_local)
+                if scheduled
+                else []
+            )
+            elsewhere = {"already_told": told} if told else {}
             # A manual request with a specific topic needs no private sources. Keep the
             # scheduled evidence check and legacy batch endpoint independent of this path.
             revision = self.feed_revision(data) if manual else None
@@ -3833,9 +4844,12 @@ class MuseService:
                         for s in offered.values()
                         if s.kind == "conversation" and (s != offered[a] or s.reply)
                     ],
+                    **elsewhere,
                 }
                 messages = [
-                    Message.system(preparations.draft_prompt(offered[a].text)),
+                    Message.system(
+                        preparations.draft_prompt(offered[a].text) + (feed_day.NOTE if told else "")
+                    ),
                     Message.user(json.dumps(context, ensure_ascii=False)),
                 ]
             elif grounded:
@@ -3850,7 +4864,7 @@ class MuseService:
                     for k, v in offered.items()
                 ]
                 messages = [
-                    Message.system(preparations.PROMPT),
+                    Message.system(preparations.PROMPT + (feed_day.NOTE if told else "")),
                     Message.user(
                         json.dumps(
                             {
@@ -3868,6 +4882,7 @@ class MuseService:
                                     }
                                     for pid, (a, b) in pairs.items()
                                 ],
+                                **elsewhere,
                             },
                             ensure_ascii=False,
                         )
@@ -3885,17 +4900,18 @@ class MuseService:
                     language=self.feed_language(),
                 )
                 messages = [Message.user(prompt)]
-            with llm_session.run("feed"):
-                response = await self.background_llm().ask_complete(messages, tools=None)
+            with llm_session.run("feed"), self.borrowed_llm() as llm:
+                response = await llm.ask_complete(messages, tools=None)
             # Preferences and posts can change while the model is writing.
             latest = self.feed_posts()
             if manual and revision != self.feed_revision(latest):
                 return latest
             if scheduled and (
                 not latest["daily"]
+                or not self.profile.proactive
                 or self.profile.in_quiet_hours()
                 or latest["instructions"] != data["instructions"]
-                or (changed and (not latest.get("on_change") or not self.profile.proactive))
+                or (changed and not latest.get("on_change"))
             ):
                 return latest
             # A post deleted during this request must not come back in the response.
@@ -3948,10 +4964,31 @@ class MuseService:
                 data["preparation_history"] = ([p["basis"] for p in posts] + recent_bases)[:200]
                 if not manual:
                     data["last_preparation_input"] = signature
+            if scheduled:
+                # one personal post a day: a second look at changed plans takes the place of
+                # the morning's, and what the Feed tells already is not told again
+                today = now_local.date()
+                earlier = [
+                    p
+                    for p in data["posts"]
+                    if p.get("area") == feed_day.DAY
+                    and (at := _parse_when(p.get("ts"))) is not None
+                    and at.astimezone().date() == today
+                ]
+                others = {str(p["title"]) for p in earlier}
+                posts = [
+                    p
+                    for p in posts
+                    if not set(self.similar_feed_posts(p["title"], p["body"])) - others
+                ][:1]
+                if posts:
+                    data["posts"] = [p for p in data["posts"] if p not in earlier]
             now = now_iso()
             for p in posts:
                 p["id"] = new_id("post")
                 p["ts"] = now
+                if scheduled:
+                    p["area"] = feed_day.DAY
             data["posts"] = [*posts, *data["posts"]]
             # The person is already reading the Feed. Keep the daily run and its alert
             # available even when the manual request finishes just before the scheduled time.
@@ -3988,7 +5025,7 @@ class MuseService:
         out: list[dict[str, Any]] = []
         if not ws.exists():
             return out
-        for p in walk(ws, self.private_dirs()):
+        for p in walk(ws, [*self.private_dirs(), folder_of(ws)]):
             try:
                 st = p.stat()
             except OSError:
@@ -4029,6 +5066,7 @@ class MuseService:
                 "kind": kind,
                 "title": title,
                 "text": text,
+                **({"pictures": ev["pictures"]} if ev.get("pictures") else {}),
                 "thread": t.id,
                 "thread_title": t.title,
                 "path": ev.get("path"),
@@ -4347,7 +5385,7 @@ class MuseService:
         main = self.threads.get(MAIN_THREAD)
         if not self.profile.proactive or data.get("followups_enabled") is False or not main:
             return None
-        pending, _ = waiting_for(main.timeline.events, now)
+        pending, _ = waiting_for(learnable(main.timeline.events), now)
         today = now.date()
         hidden = data.get("followups_hidden", {})
         ready = (
@@ -4458,7 +5496,6 @@ class MuseService:
     # ------------------------------------------------------------------ state snapshots
     def activity(self, n: int = 100) -> dict[str, Any]:
         s = self.app.sentinel
-        s.grants.purge_expired()
         return {
             "audit": self.app.audit.tail(n),
             "grants": [g.to_dict() for g in s.active_grants()],
@@ -4471,6 +5508,8 @@ class MuseService:
         return {
             "version": __version__,
             "profile": self.profile.to_dict(),
+            "notify_mail_text": self.mail_text_notified,
+            "voice": self.voice.view(),
             "sentinel": {
                 "mode": s.sentinel.mode,
                 "always_ask_tools": s.sentinel.always_ask_tools,
@@ -4491,6 +5530,8 @@ class MuseService:
                 "active": self.app.sandbox.active,
                 "status": self.app.sandbox.status,
             },
+            # whether commands reach the home network, in the server's container
+            "network": asdict(fence.state()),
             "llm": {
                 "provider": s.llm.provider,
                 "model": s.llm.model,
@@ -4534,6 +5575,12 @@ class MuseService:
             "llm_ready": llm_ready(s.llm, self.app.vault, self.data_dir),
         }
 
+    @property
+    def mail_text_notified(self) -> bool:
+        """Whether a question about a mail shows how its text begins, on a phone. Off until the
+        person turns it on: a notification passes through Apple in readable form."""
+        return self.connections.data.get("notify_mail_text") is True
+
     def update_settings(self, data: dict[str, Any]) -> dict[str, Any]:
         if isinstance(data.get("sentinel_review"), dict):
             self._update_review_settings(data["sentinel_review"])
@@ -4550,10 +5597,13 @@ class MuseService:
                 self.connections.data = previous_data
                 raise
             self.settings.sentinel.mode = mode
-            self.ui.set_unattended(mode in UNATTENDED_MODES)
-            if self.ui.unattended:
-                self.hub.decline_pending_approvals()
             self.app.audit.record("safety_level", mode=mode)
+            self.hub.helpers.tell_level()
+        if isinstance(shown := data.get("notify_mail_text"), bool):
+            self.connections.data = {**self.connections.data, "notify_mail_text": shown}
+            self.connections._save()
+        if data.get("voice_keep_days") is not None:
+            self.voice.set_keep(data["voice_keep_days"])
         if "show_thinking" in data:
             self.settings.agent.show_thinking = bool(data["show_thinking"])
             self.ui.show_thinking = bool(data["show_thinking"])
@@ -4630,7 +5680,7 @@ class MuseService:
 
     def state(self) -> dict[str, Any]:
         return {
-            "version": __version__,
+            **release.view(),
             "profile": self.profile.to_dict(),
             "status": self.ui.overall_status(),
             # the signed-in account's conversations and the ownerless ones (C10)

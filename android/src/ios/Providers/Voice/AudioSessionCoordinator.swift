@@ -33,13 +33,24 @@ final class AudioSessionCoordinator {
         case replyTTS = 1
         case mediaAttachment = 2
         case capture = 3
+        case voiceMessage = 4 // nanoMuse: a voice message is recorded; its own sounds are heard meanwhile
     }
 
     private let logger = AppLogger(category: "AudioSession")
     private var active: Set<Intent> = []
 
     /// True while the mic is capturing — reply TTS is suppressed in this state.
-    var isCapturing: Bool { active.contains(.capture) }
+    var isCapturing: Bool { held || active.contains(.capture) || active.contains(.voiceMessage) } // nanoMuse: or a voice message, or a call
+
+    // nanoMuse: a call has the session, which the system opens and closes (PuckCall). Nothing here
+    // touches it meanwhile; what was asked for in that time is applied afterwards.
+    private var held = false
+
+    func hold(_ on: Bool) {
+        held = on
+        sessionActive = false
+        if !on, highest != nil { apply(reason: "a call is over") }
+    }
 
     // MARK: - Public API
 
@@ -125,7 +136,7 @@ final class AudioSessionCoordinator {
     // `play()`: while no intent holds the session, it is set to `.ambient` (mixes with others)
     // on the same serial queue as every other change, then `then` runs on the main actor.
     func whenIdleMixable(_ then: @escaping @MainActor @Sendable () -> Void) {
-        guard highest == nil else { then(); return }
+        guard highest == nil, !held else { then(); return } // nanoMuse: nor during a call
         Self.sessionQueue.async {
             let session = AVAudioSession.sharedInstance()
             if session.category != .ambient { try? session.setCategory(.ambient) }
@@ -143,6 +154,8 @@ final class AudioSessionCoordinator {
         switch intent {
         case .capture:
             return (.record, .measurement, [])
+        case .voiceMessage: // nanoMuse: with headphones the phone's own microphone, which is the better one
+            return (.playAndRecord, .default, [.defaultToSpeaker, .allowBluetoothA2DP])
         case .mediaAttachment:
             return (.playback, .default, [.duckOthers])
         case .replyTTS:
@@ -182,6 +195,7 @@ final class AudioSessionCoordinator {
         // perform the blocking AVAudioSession work off the main thread. State is
         // updated optimistically here so concurrent begin()/end() calls see the
         // intended session state without waiting on the daemon round-trip.
+        guard !held else { return } // nanoMuse: the call's
         guard let top = highest else {
             if sessionActive {
                 sessionActive = false

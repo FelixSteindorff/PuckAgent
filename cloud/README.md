@@ -1,8 +1,8 @@
-# nanoMuse Cloud
+# Puck Server
 
-A small relay that lets someone use nanoMuse without owning an API key. Sign up
-with a phone number or an e-mail address, get a starter allowance of tokens, and
-the app talks to this server the way it would talk to any OpenAI-compatible
+A small relay that lets someone use Puck without owning an API key. Sign up
+with an e-mail address, use the models its operator
+offers, and the app talks to this server the way it would talk to any OpenAI-compatible
 provider. Your own key still works exactly as before — this is the "start now"
 path, not a replacement for bring-your-own-key.
 
@@ -13,11 +13,11 @@ its base URL.
 
 - **Sign-up by code.** `POST /v1/auth/code` sends a six-digit code to a phone
   (Aliyun SMS) or an e-mail (SMTP). `POST /v1/auth/verify` exchanges it for an
-  `nm_…` API key. One phone/e-mail is one account with one starter grant; a
+  `nm_…` API key. One phone/e-mail is one account with one limit; a
   second device signing in with the same number gets a second key, not a second
   grant. `POST /v1/auth/session-key` (0.13) turns a key into one that lapses on
   its own (`ttl_s`, 90 days at most). Its Hub credential receives a
-  server-generated computer reservation at issue. The nanoMuse Web container's
+  server-generated computer reservation at issue. The Puck Web container's
   first `computer` hello may replace that reservation only with an unused id,
   then the credential is fixed to that id. The gateway needs no installation id
   and keeps no standing key; the session appears in `/v1/me/sessions` with
@@ -41,7 +41,7 @@ its base URL.
   be used (six digits, so hashing it plainly would be a table an attacker could
   work through), video task ids, token counts per request, the profile below
   and, since 0.29, *the record* — each chat turn in full, the person's own data
-  (see *The record*; `RECORD_TURNS=0` keeps none of it).
+  (see *The record*; off unless `RECORD_TURNS=1`).
 - **One look on every device.** `GET` / `PUT` / `DELETE /v1/me/profile` keep
   the agent's name and face for the account — the dragon, an emoji on a colour,
   or a face drawn in the avatar studio with its five small stills (WebP, 200 KB
@@ -67,7 +67,7 @@ Errors carry a stable `code` the app can turn into a sentence:
 
 | status | code | meaning |
 |---|---|---|
-| 400 | `bad_identifier` | not a phone number or e-mail address |
+| 400 | `bad_identifier` | not an address a code can go to; the sentence names a phone number only when the relay sends SMS |
 | 400 | `phone_region` | a number the SMS sender cannot reach (the Aliyun sender covers mainland China only); e-mail works everywhere |
 | 400 | `code_wrong` / `code_expired` | verification code |
 | 400 | `channel_unsupported` | this relay's `CODE_SENDER` does not send codes that way (SMS or e-mail); the sentence says which |
@@ -94,7 +94,7 @@ Errors carry a stable `code` the app can turn into a sentence:
 | 410 | `hosted_media_retired` | media generation is disabled on this relay |
 | 400 | `no_secrets_in_profile` | a profile `connectors` entry carried a key named like a credential; nothing was stored |
 | 400 | `too_many_connectors` | the write would leave more than 64 connectors on the account |
-| 429 | `allowance_exhausted` | the account's pool is spent; the body also carries `left`, `grant`, `region`, `ways` (the ways on in order for that person), `guidance` (0.21: every provider for the region with what each covers, the plans an app can sign in with), `invite_url`, `invite_bonus_cny`, `own_key_docs`, `openrouter_url` |
+| 429 | `allowance_exhausted` | the limit the operator set for the account is reached; the body also carries `left`, `grant`, `region`, `ways` (the ways on in order for that person), `guidance` (0.21: every provider for the region with what each covers, the plans an app can sign in with), `own_key_docs`, `openrouter_url` |
 | 429 | `code_too_often` / `rate_limited` / `daily_cap` | (`daily_cap` only with the legacy token cap on; `rate_limited` is also what `POST /v1/turns` and `PUT /v1/blobs` answer past `RECORD_UPLOADS_PER_MINUTE`) |
 | 429 | `too_many_in_flight` | `MAX_IN_FLIGHT` requests of the account are already under way; `retry_after` in the body |
 | 429 | `provider_busy` | the image provider answered 429 even after the relay queued and retried (`IMAGE_CONCURRENCY`, `IMAGE_RETRIES`); `retry_after` seconds in the body |
@@ -103,11 +103,11 @@ Errors carry a stable `code` the app can turn into a sentence:
 | 502 | `upstream` / `upstream_auth` / `upstream_model` / `upstream_busy` / `upstream_<status>` | the provider failed; a plain sentence, the provider's line under `upstream` |
 | 503 | `upstream_unconfigured` | the key for the requested chat or media provider is missing |
 | 403 | `signup_closed` | the operator closed sign-ups (0.22, *Controls*); an identifier without an account gets this before any code is sent, existing accounts sign in as before |
-| 429 | `allowance_exhausted` + `paused: true`, `reason: "allowance_paused"` | the *Free allowance* switch is off (0.22): the same body as a spent pool, with a message that says paused rather than spent; members are unaffected |
+| 429 | `allowance_exhausted` + `paused: true`, `reason: "allowance_paused"` | the *Shared models* switch (`free_allowance`) is off (0.22): the same body, with a message that says paused rather than used up; members are unaffected |
 | 503 | `service_paused` | the *Cloud service* switch is off (0.22): every call but `/healthz`, `/v1/config`, `/app` and `/v1/admin/*`; `paused: true` in the body |
 | 503 | `sync_paused` | the *Conversation sync* switch is off (0.22): `/v1/sync/*` except `GET /v1/sync/state`, which answers with `paused: true` |
 | 503 | `hub_paused` | the *Device hub* switch is off (0.22): `GET /v1/devices`; the hub socket itself closes with `4003 hub_paused` |
-| 403 | `client_not_supported` | the *nanoMuse clients only* switch is on (0.28, the default) and the `User-Agent` is not one of the nanoMuse apps, the runtime or a browser: a pool worker, an SDK, a script, the unbranded upstream app; `client` in the body names the family. Members are answered from anything; the sign-in, the account and the allowance are untouched |
+| 403 | `client_not_supported` | the *Puck clients only* switch is on (0.28, the default) and the `User-Agent` is not one of the Puck apps, the runtime or a browser: a pool worker, an SDK, a script, the unbranded upstream app; `client` in the body names the family. Members are answered from anything; the sign-in, the account and the allowance are untouched |
 
 ## Run it
 
@@ -171,7 +171,7 @@ listed are believed, and a peer on the Docker network that is not among them
 keeps its own address. A relay reached directly from the internet ignores the
 header, so a request cannot name its own address.
 
-Point the app at it: in nanoMuse, *Sign in — free* → enter a phone number or an e-mail → code.
+Point the app at it: in Puck, enter the server's address → an e-mail address → code.
 The app stores the key in its encrypted preferences and sets up a provider
 with `PUBLIC_BASE` as its base URL. Nothing else in the app changes; you can
 add your own key next to it at any time.
@@ -190,20 +190,17 @@ for the full list. The ones that matter:
 | `ALLOWED_IDENTIFIERS` | empty | comma-separated numbers / addresses of the **members**: no spend limit |
 | `REVIEW_ADDRESSES`, `REVIEW_CODE` | empty (off) | an app store reviewer's sign-in: for these e-mail addresses no code is sent and the six-digit `REVIEW_CODE` signs in — see *For App Store review* below |
 | `ALLOWANCE_CNY` | 10 | yuan per non-member account **for its lifetime**, at the list prices below; 0 = no limit. *Runtime setting* |
-| `INVITE_BONUS_CNY` | 5 | added to **both** pools, the inviter's and the newcomer's, per new person who signs up with the code, paid once the newcomer has really used the relay (at least `INVITE_SETTLE_MIN_SPENT_UY` micro-yuan of successful provider spend, and not from the inviter's own network address). *Runtime setting* |
-| `INVITE_SETTLE_MIN_SPENT_UY` | 200 | minimum cumulative successful provider spend (in micro-yuan) by an invited account before its invite bonus is settled; 0 settles on the first charged request |
+| `INVITE_BONUS_CNY`, `INVITE_SETTLE_MIN_SPENT_UY` | 5, 200 | only for invitations made with relay 0.37 or older whose bonus is still open: what both sides get, and how much the invited account must have used (micro-yuan, from another network address) before they do. No new invitations are made |
 | `SIGNUP_PER_DOMAIN_DAY` | 5 | new accounts one e-mail domain may open per rolling 24 hours when the domain is not a well-known mail provider (gmail.com, outlook.com, qq.com, 163.com and the like are never limited; phones never are); past it `POST /v1/auth/code` answers `429 domain_limited` and the timeline across accounts gets `signup.domain_limited` with the domain; 0 = off |
 | `SIGNUP_DOMAIN_ALLOW` | empty | comma-separated domains that join the built-in list of unlimited ones, your company's or school's for instance |
 | `SIGNUP_DOMAIN_BLOCK` | empty | comma-separated disposable mail domains blocked from opening new accounts in addition to the built-in blocklist (`DEFAULT_SIGNUP_DOMAIN_BLOCK`); `SIGNUP_DOMAIN_ALLOW` overrides an entry |
-| `REPO_URL` | `https://github.com/nano-muse/nanoMuse` | the repository the apps ask people to star, in `/v1/config` |
-| `IMPROVE_DEFAULT` | `0` | what *Help improve nanoMuse's AI models* (Data controls) starts as for accounts created from now on: `1` = on until the person turns it off, `0` = off until they turn it on; existing accounts keep their setting. State it in your privacy policy |
-| `PRIVACY_URL` | `https://nanomuse.cn/privacy/` | the policy the apps link from Data controls and the sign-in pages — the one that says what this relay keeps and its default |
-| `INVITE_URL` | `https://nanomuse.cn/web/?invite=` | the link the apps offer to share; the code is appended |
-| `OWN_KEY_DOCS` | `https://nanomuse.cn/own-key` | the guide the apps open for bringing one's own key or signing in with a plan (every provider by region, what each covers) |
+| `REPO_URL` | `https://github.com/FelixSteindorff/PuckAgent` | the repository the apps ask people to star, in `/v1/config` |
+| `PRIVACY_URL` | `https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/privacy.md` | the policy the apps link from Data controls and the sign-in pages: the one that says what this relay keeps |
+| `OWN_KEY_DOCS` | `https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/own-key.md` | the guide the apps open for bringing one's own key or signing in with a plan (every provider by region, what each covers) |
 | `OPENROUTER_URL` | `https://openrouter.ai/keys` | the page for a key from OpenRouter, the way on for people outside mainland China (0.17) — the apps order the two by the person's `region` |
 | `DAY_OFFSET_H` | 8 | the operator's reports group by local day, midnight UTC+8 (Beijing) |
 | `TRAFFIC_DB` | empty | the site's daily traffic counts (`demo/showcase/mirror/traffic.py`), mounted read-only, for the operator's page; empty = that panel says it is not connected |
-| `WEB_INFO_URL` | empty | nanoMuse Web's gateway (`http://gateway:8000/api/web/info` on the same docker network) for its account and session counts on the operator's page |
+| `WEB_INFO_URL` | empty | Puck Web's gateway (`http://gateway:8000/api/web/info` on the same docker network) for its account and session counts on the operator's page |
 | `WEB_ADMIN_URL`, `WEB_ADMIN_TOKEN` | empty | the showcase gateway's `/api/demo/admin` and its `SHOWCASE_ADMIN_TOKEN`: who tried the phone in the browser from where and with what, every demo and what it used — a panel on the operator's page and a section in the account drawer (relay 0.10) |
 | `USD_CNY` | 7.1 | for showing dollars next to yuan; display only |
 | `SIGNUP_TOKENS` | 0 (no ceiling) | starter token grant per account, the older allowance |
@@ -216,7 +213,7 @@ for the full list. The ones that matter:
 | `CHAT_RETRIES` | 3 | relay retries for upstream 429, 5xx or connection errors before chat output starts (maximum 5). Setting 0 disables relay retries only. Requests can still queue and clients can still retry. |
 | `CALLS_KEEP_DAYS` | 90 | how long the per-call telemetry rows (`calls`: timings, outcome, shape, platform; never content) are kept before the hourly sweep removes them (0.28) |
 | `EVENTS_KEEP_DAYS` | 365 | how long the timelines' lines (`events`: sign-ins, devices joining, errors, refusals; never content) are kept before the hourly sweep removes them; the `account.deleted` lines and the ledger are never swept (0.29) |
-| `RECORD_TURNS` | `1` | the record (0.29): every chat turn kept in full — the request as sent, the answer as given, pictures as files — for the account's devices and the operator. `0` keeps none of it and answers 404 to `POST /v1/turns`; the files of synced chats (`PUT /v1/blobs`) still travel, and one that nothing names any more goes after seven days |
+| `RECORD_TURNS` | `0` | the record (0.29): every chat turn kept in full — the request as sent, the answer as given, pictures as files — for the account's devices and the operator. On only with `1` (in earlier versions it was on unless set to `0`). `0` adds nothing and answers 404 to `POST /v1/turns`; what was kept before can still be read and deleted, and `RECORD_KEEP_DAYS` still applies to it. The console's figures on people's own model keys come from this record and stand still without it; the files of synced chats (`PUT /v1/blobs`) still travel, and one that nothing names any more goes after seven days |
 | `RECORD_KEEP_DAYS` | 0 | how long a turn of the record stays; 0 = until the person deletes it (Data controls) or the account. The hourly sweep removes older turns and the files only they referenced |
 | `MEDIA_DIR` | `<database dir>/blobs` | where the record's files live, one per distinct picture, audio or clip, named by SHA-256 (`<aa>/<sha256>`); back it up with the database if you want the pictures back |
 | `MEDIA_MAX_GB` | 50 | the files' ceiling in all; past it the least recently used go first and their turns keep a reference to nothing (the words stay) |
@@ -246,7 +243,7 @@ for the full list. The ones that matter:
 | `HUB_ENABLED` | `true` | the devices hub at `/v1/hub` and the web console at `/app` ([docs/hub.md](../docs/hub.md)) |
 | `HUB_FRAME_LIMIT` | 16 MB | largest hub frame (files and screenshots travel inside frames); one socket may also send at most 60 frames and 8 MB a second sustained (twice that in a burst); over it frames are dropped with one `rate_limited` error a second, and a socket that keeps flooding is closed with 4008 (0.13); one address may open 60 sockets a minute and one account may have 32 devices connected at once, over either the socket is closed with 4008 `too_many_connections` before any key is checked (0.30) |
 | `MAX_REQUEST_BYTES` | 16 MB (0.20; was 6) | largest REST request body — a chat request with a few screenshots, a sync push of 200 messages; over it the answer is 413 `too_large`, *Request body is N MB; this relay accepts up to M MB*. A declared `Content-Length` over the limit is refused before a byte is read, and a body that grows past it is refused as it arrives, so the relay never buffers more than the limit for one request. Both Caddy sites (`cloud/Caddyfile`, `deploy/nanomuse-hk/cloud.nanomuse.cn.caddy`) cap bodies at `request_body max_size 20MB`: just above 16 MiB plus multipart overhead for `/v1/images/edits`, so a legitimate payload always reaches the relay's own 413 message and nothing larger reaches the relay at all; raise both together if you raise this |
-| `GITHUB_REPO` | read off `REPO_URL` (`nano-muse/nanoMuse`) | the repository whose stars, forks, watchers, open issues and release downloads the relay reads (0.22, *Site* on the operator's page) — `owner/name` |
+| `GITHUB_REPO` | read off `REPO_URL` (`FelixSteindorff/PuckAgent`) | the repository whose stars, forks, watchers, open issues and release downloads the relay reads (0.22, *Site* on the operator's page) — `owner/name` |
 | `GITHUB_TOKEN` | empty | optional; without one GitHub allows 60 requests an hour, the collector uses two every six hours. Set it only if the relay shares its address with something else that polls GitHub (a `403` from GitHub shows on the page and says so) |
 | `GITHUB_COLLECT` | `1` | `0` turns the collector off (a relay without a way out, tests) |
 | `GITHUB_API` | `https://api.github.com` | where the collector reads; a mirror for a relay that cannot reach GitHub |
@@ -284,25 +281,22 @@ untouched, and reasoning tokens are counted as completion tokens whichever
 way the provider reports them (`completion_tokens_details.reasoning_tokens`
 inside the figure, or DashScope's `output_tokens_details` apart from it).
 
-The [hosted image form](https://cloud.nanomuse.cn/app/?image=generate) and `POST /v1/images/generations` accept one text prompt. The API returns one image in `data[0].b64_json`. Android, iPhone and desktop 1.0.10 users can use this page and the character-video form with their existing Cloud accounts. Reference-image editing requires a provider that supports it.
+The image form (`/app/?image=generate`) and `POST /v1/images/generations` accept one text prompt. The API returns one image in `data[0].b64_json`. Android, iPhone and desktop 1.0.10 users can use this page and the character-video form with their existing Cloud accounts. Reference-image editing requires a provider that supports it.
 
-A signed-in user can open the [Cloud video form](https://cloud.nanomuse.cn/app/?video=wizshot) to generate a short silent character performance. It needs authorized HTTPS links for a portrait, a WAV containing 10 to 60 seconds of speech, and optionally a shot image (short edge at least 720 pixels). A missing shot image defaults to the portrait. The form requests a four-second performance. `POST /v1/videos/generations` returns `output.task_id`. Reuse that ID at `GET /api/v1/tasks/{id}` until it succeeds, then download the video before its URL expires. Released apps that supply only a prompt or an initial frame need the form for Cloud video. The relay verifies task ownership.
+A signed-in user can open the video form (`/app/?video=wizshot`) to generate a short silent character performance. It needs authorized HTTPS links for a portrait, a WAV containing 10 to 60 seconds of speech, and optionally a shot image (short edge at least 720 pixels). A missing shot image defaults to the portrait. The form requests a four-second performance. `POST /v1/videos/generations` returns `output.task_id`. Reuse that ID at `GET /api/v1/tasks/{id}` until it succeeds, then download the video before its URL expires. Released apps that supply only a prompt or an initial frame need the form for Cloud video. The relay verifies task ownership.
 
 Self-hosters can retain a different OpenAI-compatible upstream and its key. With a DashScope native media service and `CLOUD_MEDIA_ENABLED=1`, they can also retain the original image editing, video synthesis and upload routes.
 
 ### Runtime settings (0.15)
 
-Three of the values above — `ALLOWANCE_CNY`, `INVITE_BONUS_CNY` and
-`SIGNUP_OPEN` — can be changed **while the relay runs**, from the operator's
+Two of the values above, `ALLOWANCE_CNY` and
+`SIGNUP_OPEN`, can be changed **while the relay runs**, from the operator's
 page (*Settings › Runtime*) or `POST /v1/admin/settings` (`{"allowance_cny":
 20}`; `null` or `""` puts a value back on its environment default). The
 change is kept in the database (`settings` table), survives a restart, and
-takes effect on the next request: a new sign-up gets the new allowance, the
-next invitation adds the new bonus, and `/v1/config` — the public endpoint
-the apps read for the figures they print ("¥20 of use to start", "+¥5 for
-each of you") — says so at once, with a minute's cache. **Nobody has to
-update an app or do anything**: the amounts are the relay's, the apps only
-display them.
+takes effect on the next request: a new sign-up gets the new limit. **Nobody has
+to update an app or do anything**. The apps show how much of the limit is used
+in percent, never the amount, and nothing when there is no limit.
 
 Raising the allowance does not by itself touch the accounts that exist: each
 account remembers the allowance it was created under (`accounts.allowance_uy`,
@@ -336,7 +330,9 @@ which are overridden, and the count below the allowance; `GET /v1/config`
 `own_key_docs`, `privacy_url`, `repo_url`, `improve_default`, and the two figures the
 sign-in and password forms print, `code_ttl_s` and `password_min_len`, so the web
 console says how long a code is good for and how short a password may be in the
-relay's own numbers.
+relay's own numbers. `sign_in` (0.38) says where a code can go: `["email"]` with
+`CODE_SENDER=smtp` or `log`, `["phone"]` with `aliyun`, both with `both`; a page
+speaks of phone numbers only when `phone` is among them.
 
 ### Controls (0.22)
 
@@ -354,8 +350,8 @@ service are listed under `paused` in `/healthz`, `/v1/config`, `/v1/me` and
 `GET /v1/admin/settings` while they are off.
 
 `apps_only` is the one switch that refuses while it is *on*: the models answer
-the nanoMuse apps, the desktop app, the Python runtime and the web console in
-a browser, and turn away everything else on a nanoMuse key with `403
+the Puck apps, the desktop app, the Python runtime and the web console in
+a browser, and turn away everything else on a Puck key with `403
 client_not_supported` (a pool worker, an SDK, a script, the unbranded upstream
 app; `client` in the body names the family, the message says to use a key of
 one's own in other software). It reads the `User-Agent`, so it stops honest
@@ -401,44 +397,12 @@ POST   /v1/admin/controls/notify-test           → {sent, configured}
 GET    /v1/admin/controls/audit?limit=200       → {audit: [{id, ts, actor, ip, action, target, detail}]}
 ```
 
-### Star asks (0.18)
+### No asks for a star
 
-When the apps may ask for a star on GitHub used to be written into each app.
-Now it is the relay's: `GET /v1/nudges` (no key, `Cache-Control: public,
-max-age=3600`) returns the policy, and `/v1/me` carries the same object under
-`nudges`. Every client — Android, iPhone, desktop, web — reads it at most once
-a day, keeps the last good copy and falls back to the built-in defaults
-(`nanomuse_cloud/nudges.py`, `DEFAULT_NUDGES`) when the relay cannot be
-reached:
-
-```json
-{"version": 1, "star": {"enabled": true, "url": "https://github.com/nano-muse/nanoMuse",
- "moments": {"signed_in": true, "tasks": [3, 10, 30], "new_look": true, "exhausted": true,
-             "days_used": [7, 30], "goal_done": true},
- "cooldown_days": 7, "max_asks": 4, "text": "", "text_zh": ""}}
-```
-
-`tasks` are the finished-task counts at which to ask (a task is a turn the
-person started that ended in a reply; the naming conversation and background
-runs never count), `days_used` the n-th distinct day the app was opened, the
-named moments on or off, `cooldown_days` the least time between two asks,
-`max_asks` the lifetime cap per device ("Not now" counts; a device that went
-to GitHub is never asked again). `text` and `text_zh` (after 0.22) are the
-sentence on the card in English and 简体中文, trimmed, at most 200 characters
-each (code points, so CJK counts the same as Latin), empty by default: an app
-in Chinese shows `text_zh` if set, else `text` if set, else its own sentence;
-any other language shows `text` if set, else its own; the card's title and
-buttons stay the app's. Apps built against 0.22 and earlier ignore both; a
-policy stored by 0.22 is served with the two empty. The operator's page has a *Star asks* card
-under *Settings*; `GET /v1/admin/nudges` returns the policy in force, the
-defaults, whether the page set it and `updated_at`; `PUT /v1/admin/nudges`
-takes the whole policy (unknown keys dropped, ints ≥ 1, lists of distinct
-positive ints sorted ascending, `url` http(s) ≤ 200 characters,
-`cooldown_days` 0–365, `max_asks` 0–50, `text` / `text_zh` strings ≤ 200
-characters; a bad value is a 400 with a plain
-message), bumps `version` so clients can tell copies apart, and notes a
-`nudges.changed` event; `{"reset": true}` goes back to the defaults. The
-policy lives in the `settings` table under `nudges`.
+nanoMuse's apps ask the relay when they may ask for a star on GitHub. Puck asks
+nobody: since 0.38 `GET /v1/nudges` and the `nudges` field of `/v1/me` answer with
+`star.enabled: false` and no moment, in the shape apps from before read. There is no
+page for it in the console any more; a policy stored back then is not served.
 
 ### Money
 
@@ -452,8 +416,8 @@ of video at the base resolution and `price_second_res` as `{"720P": 0.2, ...}`
 above it) and stored in the ledger next to the token count; a chat is priced
 at the hour its reply comes in, with the provider's `cached_tokens` at the
 cached rate, and the ledger line's `extra` says when either applied. A non-member account has one pool for
-its lifetime — `ALLOWANCE_CNY` (¥10 by default, adjustable at runtime), grown by invites (both
-sides) and the operator's credit. The managed service meters all four tasks against the same allowance. Members can use the same fixed menu without an allowance limit. Independently configured upstreams can use `CLOUD_ANY_MODEL_MEMBERS` to expose additional models under their own key and `CLOUD_MEDIA_ENABLED` to enable media. `/v1/models`
+its lifetime, `ALLOWANCE_CNY` (10 by default, adjustable at runtime, 0 for no limit) and what the
+operator adds. The managed service meters all four tasks against the same allowance. Members can use the same fixed menu without an allowance limit. Independently configured upstreams can use `CLOUD_ANY_MODEL_MEMBERS` to expose additional models under their own key and `CLOUD_MEDIA_ENABLED` to enable media. `/v1/models`
 says `nanomuse.any_model` for the account, `/v1/me` the same under `account`,
 and `GET /v1/models/<id>?kind=chat` checks a typed id (the answer's `listed` is
 false and `priced_as` names the menu model whose prices stand in for it in the
@@ -495,7 +459,7 @@ block (`total`, `grant`, `left`, `unlimited`, `warn` at 80 %, `usd_cny`,
 `left_today` / `resets_at` = 0 for one more version) and each model in
 `/v1/models` carries its `nanomuse.price_cny`, so the apps show what was spent
 in both currencies. The refusal, `429 allowance_exhausted`, says what is left
-and where the three ways on lead (one's own key, a plan one already pays for, an invited friend) — sign-in and
+and where the two ways on lead (one's own key, a plan one already pays for) — sign-in and
 the hub are never gated, only the model routes. The admin page shows spend per
 account and per day (`DAY_OFFSET_H`) in ¥ and $.
 
@@ -506,9 +470,8 @@ request whose address the offline geo database places in mainland China,
 included — Bailian does not sign them up), `unknown` when neither is known
 (no geo file, a private address). `spend.ways` lists the ways on in the order
 for that person — `[{"id": "bailian", "url", "mainland_only": true},
-{"id": "openrouter", "url", "mainland_only": false}, {"id": "invite", "url",
-"bonus_cny"}]`, Bailian first for `cn`, OpenRouter first otherwise, the
-invitation last — and the 80 % heads-up and the refusal's `ways` and
+{"id": "openrouter", "url", "mainland_only": false}]`, Bailian first for `cn`, OpenRouter first
+otherwise — and the 80 % heads-up and the refusal's `ways` and
 `message` follow the same order: a mainland account is pointed to Bailian's
 free tier, everyone else told that Bailian only signs up mainland accounts and
 that OpenRouter is the easy way outside (one account, one key, pay as you go).
@@ -598,45 +561,25 @@ request, event and device, and the account's first / last address and last
 client: the accounts table has a *Client / IP* column, the drawer an
 *Addresses / IP* section (how often, first, last, platforms) and the address
 on every row, and an address opens the accounts seen from it
-(`/v1/admin/address?ip=`). The text of a chat is on the page only for
-accounts with *Help improve nanoMuse's AI models* on, and only the training
-view of it (below); every account that kept turns is in the *By account*
-table of the Data controls panel, and its conversations are read in full in
-the drawer — each turn expands to every message and tool call — with an
-export of that account's turns (`/v1/admin/samples/export?account_id=`).
+(`/v1/admin/address?ip=`). The text of a chat is on no page of the console.
 Identifiers are kept AES-GCM-encrypted with a key derived from
 `CLOUD_SECRET`. A person can also remove themselves: `POST /v1/auth/delete`
 with their key deletes the account, its keys, ledger and devices.
 
-The *Invites* view (`/v1/admin/invites`) shows who invited whom: the
-inviters in order of the accounts their code brought, each with how many of
-those ever made a request, how many were seen from one of the inviter's own
-addresses (what one person padding their own pool looks like), what they
-spent, what the inviter's pool got from them and when the first and the last
-signed up; a row unfolds to the newest of the people it brought, and the
-account drawer names an account's inviter and lists everyone it brought. The
-accounts table marks an inviter with the count and sorts by it. Under
-*Brought* the view also says how many are still pending (no first request, so
-no bonus yet), and each invitee carries a *pending* or *paid* pill. An unfolded
-inviter, and the *Brought* card of its account page, has the abuse action: a
-button that reclaims the invite credit (`POST /v1/admin/invites/abuse
-{account_id, disable?, delete_unused?}`: the inviter's pool loses what the
-invites earned, less any earlier reclaim, and never below what was already
-spent; one ledger line `credit` with a negative figure and `from: clawback`),
-with two boxes for disabling the account and for deleting the invited accounts
-that never made a request and never spent anything. The answer is
-`{reclaimed_cny, disabled, deleted, kept}`; the inviter's timeline gets
-`invite.clawback` and the audit log the actor. The health check's `problems`
-name the inviters worth a look: `invite_velocity` (a code that brought more
-than ten accounts in the last 24 hours) and `invite_unused` (twenty or more
-invitees of whom 5% or fewer ever made a request).
+Invitations made with relay 0.37 or older are still on record: `/v1/admin/invites`
+lists who invited whom, and an account's page shows its inviter and the people it
+brought when there are any. The same page can take back credit that was earned by
+padding (`POST /v1/admin/invites/abuse {account_id, disable?, delete_unused?}`:
+never below what was already spent; the answer is `{reclaimed_cny, disabled,
+deleted, kept}`), and the health check still names an inviter worth a look
+(`invite_velocity`, `invite_unused`).
 
 Two more panels come from `/v1/admin/series` and `/v1/admin/traffic`: the
-relay's own numbers by day (sign-ins, new and active accounts, sign-ups
-through an invite, data switches turned on, calls, refusals, upstream errors, and the
+relay's own numbers by day (sign-ins, new and active accounts,
+calls, refusals, upstream errors, and the
 provider's content-check refusals, counted apart since they say nothing about the provider),
-the remembered devices by kind and system, the invite funnel and — with
-`WEB_INFO_URL` — how many nanoMuse Web accounts and sessions the gateway
+the remembered devices by kind and system and — with
+`WEB_INFO_URL` — how many Puck Web accounts and sessions the gateway
 holds; and, with `TRAFFIC_DB`, the project site's visits and downloads:
 page views, visitors, crawlers, downloads per file from the mirror next to
 GitHub's own download counts, stars, referring sites, the pages. The traffic
@@ -676,7 +619,7 @@ health strip, spend by day, the top regions and spenders and the latest
 events, each panel linking to its page. *People* is the accounts filtered:
 by region (country → province → city, from the account's latest address),
 sign-up channel, status (member, disabled, locked, with or without a
-password, *Help improve* on, pool used up, a device online, new this
+password, pool used up, a device online, new this
 period), last activity (24 h, 7 d, 30 d, older, never), lifetime spend
 bucket and last client, plus a search over the hint / id / address — and the
 charts above the table are the same filters drawn: sign-ups by day, where
@@ -729,10 +672,9 @@ GitHub.
 From 0.26 the console searches and filters further. On *People* the search
 has a row of its own above the filters and reaches the number or e-mail, the
 account id (anywhere in it), both addresses, device names, the client and its
-version, the region, the inviter and the account's invite code; several
-words, space-separated, must all match. Three filters joined the row below:
-*Joined* (24 h, 7 d, 30 d, longer ago), *Came* (through an invite, on their
-own, brought someone) and *Version* (the client versions seen, with counts).
+version and the region; several
+words, space-separated, must all match. Two filters joined the row below:
+*Joined* (24 h, 7 d, 30 d, longer ago) and *Version* (the client versions seen, with counts).
 `/` on any page puts the cursor in that page's search box, on a page without
 one it opens *People*; the CSV gained `version`, `invited_by` and `invites`.
 The account drawer's statement and timeline each have kind chips (chat,
@@ -772,18 +714,16 @@ latency by hour, the provider's error reasons, the top accounts; *Platforms*
 (`/v1/admin/analytics/platforms`): Android, iOS, desktop, the runtime, the
 browser and the rest side by side with versions, call telemetry, the hub's
 devices, and the models people configured themselves (from the hello's
-`device.llm`); *Retention* (`/v1/admin/analytics/cohorts`): how much of the free
-allowance is used, how fast it ran out, what the exhausted did next, who likely
+`device.llm`); *Retention* (`/v1/admin/analytics/cohorts`): how much of the
+limit is used, how fast it ran out, what the exhausted did next, who likely
 runs their own key (synced model replies without a cloud request), and weekly
 retention by sign-up week; *Screen operation* (`/v1/admin/analytics/hands`):
 turns that carried the operator's tools, by day, platform, tool and account;
-*Data quality* (`/v1/admin/analytics/quality`): the kept turns' shape, trivial
-and repeated prompts, accounts scored into high, medium and low tiers, likely
-scripted accounts, the prompts repeated most (as hashes); *Non-app traffic*
+*Non-app traffic*
 (`/v1/admin/analytics/abuse`): client families that are not the apps, their
 share of requests and cost, the heaviest accounts on them, addresses shared by
 many accounts. **Operations**: *People* (filters, charts, batch pool changes,
-CSV, the account drawer with every action), *Invites*, *Places*, *Activity*,
+CSV, the account drawer with every action), *Places*, *Activity*,
 *Showcase*, *Data and sync*. **System**: *Health*, *Site and GitHub*, *Model
 catalog*, *Statistics*, *Controls*, *Settings*. Every string is in 简体中文 and
 English (`src/lib/locales.ts`; a test keeps the two tables in step), and the
@@ -809,17 +749,8 @@ GET    /v1/admin/series          ?days=30        → by day: sign-ins, new and a
 GET    /v1/admin/places          ?days=30        → accounts, new accounts, sign-ins, requests and demo visitors by country and province
 GET    /v1/admin/traffic         ?days=30        → the site's pages, visitors, downloads, referrers (TRAFFIC_DB)
 GET    /v1/admin/demo            ?days=30        → the phone in the browser: visitors and demos (WEB_ADMIN_URL)
-GET    /v1/admin/data            ?days=30        → Data controls: switches on, kept turns by day / model / app / account, the newest turns
-GET    /v1/admin/samples         ?account_id=&limit=&since=&before=&before_id=   → kept turns
-GET    /v1/admin/samples/export  ?since=&account_id=    → the same as JSON lines, without account ids or addresses
-GET    /v1/admin/turns           ?account_id=&limit=&since=&before=&before_id=&conversation=   → the record (0.29): whole turns, newest first
-GET    /v1/admin/turns/export    ?since=&account_id=    → the record as JSON lines, account ids included (it is the account's data, not the training set)
 GET    /v1/admin/record          ?days=30        → what the record holds: calls and questions in all and per day, calls per question, the store against MEDIA_MAX_GB
-GET    /v1/admin/record/turns    ?account_id=&conversation=&platform=&run=&source=&model=&script=&media=&hands=&since=&limit=&before=&before_key=   → the record question by question (0.31): each laid out once from its calls
-GET    /v1/admin/turns/{id}                      → one call of the record in full
-GET    /v1/admin/blobs/{sha256}                  → one file of the record
 GET    /v1/admin/client-events   ?account_id=&kind=&since=&limit=&before=   → what the apps reported around turns (0.31): Sentinel decisions, approvals, stop reasons, thumbs; codes only
-GET    /v1/admin/client-events/export  ?since=&account_id=   → the same as JSON lines, with the subject pseudonym and no account id
 GET    /v1/admin/client-events/summary ?days=30  → by day and kind, and the split of each kind's codes
 GET    /v1/admin/deletions       ?since=         → the deletions ledger (0.31): the subject of every account that deleted its data or itself since
 GET    /v1/admin/sync                            → conversation sync in aggregate (never a text)
@@ -834,7 +765,6 @@ GET    /v1/admin/analytics/day   ?day=<utc ts>   → one day: hours × models, p
 GET    /v1/admin/analytics/platforms ?days=30    → the apps side by side, versions, call telemetry, hub devices, reported own models
 GET    /v1/admin/analytics/cohorts ?days=30      → the free pool, exhaustion, what came after, own-key accounts, weekly retention
 GET    /v1/admin/analytics/hands ?days=30        → screen-operation turns by day, platform, tool and account
-GET    /v1/admin/analytics/quality ?days=30      → the kept turns' shape, accounts scored and tiered, repeated prompts (hashes)
 GET    /v1/admin/analytics/abuse ?days=30        → client families that are not the apps, sign-ins by client, shared addresses
 GET    /v1/admin/settings                        → the runtime settings in force, the environment's, which are overridden
 POST   /v1/admin/settings        {allowance_cny?, invite_bonus_cny?, signup_open?}   → the same; null puts a value back on its default
@@ -847,8 +777,6 @@ POST   /v1/admin/pool/batch      {account_ids[] | all, left_cny | grant_cny | de
 POST   /v1/admin/disable         {account_id | identifier, disabled?}  → 204; true by default; the account's hub sockets are closed
 POST   /v1/admin/unlimited       {account_id | identifier, unlimited?} → 204; true by default
 POST   /v1/admin/delete          {account_id | identifier}             → 204; the same deletion as the person's own
-GET    /v1/admin/nudges                          → the star-asks policy in force, the defaults, whether the page set it
-PUT    /v1/admin/nudges          {star{…}} | {reset: true}   → the policy
 GET    /v1/admin/controls …                      → the switches, the rules and the audit log (the Controls section above)
 ```
 
@@ -869,21 +797,10 @@ talk to, and an account sheet (`/v1/me`) with the allowance, usage by kind
 and by model, the sign-ins with a way to revoke each, the recent activity,
 set / change / remove the password, sign out here or everywhere.
 
-### Invitations and the one pool (0.5, both sides since 0.9)
+### The one pool (0.5)
 
-Every account has an eight-letter invite code (`GET /v1/me/invite`: the code,
-the share link `INVITE_URL` + code, who came, what they brought). A new person
-who signs up with it — `invite` in `POST /v1/auth/verify`; the web app and the
-console pick it up from `?invite=…` — adds `INVITE_BONUS_CNY` to the inviter's
-pool **and the same to their own** (ledger `from: invite` / `from: invited`)
-at the newcomer's **first charged request**, not at sign-up (`invite_settled_at`
-on the account; `GET /v1/me/invite` says `bonus_when: "first_use"` and counts
-`settled` and `pending`); a newcomer whose inviter is gone or disabled by then
-is still paid their own half. The second sign-in of the same person, one's own
-code and an unknown code add nothing (and are not errors). Accounts invited
-before this rule are marked settled when the relay first starts with it. Until 0.9 joining the co-creation programme
-added ¥10 once (`contribute_bonus_at` remembers who took it); that bonus is
-gone, and the data switch earns nothing either way.
+An account has one pool, for its lifetime: `ALLOWANCE_CNY` and what the operator
+adds. Up to 0.37 an invite code added to it too; what was earned stays.
 `GET /v1/estimate?images=5&clips=4` says what a job would cost
 next to what is left, so the app can ask before a new face is made. The
 operator credits an account — a merged pull request, a good bug report — with
@@ -894,34 +811,16 @@ allowance plus any unused 0.4 credit, so nobody starts in debt.
 
 ### Data controls (0.9)
 
-*Help improve nanoMuse's AI models* is one switch per account, under Settings →
-Data controls on every app and on the console's account sheet
-(`/v1/me.contribute`, `POST /v1/me/contribute {on}`). With it on, each chat turn
-through the relay is kept in `samples` — **the training view only**: what the
-person wrote, what the model answered and the tool calls it chose, plus the
-model id, token counts and the app and language headers. Never the system
-prompt (the person's memory, SOUL and instructions), never what a tool
-returned (their files, their screen, what another app showed), never a
-picture, a clip or a voice note (a marker stands where one was), and never
-next to who they are: a sample carries the account id only and the export
-(`GET /v1/admin/samples/export`, JSON lines) leaves even that out. The person
-sees the count, turns the switch off at any time (nothing more is kept; what
-was kept stays counted so they know there is something to delete) and deletes
-what was kept with `DELETE /v1/me/samples`; deleting the account deletes them
-too. `IMPROVE_DEFAULT` is what an account **created from now on** starts with —
-`0` (the code's default) off until the person turns it on, `1` on until they
-turn it off; an account from before keeps its own setting, and a default-on
-account's timeline says `contribute.default` rather than `contribute.on`, so
-the operator can tell a choice from a default. Say the default in the privacy
-policy you link as `PRIVACY_URL`; the apps show it next to the switch. The
-operator's page has a *Data controls* panel from `GET /v1/admin/data`: how many
-accounts have the switch on (and how many ever turned it off), turns kept by
-day, model and app, switches turned on / default-on / off / deleted by day,
-tokens, the newest turns, and the export.
+Puck collects no conversations to train models. nanoMuse's switch for it is not
+in the apps, and since 0.38 the relay keeps no copy for it, exports none and
+shows the operator none. `POST /v1/me/contribute` answers `on: false` whatever an
+older app asks for. What an older version kept in `samples` stays until its owner
+deletes it (`DELETE /v1/me/samples`, or the account); `IMPROVE_DEFAULT` and
+`WRITE_LEGACY_SAMPLES` have no effect any more and can go from the `.env`.
 
 ### The record (0.29)
 
-Beside the training view, the relay keeps **the record**: every chat turn it
+With `RECORD_TURNS=1` the relay keeps **the record**: every chat turn it
 answered, in full, as the account's own data. A turn is the request as the
 relay sent it to the provider (every message — the system prompt, what the
 person wrote, what tools returned — the tool definitions and the sampling
@@ -940,20 +839,17 @@ model, platform, the device and conversation the app named
 is written after the answer has left, off the request's path, and is never the
 reason a chat fails.
 
-The record does not depend on the *Help improve* switch: that switch decides
-whether the training view of a turn joins the training set; the record is the
-service's own copy of what it did for the account. The same tap deletes both
-(`DELETE /v1/me/samples` → `{deleted, turns, files}`), deleting the account
-deletes it, and `RECORD_KEEP_DAYS` sweeps older turns. `/v1/me.contribute.record`
+The person deletes it under Data controls (`DELETE /v1/me/samples` → `{deleted, turns, files}`; the files of synced chats and
+of the face stay), deleting the account deletes it with every file, and `RECORD_KEEP_DAYS` sweeps older turns. `/v1/me.contribute.record`
 tells the apps what is held: `{on, turns, own, files, media_bytes, keep_days}`.
 
 The account's devices read it back: `GET /v1/turns` (newest first, paged with
-`before`/`before_id` like samples, narrowed with `conversation=`), `GET
+`before`/`before_id`, narrowed with `conversation=`), `GET
 /v1/turns/{id}`, and the files at `GET /v1/blobs/{sha256}` — only for an
 account that holds a reference to the file (one of its turns, its profile's
 clips, an upload of its own); a hash alone opens nothing. The person's view
-leaves the address out; the operator's (`/v1/admin/turns`, the export, one
-file at `/v1/admin/blobs/{sha256}`) has everything.
+leaves the address out; the operator has the figures (`/v1/admin/record`) and no
+view of what was said.
 
 A client that ran a turn on a key of its own sends it up afterwards so the
 account's record is whole wherever the model was: `PUT /v1/blobs/{sha256}` for
@@ -965,16 +861,15 @@ answer says so too), then `POST /v1/turns` with `model`, `messages`
 and `status` as the client has them, and from 0.31 `run`, `turn`, `step`,
 `trajectory`, `trajectory_step` and `platform` (the provenance fields, the
 same as the `X-NanoMuse-*` headers of a Cloud turn; docs/cloud.md
-"Provenance"); the row says `source: own`, and with the account's *Help
-improve* switch on the turn's training view is kept as for a Cloud turn. A
+"Provenance"); the row says `source: own`. A
 reference to a file the account never put up is a 400 `unknown_blob`. From
 0.31 the apps also send `POST /v1/events` with what happened around a turn
 (the Sentinel's decision, an approval's result, why a reply was stopped, a
 thumb up or down): codes and numbers tied to the turn's id, never a message
 (docs/cloud.md "Client events"); and every deletion of kept data or of an
 account writes the account's export pseudonym to a ledger
-(`GET /v1/admin/deletions`), so a training set built from an earlier export
-drops it (docs/cloud.md "Deletions"). The same files
+(`GET /v1/admin/deletions`), so an export from before 0.38 can
+drop it (docs/cloud.md "Deletions"). The same files
 carry the face's clips between devices: a device that animated the drawn face
 puts the clips up and names them in the profile (`clips: {mood: {sha256,
 mime, bytes}}`, `PUT /v1/me/profile`); the others download them instead of
@@ -1009,7 +904,7 @@ curl -H "X-Admin-Token: $CLOUD_ADMIN_TOKEN" -H 'Content-Type: application/json' 
 # switch an abusive account off
 curl -H "X-Admin-Token: $CLOUD_ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"identifier":"13800138000","disabled":true}' https://$CLOUD_DOMAIN/v1/admin/disable
-# raise the starter allowance for everyone from now on (0.15) — no app update needed …
+# raise the limit for every new account from now on (0.15) …
 curl -H "X-Admin-Token: $CLOUD_ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"allowance_cny":20}' https://$CLOUD_DOMAIN/v1/admin/settings
 # … and give the accounts that exist the difference, once
@@ -1023,12 +918,6 @@ curl -H "X-Admin-Token: $CLOUD_ADMIN_TOKEN" -H 'Content-Type: application/json' 
 # the same for everyone limited (or account_ids:[...] for a chosen set)
 curl -H "X-Admin-Token: $CLOUD_ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"all":true,"left_cny":5}' https://$CLOUD_DOMAIN/v1/admin/pool/batch
-# when the apps may ask for a star (0.18): the policy in force, and a new one — PUT takes
-# the whole policy; a key left out goes back to its default, not to what was stored
-curl -H "X-Admin-Token: $CLOUD_ADMIN_TOKEN" https://$CLOUD_DOMAIN/v1/admin/nudges
-curl -X PUT -H "X-Admin-Token: $CLOUD_ADMIN_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"star":{"moments":{"tasks":[5,20]},"cooldown_days":14,"text":"A star on GitHub helps others find nanoMuse.","text_zh":"在 GitHub 点个 star，让更多人找到 nanoMuse。"}}' \
-  https://$CLOUD_DOMAIN/v1/admin/nudges
 # the switches (0.22): what is on, flip one with a note for the audit log, read the log —
 # from the relay's own shell (the CLI reads CLOUD_ADMIN_TOKEN and NANOMUSE_CLOUD_BASE, else
 # PUBLIC_BASE, from the environment, or --token / --base; --actor names you in the log, else cli:<user>)

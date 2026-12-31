@@ -1,17 +1,15 @@
-import { Check, Clapperboard, Copy, DatabaseZap, Gift, Image as ImageIcon, KeyRound, Loader2, LogOut, MessageCircle, Phone, Share2, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
+import { Check, Clapperboard, Image as ImageIcon, KeyRound, Loader2, LogOut, MessageCircle, Phone, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
-import { passwordMinLength } from "../cloud-config";
-import { AllowanceWays } from "../components/AllowanceWays";
+import { passwordMinLength, useCloudConfig } from "../cloud-config";
+import { AllowanceWays, limitUsed } from "../components/AllowanceWays";
 import { PageBar } from "../components/BackBar";
 import { inputCls, primaryBtn, secondaryBtn } from "../components/Form";
 import { LoadError } from "../components/LoadError";
 import { SignIn } from "../components/SignIn";
-import { StarNudgeOnce, useCloudConfig } from "../components/StarNudge";
 import { intlLocale, num, useT } from "../i18n";
 import { invalidateProviders } from "../providers";
 import { useStore } from "../store";
-import { ownKeyLine } from "../region";
 import type { CloudAccount, CloudEvent, CloudMe, CloudSession, UsageRow } from "../types";
 import { cx, relativeSeconds } from "../util";
 
@@ -64,9 +62,7 @@ export function AccountScreen() {
         {!signedIn ? (
           <Section>
             <p className="text-[13.5px] text-muted leading-relaxed">
-              {t("Free. One account for all your devices, with a model and ¥{allowance} of use to start; a code the first time, a password afterwards if you like.", {
-                allowance: num(cfg.allowance_cny ?? 10),
-              })}
+              {t("One account for all your devices, on your own server or on one somebody lets you use. A code the first time, a password afterwards if you like.")}
             </p>
             <SignIn onSignedIn={() => toast(t("Signed in to Puck Server."))} />
           </Section>
@@ -74,13 +70,8 @@ export function AccountScreen() {
           <>
             <Identity account={account} me={me} />
             {me === null && loadError && <LoadError message={loadError} onRetry={() => void load()} />}
-            {me && (
-              <StarNudgeOnce moment="signed_in" />
-            )}
-            {me && <Allowance me={me} onChanged={() => void load()} />}
-            {me?.invite?.code && <Invite invite={me.invite} />}
+            {me && <Limit me={me} />}
             {me && <Usage me={me} />}
-            {me && <DataControlsLink me={me} />}
             <Password account={account} minimum={passwordMinLength(cfg)} onChanged={() => void load()} />
             <Sessions sessions={sessions} loading={loading} onChanged={() => void load()} />
             {events && events.length > 0 && <Timeline events={events} />}
@@ -143,157 +134,22 @@ function Identity({ account, me }: { account: CloudAccount | null; me: CloudMe |
   );
 }
 
-function Allowance({ me, onChanged }: { me: CloudMe; onChanged: () => void }) {
+/** The operator's limit, only when there is one: how much of it is used, and the ways on near its end. */
+function Limit({ me }: { me: CloudMe }) {
   const t = useT();
-  const spend = me.spend;
-  // relay 0.5: one pool for good; a 0.4 relay still answers with the day's cap in the old names
-  const grant = spend.grant ?? spend.daily_cap ?? 0;
-  const spent = spend.grant !== undefined ? spend.total : spend.today;
-  const left = spend.left ?? (spend.unlimited ? null : Math.max(0, grant - spent));
-  const limited = !spend.unlimited && grant > 0;
-  const pct = limited ? Math.min(100, Math.round((spent / grant) * 100)) : 0;
-  const rate = spend.usd_cny ?? 0;
-  const usd = (cny: number) => (rate > 0 ? ` ≈ $${num(cny / rate, 2)}` : "");
-  const exhausted = limited && (left ?? 0) <= 0;
-  const warn = limited && !exhausted && (spend.warn ?? pct >= 80);
-  const info = {
-    left,
-    grant,
-    invite_url: me.invite?.url,
-    invite_bonus_cny: spend.invite_bonus_cny ?? me.invite?.bonus_cny,
-    invitee_bonus_cny: spend.invitee_bonus_cny ?? me.invite?.invitee_bonus_cny,
-    own_key_docs: spend.own_key_docs,
-    guidance: spend.guidance,
-  };
+  const { spend } = me;
+  const used = limitUsed(spend);
+  // a server without models has nothing to limit
+  if (used === null || me.models?.length === 0) return null;
+  const exhausted = (spend.left ?? (used >= 100 ? 0 : 1)) <= 0;
+  const warn = !exhausted && (spend.warn ?? used >= 80);
   return (
-    <Section title={t("Free allowance")}>
-      <div className="flex items-end justify-between gap-3">
-        <div>
-          <div className="text-[28px] font-bold tracking-tight leading-none">
-            {limited ? (
-              <>
-                {t("¥{amount}", { amount: num(left ?? 0, 2) })}
-                <span className="text-[14px] font-medium text-muted"> {t("left of ¥{grant}", { grant: num(grant) })}</span>
-              </>
-            ) : (
-              t("¥{amount}", { amount: num(spent, 2) })
-            )}
-          </div>
-          <div className="mt-1 text-[12.5px] text-muted">
-            {limited
-              ? t("¥{spent} used{usd}; the allowance does not reset.", { spent: num(spent, 2), usd: usd(spent) })
-              : t("No limit on this account.")}
-          </div>
-        </div>
-        <div className="text-right text-[12.5px] text-muted">
-          <div>{t("All time")}</div>
-          <div className="text-[15px] font-semibold text-fg">{t("¥{amount}", { amount: num(spend.total, 2) })}</div>
-          {rate > 0 && <div className="text-[11.5px]">≈ ${num(spend.total / rate, 2)}</div>}
-        </div>
+    <Section title={t("Usage limit")}>
+      <p className="text-[13.5px]">{t("The operator of this server set a limit for your account. {n}% of it is used.", { n: used })}</p>
+      <div aria-hidden className="h-2 overflow-hidden rounded-full bg-surface-2">
+        <div className={cx("h-full rounded-full transition-all", used >= 100 ? "bg-rose-500" : used >= 80 ? "bg-amber-500" : "bg-accent")} style={{ width: `${used}%` }} />
       </div>
-      {limited && (
-        <div className="h-2 overflow-hidden rounded-full bg-surface-2">
-          <div className={cx("h-full rounded-full transition-all", pct >= 100 ? "bg-rose-500" : pct >= 80 ? "bg-amber-500" : "bg-accent")} style={{ width: `${pct}%` }} />
-        </div>
-      )}
-      {limited && (
-        <p className="text-[12.5px] text-muted">
-          {t("¥{allowance} to start, +¥{invite} for each friend you invite, and +¥{invite} for them; after that, your own key keeps the model going.", {
-            allowance: num(spend.allowance_cny ?? 10),
-            invite: num(info.invite_bonus_cny ?? 5),
-          })}{" "}
-          {!exhausted && !warn && ownKeyLine(t, { signed_in: true, channel: me.account.channel, region: me.account.region })}
-        </p>
-      )}
-      {(exhausted || warn) && <AllowanceWays info={info} exhausted={exhausted} onChanged={onChanged} />}
-    </Section>
-  );
-}
-
-/**
- * Where the one switch over what the relay keeps lives: Settings → Data controls. The account
- * page only says how it stands and leads there.
- */
-function DataControlsLink({ me }: { me: CloudMe }) {
-  const t = useT();
-  const { setTab } = useStore();
-  const ct = me.contribute ?? { on: false, samples: 0 };
-  const open = () => {
-    window.location.hash = "data";
-    setTab("you");
-  };
-  return (
-    <Section title={t("Data controls")}>
-      <button type="button" onClick={open} className="flex w-full items-center gap-3 text-left">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-fg">
-          <DatabaseZap size={18} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-medium">{t("Help improve Puck's AI models")}</span>
-          <span className="block text-[12.5px] text-muted">
-            {ct.on ? t("On") : t("Off")}
-            {ct.samples > 0 && ` · ${t("{n} turns kept so far", { n: String(ct.samples) })}`}
-          </span>
-        </span>
-        <span className="text-[13px] font-medium text-accent">{t("Open")}</span>
-      </button>
-    </Section>
-  );
-}
-
-/** Invite a friend: the code and link, what each friend's first request adds, and what came of it so far. */
-function Invite({ invite: inv }: { invite: NonNullable<CloudMe["invite"]> }) {
-  const t = useT();
-  const { toast } = useStore();
-  const link = inv.url || `${location.origin}/?invite=${inv.code}`;
-  const earned = inv.earned_cny ?? inv.invites * inv.bonus_cny;
-  const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(t("Copied"));
-    } catch {
-      toast(text);
-    }
-  };
-  const share = async () => {
-    const text = t("Try Puck with me, a fully open-source personal agent, free to use. Sign up with my code {code}: {link}", { code: inv.code, link });
-    const nav = navigator as Navigator & { share?: (data: { text: string }) => Promise<void> };
-    if (nav.share) {
-      try {
-        await nav.share({ text });
-        return;
-      } catch {
-        /* cancelled — fall through to the clipboard */
-      }
-    }
-    await copy(text);
-  };
-  return (
-    <Section title={t("Invite a friend")}>
-      <p className="text-[12.5px] text-muted">
-        {t("When a friend signs up with your code and makes their first request, you both get ¥{bonus}. It never expires.", { bonus: num(inv.bonus_cny) })}
-      </p>
-      <div className="flex items-center justify-between gap-3 rounded-2xl bg-surface-2/70 px-3 py-2">
-        <div>
-          <div className="text-[11px] text-muted">{t("Your code")}</div>
-          <code className="font-mono text-[18px] font-semibold tracking-[0.2em]">{inv.code}</code>
-        </div>
-        <button type="button" onClick={() => void copy(inv.code)} className={cx(secondaryBtn, "inline-flex items-center gap-1.5")}>
-          <Copy size={14} /> {t("Copy")}
-        </button>
-      </div>
-      <div className="flex gap-2">
-        <button type="button" onClick={() => void share()} className={cx(primaryBtn, "inline-flex flex-1 items-center justify-center gap-1.5 py-2.5")}>
-          <Share2 size={14} /> {t("Share the link")}
-        </button>
-        <button type="button" onClick={() => void copy(link)} className={cx(secondaryBtn, "inline-flex items-center gap-1.5")}>
-          <Gift size={14} /> {t("Copy the link")}
-        </button>
-      </div>
-      <p className="text-[12.5px] text-muted">
-        {t("{n} friends joined", { n: String(inv.invites) })}
-        {earned > 0 && <> · {t("¥{amount} added by invitations", { amount: num(earned) })}</>}
-      </p>
+      {(exhausted || warn) && <AllowanceWays info={{ own_key_docs: spend.own_key_docs, guidance: spend.guidance }} exhausted={exhausted} used={used} />}
     </Section>
   );
 }
@@ -312,6 +168,7 @@ function Usage({ me }: { me: CloudMe }) {
   const rows: UsageRow[] = range === "today" ? me.usage.today.by_kind : me.usage.total.by_kind;
   const kinds = me.usage.kinds.length ? me.usage.kinds : ["chat", "image", "video", "realtime"];
   const byKind = new Map(rows.map((r) => [r.kind, r]));
+  // the bar is weighed by what each kind costs the server; no amounts are printed
   const total = rows.reduce((n, r) => n + r.cost_cny, 0);
   const models = me.usage.total.by_model.slice(0, 8);
   return (
@@ -327,7 +184,7 @@ function Usage({ me }: { me: CloudMe }) {
         </div>
       </div>
       {total > 0 && (
-        <div className="flex h-2.5 overflow-hidden rounded-full bg-surface-2">
+        <div aria-hidden className="flex h-2.5 overflow-hidden rounded-full bg-surface-2">
           {kinds.map((k) => {
             const r = byKind.get(k);
             if (!r || r.cost_cny <= 0) return null;
@@ -345,16 +202,10 @@ function Usage({ me }: { me: CloudMe }) {
                 <span className={cx("flex h-5 w-5 items-center justify-center rounded-md text-white", meta?.tone ?? "bg-fg/40")}>{meta?.icon}</span>
                 {t(meta?.label ?? k)}
               </div>
-              <div className="mt-1.5 text-[17px] font-semibold tracking-tight">{t("¥{amount}", { amount: num(r?.cost_cny ?? 0, 2) })}</div>
-              <div className="text-[11.5px] text-muted">
-                {r
-                  ? k === "realtime"
-                    ? t("{n} answers · {tokens} tokens", { n: r.requests, tokens: fmtTokens(r.prompt_tokens + r.completion_tokens) })
-                    : k === "chat"
-                      ? t("{n} requests · {tokens} tokens", { n: r.requests, tokens: fmtTokens(r.prompt_tokens + r.completion_tokens) })
-                      : t("{n} requests", { n: r.requests })
-                  : t("Nothing yet")}
-              </div>
+              <div className="mt-1.5 text-[17px] font-semibold tracking-tight">{r ? (k === "realtime" ? t("{n} answers", { n: r.requests }) : t("{n} requests", { n: r.requests })) : t("Nothing yet")}</div>
+              {r && (k === "realtime" || k === "chat") && (
+                <div className="text-[11.5px] text-muted">{t("{tokens} tokens", { tokens: fmtTokens(r.prompt_tokens + r.completion_tokens) })}</div>
+              )}
             </li>
           );
         })}
@@ -367,8 +218,9 @@ function Usage({ me }: { me: CloudMe }) {
               <li key={`${m.model}-${m.kind}`} className="flex items-center gap-2 px-3 py-2 text-[12.5px]">
                 <span className={cx("h-2 w-2 shrink-0 rounded-full", KIND_META[m.kind]?.tone ?? "bg-fg/40")} />
                 <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{m.model}</span>
-                <span className="text-muted">{fmtTokens(m.prompt_tokens + m.completion_tokens)}</span>
-                <span className="min-w-16 whitespace-nowrap text-right font-medium">{t("¥{amount}", { amount: num(m.cost_cny, 2) })}</span>
+                <span className="whitespace-nowrap text-right font-medium">
+                  {m.prompt_tokens + m.completion_tokens > 0 ? t("{tokens} tokens", { tokens: fmtTokens(m.prompt_tokens + m.completion_tokens) }) : t("{n} requests", { n: m.requests })}
+                </span>
               </li>
             ))}
           </ul>
@@ -492,7 +344,7 @@ function Sessions({ sessions, loading, onChanged }: { sessions: CloudSession[] |
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 text-[13.5px] font-medium">
                   <span className="truncate">{s.device || t("Unnamed device")}</span>
-                  {s.current && <span className="rounded-full bg-accent/12 px-2 py-0.5 text-[10.5px] font-semibold text-accent">{t("This one")}</span>}
+                  {s.current && <span className="rounded-full bg-accent/12 px-2 py-0.5 text-[10.5px] font-semibold text-accent">{t("Your server")}</span>}
                 </div>
                 <div className="truncate text-[12px] text-muted">
                   {s.via === "password" ? t("password") : t("code")} · {t("since {date}", { date: new Date(s.created_at * 1000).toLocaleDateString(intlLocale()) })}
@@ -524,11 +376,11 @@ const EVENT_LABELS: Record<string, string> = {
   "connectors.put": "Shared a tool connection",
   "connectors.delete": "Stopped sharing a tool connection",
   "password.cleared": "Password removed",
-  "budget.refused": "A request was refused: the allowance is used up",
+  "budget.refused": "A request was refused: the usage limit is reached",
   "call.ended": "Call ended",
   "upstream.error": "The model provider returned an error",
-  "credit.granted": "Allowance added",
-  "pool.set": "Allowance adjusted",
+  "credit.granted": "Usage limit raised",
+  "pool.set": "Usage limit changed",
   "invite.accepted": "Signed up with a friend's code",
   "invite.used": "A friend signed up with your code",
   "invite.unknown": "An invite code was not recognised",
@@ -573,9 +425,9 @@ function SignOut({ account, onDone }: { account: CloudAccount | null; onDone: ()
   const run = async (what: "here" | "all" | "delete") => {
     const ask =
       what === "here"
-        ? t("Sign out of Puck Server on this device? The hub and the Cloud model stop working here until you sign in again.")
+        ? t("Sign your server out of Puck Server? The hub and the Cloud model stop working there until you sign in again.")
         : what === "all"
-          ? t("Sign out on every device, including this one?")
+          ? t("Sign out on every device, your server included?")
           : t("Delete the account? The relay forgets your identifier, your devices and your usage. This cannot be undone.");
     if (!window.confirm(ask)) return;
     if (what === "delete" && !window.confirm(t("Really delete it?"))) return;

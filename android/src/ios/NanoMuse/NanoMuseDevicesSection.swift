@@ -8,6 +8,7 @@ import UIKit
 struct NanoMuseDevicesSection: View {
     var onDeviceChat: ((HubDevice) -> Void)?
     @ObservedObject private var hub = NanoMuseHub.shared
+    @ObservedObject private var builds = NanoMuseBuilds.shared
     @State private var enabled = NanoMuseHub.shared.enabled
     @State private var remote = NanoMuseHub.shared.remoteControl
     @State private var name = NanoMuseHub.shared.name
@@ -36,6 +37,7 @@ struct NanoMuseDevicesSection: View {
         } footer: {
             Text(AppLocalized("Every device signed in to this account is a Muse: this iPhone, your computers running Puck Desktop, the web console. Each can ask the others for things, on any network, through Puck Server. On iOS the others can open links here and send notifications; the iPhone's own Muse works on the iPhone."))
         }
+        .task(id: hub.connected) { await builds.refresh() }
         .alert(AppLocalized("This iPhone's name"), isPresented: $editingName) {
             TextField(AppLocalized("Name"), text: $name)
             Button(AppLocalized("OK")) { hub.name = name; name = hub.name }
@@ -68,6 +70,9 @@ struct NanoMuseDevicesSection: View {
                                 Text(d.name).foregroundStyle(.primary)
                                 Text(Self.subtitle(for: d))
                                     .font(.footnote).foregroundStyle(.secondary)
+                                if let old = NanoMuseVersions.outdated(d, builds: builds.newest) {
+                                    Text(old).font(.footnote).foregroundStyle(.primary)
+                                }
                             }
                             Spacer()
                             Circle().fill(d.online ? Color.green : Color.secondary.opacity(0.35)).frame(width: 10, height: 10)
@@ -128,7 +133,7 @@ struct NanoMuseDevicesSection: View {
 
     /// "macOS · online", or "macOS · offline · 2 hours ago" (Android: `DateUtils.getRelativeTimeSpanString`).
     static func subtitle(for d: HubDevice) -> String {
-        var parts = [d.os, d.online ? AppLocalized("online") : AppLocalized("offline")]
+        var parts = [d.os, NanoMuseVersions.label(of: d), d.online ? AppLocalized("online") : AppLocalized("offline")]
         if !d.online, let seen = d.lastSeen {
             parts.append(RelativeDateTimeFormatter().localizedString(for: seen, relativeTo: Date()))
         }

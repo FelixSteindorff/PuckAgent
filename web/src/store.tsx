@@ -9,11 +9,20 @@ import {
   type ReactNode,
 } from "react";
 import { api, AuthError, connectWs, getToken } from "./api";
-import { getLocale, t } from "./i18n";
+import { announce } from "./announce";
+import { onForgotten, ownedBy, UNSENT_KEY } from "./drafts";
+import { getLocale, localDetail, t } from "./i18n";
+import { Outbox, readUnsent, type Unsent } from "./outbox";
 import { liveWorking } from "./presence";
-import { registerWorker, setAppBadge } from "./push";
+import { approvalNotes, closeAnswered, registerWorker, setAppBadge } from "./push";
 import { useTheme } from "./theme";
 import { readStorage, writeStorage } from "./util";
+import type { Builds } from "./versions";
+import { calling } from "./voice/calling";
+import { player } from "./voice/player";
+import { noteSpoken } from "./voice/reading";
+import { recorder } from "./voice/recorder";
+import { callNews, voiceNews } from "./voice/words";
 import type {
   ApprovalEvent,
   AttachmentInfo,
@@ -38,7 +47,7 @@ import type {
 } from "./types";
 
 /** Tab bar: chat · feed · ideas · tasks · library. Memory, devices, connections and settings live behind the avatar. */
-export type Tab = "chat" | "feed" | "ideas" | "tasks" | "library" | "memory" | "devices" | "connections" | "channels" | "skills" | "you" | "account" | "coding" | "avatar";
+export type Tab = "chat" | "feed" | "ideas" | "tasks" | "library" | "memory" | "devices" | "connections" | "models" | "channels" | "skills" | "you" | "account" | "coding" | "avatar";
 /** The three views of the Tasks tab. */
 export type TasksView = "now" | "goals" | "routines";
 /**
@@ -65,7 +74,7 @@ function tellParent(message: { type: string; [k: string]: unknown }): void {
   if (origin) window.parent.postMessage(message, origin);
 }
 
-const TAB_NAMES: Tab[] = ["chat", "feed", "ideas", "tasks", "library", "memory", "devices", "connections", "channels", "skills", "you", "account", "coding", "avatar"];
+const TAB_NAMES: Tab[] = ["chat", "feed", "ideas", "tasks", "library", "memory", "devices", "connections", "models", "channels", "skills", "you", "account", "coding", "avatar"];
 
 /** A tab by the name in a link; `goals`, what the Tasks tab was called, still opens the goals. */
 export function namedTab(name: string): { tab: Tab; view?: TasksView } | null {
@@ -91,6 +100,8 @@ export interface Stream {
   /** live reasoning, streamed this turn only; the final event carries the fold */
   reasoning: string;
   ended: boolean;
+  /** when it started, for the heading over it until the finished reply brings its own time */
+  ts?: string;
 }
 
 export interface AppState {
@@ -101,6 +112,12 @@ export interface AppState {
   gone: boolean;
   error: string | null;
   version: string;
+  /** Absent from a server before 1.1.0. */
+  build?: number;
+  /** The nanoMuse this Puck rests on. */
+  base?: string;
+  /** The newest build made for each kind of device. */
+  builds?: Builds;
   profile: Profile | null;
   status: Status;
   threadStatuses: Record<string, Status>;
@@ -113,6 +130,10 @@ export interface AppState {
   /** Tasks, ideas and saved posts, as every device shows them (null until read, or on an older runtime). */
   rooms: RoomsData | null;
   roomsVersion: number;
+  /** counts up when a request for a saved login came or went (docs in tresor/README.md) */
+  tresor: { stamp: number };
+  /** counts up when the confirmation for buying and deleting was set up or changed */
+  confirm: { stamp: number; over?: { id: string; state: string } };
   tasksView: TasksView;
   settings: SettingsView | null;
   goalsVersion: number;
@@ -173,6 +194,8 @@ export interface AppState {
    * null on an older runtime, and the chat then shows its plain greeting.
    */
   firstrun: FirstRunView | null;
+  /** What was written here and is not known to be on the server (outbox.ts), oldest first. */
+  unsent: Unsent[];
   /**
    * `?ui=lite`: the app as it is shown inside the simulated phone of the showcase
    * (demo/mobilegym) — the phone layout with its tabs at any width, no sidebar, no first-run
@@ -189,7 +212,9 @@ type Action =
   | { type: "authError" }
   | { type: "gone" }
   | { type: "error"; error: string | null }
-  | { type: "events"; thread: string; events: TimelineEvent[]; hasMore: boolean; prepend?: boolean }
+  | { type: "events"; thread: string; events: TimelineEvent[]; hasMore: boolean; prepend?: boolean; arrived?: ReadonlySet<string> }
+  | { type: "unsent"; list: Unsent[] }
+  | { type: "sent"; event: TimelineEvent }
   | { type: "eventsFailed"; thread: string }
   | { type: "activeThread"; thread: string }
   | { type: "goals"; goals: Goal[] }
@@ -245,6 +270,8 @@ const initial: AppState = {
   goals: [],
   rooms: null,
   roomsVersion: 0,
+  tresor: { stamp: 0 },
+  confirm: { stamp: 0 },
   tasksView: "now",
   settings: null,
   goalsVersion: 0,
@@ -276,6 +303,7 @@ const initial: AppState = {
   studio: null,
   working: {},
   firstrun: null,
+  unsent: readUnsent(),
 };
 
 function upsertApproval(list: ApprovalEvent[], ev: TimelineEvent): ApprovalEvent[] {
@@ -349,6 +377,9 @@ function reducer(state: AppState, action: Action): AppState {
         authError: false,
         error: null,
         version: s.version,
+        build: s.build,
+        base: s.base,
+        builds: s.builds,
         profile: s.profile,
         status: s.status,
         threadStatuses,
@@ -359,6 +390,8 @@ function reducer(state: AppState, action: Action): AppState {
         pendingApprovals: s.pending_approvals,
         feedVersion: state.feedVersion + 1,
         roomsVersion: state.roomsVersion + 1,
+        tresor: { stamp: state.tresor.stamp + 1 },
+        confirm: { stamp: state.confirm.stamp + 1 },
         activeThread: s.threads.some((t) => t.id === state.activeThread) ? state.activeThread : "main",
         hub: s.hub ?? state.hub,
         hands: s.hands ?? state.hands,
@@ -378,12 +411,22 @@ function reducer(state: AppState, action: Action): AppState {
     case "events": {
       const existing = state.events[action.thread] ?? [];
       const incoming = action.events.map(normalizeEvent);
-      const merged = action.prepend ? [...incoming, ...existing.filter((e) => !incoming.some((n) => n.id === e.id))] : incoming;
+      const missing = existing.filter((e) => !incoming.some((n) => n.id === e.id));
+      // what the socket brought while the answer was on its way is newer than the answer
+      const merged = [...incoming, ...(action.prepend ? missing : missing.filter((e) => action.arrived?.has(e.id)))];
       return {
         ...state,
         events: { ...state.events, [action.thread]: merged },
         hasMore: { ...state.hasMore, [action.thread]: action.hasMore },
       };
+    }
+    case "unsent":
+      return { ...state, unsent: action.list };
+    case "sent": {
+      // the socket usually brought the bubble already, and may have changed it since
+      const list = state.events[action.event.thread];
+      if (!list || list.some((e) => e.id === action.event.id)) return state;
+      return { ...state, events: { ...state.events, [action.event.thread]: upsertEvent(list, normalizeEvent(action.event)) } };
     }
     case "eventsFailed":
       // the timeline could not be loaded: show the empty chat (with a toast) instead of nothing
@@ -468,14 +511,14 @@ function applyWs(state: AppState, msg: WsMessage): AppState {
     case "stream_start":
       return {
         ...state,
-        streams: { ...state.streams, [msg.thread]: { id: msg.id, text: "", reasoning: "", ended: false } },
+        streams: { ...state.streams, [msg.thread]: { id: msg.id, text: "", reasoning: "", ended: false, ts: new Date().toISOString() } },
       };
     case "delta": {
       const current = state.streams[msg.thread];
       const stream: Stream =
         current && current.id === msg.id
           ? { ...current, text: current.text + msg.text }
-          : { id: msg.id, text: msg.text, reasoning: "", ended: false };
+          : { id: msg.id, text: msg.text, reasoning: "", ended: false, ts: new Date().toISOString() };
       return { ...state, streams: { ...state.streams, [msg.thread]: stream } };
     }
     case "reasoning_delta": {
@@ -483,7 +526,7 @@ function applyWs(state: AppState, msg: WsMessage): AppState {
       const stream: Stream =
         current && current.id === msg.id
           ? { ...current, reasoning: current.reasoning + msg.text }
-          : { id: msg.id, text: "", reasoning: msg.text, ended: false };
+          : { id: msg.id, text: "", reasoning: msg.text, ended: false, ts: new Date().toISOString() };
       return { ...state, streams: { ...state.streams, [msg.thread]: stream } };
     }
     case "stream_end": {
@@ -553,6 +596,11 @@ function applyWs(state: AppState, msg: WsMessage): AppState {
     }
     case "rooms":
       return { ...state, roomsVersion: state.roomsVersion + 1 };
+    case "confirm":
+      if (msg.state === "setup") return { ...state, confirm: { ...state.confirm, stamp: state.confirm.stamp + 1 } };
+      return msg.state === "waiting" || !msg.id ? state : { ...state, confirm: { ...state.confirm, over: { id: msg.id, state: msg.state } } };
+    case "tresor":
+      return { ...state, tresor: { stamp: state.tresor.stamp + 1 } };
     case "goals":
       return { ...state, goalsVersion: state.goalsVersion + 1 };
     case "memory":
@@ -629,10 +677,15 @@ export function waitingCount(state: Pick<AppState, "rooms" | "pendingApprovals">
 interface StoreValue {
   state: AppState;
   dispatch: (a: Action) => void;
+  /** Puts the message on the list of what this browser owes the server and sends it; what
+   *  becomes of it shows in the chat, so there is nothing to wait for or to catch. */
   send: (thread: string, text: string, files?: string[]) => Promise<void>;
-  /** *Use nanoMuse Cloud this time*: the words again, one turn on the account's model; rejects with the runtime's sentence */
+  /** *Use nanoMuse Cloud this time*: the words again, one turn on the account's model */
   sendViaCloud: (thread: string, text: string, files?: string[]) => Promise<void>;
-  decide: (id: string, approved: boolean, scope?: string, reason?: string) => Promise<void>;
+  /** *Try again* on a message that was refused, in this chat. */
+  retryUnsent: (mid: string, thread: string) => void;
+  dropUnsent: (mid: string) => void;
+  decide: (id: string, approved: boolean, reason?: string) => Promise<void>;
   loadEvents: (thread: string, before?: string) => Promise<void>;
   refreshGoals: () => Promise<void>;
   /** One change to a room; answers what it became. Rejects with a sentence, the rooms are read again then. */
@@ -662,6 +715,9 @@ const StoreContext = createContext<StoreValue | null>(null);
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initial);
   const wsRef = useRef<ReturnType<typeof connectWs> | null>(null);
+  const outbox = useRef<Outbox | null>(null);
+  // when each event came over the socket, for a load of the timeline that was asked for before
+  const arrivals = useRef(new Map<string, number>());
 
   useEffect(() => {
     getToken();
@@ -677,6 +733,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
     const ws = connectWs({
       onMessage: (msg) => {
+        if (msg.kind === "hello") ownedBy(msg.state.hub?.account);
+        else if (msg.kind === "hub") ownedBy(msg.hub.account);
+        else if (msg.kind === "call") return calling.news(msg);
+        else if (msg.kind === "thread_deleted") outbox.current?.forget(msg.thread);
+        else if (msg.kind === "event") {
+          arrivals.current.set(msg.event.id, performance.now());
+          if (arrivals.current.size > 500) arrivals.current.delete(arrivals.current.keys().next().value!);
+        }
         queue.push(msg);
         if (!flush) flush = window.setTimeout(drain, 0);
       },
@@ -687,7 +751,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
     wsRef.current = ws;
     api.state()
-      .then((s) => dispatch({ type: "hello", state: s }))
+      .then((s) => {
+        ownedBy(s.hub?.account);
+        dispatch({ type: "hello", state: s });
+      })
       .catch((e) => {
         if (e instanceof AuthError) dispatch({ type: "authError" });
         else dispatch({ type: "error", error: String(e.message ?? e) });
@@ -698,15 +765,66 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Messages on their way: one list for every tab of this browser.
+  useEffect(() => {
+    const box = new Outbox({
+      post: (m) => api.send(m),
+      ask: (mid) => api.messageState(mid),
+      onChange: (list) => dispatch({ type: "unsent", list }),
+      onSent: (m, event) => {
+        if (event) {
+          arrivals.current.set(event.id, performance.now());
+          dispatch({ type: "sent", event });
+        }
+        if (m.waiting || m.retried) announce(t("Message sent."));
+      },
+      onWaiting: () => announce(t("Not sent yet. The message goes out by itself as soon as Puck can be reached.")),
+      onFailed: (m) => announce(t("Not sent: {reason}", { reason: localDetail(m.failed ?? "") })),
+      onAuthError: () => dispatch({ type: "authError" }),
+    });
+    outbox.current = box;
+    // a recording: to the server first, then on the list like any other message
+    recorder.hooks.deliver = async (item) => {
+      const file = await api.uploadVoice(item.blob).catch((e: Error) => {
+        if (e instanceof AuthError) dispatch({ type: "authError" });
+        throw e;
+      });
+      noteSpoken(box.add({ thread: item.thread, text: "", files: [file.path], language: getLocale(), via: "", voice: true, seconds: Math.round(item.seconds * 10) / 10 }).mid);
+    };
+    recorder.hooks.tell = (news, detail) => dispatch({ type: "toast", toast: voiceNews(t, news, localDetail(detail ?? "")) });
+    calling.hooks.tell = (news) => dispatch({ type: "toast", toast: callNews(t, news) });
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === UNSENT_KEY || e.key === null) box.reread();
+    };
+    window.addEventListener("storage", onStorage);
+    const off = onForgotten(() => {
+      box.reread();
+      recorder.forget();
+      calling.hangUp();
+      player.stop();
+    });
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      off();
+      box.close();
+      outbox.current = null;
+    };
+  }, []);
+  // the server is there again: what waits goes out now rather than at the next try
+  useEffect(() => {
+    if (state.loaded && !state.authError) void outbox.current?.run();
+  }, [state.loaded, state.connected, state.authError]);
+
   const loadGeneration = useRef<Record<string, number>>({});
   const loadEvents = useCallback(async (thread: string, before?: string) => {
     // a fresh load (not a scroll-back) supersedes any earlier one still in flight for
     // the same thread: the older answer is dropped when it finally comes
     const generation = before ? undefined : (loadGeneration.current[thread] = (loadGeneration.current[thread] ?? 0) + 1);
+    const asked = performance.now();
     try {
       const data = await api.events(thread, 150, before);
       if (generation !== undefined && loadGeneration.current[thread] !== generation) return;
-      dispatch({ type: "events", thread, events: data.events, hasMore: data.has_more, prepend: !!before });
+      dispatch({ type: "events", thread, events: data.events, hasMore: data.has_more, prepend: !!before, arrived: new Set([...arrivals.current].flatMap(([id, at]) => (at >= asked ? [id] : []))) });
     } catch (e) {
       if (e instanceof AuthError) dispatch({ type: "authError" });
       else dispatch({ type: "eventsFailed", thread });
@@ -751,8 +869,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const refreshRooms = useCallback(async () => {
     const mine = ++roomsGeneration.current;
     try {
+      const notes = await approvalNotes(); // before the list, which may miss a question asked since
       const rooms = await api.rooms();
       if (roomsGeneration.current === mine) dispatch({ type: "rooms", rooms });
+      closeAnswered(notes, rooms.tasks.waiting.map((row) => row.id));
     } catch {
       /* offline, or a runtime from before the rooms */
     }
@@ -863,35 +983,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const setTab = useCallback((tab: Tab, view?: TasksView) => dispatch({ type: "tab", tab, view }), []);
   const setTasksView = useCallback((view: TasksView) => dispatch({ type: "tasksView", view }), []);
-  const send = useCallback(async (thread: string, text: string, files: string[] = []) => {
+  const queueMessage = useCallback((thread: string, text: string, files: string[], via: string) => {
     if (!text.trim() && files.length === 0) return;
     // the locale of these screens rides along: the agent answers in it rather than
     // guessing from the script of one message
-    const language = getLocale();
-    try {
-      // attachments go over REST so a failure (a path gone, a full disk) comes back as an error
-      if (files.length > 0 || !wsRef.current?.send({ kind: "send", thread, text, language })) {
-        await api.send(thread, text, files, language);
-      }
-    } catch (e) {
-      if (e instanceof AuthError) dispatch({ type: "authError" });
-      throw e;
-    }
+    outbox.current?.add({ thread, text: text.trim(), files, language: getLocale(), via });
   }, []);
-  const sendViaCloud = useCallback(async (thread: string, text: string, files: string[] = []) => {
-    if (!text.trim() && files.length === 0) return;
+  const send = useCallback(async (thread: string, text: string, files: string[] = []) => queueMessage(thread, text, files, ""), [queueMessage]);
+  const sendViaCloud = useCallback(async (thread: string, text: string, files: string[] = []) => queueMessage(thread, text, files, "cloud"), [queueMessage]);
+  const retryUnsent = useCallback((mid: string, thread: string) => outbox.current?.retry(mid, thread), []);
+  const dropUnsent = useCallback((mid: string) => outbox.current?.remove(mid), []);
+  const decide = useCallback(async (id: string, approved: boolean, reason = "") => {
     try {
-      // over REST: a refusal (signed out, the relay down) comes back as an error with its sentence
-      await api.send(thread, text, files, getLocale(), "cloud");
-    } catch (e) {
-      if (e instanceof AuthError) dispatch({ type: "authError" });
-      throw e;
-    }
-  }, []);
-  const decide = useCallback(async (id: string, approved: boolean, scope = "once", reason = "") => {
-    try {
-      if (!wsRef.current?.send({ kind: "approval", id, approved, scope, reason })) {
-        await api.decide(id, approved, scope, reason);
+      if (!wsRef.current?.send({ kind: "approval", id, approved, reason })) {
+        await api.decide(id, approved, reason);
       }
     } catch (e) {
       if (e instanceof AuthError) dispatch({ type: "authError" });
@@ -920,6 +1025,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       dispatch,
       send,
       sendViaCloud,
+      retryUnsent,
+      dropUnsent,
       decide,
       loadEvents,
       refreshGoals,
@@ -943,6 +1050,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       state,
       send,
       sendViaCloud,
+      retryUnsent,
+      dropUnsent,
       decide,
       loadEvents,
       refreshGoals,

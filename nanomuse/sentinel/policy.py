@@ -1,16 +1,14 @@
 """Sentinel policy engine – decides *allow / ask / deny* for a tool call.
 
-Evaluation order (first hit wins for 1–4, 5 and 6 are then checked against
-every decision and can only escalate it to ASK):
-
-1. ``deny_tools``
-2. explicit ``[[sentinel.rules]]`` (tool glob + argument globs)
-3. ``always_allow_tools`` / ``always_ask_tools``
-4. risk level × mode  (``ask`` / ``strict`` / ``auto``)
-5. taint tracking: after private data has been read, network egress to a
-   destination that is not on ``egress_allowlist`` requires approval,
-   whatever step 1–4 said and whatever the mode. For reading a web page the gate
-   turns that question into a quiet refusal.
+1. ``deny_tools``: never.
+2. The first matching ``[[sentinel.rules]]`` (tool glob + argument globs).
+3. ``always_allow_tools`` / ``always_ask_tools``.
+4. The level × the kind of step (:mod:`nanomuse.permissions`).
+5. The kinds that are asked about every time (sending, buying, deleting for good) stay a
+   question whatever 3 and 4 said; only an explicit ``allow`` rule answers them.
+6. Taint tracking: once private data has been read, a step that can carry it to a destination
+   the owner did not set is a question at every level, and reading a web page nobody named is
+   refused without one.
 """
 
 from __future__ import annotations
@@ -21,7 +19,7 @@ from fnmatch import fnmatch
 from typing import Any
 
 from nanomuse.config import SentinelSettings
-from nanomuse.schema import RiskLevel
+from nanomuse.permissions import EACH_TIME, MODES, Kind, Level, asks
 from nanomuse.tools.base import CallAssessment
 
 
@@ -35,13 +33,14 @@ class Decision(str, Enum):
 class PolicyResult:
     decision: Decision
     reasons: list[str] = field(default_factory=list)
-    # the ASK came from private data read earlier in this conversation: a mode that skips
-    # questions must not wave it through, any more than it waves a warning through
-    tainted_ask: bool = False
-    # A configured rule is an explicit instruction to require a decision.
-    rule_ask: bool = False
-    # Nothing but the private data read earlier made this an ASK.
-    only_tainted: bool = False
+    #: what the question is about, and what a yes covers for the rest of the task
+    kind: Kind = Kind.CHANGE
+    #: a yes counts for this call alone
+    once: bool = False
+    #: for :attr:`Kind.SHARE`: the place a yes is for
+    place: str = ""
+    #: reading a page the conversation never saw, after private data: refused, not asked
+    unknown_page: bool = False
 
 
 def _match_any(name: str, patterns: list[str]) -> bool:
@@ -86,56 +85,46 @@ class Policy:
         assessment: CallAssessment,
         tainted: bool = False,
         address_seen: bool = False,
+        clean: bool = True,
     ) -> PolicyResult:
         s = self.settings
-        reasons: list[str] = []
+        kind = assessment.step()
+        result = PolicyResult(Decision.ALLOW, kind=kind, once=kind in EACH_TIME)
 
-        # 1. hard deny
         if _match_any(tool, s.deny_tools):
-            return PolicyResult(Decision.DENY, [f"'{tool}' is in sentinel.deny_tools"])
+            result.decision = Decision.DENY
+            result.reasons = [f"'{tool}' is in sentinel.deny_tools"]
+            return result
 
-        decision: Decision | None = None
-        from_rule = False
-        tainted_ask = False
-        only_tainted = False
-        rule_ask = False
-
-        # 2. explicit rules
+        by_rule = False
         for rule in s.rules:
             if self._rule_matches(rule.tool, rule.match, tool, args):
-                reason = rule.reason or f"matched rule tool='{rule.tool}' match={rule.match}"
-                if rule.action == "deny":
-                    return PolicyResult(Decision.DENY, [reason])
-                decision = Decision(rule.action)
-                from_rule = True
-                rule_ask = decision == Decision.ASK
-                reasons.append(reason)
+                result.reasons = [
+                    rule.reason or f"matched rule tool='{rule.tool}' match={rule.match}"
+                ]
+                result.decision = Decision(rule.action)
+                if result.decision == Decision.DENY:
+                    return result
+                by_rule = True
+                # "always ask" means it
+                result.once = result.once or result.decision == Decision.ASK
                 break
+        if not by_rule:
+            if _match_any(tool, s.always_ask_tools):
+                result.decision, result.once = Decision.ASK, True
+                result.reasons = [f"'{tool}' is in always_ask_tools"]
+            elif kind in EACH_TIME:
+                result.decision = Decision.ASK
+                result.reasons = [WHY[kind]]
+            elif _match_any(tool, s.always_allow_tools):
+                result.reasons = [f"'{tool}' is in always_allow_tools"]
+            elif asks(MODES.get(s.mode, Level.CAUTIOUS), kind):
+                result.decision = Decision.ASK
+                result.reasons = [WHY[kind]]
+            elif assessment.standing and not clean:
+                result.decision, result.once = Decision.ASK, True
+                result.reasons = [STANDING]
 
-        # 3. per-tool overrides
-        if decision is None:
-            if _match_any(tool, s.always_allow_tools):
-                decision, reasons = Decision.ALLOW, [f"'{tool}' is in always_allow_tools"]
-            elif _match_any(tool, s.always_ask_tools):
-                decision, reasons = Decision.ASK, [f"'{tool}' is in always_ask_tools"]
-
-        # 4. risk × mode
-        if decision is None:
-            risk = assessment.risk
-            if s.mode == "auto":
-                decision = Decision.ALLOW
-            elif s.mode == "strict":
-                decision = Decision.ASK if risk.rank >= RiskLevel.MODERATE.rank else Decision.ALLOW
-            else:  # ask
-                decision = Decision.ASK if risk == RiskLevel.SENSITIVE else Decision.ALLOW
-            if decision == Decision.ASK:
-                reasons.append(f"risk level is '{risk.value}' (mode={s.mode})")
-
-        # 5. taint tracking – can only escalate to ASK, whatever set the decision so far
-        #    (mode, always_allow_tools, always_ask_tools or a rule): an ASK it taints
-        #    carries `tainted_ask`, so a mode that skips questions does not wave it
-        #    through (step 6's warnings work the same way). Reading an address the
-        #    conversation saw in a public place (`address_seen`) sends nothing of its own
         if (
             s.taint_tracking
             and tainted
@@ -145,23 +134,37 @@ class Policy:
             and not host_allowed(assessment.egress_target, s.egress_allowlist)
         ):
             target = assessment.egress_target or "an unknown destination"
-            only_tainted = decision == Decision.ALLOW and not assessment.warnings
-            decision = Decision.ASK
-            tainted_ask = True
-            reasons.append(
+            result.reasons.append(
                 f"private data was read earlier in this conversation and '{tool}' can send data to "
                 f"{target}, which is not on sentinel.egress_allowlist"
             )
+            if assessment.reads_address and result.decision == Decision.ALLOW:
+                result.decision, result.unknown_page = Decision.DENY, True
+            elif result.decision == Decision.ALLOW or not result.once:
+                result.decision = Decision.ASK
+                if not result.once:
+                    # a yes to commands or to the screen was not a yes to this
+                    result.kind = Kind.SHARE
+                    result.place = assessment.egress_target or tool
+        result.reasons.extend(assessment.warnings)
+        return result
 
-        # 6. a call that looks dangerous (``rm -rf``, ``curl | sh``, code that reads the
-        # environment or deletes files) is never waved through by mode or by
-        # always_allow_tools — only an explicit rule can do that. In ``auto`` mode this is
-        # what stops an unattended background pass from running it.
-        if assessment.warnings:
-            if decision == Decision.ALLOW and not from_rule:
-                decision = Decision.ASK
-            reasons.extend(assessment.warnings)
-        return PolicyResult(decision, reasons, tainted_ask, rule_ask, only_tainted)
 
+STANDING = (
+    "it writes an instruction later work goes by, and something from outside was read in this "
+    "conversation, or nobody started this run"
+)
+#: the reason on the card and in the log, one line a kind
+WHY: dict[Kind, str] = {
+    Kind.READ: "it looks something up",
+    Kind.CHANGE: "it creates or changes something",
+    Kind.REPLACE: "it changes something that was there before",
+    Kind.COMMAND: "it runs a command",
+    Kind.SCREEN: "it uses a screen or another device",
+    Kind.SHARE: "it can pass on private data",
+    Kind.SEND: "it sends or publishes in your name",
+    Kind.BUY: "it buys or books",
+    Kind.DESTROY: "it deletes for good or can do damage",
+}
 
-__all__ = ["Decision", "Policy", "PolicyResult", "host_allowed"]
+__all__ = ["WHY", "Decision", "Policy", "PolicyResult", "host_allowed"]

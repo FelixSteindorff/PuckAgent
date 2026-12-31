@@ -35,6 +35,8 @@ extension KeyedDecodingContainer {
     }
 }
 
+extension NanoMuseLenientList: Equatable where Element: Equatable {}
+
 struct NanoMuseServerTask: Decodable, Identifiable, Equatable {
     let id: String
     /// approval, question, hold, proposal, step, routine, reminder, event, chat
@@ -52,6 +54,13 @@ struct NanoMuseServerTask: Decodable, Identifiable, Equatable {
     /// The conversation as the devices know it: `main` or its sync id; "" when it is not synced.
     var chat: String?
     var risk: String?
+    /// For a mail: recipients, subject and every word of it.
+    var whole: String?
+    /// What a yes to an approval covers (`task` or `once`), and how long it waits, in seconds.
+    var covers: String?
+    var timeout: Int?
+    /// A yes takes Face ID or a PIN where one is set up (PuckConfirm).
+    var by_hand: Bool?
     var routine_id: String?
     var `repeat`: String?
 
@@ -135,6 +144,7 @@ struct NanoMuseServerRoomsData: Decodable {
         let id: String
         let title: String
         let body: String
+        var pictures: [String]?
         var area: String?
         var ts: String?
     }
@@ -144,6 +154,12 @@ struct NanoMuseServerRoomsData: Decodable {
     var ideas = Ideas()
     var triggers = Triggers()
     var posts = NanoMuseLenientList<Post>()
+    /// The look around for new finds; nil from a server that does not have one yet.
+    var feed: NanoMuseFeedLook?
+    /// Since when the password vault waits for an answer; 0 when it does not, nil without a vault.
+    var vault_waits: Int?
+    /// Buying and deleting for good take Face ID, a passkey or a PIN.
+    var confirm: Bool?
 
     static func parse(_ json: [String: Any]) -> NanoMuseServerRoomsData? {
         guard let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
@@ -193,11 +209,15 @@ final class NanoMuseServerRooms: ObservableObject {
         let account = NanoMuseAccountData.shared.current
         Task { @MainActor in
             var again = false
+            let asked = Date()
             do {
                 let answer = NanoMuseServerRoomsData.parse(try await NanoMuseCloud.serverRooms("rooms"))
                 if account == NanoMuseAccountData.shared.current, NanoMuseServerPlan.shared.plan.rooms != nil {
                     data = answer ?? data
                     failure = nil
+                    PuckServerApprovals.shared.settle()
+                    PuckTresor.shared.settle()
+                    if let answer { await PuckAnswer.settle(waiting: Set(answer.tasks.waiting.items.map(\.id)), since: asked) }
                 }
                 let now = NanoMuseServerPlan.shared.plan.rooms?.stamp
                 again = now != wanted && now != data?.stamp
@@ -210,6 +230,9 @@ final class NanoMuseServerRooms: ObservableObject {
     }
 
     func forget() {
+        PuckServerApprovals.shared.forget()
+        PuckTresor.shared.forget()
+        PuckConfirm.shared.forget()
         data = nil
         files = nil
         failure = nil
@@ -258,16 +281,28 @@ final class NanoMuseServerRooms: ObservableObject {
     }
 
     /// One change, what came of it said to VoiceOver.
-    static func run(_ change: [String: Any], said: String, onFail: @escaping @MainActor (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }) {
+    static func run(_ change: [String: Any], said: String, onFail: @escaping @MainActor (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) },
+                    instead: @escaping @MainActor (Error) async -> Bool = { _ in false }) {
         Task { @MainActor in
             do {
                 try await NanoMuseServerPlan.shared.change(change)
-                UIAccessibility.post(notification: .announcement, argument: said)
+                if !said.isEmpty { UIAccessibility.post(notification: .announcement, argument: said) }
             } catch {
                 shared.refresh(force: true)
+                if await instead(error) { return }
                 onFail(words(error))
             }
         }
+    }
+
+    /// The rooms as the server has them after a change made here. False when it was not taken.
+    func change(_ change: [String: Any]) async -> Bool {
+        do { try await NanoMuseServerPlan.shared.change(change) } catch {
+            refresh(force: true)
+            return false
+        }
+        refresh(force: true)
+        return true
     }
 
     static func words(_ error: Error) -> String {
@@ -433,12 +468,14 @@ struct NanoMuseNowView: View {
             symbol: Self.symbol(task.kind),
             title: Self.name(task),
             facts: Self.facts(task),
-            text: task.state == "elsewhere" ? "" : [task.kind == "approval" ? task.purpose ?? "" : "", task.detail ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"),
+            text: task.state == "elsewhere" ? "" : [task.kind == "approval" ? PuckReasons.said(task.purpose ?? "") : "", task.kind == "approval" ? PuckReasons.said(task.detail ?? "") : task.detail ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"),
             waiting: waiting,
             buttons: waiting ? min(acts.count, ["approval", "proposal"].contains(task.kind) ? 2 : 1) : 0,
             acts: acts.enumerated().map { index, act in
                 NanoMuseRowAct(title: Self.title(act), symbol: Self.symbol(act), primary: waiting && index == 0, destructive: act == .delete) {
-                    if let change = task.change(act) {
+                    if act == .allow {
+                        PuckServerApprovals.shared.allow(task) { failure = $0 }
+                    } else if let change = task.change(act) {
                         NanoMuseServerRooms.run(change, said: Self.said(act)) { failure = $0 }
                     } else if act == .showGoal { onGoals() } else { onOpenChat(chat) }
                 }
@@ -498,8 +535,8 @@ struct NanoMuseNowView: View {
 
     static func title(_ act: NanoMuseServerTask.Act) -> String {
         switch act {
-        case .allow: return AppLocalized("tasks.allow")
-        case .decline: return AppLocalized("Decline")
+        case .allow: return AppLocalized("approval.yes")
+        case .decline: return AppLocalized("approval.no")
         case .usePlan: return AppLocalized("Use the new plan")
         case .keepPlan: return AppLocalized("Keep my plan")
         case .stop: return AppLocalized("Stop")
@@ -938,6 +975,8 @@ struct NanoMuseSavedPostsSheet: View {
     @ObservedObject private var rooms = NanoMuseServerRooms.shared
     @Environment(\.dismiss) private var dismiss
     @State private var failure: String?
+    /// Goes up when a picture may be loaded or is, so that the actions are the right ones.
+    @State private var turn = 0
 
     var body: some View {
         NavigationStack {
@@ -951,6 +990,7 @@ struct NanoMuseSavedPostsSheet: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(post.title).font(.body.weight(.semibold))
                             NanoMuseInlineMarkdown(text: post.body).font(.subheadline)
+                            PuckPostPictures(text: post.body, known: post.pictures).font(.subheadline)
                             Button(AppLocalized("Remove")) { remove(post) }.buttonStyle(.bordered)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -958,7 +998,7 @@ struct NanoMuseSavedPostsSheet: View {
                         .background(NanoMuseTones.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(Text([post.title, NanoMuseSpoken.plain(post.body)].joined(separator: ", ")))
-                        .nanoMuseRotorActions([NanoMuseMessageAction(title: AppLocalized("Remove"), run: { remove(post) })])
+                        .nanoMuseRotorActions((turn >= 0 ? PuckPostPictures.actions(post.body, post.pictures) : []) + PuckLinks.actions(PuckFeed.links(post.body), speaker: post.title) + [NanoMuseMessageAction(title: AppLocalized("Remove"), run: { remove(post) })])
                     }
                 }
                 .padding(16)
@@ -971,6 +1011,7 @@ struct NanoMuseSavedPostsSheet: View {
                     Button { dismiss() } label: { Label(AppLocalized("Done"), systemImage: "checkmark") }
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: PuckPictures.changed)) { _ in turn += 1 }
             .modifier(NanoMuseFailureAlert(failure: $failure))
         }
     }

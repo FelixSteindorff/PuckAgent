@@ -157,7 +157,6 @@ final class NanoMuseAccountData {
     /// gap as deletions and tombstones the account's chats on its other devices).
     func leave(account: String, keep: Bool) async {
         NanoMuseFeedWriter.accountChanging(true)
-        NanoMuseRemoteApprovals.shared.resetAllSessionGrants()
         NanoMuseChatOutreach.shared.changeAccount(true)
         NanoMuseDeadlineNotifications.shared.accountChanging(true)
         NanoMuseDeviceConversations.shared.suspendForAccountChange()
@@ -216,8 +215,7 @@ final class NanoMuseAccountData {
         NanoMuseDeviceConversations.shared.resumeAfterAccountChange()
         NotificationCenter.default.post(name: .nanoMuseAccountSwitched, object: account)
         NotificationCenter.default.post(name: .sessionDidUpdate, object: nil)
-        // the feed's routine and conversation are this account's now; made again when missing
-        Task { @MainActor in await NanoMuseFeedFlow.ensureRoutine() }
+        NanoMuseFeedFlow.retireRoutine()
     }
 
     /// Whether something was put aside for `account`.
@@ -383,7 +381,6 @@ final class NanoMuseAccountData {
         // the account's sync table first: a push later must never read these as deletions
         NanoMuseSync.shared.dropTable(for: account)
         for id in ids {
-            NanoMuseRemoteApprovals.shared.resetSessionGrants(for: id)
             await ChatStore.shared.deleteSession(id)
             owners.removeValue(forKey: id)
         }

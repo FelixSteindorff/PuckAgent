@@ -163,7 +163,7 @@ export function ChatGptSignIn({ compact, onChanged }: { compact?: boolean; onCha
       )}
       {routes === "no" ? (
         <p className="text-[12.5px] text-muted">
-          {t("This Puck has no sign-in route yet. In a terminal on this computer, run")} <code className="rounded bg-surface-2 px-1 py-0.5 text-[12px]">nanomuse chatgpt login</code> {t("and reload this page.")}
+          {t("This Puck has no sign-in route yet. In a terminal on your server, run")} <code className="rounded bg-surface-2 px-1 py-0.5 text-[12px]">nanomuse chatgpt login</code> {t("and reload this page.")}
         </p>
       ) : status?.signed_in ? (
         <div className="space-y-2">

@@ -28,7 +28,7 @@ async function until(pred, ms = 2000) {
 
 /** The relay's /v1/sync/* with the contract's rules, behind a fetch. */
 function fakeRelay() {
-  const r = { enabled: true, seq: 0, convs: new Map(), msgs: new Map(), pushes: [], calls: [], gets: [], refuse: null, refusePush: null, refuseAll413: 0, working: [], refuseWorking: false, presence: new Map() }
+  const r = { enabled: true, seq: 0, convs: new Map(), msgs: new Map(), votes: new Map(), pushes: [], calls: [], gets: [], refuse: null, refusePush: null, refuseAll413: 0, working: [], refuseWorking: false, presence: new Map() }
   const next = () => ++r.seq
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const state = () => ({ enabled: r.enabled, cursor: r.seq, counts: { conversations: [...r.convs.values()].filter((c) => !c.deleted).length, messages: r.msgs.size }, limits: {}, working: [...r.presence.values()] })
@@ -76,12 +76,21 @@ function fakeRelay() {
       if (tail > 0) {
         const newest = msgs.sort((a, b) => a.seq - b.seq).slice(-tail)
         const cids = new Set(newest.map((m) => m.cid))
-        return json(200, { cursor: r.seq, more: false, skipped: msgs.length - newest.length, conversations: convs.filter((c) => cids.has(c.cid)), messages: newest })
+        return json(200, { cursor: r.seq, more: false, skipped: msgs.length - newest.length, conversations: convs.filter((c) => cids.has(c.cid)), messages: newest, feedback: [...r.votes.values()] })
       }
       const rows = [...convs.map((c) => ['c', c]), ...msgs.map((m) => ['m', m])].filter(([, x]) => x.seq > since).sort((a, b) => a[1].seq - b[1].seq)
       const more = rows.length > limit
       const page = rows.slice(0, limit)
-      return json(200, { cursor: more ? page[page.length - 1][1].seq : r.seq, more, conversations: page.filter(([k]) => k === 'c').map(([, x]) => x), messages: page.filter(([k]) => k === 'm').map(([, x]) => x) })
+      return json(200, { cursor: more ? page[page.length - 1][1].seq : r.seq, more, conversations: page.filter(([k]) => k === 'c').map(([, x]) => x), messages: page.filter(([k]) => k === 'm').map(([, x]) => x), feedback: [...r.votes.values()].filter((v) => v.seq > since) })
+    }
+    if (path === '/v1/sync/feedback' && method === 'POST') {
+      if (r.offline) throw new TypeError('fetch failed')
+      const rejected = []
+      for (const v of JSON.parse(init.body).feedback) {
+        if (r.msgs.has(v.mid)) r.votes.set(v.mid, { ...v, cid: r.msgs.get(v.mid).cid, seq: next() })
+        else rejected.push({ mid: v.mid, reason: 'unknown_mid' })
+      }
+      return json(200, { cursor: r.seq, accepted: 1, rejected })
     }
     if (path === '/v1/sync/working' && method === 'POST') {
       if (r.refuseWorking) return json(500, { error: { code: 'boom', message: 'no' } })
@@ -2269,4 +2278,51 @@ test('a legacy opt-in resumes bounded deletion replay from the prior page after 
   assert.equal(relay.gets.length, 54)
   assert.equal(resumed.isCleared('old'), true)
   assert.equal(resumed.state.sideBackfill, undefined)
+})
+
+test('a thumb belongs to the reply: from the phone it shows here, set here it reaches the relay, after an outage too', async (t) => {
+  const relay = fakeRelay()
+  const sessions = fakeSessions()
+  sessions.add('s-main', 'Hello', [{ id: 'u1', role: 'user', text: 'hi', at: 1738000000000 }, { id: 'a1', role: 'assistant', text: 'Hello', at: 1738000001000 }])
+  const { engine: e, saved } = engine(relay, sessions)
+  t.after(() => e.stop())
+  await e.setMain('s-main')
+  e.turnEnded('s-main')
+  await until(() => relay.msgs.size === 2)
+  const own = [...relay.msgs.values()].find((m) => m.role === 'assistant')
+  const cid = own.cid
+  relay.msgs.set('from-server', { mid: 'from-server', cid, seq: ++relay.seq, device: 'srv', device_name: 'Server', role: 'assistant', text: 'Yes', truncated: false, attachments: [], created_at: 1738000100, deleted: false })
+  relay.votes.set('from-server', { mid: 'from-server', cid, vote: 'up', reason: '', seq: ++relay.seq })
+  relay.votes.set(own.mid, { mid: own.mid, cid, vote: 'down', reason: 'slow', seq: ++relay.seq })
+  await e.pull()
+  const rev = e.view().rev
+  // the reply written here is named by its message id, the other one by its mid
+  assert.deepEqual(e.votesIn('s-main'), { 'from-server': { vote: 'up', reason: '' }, a1: { vote: 'down', reason: 'slow' } })
+  assert.deepEqual(e.votesIn('other'), {})
+
+  relay.offline = true
+  await e.vote('s-main', { mid: 'from-server' }, 'down', 'wrong')
+  await e.vote('s-main', { message: 'a1' }, '')
+  assert.ok(e.view().rev > rev, 'the open page hears of it')
+  assert.deepEqual(e.votesIn('s-main'), { 'from-server': { vote: 'down', reason: 'wrong' } })
+  await e.push().catch(() => undefined)
+  assert.equal(relay.votes.get('from-server').vote, 'up')
+  assert.equal(Object.keys(saved().votes).length, 2, 'kept over a restart')
+  // what the relay still says does not undo it
+  await e.pull()
+  assert.equal(e.votesIn('s-main')['from-server'].vote, 'down')
+  relay.offline = false
+  await e.push()
+  assert.deepEqual([relay.votes.get('from-server').vote, relay.votes.get('from-server').reason, relay.votes.get(own.mid).vote], ['down', 'wrong', ''])
+  assert.deepEqual(saved().votes, {})
+})
+
+test('a thumb waits an hour for a reply the relay does not know', async (t) => {
+  const relay = fakeRelay()
+  const at = Math.floor(Date.now() / 1000)
+  const state = { ...emptyState(), accountId: 'acc', votes: { old: { vote: 'up', reason: '', at: at - 7200 }, fresh: { vote: 'up', reason: '', at } } }
+  const { engine: e, saved } = engine(relay, fakeSessions(), { state })
+  t.after(() => e.stop())
+  await e.push()
+  assert.deepEqual(Object.keys(saved().votes), ['fresh'])
 })

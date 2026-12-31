@@ -12,11 +12,14 @@ arrives: by the hub, by the sync, or by both.
 * ``chat.status`` says what became of a message. A phone that lost the connection asks this first.
 * ``chat.stop`` is the stop button. ``chat.seen`` says the answer is on the screen, so no
   notification is needed.
+* ``voice.speak`` reads a piece of an answer aloud with the voice chosen here, and
+  ``voice.delete`` deletes the recording of a voice message, everywhere.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import hashlib
 import json
@@ -30,18 +33,28 @@ from typing import TYPE_CHECKING, Any
 
 from nanomuse.agent.core import Incoming
 from nanomuse.cloud import CloudError
+from nanomuse.confirm import card_note
 from nanomuse.hub.client import HubError, IncomingCall
 from nanomuse.llm.factory import llm_ready
 from nanomuse.logger import logger
 from nanomuse.sentinel.grants import normalize_wire_grant_target
 from nanomuse.server.events import STOPPED_NOTICE
+from nanomuse.speech.client import SpeechError
 
 if TYPE_CHECKING:
     from nanomuse.hub.service import HubService
     from nanomuse.schema import Attachment
     from nanomuse.server.service import Thread
 
-ACTIONS = ("chat.send", "chat.watch", "chat.status", "chat.stop", "chat.seen")
+ACTIONS = (
+    "chat.send",
+    "chat.watch",
+    "chat.status",
+    "chat.stop",
+    "chat.seen",
+    "voice.speak",
+    "voice.delete",
+)
 #: one ``chat.watch`` lasts this long at most; the relay ends any call after 15 minutes
 WATCH_S = 10 * 60.0
 #: how often the text of a growing answer is sent while it is written
@@ -105,9 +118,17 @@ class ChatEndpoint:
             if call.action == "chat.send":
                 result = await self._send(call, relay, account)
             elif call.action == "chat.watch":
-                result = await self._watch(call, relay, account)
+                result = self._heard_too(call, await self._watch(call, relay, account))
             elif call.action == "chat.status":
-                result = self._status((relay, account, self._mid(call)))
+                result = self._heard_too(call, self._status((relay, account, self._mid(call))))
+            elif call.action == "voice.speak":
+                result = await self._speak(call)
+            elif call.action == "voice.delete":
+                try:
+                    self.hub.svc.voice.delete_by_mid(self._mid(call))
+                except ValueError as exc:
+                    raise HubError("busy", str(exc)) from None
+                result = {"ok": True}
             elif call.action == "chat.stop":
                 result = await self._stop(call, relay, account)
             else:
@@ -131,19 +152,39 @@ class ChatEndpoint:
             raise HubError("usage", "mid is required")
         return mid
 
+    @staticmethod
+    def _chat(call: IncomingCall) -> dict[str, Any]:
+        chat = call.args.get("chat")
+        return chat if isinstance(chat, dict) else {}
+
+    def _cid(self, call: IncomingCall) -> str:
+        cid = str(self._chat(call).get("cid") or "").strip().lower()
+        if not _ID.fullmatch(cid):
+            raise HubError("usage", "chat.cid is required")
+        return cid
+
+    async def thread_of(self, call: IncomingCall) -> Thread | None:
+        """The chat a device names in ``chat``; None when it is another account's."""
+        chat = self._chat(call)
+        kind = "main" if chat.get("kind") == "main" else "side"
+        title = str(chat.get("title") or "")
+        return await self.hub.svc.sync.thread_for(
+            self._cid(call), kind, title, call.sender_id, call.sender_name
+        )
+
     async def _send(self, call: IncomingCall, relay: str, account: str) -> dict[str, Any]:
         mid = self._mid(call)
         key = (relay, account, mid)
         text = str(call.args.get("text") or "")
-        chat = call.args.get("chat")
-        chat = chat if isinstance(chat, dict) else {}
-        cid = str(chat.get("cid") or "").strip().lower()
-        kind = "main" if chat.get("kind") == "main" else "side"
-        if not _ID.fullmatch(cid):
-            raise HubError("usage", "chat.cid is required")
+        cid = self._cid(call)
         files = self._wanted_files(call.args.get("attachments"))
         if not text.strip() and not files:
             raise HubError("usage", "text or attachments are required")
+        if voice := any(f["voice"] for f in files):
+            if text.strip() or len(files) != 1:
+                raise HubError("usage", "a voice message is one recording and nothing else")
+            if not self.hub.svc.voice.can("listen"):
+                raise HubError("no_recogniser", "Choose a model for recognising speech first")
         request = json.dumps([cid, text, [f["sha256"] for f in files]], ensure_ascii=False)
         digest = hashlib.sha256(request.encode()).hexdigest()
         attempt = call.args.get("attempt")
@@ -161,25 +202,26 @@ class ChatEndpoint:
                     raise HubError("no_model", "Set a model on the server first")
                 epoch = self.hub.account_epoch
                 taking = self.taking[key] = Taking(key, digest, attempt)
+                # its words are there already: only its run is wanted again, and the recording
+                # may be deleted
+                heard = voice and svc.voice.has_words(mid)
                 try:
                     attachments = []
-                    for f in files:
+                    for f in [] if heard else files:
                         attachments.append(await self._fetch(f))
                         if taking.stopped:
                             break
-                    title = str(chat.get("title") or "")
                     thread = None
                     if not taking.stopped:
-                        thread = await svc.sync.thread_for(
-                            cid, kind, title, call.sender_id, call.sender_name
-                        )
+                        thread = await self.thread_of(call)
                     if taking.stopped:
                         return {"state": "cancelled", "attempt": attempt}
                     if self.hub.account_epoch != epoch or call._client is not self.hub.client:
                         raise HubError("not_ready", "The account changed")
                     if thread is None:
                         raise HubError("not_ready", "This chat belongs to another account")
-                    self._start(call, key, digest, attempt, cid, thread, text, attachments)
+                    seconds = files[0]["seconds"] if voice else None
+                    self._start(call, key, digest, attempt, cid, thread, text, attachments, seconds)
                     return {"state": "accepted", "attempt": attempt}
                 finally:
                     del self.taking[key]
@@ -198,6 +240,7 @@ class ChatEndpoint:
         thread: Thread,
         text: str,
         files: list[Attachment],
+        seconds: float | None = None,
     ) -> None:
         """The receipt first, then the message. Nothing here waits, so a second arrival of the
         same message cannot come between the two."""
@@ -205,6 +248,7 @@ class ChatEndpoint:
         # what is after this belongs to the run: a message asked again has older answers
         last = thread.timeline.events[-1]["id"] if thread.timeline.events else ""
         known = self.hub.svc.sync.find(mid)
+        language = str(call.args.get("language") or "")[:20]
         with contextlib.closing(self._db()) as db, db:
             db.execute(
                 "INSERT OR REPLACE INTO chat_messages VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -214,24 +258,29 @@ class ChatEndpoint:
         live = LiveMessage(key, thread, "", call.sender_id)
         self.live[mid] = live
         try:
-            event = self.hub.svc.send(
-                thread.id,
-                text,
-                files=[a.path for a in files],
-                language=str(call.args.get("language") or "")[:20],
-                origin={
-                    "mid": mid,
-                    "via_device": call.sender_id,
-                    "via_device_name": call.sender_name,
-                },
-            )
+            if seconds is not None and not files:
+                event = self.hub.svc.voice.run_again(thread, mid, language)
+            else:
+                event = self.hub.svc.send(
+                    thread.id,
+                    text,
+                    files=[a.path for a in files],
+                    language=language,
+                    origin={
+                        "mid": mid,
+                        "via_device": call.sender_id,
+                        "via_device_name": call.sender_name,
+                    },
+                    voice=seconds is not None,
+                    seconds=seconds or 0.0,
+                )
         except ValueError as exc:
             self.live.pop(mid, None)
             with contextlib.closing(self._db()) as db, db:
                 db.execute("DELETE FROM chat_messages WHERE relay=? AND account=? AND mid=?", key)
             raise HubError("busy", str(exc)) from None
         live.event_id = last if known else str(event["id"])
-        if not thread.busy and mid not in self._queued(thread):
+        if not thread.busy and mid not in self._waiting(thread):
             # answered without a run (the avatar studio took it)
             self._settle([live], {"state": "completed", "text": ""})
 
@@ -247,6 +296,8 @@ class ChatEndpoint:
                     "sha256": sha,
                     "name": str(f.get("name") or "file")[:200],
                     "mime": str(f.get("mime") or "")[:100],
+                    "voice": f.get("voice") is True,
+                    "seconds": float(s) if isinstance(s := f.get("seconds"), int | float) else 0.0,
                 }
             )
         if len(files) > MAX_FILES:
@@ -262,7 +313,7 @@ class ChatEndpoint:
         if await asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest()) != wanted["sha256"]:
             raise HubError("file_missing", f"{wanted['name']} did not arrive whole")
         try:
-            return self.hub.svc.save_upload(wanted["name"], data)
+            return self.hub.svc.save_upload(wanted["name"], data, voice=wanted["voice"])
         except ValueError as exc:
             raise HubError("file_too_large", str(exc)) from None
 
@@ -349,10 +400,19 @@ class ChatEndpoint:
         waiting = list(thread.inbox._queue)  # type: ignore[attr-defined]
         return {i.mid for i in waiting if isinstance(i, Incoming) and i.mid}
 
+    def _waiting(self, thread: Thread) -> set[str]:
+        """What has no run yet: queued, or a recording that is still being recognised."""
+        return self._queued(thread) | self.hub.svc.voice.waiting(thread.id)
+
+    def voice_over(self, mid: str, outcome: dict[str, Any]) -> None:
+        """A voice message came to its end without a run."""
+        if (live := self.live.get(mid)) is not None:
+            self._settle([live], outcome)
+
     def run_settled(self, thread: Thread) -> None:
         """A run of ``thread`` ended: every message it took in has its outcome now. One that
         arrived too late for it is still in the queue and gets a run of its own."""
-        waiting = self._queued(thread)
+        waiting = self._waiting(thread)
         done = [m for mid, m in self.live.items() if m.thread is thread and mid not in waiting]
         if not done:
             return
@@ -371,8 +431,8 @@ class ChatEndpoint:
 
     def _outcome(self, thread: Thread, since: str) -> dict[str, Any] | None:
         for ev in reversed(self._after(thread, since)):
-            if ev.get("via_device"):
-                continue
+            if ev.get("via_device") or ev.get("delivery"):
+                continue  # of another device, or a reminder that came in between
             kind = ev.get("type")
             if kind == "assistant" and ev.get("final") and not ev.get("quiet"):
                 return {
@@ -380,6 +440,9 @@ class ChatEndpoint:
                     "text": str(ev.get("text") or ""),
                     "mid": self.hub.svc.sync.mid_of(thread, ev),
                     "event": ev["id"],
+                    **_pictures(ev),
+                    # very personal: a phone does not read it aloud to a whole room
+                    **({"stays_here": True} if ev.get("stays_here") else {}),
                 }
             if kind == "notice" and ev.get("text") == STOPPED_NOTICE:
                 return {"state": "cancelled"}
@@ -467,11 +530,12 @@ class ChatEndpoint:
                 await self._replay(call, key[2])
             return status
         svc, thread = self.hub.svc, live.thread
-        follower = _Follower(self, call, thread)
+        follower = _Follower(self, call, thread, key[2])
         queue = svc.bus.subscribe()
         finished = asyncio.create_task(live.finished.wait())
         deadline = time.monotonic() + WATCH_S
         try:
+            await follower.heard()
             for ev in self._after(thread, live.event_id):
                 await follower.event(ev)
             while time.monotonic() < deadline:
@@ -482,6 +546,7 @@ class ChatEndpoint:
                     if not svc.bus.subscribed(queue):
                         # a burst dropped this follower: listen again and catch up
                         queue = svc.bus.subscribe()
+                        await follower.heard()
                         for ev in self._after(thread, live.event_id):
                             await follower.event(ev)
                 await follower.text()
@@ -492,25 +557,63 @@ class ChatEndpoint:
             finished.cancel()
             svc.bus.unsubscribe(queue)
 
+    def _heard_too(self, call: IncomingCall, status: dict[str, Any]) -> dict[str, Any]:
+        """What was recognised in a voice message, or why nothing was."""
+        found = self.hub.svc.sync.find(self._mid(call))
+        heard = _heard(found[1]) if found is not None else None
+        return {**status, "heard": heard} if heard is not None else status
+
+    async def _speak(self, call: IncomingCall) -> dict[str, Any]:
+        """One piece of a text as sound, and how many pieces there are. The phone asks for the
+        next while one plays, so the voice begins with the first sentence."""
+        part, voice, speed = (call.args.get(k) for k in ("part", "voice", "speed"))
+        try:
+            sound, parts = await self.hub.svc.voice.speak(
+                str(call.args.get("text") or ""),
+                part if isinstance(part, int) and part >= 0 else 0,
+                str(call.args.get("language") or "")[:20],
+                voice[:120] if isinstance(voice, str) else None,
+                min(max(float(speed), 0.25), 4.0) if isinstance(speed, int | float) else None,
+            )
+        except SpeechError as exc:
+            raise HubError(f"voice_{exc.code}", exc.detail) from None
+        audio = base64.b64encode(sound).decode("ascii")
+        return {"parts": parts, "audio": audio, "mime": "audio/wav"}
+
     async def _replay(self, call: IncomingCall, mid: str) -> None:
         """The steps of a run that ended while nobody watched, up to the next message."""
         found = self.hub.svc.sync.find(mid)
         if found is None:
             return
         thread, event = found
-        follower = _Follower(self, call, thread)
+        follower = _Follower(self, call, thread, mid)
         for ev in self._after(thread, event["id"]):
             if ev.get("type") == "user":
                 break
             await follower.event(ev)
 
 
+def _heard(ev: dict[str, Any]) -> dict[str, Any] | None:
+    if not ev.get("voice"):
+        return None
+    return {
+        "state": str(ev["voice"]),
+        "text": str(ev.get("text") or ""),
+        "code": str(ev.get("voice_code") or ""),
+    }
+
+
+def _pictures(ev: dict[str, Any]) -> dict[str, Any]:
+    """The addresses in a reply that the phone may load from without being asked."""
+    return {"pictures": list(ev["pictures"])} if ev.get("pictures") else {}
+
+
 class _Follower:
     """The run's cards as hub events. Each names its card, so a repeated one changes what is
     already on the screen instead of adding to it."""
 
-    def __init__(self, chats: ChatEndpoint, call: IncomingCall, thread: Thread):
-        self.chats, self.call, self.thread = chats, call, thread
+    def __init__(self, chats: ChatEndpoint, call: IncomingCall, thread: Thread, mid: str = ""):
+        self.chats, self.call, self.thread, self.mid = chats, call, thread, mid
         self._sent: dict[str, dict[str, Any]] = {}
         self._writing = ""
         self._text_at = 0.0
@@ -541,6 +644,12 @@ class _Follower:
                 if msg.get("discard"):
                     await self._put_text(str(msg.get("id") or ""), "")
 
+    async def heard(self) -> None:
+        """The words of the voice message this run is about."""
+        found = self.chats.hub.svc.sync.find(self.mid)
+        if found is not None:
+            await self.event(found[1])
+
     async def text(self) -> None:
         """The answer as far as it is written, not more often than ``TICK_S``."""
         written = self.chats.hub.svc.ui._stream_buf.get(self.thread.id, "")
@@ -548,16 +657,21 @@ class _Follower:
             self._text_at = time.monotonic()
             await self._put_text(self._writing, written, growing=True)
 
-    async def _put_text(self, eid: str, text: str, growing: bool = False) -> None:
+    async def _put_text(
+        self, eid: str, text: str, growing: bool = False, pictures: dict[str, Any] | None = None
+    ) -> None:
         if not text and f"text:{eid}" not in self._sent:
             return
         body: dict[str, Any] = {"stage": "text", "id": eid, "text": text, "interim": True}
+        body.update(pictures or {})
         if growing:
             body["growing"] = True
         await self._say(f"text:{eid}", body)
 
     async def event(self, ev: dict[str, Any]) -> None:
         kind, eid, status = ev.get("type"), str(ev.get("id") or ""), ev.get("status")
+        if ev.get("mid") == self.mid and (heard := _heard(ev)) is not None:
+            await self._say("heard", {"stage": "heard", **heard})
         if ev.get("via_device"):
             return
         if kind == "tool":
@@ -583,7 +697,7 @@ class _Follower:
                     },
                 )
         elif kind == "assistant" and not ev.get("quiet"):
-            await self._put_text(eid, str(ev.get("text") or ""))
+            await self._put_text(eid, str(ev.get("text") or ""), pictures=_pictures(ev))
         elif kind == "question":
             await self._say(
                 f"question:{eid}",
@@ -616,8 +730,9 @@ class _Follower:
             "device": hub.device_name,
             "timeout": int(hub.settings.server.approval_timeout),
         }
-        if key := str(ev.get("grant_key") or "").strip():
-            body["grant_key"] = key
+        body.update(card_note(ev))
+        if ev.get("covers"):
+            body["covers"] = str(ev["covers"])
         if (target := normalize_wire_grant_target(ev.get("grant_target"))) is not None:
             body["grant_target"] = target
         await self._say(f"approval:{eid}", body)

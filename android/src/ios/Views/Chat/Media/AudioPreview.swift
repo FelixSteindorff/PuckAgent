@@ -30,6 +30,7 @@ struct MinisAudioPreviewView: View {
                 topBar
                 Spacer()
                 artworkSection
+                    .accessibilityHidden(true) // nanoMuse:
                     .padding(.horizontal, 32)
                     .padding(.bottom, 24)
                 trackInfoRow
@@ -100,6 +101,7 @@ struct MinisAudioPreviewView: View {
                     .background(.ultraThinMaterial, in: Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(AppLocalized("Close"))) // nanoMuse:
 
             Spacer()
 
@@ -115,6 +117,7 @@ struct MinisAudioPreviewView: View {
                     .background(.ultraThinMaterial, in: Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(AppLocalized("Save to Files"))) // nanoMuse:
 
             Button {
                 showShareSheet = true
@@ -128,6 +131,7 @@ struct MinisAudioPreviewView: View {
                     .background(.ultraThinMaterial, in: Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(AppLocalized("Share"))) // nanoMuse:
         }
         .padding(.horizontal, 12)
         .padding(.top, 13)
@@ -213,6 +217,7 @@ struct MinisAudioPreviewView: View {
                 )
             }
             .frame(height: 14)
+            .modifier(PuckAudioPlace(time: player.currentTime, duration: player.duration) { player.seek(to: $0) }) // nanoMuse:
 
             // Time labels
             HStack {
@@ -220,6 +225,7 @@ struct MinisAudioPreviewView: View {
                 Spacer()
                 Text(formatTime(player.duration))
             }
+            .accessibilityHidden(true) // nanoMuse: the bar says both
             .font(.caption2.monospacedDigit())
             .foregroundColor(artworkImage != nil ? .white.opacity(0.7) : Color(UIColor.secondaryLabel))
         }
@@ -235,6 +241,7 @@ struct MinisAudioPreviewView: View {
                     .foregroundColor(artworkImage != nil ? .white : Color(UIColor.label))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(AppLocalized("Back 10 seconds"))) // nanoMuse:
 
             Button { player.togglePlayPause() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
@@ -242,6 +249,7 @@ struct MinisAudioPreviewView: View {
                     .foregroundColor(artworkImage != nil ? .white : Color(UIColor.label))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(player.isPlaying ? AppLocalized("Pause") : AppLocalized("Play"))) // nanoMuse:
 
             Button { player.skip(by: 10) } label: {
                 Image(systemName: "goforward.10")
@@ -249,6 +257,7 @@ struct MinisAudioPreviewView: View {
                     .foregroundColor(artworkImage != nil ? .white : Color(UIColor.label))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(AppLocalized("Forward 10 seconds"))) // nanoMuse:
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
@@ -292,6 +301,8 @@ struct MinisAudioPreviewView: View {
                 .frame(width: 56, height: 56)
                 .contentShape(Circle())
             }
+            .accessibilityLabel(Text(AppLocalized("Speed"))) // nanoMuse:
+            .accessibilityValue(Text(verbatim: rateLabel(player.rate))) // nanoMuse:
 
             Spacer()
 
@@ -311,6 +322,7 @@ struct MinisAudioPreviewView: View {
                 }
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(AppLocalized("Small player"))) // nanoMuse:
         }
         .padding(.horizontal, 36)
         .padding(.bottom, 24)
@@ -380,8 +392,8 @@ struct MinisAudioPreviewView: View {
     }
 
     private func rateDisplayLabel(_ r: Float) -> String {
-        if r == Float(Int(r)) { return "Speed \(Int(r))x" }
-        return String(format: "Speed %.2gx", r)
+        if r == Float(Int(r)) { return AppLocalized("Speed") + " \(Int(r))x" }
+        return AppLocalized("Speed") + String(format: " %.2gx", r)
     }
 }
 

@@ -1,25 +1,23 @@
 /** One account in full, over any page: identity, pool and actions, usage, addresses,
  *  sessions, devices, the statement and the timeline (paged and filtered), the people it
- *  invited (and the reclaim), its kept turns, its showcase record. */
+ *  invited (and the reclaim), its showcase record. */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText } from "../App";
-import { ApiError, download, get, post, qs } from "../lib/api";
+import { ApiError, get, post, qs } from "../lib/api";
 import { LatestRequest } from "../lib/latest-request";
 import { clientLine } from "../lib/client";
 import { compact, dateOf, dur, fmt, money, ms, when } from "../lib/format";
-import { invalidate, useData, useDebounced, useNow } from "../lib/hooks";
+import { invalidate, useData, useNow } from "../lib/hooks";
 import { nameOf, useT, useZh } from "../lib/i18n";
-import { hashOf, useRoute } from "../lib/router";
-import type { AccountDetail, EventRow, LedgerRow, Sample, TurnConversation } from "../lib/types";
+import { useRoute } from "../lib/router";
+import type { AccountDetail, EventRow, LedgerRow } from "../lib/types";
 import { Bars, Legend, modelColor } from "../ui/charts";
-import { Bar, Btn, DataTable, Drawer, Failed, KV, Loading, Note, Panel, Pill, Search, Tabs, cx, useDialog, useToast, type Col } from "../ui/primitives";
+import { Bar, Btn, DataTable, Drawer, Failed, KV, Loading, Note, Panel, Pill, Search, Tabs, useDialog, useToast, type Col } from "../ui/primitives";
 import { Ago, IpChip, PlatformPill, Who, identOf, shortId } from "../ui/who";
 import { KindRanks, ModelRanks } from "./common";
-import { SampleCard } from "./SampleCard";
-import { CallDrawer, TurnCard, useTurnPages } from "./Turns";
 
-type Tab = "overview" | "turns" | "usage" | "addresses" | "sessions" | "devices" | "ledger" | "events" | "invited" | "samples" | "demo";
+type Tab = "overview" | "usage" | "addresses" | "sessions" | "devices" | "ledger" | "events" | "invited" | "demo";
 
 export function AccountDrawer({ id, days, onClose }: { id: string; days: number; onClose: () => void }) {
   const T = useT();
@@ -31,15 +29,13 @@ export function AccountDrawer({ id, days, onClose }: { id: string; days: number;
   const name = a ? identOf(a.id, a.hint, a.identifier) : shortId(id);
   const tabs: { id: Tab; label: string; n?: number }[] = [
     { id: "overview", label: T.ac.tabs.overview },
-    { id: "turns", label: T.ac.tabs.turns },
     { id: "usage", label: T.ac.tabs.usage },
     { id: "ledger", label: T.ac.tabs.ledger, n: q.data?.ledger_total },
     { id: "events", label: T.ac.tabs.events, n: q.data?.events_total },
     { id: "addresses", label: T.ac.tabs.addresses, n: q.data?.addresses.length },
     { id: "sessions", label: T.ac.tabs.sessions, n: q.data?.sessions.length },
     { id: "devices", label: T.ac.tabs.devices, n: q.data?.devices.length },
-    { id: "invited", label: T.ac.tabs.invited, n: a?.invited_total },
-    { id: "samples", label: T.ac.tabs.samples, n: a?.samples },
+    ...(a?.invited_total ? [{ id: "invited" as const, label: T.ac.tabs.invited, n: a.invited_total }] : []),
     { id: "demo", label: T.ac.tabs.demo, n: q.data?.demo?.visits_total },
   ];
   return (
@@ -71,7 +67,6 @@ export function AccountDrawer({ id, days, onClose }: { id: string; days: number;
         <div className="flex flex-col gap-3">
           <Tabs tabs={tabs} value={tab} onChange={setTab} />
           {tab === "overview" && <OverviewTab d={q.data} reload={q.reload} onClose={onClose} />}
-          {tab === "turns" && <AccountTurnsTab id={id} />}
           {tab === "usage" && <UsageTab d={q.data} />}
           {tab === "addresses" && <AddressesTab d={q.data} />}
           {tab === "sessions" && <SessionsTab d={q.data} />}
@@ -79,7 +74,6 @@ export function AccountDrawer({ id, days, onClose }: { id: string; days: number;
           {tab === "ledger" && <LedgerTab id={id} total={q.data.ledger_total} />}
           {tab === "events" && <EventsTab id={id} total={q.data.events_total} />}
           {tab === "invited" && <InvitedTab d={q.data} reload={q.reload} />}
-          {tab === "samples" && <SamplesTab id={id} total={q.data.account.samples} />}
           {tab === "demo" && <DemoTab d={q.data} />}
         </div>
       )}
@@ -101,7 +95,7 @@ function OverviewTab({ d, reload, onClose }: { d: AccountDetail; reload: () => P
     try {
       await fn();
       toast(done || T.ac.changed, "ok");
-      invalidate("/v1/admin/accounts", "/v1/admin/overview", "/v1/admin/invites");
+      invalidate("/v1/admin/accounts", "/v1/admin/overview");
       await reload();
     } catch (e) {
       toast(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e), "bad");
@@ -146,7 +140,7 @@ function OverviewTab({ d, reload, onClose }: { d: AccountDetail; reload: () => P
     try {
       await post("/v1/admin/delete", { account_id: a.id });
       toast(T.g.done, "ok");
-      invalidate("/v1/admin/accounts", "/v1/admin/overview", "/v1/admin/invites");
+      invalidate("/v1/admin/accounts", "/v1/admin/overview");
       onClose();
     } catch (e) {
       toast(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e), "bad");
@@ -168,11 +162,10 @@ function OverviewTab({ d, reload, onClose }: { d: AccountDetail; reload: () => P
               [T.ac.client, <span>{clientLine(a.last_ua)} <PlatformPill platform={a.last_platform} version={a.last_version} /></span>],
               [T.ac.firstIp, <IpChip ip={a.first_ip} />],
               [T.ac.lastIp, <IpChip ip={a.last_ip} />],
-              [T.ac.inviteCode, <code>{a.invite_code || "·"}</code>],
-              [T.ac.invitedBy, a.inviter ? <Who id={a.inviter.id} hint={a.inviter.hint} /> : a.invited_by ? <code>{a.invited_by}</code> : "·"],
-              [T.ac.invites, `${fmt(a.invited_total || a.invites || 0)} · ${T.ac.inviteEarned(money(a.invite_earned_cny))}`],
+              ...(a.invited_by ? [[T.ac.invitedBy, a.inviter ? <Who id={a.inviter.id} hint={a.inviter.hint} /> : <code>{a.invited_by}</code>] as [string, ReactNode]] : []),
+              ...(a.invited_total ? [[T.ac.invites, `${fmt(a.invited_total)} · ${T.ac.inviteEarned(money(a.invite_earned_cny))}`] as [string, ReactNode]] : []),
               [T.ac.password, a.has_password ? <span>{T.g.yes}{a.locked ? ` · ${T.ac.locked}` : ""}{a.failed_logins ? ` · ${T.ac.failedLogins(a.failed_logins)}` : ""}</span> : T.g.no],
-              [T.ac.contribute, <span>{a.contribute ? T.g.on : T.g.off} · {T.ac.samples} {fmt(a.samples)}</span>],
+              ...(a.samples > 0 ? [[T.ac.samples, fmt(a.samples)] as [string, ReactNode]] : []),
               [T.ac.sync, a.sync_enabled ? T.g.on : T.g.off],
             ]}
           />
@@ -219,90 +212,6 @@ function OverviewTab({ d, reload, onClose }: { d: AccountDetail; reload: () => P
       <Panel title={T.ac.tabs.events} pad={false}>
         <EventsTable rows={d.events} />
       </Panel>
-    </>
-  );
-}
-
-function AccountTurnsTab({ id }: { id: string }) {
-  const T = useT();
-  const [conv, setConv] = useState("");
-  const [text, setText] = useState("");
-  const dq = useDebounced(text, 350);
-  const [whole, setWhole] = useState<string | null>(null);
-  const convsQ = useData<{ conversations: TurnConversation[] }>(
-    `/v1/admin/record/conversations${qs({ account_id: id, limit: 30 })}`,
-    { maxAge: 15_000 },
-  );
-  const convs = convsQ.data?.conversations || [];
-  const query = qs({
-    limit: 20,
-    account_id: id,
-    conversation: conv || undefined,
-    q: dq || undefined,
-  });
-  const list = useTurnPages(query, 20);
-  return (
-    <>
-      <Panel
-        title={<span>{T.ac.tabs.turns} {list.total > 0 && <span className="hint font-normal">{T.ac.ofTotal(list.turns.length, list.total)}</span>}</span>}
-        right={
-          <div className="flex flex-wrap items-center gap-2">
-            <Search value={text} onChange={setText} placeholder={T.tu.contentHint} className="w-48" />
-            <a className="text-accent text-sm whitespace-nowrap" href={hashOf("turns", { account: id, conversation: conv || undefined })}>
-              {T.ac.samplesByQuestion} →
-            </a>
-          </div>
-        }
-      >
-        {convs.length > 0 && (
-          <div className="mb-3 flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              className={cx("chip", !conv && "on")}
-              onClick={() => setConv("")}
-            >
-              {T.ac.allConversations}
-            </button>
-            {convs.slice(0, 12).map((c) => (
-              <button
-                key={c.conversation}
-                type="button"
-                className={cx("chip max-w-[260px] truncate", conv === c.conversation && "on")}
-                title={`${c.conversation} · ${c.last_question}`}
-                onClick={() => setConv(conv === c.conversation ? "" : c.conversation)}
-              >
-                <span className="mono opacity-70">{c.conversation.slice(0, 6)}</span>
-                {" · "}
-                {T.ac.convLabel(c.turns)}
-                {c.last_question ? ` · ${c.last_question.slice(0, 22)}` : ""}
-              </button>
-            ))}
-          </div>
-        )}
-        {list.error ? (
-          <Failed error={list.error} onRetry={list.reload} />
-        ) : (
-          <div className="flex flex-col gap-3">
-            {list.turns.map((t) => (
-              <TurnCard
-                key={t.key}
-                t={t}
-                hideWho
-                onWhole={setWhole}
-                onConversation={(cid) => setConv(cid)}
-              />
-            ))}
-            {!list.loading && !list.turns.length && <div className="hint py-6 text-center">{T.ac.turnsNone}</div>}
-            {list.loading && <Loading />}
-            {!list.loading && !list.done && list.turns.length > 0 && (
-              <Btn size="sm" className="self-start" onClick={() => void list.more()}>
-                {T.ac.loadMore}
-              </Btn>
-            )}
-          </div>
-        )}
-      </Panel>
-      {whole && <CallDrawer id={whole} onClose={() => setWhole(null)} />}
     </>
   );
 }
@@ -571,7 +480,7 @@ function InvitedTab({ d, reload }: { d: AccountDetail; reload: () => Promise<voi
     try {
       const out = await post<{ reclaimed_cny: number; disabled: boolean; deleted: number; kept: number }>("/v1/admin/invites/abuse", { account_id: a.id, disable: !!r.disable, delete_unused: !!r.delete_unused });
       toast(T.ac.abuseResult(money(out.reclaimed_cny), out.disabled, out.deleted, out.kept), "ok");
-      invalidate("/v1/admin/accounts", "/v1/admin/invites");
+      invalidate("/v1/admin/accounts");
       await reload();
     } catch (e) {
       toast(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e), "bad");
@@ -603,72 +512,6 @@ function InvitedTab({ d, reload }: { d: AccountDetail; reload: () => Promise<voi
           { key: "ip", label: T.ac.invCols.ip, sortable: false, render: (i) => <span className="inline-flex items-center gap-1"><IpChip ip={i.first_ip} />{i.first_ip === a.first_ip && <Pill tone="warn">= {T.ac.firstIp}</Pill>}</span> },
         ]}
       />
-    </Panel>
-  );
-}
-
-function SamplesTab({ id, total }: { id: string; total: number }) {
-  const T = useT();
-  const toast = useToast();
-  const [rows, setRows] = useState<Sample[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState(false);
-  // a slow answer belongs to the account it was asked for: the drawer re-targets
-  // in place when another account's link is clicked, and the old account's
-  // samples must not land under the new one's title
-  const requests = useRef(new LatestRequest());
-  const load = useCallback(
-    (before?: Sample) => requests.current.run(
-      () => get<{ samples: Sample[]; total: number }>(`/v1/admin/samples${qs({ account_id: id, limit: 30, before: before?.ts, before_id: before?.id })}`),
-      {
-        start: () => setLoading(true),
-        success: (r) => {
-          setRows((xs) => (before ? [...xs, ...r.samples] : r.samples));
-          setDone(r.samples.length < 30);
-        },
-        error: (e) => toast(e instanceof Error ? e.message : String(e), "bad"),
-        finish: () => setLoading(false),
-      },
-    ),
-    [id, toast],
-  );
-  useEffect(() => {
-    const pending = requests.current;
-    setRows([]);
-    setDone(false);
-    void load();
-    return () => pending.invalidate();
-  }, [load]);
-  const exportAll = () => download(`/v1/admin/samples/export?account_id=${encodeURIComponent(id)}`, `nanomuse-samples-${id.slice(0, 8)}.jsonl`).catch((e) => toast(String(e.message || e), "bad"));
-  return (
-    <Panel
-      title={<span>{T.ac.tabs.samples} <span className="hint font-normal">{T.ac.ofTotal(rows.length, total)}</span></span>}
-      sub={total > 0 ? T.ac.samplesHint : undefined}
-      right={
-        total > 0 && (
-          <span className="flex items-center gap-3">
-            {/* the same turns laid out one question at a time, pictures included; the drawer closes */}
-            <a className="text-accent text-sm whitespace-nowrap" href={hashOf("turns", { account: id })}>
-              {T.ac.samplesByQuestion} →
-            </a>
-            <Btn size="sm" onClick={exportAll}>
-              {T.ac.samplesExport}
-            </Btn>
-          </span>
-        )
-      }
-    >
-      <div className="flex flex-col gap-2">
-        {rows.map((s) => (
-          <SampleCard key={s.id} s={s} />
-        ))}
-        {!rows.length && !loading && <div className="hint py-6 text-center">{T.ac.samplesNone}</div>}
-        {!done && rows.length > 0 && (
-          <Btn size="sm" className="self-start" onClick={() => load(rows[rows.length - 1])} disabled={loading}>
-            {T.ac.loadMore}
-          </Btn>
-        )}
-      </div>
     </Panel>
   );
 }

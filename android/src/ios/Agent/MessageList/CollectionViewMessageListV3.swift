@@ -201,6 +201,8 @@ struct CollectionViewMessageListV3: UIViewControllerRepresentable {
             coord.flushPendingSnapshotIfNeeded(caller: "updateUIVC-backstop")
         }
 
+        (vc.view as? PuckReaderView)?.turned() // nanoMuse: VoiceOver at the line about the work goes on to the answer
+
         if inputFocused != coord.lastInputFocused {
             let wasNearBottom = coord.scrollMode == .autoScrolling && coord.isNearBottom()
             coord.lastInputFocused = inputFocused
@@ -447,11 +449,12 @@ private struct BridgedAssistantBlockV3: View {
 }
 
 // nanoMuse: a reply's text as one element, what the long-press menu offers as its actions.
-// A step, a card and an empty block stay as they are.
+// A step is no stop of its own; a card and an empty block stay as they are.
 private struct NanoMuseSpokenReply: ViewModifier {
     @ObservedObject var block: AssistantBlock
     @ObservedObject var message: ChatMessage
     @ObservedObject var bridge: CellStateBridgeV2
+    @ObservedObject private var feedback = NanoMuseFeedback.shared
 
     private var isProse: Bool {
         guard case .text = block.kind else { return false }
@@ -460,21 +463,18 @@ private struct NanoMuseSpokenReply: ViewModifier {
 
     /// Failed steps are said once, with the reply's last words, when it is finished.
     private var note: String {
-        bridge.isActiveMessage ? "" : PuckSteps.failures(in: message, endingWith: block)
-    }
-
-    private var actions: [NanoMuseMessageAction] {
-        var all: [NanoMuseMessageAction] = []
-        if let read = bridge.onReadAloud, !bridge.isStreaming { all.append(.init(title: AppLocalized("Read from Start"), run: read)) }
-        if let compact = bridge.onCompact { all.append(.init(title: AppLocalized("Compact Above"), last: true, run: compact)) }
-        return all
+        guard !bridge.isActiveMessage else { return "" }
+        let rated = NanoMuseReplyRating.value(block.nmMid.flatMap { feedback.votes[$0] })
+        return [rated, PuckSteps.failures(in: message, endingWith: block)].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if isProse {
-            content.modifier(NanoMuseSpokenMessage(speaker: NanoMuseSpeaker.agent, markdown: block.content, note: note, actions: actions,
-                                                   steps: PuckSteps.action(for: message, around: block) { bridge.toolSnapshots }))
+            content.modifier(NanoMuseSpokenMessage(speaker: NanoMuseSpeaker.from(message.nmFromDevice, NanoMuseSpeaker.agent), markdown: block.content, note: note, actions: PuckMessageActions.reply(block.nmMid, bridge: bridge),
+                                                   steps: PuckSteps.action(for: message, around: block) { bridge.toolSnapshots }, message: message.id))
+        } else if block.toolStatus != nil {
+            content.modifier(PuckStepSilence(message: message, block: block, active: bridge.isActiveMessage) { bridge.toolSnapshots })
         } else {
             content.modifier(PuckStepsAction(message: message, block: block) { bridge.toolSnapshots })
         }
@@ -494,7 +494,7 @@ private struct BridgedAssistantFooterV3: View {
     /// [T-ios-typing-indicator-scope] Single source of truth on `ChatMessage`
     /// — see `shouldShowTypingIndicator` for the per-round semantics.
     private var showsTypingIndicator: Bool {
-        bridge.isActiveMessage && message.shouldShowTypingIndicator
+        bridge.isActiveMessage && message.nmShowsWorkingLine // nanoMuse: was `shouldShowTypingIndicator`
     }
 
     /// True when any of the footer's conditional sections will actually
@@ -517,6 +517,7 @@ private struct BridgedAssistantFooterV3: View {
                 TypingIndicator()
                     .accessibilityElement(children: .ignore) // nanoMuse: one line, not a name and three dots
                     .accessibilityLabel(Text(String(format: AppLocalized("%@ is on it"), NanoMuseSpeaker.agent)))
+                    .accessibilityValue(Text(verbatim: PuckWorking.words(message))) // nanoMuse: which step, or that it writes
                     .modifier(PuckStepsAction(message: message) { bridge.toolSnapshots }) // nanoMuse:
             }
 
@@ -542,6 +543,7 @@ private struct BridgedAssistantFooterV3: View {
                     }
                     Spacer()
                 }
+                .modifier(PuckSaidElsewhere()) // nanoMuse: counts, no words
             }
         }
         .padding(.horizontal, hasFooterContent ? 16 : 0) // nanoMuse: inside the width cap, so the footer's edges meet the composer's on an iPad (see BridgedAssistantHeaderV3)
@@ -551,6 +553,7 @@ private struct BridgedAssistantFooterV3: View {
         .padding(.vertical, hasFooterContent ? 2 : 0)
         .opacity(message.isCompactedHistory ? 0.5 : 1.0)
         .accessibilityIdentifier("assistantFooter")
+        .accessibilityHidden(!hasFooterContent) // nanoMuse: nothing in it is no stop
         // Sheet + contextMenu on zero-size overlay so they don't inflate self-sizing.
         // Both .sheet and .contextMenu wrap the view in interaction containers that
         // report inflated heights to systemLayoutSizeFitting, causing height oscillation.
@@ -1006,6 +1009,7 @@ extension CollectionViewMessageListV3 {
             vc.loadViewIfNeeded()
             guard let collectionView = vc.collectionView else { return }
             collectionView.delegate = self
+            (vc.view as? PuckReaderView)?.source = self // nanoMuse: with VoiceOver it reads the list as messages
             collectionView.prefetchDataSource = self
             // Disable UIKit's main-thread cell prefetch. Profile (Time Profiler)
             // showed -[UICollectionView _prefetchItemsForPrefetchingContext:]
@@ -1566,7 +1570,7 @@ extension CollectionViewMessageListV3 {
                 } else {
                     bridge.onRetry = nil
                 }
-                bridge.onEdit = message.role == .user ? { edit?(message.id) } : nil
+                bridge.onEdit = message.role == .user && message.nmVoice == nil ? { edit?(message.id) } : nil // nanoMuse: what was spoken is not edited
                 // [T-ios-delete-from-message] Same gate as Edit/Retry: user
                 // bubbles only, never while streaming or compacting, never on
                 // already-compacted history (its agentHistory anchor is gone).
@@ -1623,6 +1627,7 @@ extension CollectionViewMessageListV3 {
             // footer's height must follow every one of those edges.
             let showsTypingIndicator: Bool
 
+            @MainActor // nanoMuse: whether VoiceOver runs is the main actor's to say
             init(bridge: CellStateBridgeV2, message: ChatMessage) {
                 isActiveMessage = bridge.isActiveMessage
                 canResume = bridge.canResume
@@ -1630,8 +1635,8 @@ extension CollectionViewMessageListV3 {
                 // Zero/non-zero only — see the note in updateBridge about the
                 // per-second countdown tick.
                 hasRetryRow = bridge.autoRetryAttempt != 0
-                showsTypingIndicator = bridge.isActiveMessage
-                    && message.shouldShowTypingIndicator
+                // nanoMuse: was `isActiveMessage && shouldShowTypingIndicator`
+                showsTypingIndicator = bridge.isActiveMessage ? message.nmShowsWorkingLine : false
             }
         }
 
@@ -1717,6 +1722,14 @@ extension CollectionViewMessageListV3 {
                 self?.setStepVisibility(NanoMuseSteps.storedValue())
             }
             .store(in: &subscriptions)
+            // nanoMuse: with VoiceOver a reply of nothing but steps keeps one of them (PuckSteps.standsIn).
+            NanoMuseVoiceOver.shared.$running.dropFirst().removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    guard let self, let messages = self.vm?.messages, self.dataSource != nil else { return }
+                    self.applySnapshot(messages: messages, caller: "voiceOver")
+                }
+                .store(in: &subscriptions)
 
             // 1. Messages → snapshot
             //    Skip while isLoadingSession — binding 3 handles the post-load apply.
@@ -1871,6 +1884,7 @@ extension CollectionViewMessageListV3 {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] in
                     self?.scrollToPreviousUserTurn(animated: true)
+                    (self?.viewController?.view as? PuckReaderView)?.goes(to: self?.lastJumpedUserId) // nanoMuse: VoiceOver goes along
                 }
                 .store(in: &subscriptions)
 
@@ -2644,7 +2658,8 @@ extension CollectionViewMessageListV3 {
                     for block in NanoMuseSteps.visibleBlocks(
                         message.blocks,
                         active: active,
-                        showSteps: showSteps
+                        showSteps: showSteps,
+                        standsIn: { NanoMuseVoiceOver.shared.running && PuckSteps.standsIn($0, in: message, active: active) }
                     ) {
                         newItems.append(.assistantBlock(message.id, block.id))
                     }
@@ -2819,7 +2834,7 @@ extension CollectionViewMessageListV3 {
                         // truth the view uses, so the seeded height and the
                         // rendered row can never disagree.
                         let isActive = isLastMsg && vm.isProcessing
-                            && (footerMsg?.shouldShowTypingIndicator ?? false)
+                            && (footerMsg?.nmShowsWorkingLine ?? false) // nanoMuse: was `shouldShowTypingIndicator`
                         footerProminent = hasError || showsResume || isActive
                         layout.setFooterHug(!footerProminent, at: i)
 
@@ -3430,6 +3445,13 @@ extension CollectionViewMessageListV3 {
 
             let attachCount = message.attachments.isEmpty
                 ? message.inputAttachments.count : message.attachments.count
+            // nanoMuse: a voice message has its player above the words, or above why there are none
+            var nmPlayer: CGFloat = 0
+            if let note = message.nmVoice {
+                text = NanoMuseVoiceBubble.line(note)
+                nmPlayer = NanoMuseVoiceBubble.playerHeight + (text.isEmpty ? 0 : NanoMuseVoiceBubble.gap)
+                if text.isEmpty { return nmPlayer + 28 }
+            }
 
             // [T-ios-user-attach-estimate-mismatch] Attachment tile block, from
             // the SAME constants the renderer uses (UserAttachmentList).
@@ -3480,7 +3502,7 @@ extension CollectionViewMessageListV3 {
             // (which differ by the withdraw button's 28pt) can't share a cached
             // measurement — the entry is invalidated implicitly when the queue
             // drains. Stated here because that is load-bearing, not incidental.
-            let key = "\(text.count)|\(Int(usableTextWidth))|\(Int(fontSize))|\(attachCount)|\(text.hashValue)"
+            let key = "\(text.count)|\(Int(usableTextWidth))|\(Int(fontSize))|\(attachCount)|\(text.hashValue)|\(Int(nmPlayer))"
             if let cached = cache[key] {
                 return cached
             }
@@ -3558,7 +3580,7 @@ extension CollectionViewMessageListV3 {
             // bubble it is absorbed silently.
             let rowChrome: CGFloat = 7
             // bubble vertical padding (10*2) + row chrome + attachment block + 1pt safety.
-            let total = textH + 20 + rowChrome + attachH + 1
+            let total = textH + 20 + rowChrome + attachH + 1 + nmPlayer // nanoMuse:
             cache[key] = total
             #if DEBUG
             // [BottomGapDiag][user-bubble-estimate] Cheap trace of what this
@@ -5387,4 +5409,46 @@ private struct SheetOverlayView: View {
                 )
             }
     }
+}
+
+// nanoMuse: what the view around the list needs to read it as messages (NanoMuse/PuckReader.swift)
+extension CollectionViewMessageListV3.Coordinator: PuckReaderSource {
+    var nmList: UICollectionView? { viewController?.collectionView }
+
+    var nmRows: [PuckRow] {
+        guard let vm, let dataSource else { return [] }
+        let messages = snapshotMessages.isEmpty ? vm.messages : snapshotMessages
+        let last = messages.last?.id
+        return PuckRow.rows(dataSource.snapshot().itemIdentifiers,
+                            message: { [messageIndex] id in messageIndex[id].flatMap { messages.indices.contains($0) ? messages[$0] : nil } },
+                            active: { $0.id == last && vm.isProcessing },
+                            resumes: { [cellBridges] in cellBridges[$0.id]?.canResume ?? false })
+    }
+
+    func nmBridge(_ message: ChatMessage) -> CellStateBridgeV2 {
+        getOrCreateBridge(for: message, in: snapshotMessages.isEmpty ? vm?.messages ?? [] : snapshotMessages)
+    }
+
+    private func nmPath(_ item: MessageListItem) -> IndexPath? { dataSource?.indexPath(for: item) }
+
+    func nmFrame(_ item: MessageListItem) -> CGRect? {
+        nmPath(item).flatMap { viewController?.messageListLayout?.layoutAttributesForItem(at: $0)?.frame }
+    }
+
+    func nmCell(_ item: MessageListItem) -> UIView? { nmPath(item).flatMap { viewController?.collectionView?.cellForItem(at: $0) } }
+
+    func nmReadsBack(at mine: UUID?) {
+        scrollMode = .userBrowsing
+        clampAfterSessionLoad = false
+        // The button for one's previous message goes on from the one being read.
+        lastJumpedUserId = mine
+    }
+
+    func nmReadsOn() {
+        guard scrollMode == .userBrowsing, viewController?.collectionView?.isTracking != true else { return }
+        scrollMode = .autoScrolling
+        lastJumpedUserId = nil
+    }
+
+    func nmShows(_ chat: AIChatViewModel) -> Bool { vm === chat }
 }

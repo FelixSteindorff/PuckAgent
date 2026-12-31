@@ -101,7 +101,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Puck needs camera access to take photos for AI conversations.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Puck uses Face ID to protect locked chat sessions so only you can view their contents.</string>
+	<string>Puck uses Face ID to approve saved logins and to protect locked chat sessions, so that only you can do that.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Puck uses HealthKit access so the AI agent can read your health data such as steps, heart rate, sleep, and workouts on your behalf.</string>
 	<key>NSHealthUpdateUsageDescription</key>
@@ -109,13 +109,13 @@
 	<key>NSHomeKitUsageDescription</key>
 	<string>Puck uses HomeKit access so the AI agent can query and control your smart home accessories on your behalf.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Puck uses local network access for the debug server and to let the AI agent communicate with locally-hosted services.</string>
+	<string>Puck uses local network access for calls with Puck, for the debug server and to let the AI agent communicate with locally-hosted services.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Puck uses background location to keep agent tasks running when the app is in the background. Location data is only used to record session connection history.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Puck uses your location to record where agent sessions are started for your session history.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Puck needs microphone access for voice-to-text input in chat.</string>
+	<string>Puck uses the microphone to record voice messages while you speak them, for calls with Puck, and for voice-to-text input in chat.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Puck needs permission to save videos and images to your photo library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
@@ -136,6 +136,7 @@
 		<string>fetch</string>
 		<string>location</string>
 		<string>remote-notification</string>
+		<string>voip</string>
 	</array>
 	<key>UTExportedTypeDeclarations</key>
 	<array>

@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from "react";
 import de from "./de";
 import ja from "./ja";
+import said from "./reasons.json";
 import zhCN from "./zh-CN";
 
 export type Locale = "en" | "zh-CN" | "ja" | "de";
@@ -110,46 +111,39 @@ export function chatTitle(title: string): string {
   return ["", "New chat", "Side chat", "Main chat"].includes(title) ? t(title || "New chat") : title;
 }
 
+interface Shape {
+  like: string;
+  say: string;
+  parts: string[];
+  words?: string[];
+}
+
+/** `text` said in one of the known shapes, in the person's language; null when it has none. */
+function inShape(text: string, shapes: Shape[]): string | null {
+  for (const { like, say, parts, words } of shapes) {
+    const m = new RegExp(like).exec(text);
+    if (m) return t(say, Object.fromEntries(parts.map((p, i) => [p, words?.includes(p) ? t(m[i + 1]) : m[i + 1]])));
+  }
+  return null;
+}
+
 /**
  * The server labels background work in English ("Working on your goal: Run a 10k",
  * "Check-in: …", "Reminder: …", "Routine: …", "Tidied memory"). Translate the fixed part
  * and keep what the user wrote.
  */
 export function localLabel(label: string): string {
-  const rest = (prefix: string) => ({ title: label.slice(prefix.length) });
-  if (label.startsWith("Working on your goal: ")) {
-    return t("Working on your goal: {title}", rest("Working on your goal: "));
-  }
-  if (label.startsWith("Check-in: ")) return t("Check-in: {title}", rest("Check-in: "));
-  if (label.startsWith("Reminder: ")) return t("Reminder: {title}", rest("Reminder: "));
-  if (label.startsWith("Routine: ")) return t("Routine: {title}", rest("Routine: "));
-  if (label.startsWith("New mail: ")) return t("New mail: {title}", rest("New mail: "));
-  if (label.startsWith("Coming up: ")) return t("Coming up: {title}", rest("Coming up: "));
-  if (label.startsWith("Webhook: ")) return t("Webhook: {title}", rest("Webhook: "));
-  return label === "Tidied memory" ? t("Tidied memory") : label;
+  return inShape(label, said.labels) ?? (label === "Tidied memory" ? t("Tidied memory") : label);
 }
 
 /**
  * Why the Sentinel asked, in the person's language and words. The runtime's reasons are
- * built from its settings (`'shell' is in always_ask_tools`, `risk level is 'sensitive'
- * (mode=ask)`); the shapes it uses are known, so the fixed part is translated and the
- * tool, the risk and the destination are kept. A shape not known here is shown as it came.
+ * built from its settings (`'shell' is in always_ask_tools`) and from the step; the shapes it
+ * uses stand in reasons.json, which the iPhone app gets as well, so the fixed part is translated
+ * and the tool and the destination are kept. A shape not known there is shown as it came.
  */
 export function localReason(reason: string): string {
-  let m = /^'([^']+)' is in always_ask_tools$/.exec(reason);
-  if (m) return t("{tool} is on your always-ask list", { tool: m[1] });
-  m = /^'([^']+)' is in always_allow_tools$/.exec(reason);
-  if (m) return t("{tool} is on your always-allow list", { tool: m[1] });
-  m = /^'([^']+)' is in sentinel\.deny_tools$/.exec(reason);
-  if (m) return t("{tool} is switched off in your settings", { tool: m[1] });
-  m = /^risk level is '(\w+)' \(mode=(\w+)\)$/.exec(reason);
-  if (m) return t("an action rated {risk}, in {mode} mode", { risk: t(m[1]), mode: t(m[2]) });
-  if (reason === "auto mode: approval skipped") return t("auto mode: not asked");
-  m = /^covered by your '([^']+)' permission for (.+)$/.exec(reason);
-  if (m) return t("covered by your {scope} permission for {key}", { scope: t(m[1]), key: m[2] });
-  m = /^private data was read earlier in this conversation and '([^']+)' can send data to (.+), which is not on sentinel\.egress_allowlist$/.exec(reason);
-  if (m) return t("private data was read earlier in this conversation, and {tool} could send it to {target}, which is not on your allowed list", { tool: m[1], target: m[2] });
-  return t(reason);
+  return inShape(reason, said.shapes) ?? t(reason);
 }
 
 /**

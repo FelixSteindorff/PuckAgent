@@ -1,12 +1,8 @@
 New:
-- iPhone Duo: "Cancel" and "Save" stay in sight while it is closed, also when you scroll and with the keyboard open. The line you are writing no longer goes under the keyboard.
-- iPhone Duo: closed, the read-aloud button stands in the strip beside the content and no longer lies on the menus of the lists.
-- iPhone Duo: on its side the message field and Send stay above the keyboard. The tabs are back after folding while you write, and the question whether a step may run shows all its answers.
-- VoiceOver: the chat can always be found again after the side menu has closed. It stayed silent at times.
-- Files from the Library and the chat have "Done" and "Share" at the top.
-- VoiceOver: every reply that took steps has "Show steps" in the rotor, with their number, also while Puck is still working. It opens the steps of that reply as a list, each with its name, how it went and how long it took. A double tap shows the details.
-- VoiceOver: swiping skips the bar with the steps above the message field. It looks as before.
-- A reply says at its end when a step failed.
-- The step view is translated, and how long a step took is still known after a restart.
+- Calls: the first call after opening the app should work now. The iPhone used to refuse it, and only the second one went through.
+- When a call ends by itself or does not come about, the reason stays at the top until you press "Close" or call again. VoiceOver should move there by itself.
+- Reading aloud: a saved speed no longer silences a voice that has only one. "Listen to this voice" says why when it does not work.
+- From the server: reminders come on time even while Puck is working. After a restart Puck still knows what was already done.
+- From the server: Puck answers faster in conversations with a model at home.
 
-Please try: on the closed Duo make a routine, write something longer under "What to do" and save it. Unfold and fold the iPhone while you write; your text stays. Give Puck a task with several steps and open them from the rotor, once while Puck works and once afterwards. Notice in every area whether a button is missing or covered while the phone is closed. From the last build, please go on checking: make, pause and resume routines, let Puck look for news on a topic, and answer an approval on another device.
+Please try: close the app completely, open it again and call Puck right away, without trying before. Then call once in a way that cannot work, for example away from home without the VPN: does VoiceOver read the reason, and does it stay? Last, write several messages in a row in the same chat. About should say build 32 on all devices.

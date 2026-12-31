@@ -2,7 +2,7 @@
 
 能够执行 shell 命令（操作系统命令）的智能体，应当在隔离环境中运行。在服务器上可以用容器隔离，让智能体只能访问自己的数据目录和工作区。
 
-本文介绍如何在 Docker 中部署 Python 运行时，也就是为网页版执行任务的程序。如果你要自己提供登录、hub（设备互联）和同步服务，并让各个 App 连接它，请参阅[自己部署](self-hosting.md)。那一页也介绍了自行运行 nanoMuse 的三种方式。
+本文介绍如何在 Docker 中部署 Python 运行时，也就是为网页版执行任务的程序。如果你要自己提供登录、hub（设备互联）和同步服务，并让各个 App 连接它，请参阅[自己部署](self-hosting.md)。那一页也介绍了自行运行 Puck 的三种方式。
 
 ## Docker {#docker}
 
@@ -42,7 +42,7 @@ docker logs muse                          # the URL with the access token
 
 `:latest` 和 `:X.Y.Z` 对应正式发布版本，`:edge` 随 `main` 分支更新。没有挂载 `config.toml` 时，镜像会使用 `config.example.toml` 作为初始配置。此时可以在 `.env` 中通过 `NANOMUSE_LLM_*` 设置模型，也可以在 App 的「连接」页面设置。
 
-**附带浏览器的镜像**。`-browser` 标签包括 `:latest-browser`、`:X.Y.Z-browser`、`:edge-browser`，支持 linux/amd64。它们打包了 Chromium 浏览器和 Playwright 浏览器控制库，并在启动时启用浏览器工具。智能体可以操作网站，你也可以在手机上查看操作过程或接管，见 [App → 浏览器视图](app.md#what-is-on-the-screen)。这类镜像约大 400 MB。镜像通过 `NANOMUSE_BROWSER_ENABLED=1` 开启工具；在其他环境中，只要已安装 Playwright 和 Chromium，这个变量同样有效。
+**附带浏览器的镜像**。`-browser` 标签包括 `:latest-browser`、`:X.Y.Z-browser`、`:edge-browser`，支持 linux/amd64。它们打包了 Chromium 浏览器和 Playwright 浏览器控制库，并在启动时启用浏览器工具。智能体可以操作网站，你也可以在手机上查看操作过程或接管，见 [App → 浏览器视图](app.md#what-is-on-the-screen)。这类镜像约大 400 MB。镜像通过 `NANOMUSE_BROWSER_ENABLED=1` 开启工具；在其他环境中，只要已安装 Playwright 和 Chromium，这个变量同样有效。浏览器在虚拟屏幕上带窗口运行；设置 `NANOMUSE_BROWSER_HEADLESS=1` 可改为内存占用更少的无头模式，见 [browser.md](browser.md#headless-or-with-a-window)。
 
 Dockerfile 会先安装 Playwright 驱动所需的 `libatomic1`，再运行浏览器安装程序，避免构建因缺少 `libatomic.so.1` 而失败。CI 会构建两种镜像，并以浏览器镜像的普通用户启动 Chromium 进行检查。
 
@@ -63,7 +63,7 @@ docker run -d --name muse -p 8787:8787 --env-file .env \
 ```ini
 # ~/.config/systemd/user/nanomuse.service
 [Unit]
-Description=nanoMuse
+Description=Puck
 After=network-online.target
 
 [Service]

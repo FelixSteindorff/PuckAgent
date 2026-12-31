@@ -35,6 +35,28 @@ found shows on the others without becoming a chat message. Text only. An entry b
 the device that wrote it; the others may like or delete it but not change it. It lives under the
 same switch and the same change counter, with its own reads: a client that only knows
 conversations never sees it.
+
+Feedback (0.36): the person's thumb on a reply belongs to the message, so it shows on every
+device and reaches the one that learns from it. It has its own `feedback_seq`: the message
+itself does not move, and an older client, which reads only `messages`, never notices.
+
+A message may say `stays_here` (0.37): it belongs to a conversation that used a tool which is
+there only when the person asks, and no device learns from it or posts it by itself.
+
+An attachment may say `voice` and `seconds` (0.39): it is the recording of a voice message,
+whose words are the message's text. A recording can go while its words stay: the device that
+keeps the account's time limit says so (`/v1/sync/recordings`), the file is removed from the
+store, the attachment stays as `gone`, and the other devices hear of it by the message's own
+`recording_seq`. Like the thumb, it does not move the message.
+
+A conversation may say `title_auto` (0.40): the runtime made its title, for a chat that was
+called `instead_of` when it looked. It is taken only while the chat is still called that or has
+no title; a person's name replaces it whatever the clocks say.
+
+A reply or a Feed entry may carry `pictures` (0.41): the addresses in its text that an app may
+load by itself. Only the account's own runtime knows which came from the person or a public page
+and not from the model, so the list is taken from that device alone (`is_server`) and left out
+of anybody else's rows.
 """
 
 from __future__ import annotations
@@ -55,6 +77,8 @@ DEFAULT_PAGE = 500
 MAX_PAGE = 1000
 TOMBSTONE_DAYS = 30
 MAX_ATTACHMENTS = 20
+# addresses of a reply or a post that load by themselves (0.41)
+MAX_PICTURES = 50
 #: the longest step text presence carries (0.31): the other devices render one line
 DETAIL_CAP = 160
 KINDS = ("main", "side")
@@ -63,6 +87,10 @@ FEED_KINDS = ("run", "post")
 FEED_KEEP = 500
 MAX_POST_FEED = 100
 ROLES = ("user", "assistant")
+VOTES = ("up", "down", "")
+VOTE_REASONS = ("wrong", "unhelpful", "unsafe", "slow", "other", "")
+MAX_POST_VOTES = 100
+MAX_POST_RECORDINGS = 200
 SCOPES = ("all", "main")
 MAX_TAIL = 500
 # how long a device's `working: true` stands without a `working: false` (the device may
@@ -70,6 +98,7 @@ MAX_TAIL = 500
 WORKING_TTL_S = 10 * 60
 _ID = re.compile(r"^[a-z0-9][a-z0-9._:-]{3,63}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_WEB_ADDRESS = re.compile(r"https?://[^\s<>\"\\]{1,3990}")
 
 
 def now() -> int:
@@ -118,10 +147,36 @@ def clean_attachments(value: object, *, allowed_shas: set[str] | None = None) ->
         sha = str(a.get("sha256") or "").strip().lower()
         if name or mime or size:
             item: dict[str, Any] = {"name": name, "mime": mime, "size": size}
-            if allowed_shas is not None and _SHA256.match(sha) and sha in allowed_shas:
+            if a.get("voice") is True:
+                item["voice"] = True
+                seconds = a.get("seconds")
+                if isinstance(seconds, (int, float)) and 0 < seconds < 86_400:
+                    item["seconds"] = round(float(seconds), 1)
+            if a.get("voice") is True and a.get("gone") is True:
+                item["gone"] = True
+            elif allowed_shas is not None and _SHA256.match(sha) and sha in allowed_shas:
                 item["sha256"] = sha
             out.append(item)
     return out
+
+
+def clean_pictures(value: object) -> list[str]:
+    """The addresses an app may load a picture, a video's first frame or a sound from by itself
+    (0.41). Whole web addresses only; what is too long or too many is left out, and its picture
+    waits for the person."""
+    out: list[str] = []
+    for url in value if isinstance(value, list) else []:
+        if isinstance(url, str) and _WEB_ADDRESS.fullmatch(url) and url not in out:
+            out.append(url)
+    return out[:MAX_PICTURES]
+
+
+def _pictures(r: sqlite3.Row) -> dict:
+    try:
+        found = json.loads(r["pictures"] or "[]")
+    except ValueError:
+        found = []
+    return {"pictures": found} if found and isinstance(found, list) else {}
 
 
 def _ts(value: object, default: int, ceiling: int | None = None) -> int:
@@ -150,6 +205,7 @@ def _conversation_row(r: sqlite3.Row, names: dict[str, str]) -> dict:
         "updated_at": int(r["updated_at"]),
         "deleted": bool(r["deleted"]),
         "seq": int(r["seq"]),
+        **({"title_auto": True} if r["title_auto"] else {}),
     }
 
 
@@ -170,6 +226,19 @@ def _message_row(r: sqlite3.Row, names: dict[str, str]) -> dict:
         "attachments": attachments if isinstance(attachments, list) else [],
         "created_at": int(r["created_at"]),
         "deleted": bool(r["deleted"]),
+        **({"stays_here": True} if r["stays_here"] else {}),
+        **_pictures(r),
+    }
+
+
+def _feedback_row(r: sqlite3.Row) -> dict:
+    return {
+        "mid": r["mid"],
+        "cid": r["cid"],
+        "vote": r["feedback"],
+        "reason": r["feedback_reason"],
+        "at": int(r["feedback_at"]),
+        "seq": int(r["feedback_seq"]),
     }
 
 
@@ -189,6 +258,7 @@ def _feed_row(r: sqlite3.Row, names: dict[str, str]) -> dict:
         "liked": bool(r["liked"]),
         "created_at": int(r["created_at"]),
         "deleted": bool(r["deleted"]),
+        **_pictures(r),
     }
 
 
@@ -368,6 +438,7 @@ class SyncStore:
                 ).fetchone()[0]
                 skipped = max(0, int(total) - len(msgs))
                 rows: list[tuple[int, str, sqlite3.Row]] = [(int(r["seq"]), "m", r) for r in msgs]
+                rows += [(int(r["feedback_seq"]), "f", r) for r in msgs if r["feedback_seq"]]
                 more = False
                 cursor = self._cursor(c, account_id)
             else:
@@ -379,7 +450,19 @@ class SyncStore:
                     f"SELECT * FROM sync_messages WHERE account_id=? AND seq>?{msg_scope} ORDER BY seq LIMIT ?",
                     (account_id, since, *((account_id,) if msg_scope else ()), limit + 1),
                 ).fetchall()
+                votes = c.execute(
+                    "SELECT mid, cid, feedback, feedback_reason, feedback_at, feedback_seq FROM sync_messages "
+                    f"WHERE account_id=? AND feedback_seq>? AND deleted=0{msg_scope} ORDER BY feedback_seq LIMIT ?",
+                    (account_id, since, *((account_id,) if msg_scope else ()), limit + 1),
+                ).fetchall()
+                gone = c.execute(
+                    f"SELECT mid, cid, recording_seq FROM sync_messages WHERE account_id=? AND recording_seq>? AND deleted=0{msg_scope} "
+                    "ORDER BY recording_seq LIMIT ?",
+                    (account_id, since, *((account_id,) if msg_scope else ()), limit + 1),
+                ).fetchall()
                 rows = [(int(r["seq"]), "c", r) for r in convs] + [(int(r["seq"]), "m", r) for r in msgs]
+                rows += [(int(r["feedback_seq"]), "f", r) for r in votes]
+                rows += [(int(r["recording_seq"]), "r", r) for r in gone]
                 rows.sort(key=lambda x: x[0])
                 more = len(rows) > limit
                 rows = rows[:limit]
@@ -414,6 +497,8 @@ class SyncStore:
             "more": more,
             "conversations": [_conversation_row(r, names) for r in conversations],
             "messages": [_message_row(r, names) for _, k, r in rows if k == "m"],
+            "feedback": [_feedback_row(r) for _, k, r in rows if k == "f"],
+            "recordings": [{"mid": r["mid"], "cid": r["cid"], "seq": int(r["recording_seq"])} for _, k, r in rows if k == "r"],
         }
         if skipped is not None:
             out["skipped"] = skipped
@@ -491,10 +576,23 @@ class SyncStore:
 
     # -- writes --
 
-    def push(self, account_id: str, device: str, conversations: list, messages: list) -> dict:
+    def is_server(self, account_id: str, device: str, key_device: str) -> bool:
+        """Whether `device` is the account's own runtime, the one that takes the chats (0.41):
+        the key belongs to that installation, and it is a computer that offers `chat.send`."""
+        if not device or key_device != device:
+            return False
+        with self.db.tx() as c:
+            row = c.execute("SELECT kind, actions FROM devices WHERE account_id=? AND id=?", (account_id, device)).fetchone()
+        try:
+            return row is not None and row["kind"] == "computer" and "chat.send" in json.loads(row["actions"] or "[]")
+        except (TypeError, ValueError):
+            return False
+
+    def push(self, account_id: str, device: str, conversations: list, messages: list, *, server: bool = False) -> dict:
         """`POST /v1/sync/changes`. Idempotent: a known mid is left alone unless the new one
         is a tombstone; a known cid takes the newer title / updated_at / deleted. Returns
-        the new cursor, how many changes took a seq, and what was refused and why."""
+        the new cursor, how many changes took a seq, and what was refused and why. `pictures`
+        counts only from the account's `server`, which checks every address itself."""
         if not isinstance(conversations, list) or not isinstance(messages, list):
             raise CloudError(400, "bad_request", "conversations and messages are lists")
         if len(messages) > MAX_POST_MESSAGES:
@@ -523,6 +621,7 @@ class SyncStore:
                     rejected.append({"cid": cid, "reason": "bad_kind"})
                     continue
                 title = str(conv.get("title") or "")[:200]
+                auto = 1 if conv.get("title_auto") and title else 0
                 created_at = _ts(conv.get("created_at"), t)
                 # 0.25: the week's grace is measured against the relay's clock, not the
                 # conversation's birth; before, a chat older than a week could never be
@@ -553,8 +652,8 @@ class SyncStore:
                             continue
                     seq = self._next_seq(c, account_id)
                     c.execute(
-                        "INSERT INTO sync_conversations(account_id, cid, kind, title, device, created_at, updated_at, deleted, deleted_at, seq) "
-                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        "INSERT INTO sync_conversations(account_id, cid, kind, title, device, created_at, updated_at, deleted, deleted_at, seq, title_auto) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                         (
                             account_id,
                             cid,
@@ -566,6 +665,7 @@ class SyncStore:
                             1 if deleted else 0,
                             t if deleted else None,
                             seq,
+                            0 if deleted else auto,
                         ),
                     )
                     accepted += 1
@@ -575,11 +675,23 @@ class SyncStore:
                 if deleted:
                     self._tombstone(c, account_id, cid, t)
                     accepted += 1
-                elif updated_at >= int(row["updated_at"]) and (title != row["title"] or updated_at != int(row["updated_at"])):
+                    continue
+                newer = updated_at >= int(row["updated_at"])
+                if not title or title == row["title"]:
+                    title, auto = row["title"], row["title_auto"]  # a header without a name takes none away
+                elif auto:
+                    # 0.40: made by the runtime, for a chat nobody had named when it looked
+                    newer = True
+                    if row["title"] and row["title"] != str(conv.get("instead_of") or ""):
+                        title, auto = row["title"], row["title_auto"]
+                elif row["title_auto"]:
+                    newer = True  # a person's name, however long it was on its way
+                updated_at = max(updated_at, int(row["updated_at"])) if newer else updated_at
+                if newer and (title != row["title"] or updated_at != int(row["updated_at"])):
                     seq = self._next_seq(c, account_id)
                     c.execute(
-                        "UPDATE sync_conversations SET title=?, updated_at=?, seq=? WHERE account_id=? AND cid=?",
-                        (title, updated_at, seq, account_id, cid),
+                        "UPDATE sync_conversations SET title=?, title_auto=?, updated_at=?, seq=? WHERE account_id=? AND cid=?",
+                        (title, auto, updated_at, seq, account_id, cid),
                     )
                     accepted += 1
             touched_cids: set[str] = set()
@@ -604,7 +716,8 @@ class SyncStore:
                     if deleted and not row["deleted"]:
                         seq = self._next_seq(c, account_id)
                         c.execute(
-                            "UPDATE sync_messages SET deleted=1, deleted_at=?, text='', truncated=0, attachments='[]', seq=? WHERE account_id=? AND mid=?",
+                            "UPDATE sync_messages SET deleted=1, deleted_at=?, text='', truncated=0, attachments='[]', pictures='[]', "
+                            "feedback='', feedback_reason='', feedback_at=0, feedback_seq=0, recording_seq=0, seq=? WHERE account_id=? AND mid=?",
                             (t, seq, account_id, mid),
                         )
                         accepted += 1
@@ -624,8 +737,8 @@ class SyncStore:
                 clean = [] if deleted else clean_attachments(msg.get("attachments"), allowed_shas=allowed_shas)
                 seq = self._next_seq(c, account_id)
                 c.execute(
-                    "INSERT INTO sync_messages(account_id, mid, cid, seq, device, role, text, truncated, attachments, created_at, deleted, deleted_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO sync_messages(account_id, mid, cid, seq, device, role, text, truncated, attachments, created_at, deleted, deleted_at, stays_here, pictures) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         account_id,
                         mid,
@@ -639,6 +752,8 @@ class SyncStore:
                         _ts(msg.get("created_at"), t),
                         1 if deleted else 0,
                         t if deleted else None,
+                        1 if msg.get("stays_here") and not deleted else 0,
+                        json.dumps(clean_pictures(msg.get("pictures")) if server and role == "assistant" and not deleted else []),
                     ),
                 )
                 for att in clean:
@@ -667,7 +782,7 @@ class SyncStore:
         c.execute("DELETE FROM blob_refs WHERE account_id=? AND owner=?", (account_id, f"sync:{cid}"))
         # what the chat's background runs left in the Feed repeats its texts
         c.execute(
-            "UPDATE sync_feed SET deleted=1, deleted_at=?, title='', text='', area='', cid='', seq=? WHERE account_id=? AND cid=? AND deleted=0",
+            "UPDATE sync_feed SET deleted=1, deleted_at=?, title='', text='', area='', cid='', pictures='[]', seq=? WHERE account_id=? AND cid=? AND deleted=0",
             (t, seq, account_id, cid),
         )
         return seq
@@ -726,6 +841,100 @@ class SyncStore:
         c.execute("DELETE FROM sync_conversations WHERE deleted=1 AND deleted_at IS NOT NULL AND deleted_at<?", (cutoff,))
         c.execute("DELETE FROM sync_feed WHERE deleted=1 AND deleted_at IS NOT NULL AND deleted_at<?", (cutoff,))
 
+    # -- feedback --
+
+    def push_feedback(self, account_id: str, items: object) -> dict:
+        """`POST /v1/sync/feedback`: the person's thumbs on replies, `{mid, vote, reason?, at?}`
+        each. The later vote stands, whichever device it comes from: one that waited for a
+        network does not undo what was said since. An unchanged vote takes no seq."""
+        if not isinstance(items, list):
+            raise CloudError(400, "bad_request", "feedback is a list")
+        if len(items) > MAX_POST_VOTES:
+            raise CloudError(413, "too_many_votes", f"At most {MAX_POST_VOTES} votes per request")
+        t = now()
+        accepted = 0
+        rejected: list[dict] = []
+        with self.db.tx() as c:
+            if not self._enabled(c, account_id):
+                raise CloudError(409, "sync_off", "Conversation sync is off for this account")
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                mid = valid_id(item.get("mid"))
+                if mid is None:
+                    rejected.append({"mid": str(item.get("mid") or "")[:80], "reason": "bad_mid"})
+                    continue
+                vote, reason = item.get("vote"), item.get("reason") or ""
+                if vote not in VOTES or reason not in VOTE_REASONS:
+                    rejected.append({"mid": mid, "reason": "bad_vote"})
+                    continue
+                row = c.execute("SELECT * FROM sync_messages WHERE account_id=? AND mid=? AND deleted=0", (account_id, mid)).fetchone()
+                if row is None:
+                    rejected.append({"mid": mid, "reason": "unknown_mid"})
+                    continue
+                if row["role"] != "assistant":
+                    rejected.append({"mid": mid, "reason": "not_a_reply"})
+                    continue
+                at = min(_ts(item.get("at"), t), t)
+                if vote != "down":
+                    reason = ""
+                if at < int(row["feedback_at"]) or (vote, reason) == (row["feedback"], row["feedback_reason"]):
+                    continue
+                c.execute(
+                    "UPDATE sync_messages SET feedback=?, feedback_reason=?, feedback_at=?, feedback_seq=? WHERE account_id=? AND mid=?",
+                    (vote, reason, at, self._next_seq(c, account_id), account_id, mid),
+                )
+                accepted += 1
+            return {"cursor": self._cursor(c, account_id), "accepted": accepted, "rejected": rejected}
+
+    # -- recordings --
+
+    def recordings_gone(self, account_id: str, items: object) -> tuple[dict, list[str]]:
+        """`POST /v1/sync/recordings`: the recordings of voice messages that are deleted, as
+        `{mid?, sha256?}` each. The message keeps its words and says `gone`; the account's
+        references to the file go, unless another message still has it. Idempotent, and a
+        message that is not here is no error: its file may be. Answers with the hashes nobody
+        names any more, whose files the caller removes."""
+        if not isinstance(items, list):
+            raise CloudError(400, "bad_request", "recordings is a list")
+        if len(items) > MAX_POST_RECORDINGS:
+            raise CloudError(413, "too_many_recordings", f"At most {MAX_POST_RECORDINGS} recordings per request")
+        accepted = 0
+        shas: set[str] = set()
+        with self.db.tx() as c:
+            if not self._enabled(c, account_id):
+                raise CloudError(409, "sync_off", "Conversation sync is off for this account")
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                sha = str(item.get("sha256") or "").strip().lower()
+                if _SHA256.match(sha):
+                    shas.add(sha)
+                mid = valid_id(item.get("mid"))
+                row = (
+                    c.execute(
+                        "SELECT attachments FROM sync_messages WHERE account_id=? AND mid=? AND deleted=0", (account_id, mid)
+                    ).fetchone()
+                    if mid
+                    else None
+                )
+                if row is None:
+                    continue
+                attachments = json.loads(row["attachments"] or "[]")
+                changed = False
+                for a in attachments:
+                    if a.get("voice") and not a.get("gone"):
+                        shas.add(str(a.pop("sha256", "")))
+                        a["gone"] = changed = True
+                if changed:
+                    c.execute(
+                        "UPDATE sync_messages SET attachments=?, recording_seq=? WHERE account_id=? AND mid=?",
+                        (json.dumps(attachments, ensure_ascii=False), self._next_seq(c, account_id), account_id, mid),
+                    )
+                    accepted += 1
+            orphans = self.db.drop_file_refs(c, account_id, sorted(shas - {""}))
+            return {"cursor": self._cursor(c, account_id), "accepted": accepted}, orphans
+
     # -- the Feed --
 
     def feed(self, account_id: str, since: int = 0, limit: int = DEFAULT_PAGE) -> dict:
@@ -746,10 +955,11 @@ class SyncStore:
             cursor = int(rows[-1]["seq"]) if more else self._cursor(c, account_id)
             return {"cursor": cursor, "more": more, "entries": [_feed_row(r, names) for r in rows]}
 
-    def push_feed(self, account_id: str, device: str, entries: object) -> dict:
+    def push_feed(self, account_id: str, device: str, entries: object, *, server: bool = False) -> dict:
         """`POST /v1/sync/feed`. Idempotent: an unchanged entry takes no seq and a deleted
         one never comes back. Only the device that wrote an entry may change it; any device
-        of the account may delete it, or like it with `{id, liked}` and no `kind`."""
+        of the account may delete it, or like it with `{id, liked}` and no `kind`. `pictures`
+        counts only from the account's `server`."""
         device = str(device or "")[:80]
         if not device:
             raise CloudError(400, "bad_request", "Say which device the entries are from")
@@ -778,7 +988,7 @@ class SyncStore:
                     # an id nobody pushed has nothing to delete on the other devices
                     if row is not None:
                         c.execute(
-                            "UPDATE sync_feed SET deleted=1, deleted_at=?, title='', text='', area='', cid='', seq=? WHERE account_id=? AND fid=?",
+                            "UPDATE sync_feed SET deleted=1, deleted_at=?, title='', text='', area='', cid='', pictures='[]', seq=? WHERE account_id=? AND fid=?",
                             (t, self._next_seq(c, account_id), account_id, fid),
                         )
                         accepted += 1
@@ -808,18 +1018,19 @@ class SyncStore:
                     str(entry.get("area") or "")[:80],
                     valid_id(entry.get("cid")) or "",
                     1 if entry.get("quiet") else 0,
+                    json.dumps(clean_pictures(entry.get("pictures")) if server else []),
                 )
                 if row is not None:
-                    if values == tuple(row[k] for k in ("kind", "title", "text", "truncated", "area", "cid", "quiet")):
+                    if values == tuple(row[k] for k in ("kind", "title", "text", "truncated", "area", "cid", "quiet", "pictures")):
                         continue
                     c.execute(
-                        "UPDATE sync_feed SET kind=?, title=?, text=?, truncated=?, area=?, cid=?, quiet=?, seq=? WHERE account_id=? AND fid=?",
+                        "UPDATE sync_feed SET kind=?, title=?, text=?, truncated=?, area=?, cid=?, quiet=?, pictures=?, seq=? WHERE account_id=? AND fid=?",
                         (*values, self._next_seq(c, account_id), account_id, fid),
                     )
                 else:
                     c.execute(
-                        "INSERT INTO sync_feed(kind, title, text, truncated, area, cid, quiet, seq, account_id, fid, device, created_at) "
-                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "INSERT INTO sync_feed(kind, title, text, truncated, area, cid, quiet, pictures, seq, account_id, fid, device, created_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (*values, self._next_seq(c, account_id), account_id, fid, device, _ts(entry.get("created_at"), t)),
                     )
                 accepted += 1

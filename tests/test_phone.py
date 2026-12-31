@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from nanomuse.config import GUISettings, Settings
 from nanomuse.llm import MockLLM
+from nanomuse.permissions import Kind
 from nanomuse.phone import PhoneLink, Screen
 from nanomuse.phone.link import STOP_MARKER, DeviceError, DeviceStopped
 from nanomuse.phone.operator import (
@@ -659,8 +660,8 @@ async def test_operator_runs_until_done_and_asks_before_paying(settings: Setting
     assert phone.acts[0] == {"action": "tap", "x": 145.2, "y": 49.8, "label": "Tap the 支付宝 icon"}
     assert phone.acts[1]["label"] == "Tap 确认付款"
     # the payment tap went through the Sentinel and was asked about
-    assert len(ui.requests) == 1 and ui.requests[0].risk == RiskLevel.SENSITIVE
-    assert "确认付款" in ui.requests[0].summary
+    assert [r.kind for r in ui.requests] == [Kind.SCREEN, Kind.BUY]
+    assert "确认付款" in ui.requests[1].summary
     report = outcome.report()
     assert report.startswith("The phone operator finished. (3 steps)")
     assert '- tap "Tap 确认付款"' in report and f"Trace: {outcome.trace_id}" in report
@@ -820,40 +821,6 @@ async def test_operator_waits_for_a_phone_that_drops_and_comes_back(settings: Se
     outcome2 = await operator2.run("付款")
     assert outcome2.status == "failed" and "did not come back within 0.4s" in outcome2.message
     assert link2.task is None  # the end was recorded even though no phone heard it
-
-
-@pytest.mark.parametrize(
-    ("run", "action", "text"),
-    [
-        ("schedule", "hand_over", "Sign in"),
-        ("hub", "hand_over", "请登录"),
-        ("person", "hand_over", "Sign in and approve the purchase"),
-        ("person", "hand_over", "请确认登录权限"),
-        ("person", "hand_over", ""),
-        ("person", "ask_user", "Which city?"),
-        ("person", "ask_user", "请告诉我登录验证码"),
-    ],
-)
-async def test_unattended_operator_skips_other_steps_without_holds_or_notices(
-    settings: Settings, run: str, action: str, text: str
-):
-    from nanomuse.agent.holds import Holds
-
-    settings.sentinel.mode = "unattended_local"
-    link = PhoneLink(shots_dir=settings.agent.workspace / "screenshots")
-    phone = CapsulePhone(link, [PAY_SCREEN])
-    llm = MockLLM([labelled("Ask", action, text=text)])
-    operator, _ = make_operator(settings, link, llm, AutoApproveUI(), max_steps=3)
-    events = []
-    operator.holds = Holds(emit=events.append)
-    token = operator.sentinel.begin_task("Read the report", run=run)
-    try:
-        outcome = await asyncio.wait_for(operator.run("Read the report"), timeout=3)
-    finally:
-        operator.sentinel.end_task(token)
-    assert outcome.status == "failed" and "Unattended mode" in outcome.message
-    assert [t["event"] for t in phone.tasks] == ["begin", "end"]
-    assert not events
 
 
 async def test_operator_tells_the_capsule_when_it_needs_the_user(settings: Settings):
@@ -1151,14 +1118,15 @@ async def test_prompt_puts_the_screen_on_the_last_rung(settings: Settings):
     tools = ToolCollection(Terminate(), PhoneTask(link=link, operator=operator))
     audit = AuditLog(settings.audit_file)
     agent = MuseAgent(settings, MockLLM([]), tools, make_sentinel(settings, ui), ui, audit)
-    system = agent.build_system_prompt("hi")
-    assert "The user's phone is connected: Pixel (android)." in system
+    system = agent.build_system_prompt()
+    assert "The user's phone is connected: Pixel (android)." in (agent.phone_status() or "")
+    assert "Pixel" not in system
     assert "Four rungs, lowest first" in system and "(4) the phone's screen" in system
     assert "Before the first step on the screen" in system and "ask_user" in system
     assert "Stop button" in system
     # the whole section goes when GUI operation is off (no phone tools)
     agent.tools = ToolCollection(Terminate())
-    assert "Four rungs" not in agent.build_system_prompt("hi")
+    assert "Four rungs" not in agent.build_system_prompt()
 
 
 # ----------------------------------------------------------------------------- server side
@@ -1212,8 +1180,8 @@ def test_gui_switch_and_device_handshake(settings: Settings):
                 msg = ws.receive_json()
             assert msg["phone"]["connected"] and msg["phone"]["device"]["name"] == "MobileGym"
             assert client.get("/api/phone").json()["device"]["platform"] == "mobilegym"
-            # the system prompt of a new run would mention it
-            prompt = service.threads["main"].agent.build_system_prompt("hi")
+            # the note of a new message would mention it
+            prompt = service.threads["main"].agent.phone_status() or ""
             assert (
                 "The user's phone is connected: MobileGym" in prompt and "微信 (wechat)" in prompt
             )
@@ -1222,7 +1190,7 @@ def test_gui_switch_and_device_handshake(settings: Settings):
         client.put("/api/connections/gui", json={"enabled": False})
         names = {t["name"] for t in client.get("/api/settings").json()["tools"]}
         assert "phone_task" not in names
-        assert "The phone" not in service.threads["main"].agent.build_system_prompt("hi")
+        assert "The phone" not in service.threads["main"].agent.build_system_prompt()
         assert client.put("/api/connections/gui", json={"provider": "x"}).status_code == 400
         # the body is typed: a model that is not a string, or a switch that is not a
         # boolean, is 422 before anything is changed

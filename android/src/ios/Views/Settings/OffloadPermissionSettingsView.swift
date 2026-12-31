@@ -1,42 +1,18 @@
 import SwiftUI
 
 struct OffloadPermissionSettingsView: View {
-    @ObservedObject private var manager = OffloadPermissionManager.shared
     @ObservedObject private var configGate = MinisConfigPermissionStore.shared
-    @ObservedObject private var correctionConsent = VoiceCorrectionCollectionConsent.shared
     @State private var showClearCorrectionConfirm = false
     @State private var correctionDataCleared = false
-    // nanoMuse: keep the prior choice until the person selects a level under the updated policy.
-    @AppStorage(NanoMuseSafetyLevel.legacyKey) private var legacyLevel = NanoMuseSafetyLevel.balanced
-    @AppStorage(NanoMuseSafetyLevel.key) private var savedLevel = ""
-
-    private var safetyLevel: NanoMuseSafetyLevel { NanoMuseSafetyLevel(rawValue: savedLevel) ?? legacyLevel }
-
-    private var selectedSafetyLevel: Binding<NanoMuseSafetyLevel> {
-        Binding(get: { safetyLevel }, set: { savedLevel = $0.rawValue })
-    }
-
-    private var needsUnattendedOptIn: Bool {
-        NanoMuseSafetyLevel(rawValue: savedLevel) == nil && legacyLevel == .unattended
-    }
-
+    // nanoMuse: fixed while the page is open, so a row does not leave under the finger.
+    @State private var limited = Set(OffloadPermissionManager.allCommands.map(\.name)
+        .filter { OffloadPermissionManager.shared.permissionLevel(for: $0) != .bypass })
     var body: some View {
         List {
-            // nanoMuse: approval behavior on this iPhone.
+            // nanoMuse: how often Puck asks is the server's setting, for every device.
+            PuckAskLevelSection()
             Section {
-                Picker(AppLocalized("Safety level"), selection: selectedSafetyLevel) {
-                    ForEach(NanoMuseSafetyLevel.allCases, id: \.self) { level in
-                        Text(level.title).tag(level)
-                    }
-                }
-                if needsUnattendedOptIn {
-                    Button(AppLocalized("Enable new actions in Unattended")) { savedLevel = NanoMuseSafetyLevel.unattended.rawValue }
-                }
                 Button(AppLocalized("Clear saved decline reasons")) { NanoMuseDeclineNotes.clear() }
-            } footer: {
-                Text(needsUnattendedOptIn
-                     ? AppLocalized("Your current Unattended setting uses saved permissions. Enable new actions to let the agent take them in chats you start here.")
-                     : safetyLevel.detail)
             }
             Section("Background") {
                 NavigationLink {
@@ -54,16 +30,21 @@ struct OffloadPermissionSettingsView: View {
                 Text("When disabled, the agent cannot read or modify any settings via minis-config. The change history at Logs → Config Changes remains accessible. The agent will receive a permission_denied error and can guide you via deep links instead.")
             }
 
-            Section("Privacy") {
-                ForEach(settingsCommands, id: \.name) { cmd in
-                    CommandPermissionRow(command: cmd)
+            // nanoMuse: no list per kind of data any more; what was limited here stays limited until taken back.
+            if !settingsCommands.isEmpty {
+                Section {
+                    ForEach(settingsCommands, id: \.name) { cmd in
+                        CommandPermissionRow(command: cmd)
+                    }
+                } header: {
+                    Text(AppLocalized("Limited by you earlier"))
+                } footer: {
+                    Text(AppLocalized("What Puck may see on this iPhone is otherwise decided in the iOS settings, under Puck."))
                 }
             }
 
             Section {
-                Toggle(AppLocalized("Collect voice correction data",
-                              comment: "Permissions: toggle for voice-correction learning data collection"),
-                       isOn: $correctionConsent.isEnabled)
+                // nanoMuse: nothing is collected any more; what is there can still be cleared
                 Button(role: .destructive) {
                     showClearCorrectionConfirm = true
                 } label: {
@@ -74,7 +55,7 @@ struct OffloadPermissionSettingsView: View {
             } header: {
                 Text("Voice Correction Learning")
             } footer: {
-                Text("When enabled, your manual fixes to voice transcripts (original → corrected pairs), accepted/rejected AI corrections, and frequently typed terms are stored in a local on-device database to make future voice corrections smarter. Nothing is uploaded. Default is off; existing data stays until you clear it.")
+                Text(AppLocalized("Puck no longer collects corrections to your dictation. What was collected earlier stays on this iPhone until you clear it."))
             }
             .confirmationDialog(
                 AppLocalized("Clear all collected voice correction data?",
@@ -103,24 +84,10 @@ struct OffloadPermissionSettingsView: View {
         }
         .navigationTitle("Permissions")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Set All Bypass") {
-                    manager.setAllBypass()
-                    // The minis-config master switch is a separate
-                    // store from OffloadPermissionManager (different
-                    // subsystem) so its own setAllBypass doesn't touch
-                    // it. Flip it on here so "Set All Bypass" really
-                    // does enable everything the user can see on this
-                    // screen.
-                    configGate.enabled = true
-                }
-            }
-        }
     }
 
     private var settingsCommands: [OffloadCommandInfo] {
-        OffloadPermissionManager.allCommands.filter { $0.showInSettings }
+        OffloadPermissionManager.allCommands.filter { $0.showInSettings && limited.contains($0.name) } // nanoMuse
     }
 }
 

@@ -3,9 +3,12 @@ package io.github.nanomuse.ui.feedback
 import io.github.nanomuse.cloud.ClientEvents
 import io.github.nanomuse.cloud.Provenance
 import io.github.nanomuse.guard.SafetyLevels
+import io.github.nanomuse.sync.ConversationSync
+import io.github.nanomuse.sync.ReplyVote
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * The lightest feedback a chat can take, for the record (relay 0.31, docs/cloud.md "Client
@@ -17,7 +20,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * once; the card to ask why is offered for a while, in the chat the stop happened in, and only
  * for a turn the person started — a routine's or another device's turn gets no card). The
  * chat's streaming flag calls [turnEnded] at every end, which reports a turn that ended in an
- * error. The thumbs keep what was voted per reply for the screen ([votes]). The desktop twin is
+ * error. The thumbs also go to the reply itself, for
+ * every device and for what the server learns from ([ConversationSync.rated]). The desktop twin is
  * `src/client/Feedback.tsx`; the iOS one `NanoMuseFeedback.swift`.
  */
 object TurnFeedback {
@@ -33,9 +37,15 @@ object TurnFeedback {
     private val _stopAsk = MutableStateFlow<StopAsk?>(null)
     val stopAsk: StateFlow<StopAsk?> = _stopAsk.asStateFlow()
 
-    /** Reply id → `up` or `down`, as voted on this screen since the app started. */
-    private val _votes = MutableStateFlow<Map<String, String>>(emptyMap())
-    val votes: StateFlow<Map<String, String>> = _votes.asStateFlow()
+    /** Reply id → its thumb: those of every device by the row's id, and those of a bubble just streamed by its own. */
+    private val _votes = MutableStateFlow<Map<String, ReplyVote>>(emptyMap())
+    val votes: StateFlow<Map<String, ReplyVote>> = _votes.asStateFlow()
+
+    /** What the app gives a bubble while it streams, until the chat is read from the database again. */
+    private const val STREAMED = "assistant_"
+
+    /** The thumbs as the synced chats have them ([ConversationSync]). */
+    fun show(known: Map<String, ReplyVote>) = _votes.update { now -> now.filterKeys { it.startsWith(STREAMED) } + known }
 
     private val stoppedSessions = HashSet<String>()
     private val lock = Any()
@@ -84,10 +94,12 @@ object TurnFeedback {
      * (`none`), unless [keep] says the vote stands (the reason picked after the thumb).
      */
     fun vote(sessionId: String, messageId: String, vote: String, reason: String? = null, turnNo: Int? = null, keep: Boolean = false) {
-        val current = _votes.value[messageId]
-        val next = if (current == vote && !keep) "none" else vote
-        _votes.value = if (next == "none") _votes.value - messageId else _votes.value + (messageId to next)
-        ClientEvents.turnFeedback(sessionId, next, reason?.takeIf { next == "down" && it in DOWN_REASONS }, turnNo)
+        val next = if (_votes.value[messageId]?.vote == vote && !keep) "none" else vote
+        val why = reason?.takeIf { next == "down" && it in DOWN_REASONS }
+        val voted = if (next == "none") null else ReplyVote(next, why.orEmpty())
+        _votes.update { if (voted == null) it - messageId else it + (messageId to voted) }
+        ConversationSync.rated(sessionId, messageId, voted)
+        ClientEvents.turnFeedback(sessionId, next, why, turnNo)
     }
 
     /** For tests. */

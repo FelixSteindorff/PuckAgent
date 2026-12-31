@@ -18,13 +18,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { Avatar } from "../components/Avatar";
 import { AvatarShareSheet } from "../components/AvatarShareSheet";
-import { RiskBadge, grantSubject, scopeLabel, toolIcon } from "../components/Cards";
-import { onStopRequested } from "../components/Feedback";
+import { RiskBadge, grantSubject, toolIcon } from "../components/Cards";
+import { noteStopped } from "../components/Feedback";
 import { LoadError } from "../components/LoadError";
 import { Sheet } from "../components/Sheet";
 import { SentinelReviewSettings } from "../components/SentinelReviewSettings";
 import { SentinelReviewRow } from "../components/SentinelReviewRow";
 import { localReason, num, useT } from "../i18n";
+import { ALWAYS_ASKED, SAFETY_LEVELS } from "../safety";
 import { useStore, waitingCount } from "../store";
 import type {
   ActivityData,
@@ -78,10 +79,9 @@ export function MuseSheet({ open, onClose }: { open: boolean; onClose: () => voi
     setStopping(true);
     try {
       const thread = state.status.thread || "main";
-      const stopped = onStopRequested(thread);
       const r = await api.stopThread(thread);
       if (!r.ok) toast(t("Nothing to stop"));
-      else stopped();
+      else noteStopped(thread);
     } catch (e) {
       toast((e as Error).message);
     } finally {
@@ -97,7 +97,7 @@ export function MuseSheet({ open, onClose }: { open: boolean; onClose: () => voi
   ];
 
   return (
-    <Sheet open={open} onClose={onClose}>
+    <Sheet open={open} onClose={onClose} label={t("Activity")}>
       <div className="relative flex flex-col items-center px-1 pb-3 text-center">
         {/* the phone's top-right button: the face on a card, to share */}
         <button
@@ -185,7 +185,7 @@ export function MuseSheet({ open, onClose }: { open: boolean; onClose: () => voi
       </div>
 
       {pane === 0 && <ActivityView open={open} />}
-      {pane === 1 && <PermissionsView open={open} />}
+      {pane === 1 && <PermissionsView open={open} onModels={() => { onClose(); setTab("models"); }} />}
       {pane === 2 && <UpcomingView onSettings={() => go("you", "proactivity")} onRoutines={() => { onClose(); setTab("tasks", "routines"); }} />}
       {pane === 3 && <SoulPane name={name} onEdit={() => go("you", "who")} onMemory={() => go("memory")} />}
       <AvatarShareSheet open={share} onClose={() => setShare(false)} />
@@ -463,7 +463,7 @@ function ActivityView({ open }: { open: boolean }) {
 }
 
 // ------------------------------------------------------------------ permissions
-function PermissionsView({ open }: { open: boolean }) {
+function PermissionsView({ open, onModels }: { open: boolean; onModels: () => void }) {
   const { state, toast, refreshSettings } = useStore();
   const t = useT();
   const [data, reload] = useActivity(open);
@@ -489,37 +489,31 @@ function PermissionsView({ open }: { open: boolean }) {
     }
   };
 
-  const mode = state.settings?.sentinel.mode;
+  const level = SAFETY_LEVELS.find((l) => l.mode === state.settings?.sentinel.mode);
   return (
     <div className="space-y-4 pb-2">
       <div className="rounded-2xl border border-border p-3.5">
         <div className="flex items-center gap-2 font-medium">
-          <ShieldCheck size={18} className="text-accent" /> {t("Sentinel mode:")} <span className="capitalize">{mode === "ask" ? t("balanced") : mode === "strict" ? t("cautious") : mode === "auto" ? t("hands-off") : mode === "unattended" || mode === "unattended_local" ? t("Unattended") : mode}</span>
+          <ShieldCheck size={18} className="text-accent" /> {t("How often should Puck ask?")} {level && t(level.title)}
         </div>
-        <p className="mt-1 text-[12.5px] text-muted">
-          {mode === "ask" && t("Safe and moderate actions run freely; anything sensitive (email, shell, purchases) waits for you.")}
-          {mode === "strict" && t("Moderate and sensitive actions both wait for your approval.")}
-          {mode === "auto" && t("Ordinary actions run automatically. Deny rules still apply; warnings and private data sent to unapproved destinations still need permission.")}
-          {mode === "unattended" && t("Select Unattended again to allow first-use actions.")}
-          {mode === "unattended_local" && t("No permission cards or questions. Only sign-in or verification on this device can prompt you to take over. Steps that lack permission are skipped and explained.")}
-        </p>
+        {level && <p className="mt-1 text-[12.5px] text-muted">{t(level.text)}</p>}
+        <p className="mt-1 text-[12.5px] text-muted">{t(ALWAYS_ASKED)}</p>
         {data?.tainted && (
           <p className="mt-2 text-[12.5px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
-            <ShieldOff size={14} /> {t("Private data was read this session: network calls to new destinations need approval.")}
+            <ShieldOff size={14} /> {t("Private data was read in a chat: Puck asks there before it passes something on to a new place.")}
           </p>
         )}
       </div>
       {state.settings?.sentinel.review && <SentinelReviewSettings
         value={state.settings.sentinel.review}
-        chatModel={state.settings.llm.model}
+        onModels={onModels}
         onSave={async (review) => {
           const saved = await api.updateSettings({ sentinel_review: review });
           await refreshSettings();
           return saved.sentinel.review!;
         }}
       />}
-      <GrantList grants={data?.grants ?? []} onRevoke={revoke} />
-      <PermissionList title={t("Always ask (from config)")} tools={state.settings?.sentinel.always_ask_tools ?? []} muted />
+      {(data?.grants.length ?? 0) > 0 && <GrantList grants={data!.grants} onRevoke={revoke} />}
       {(data?.grants.length ?? 0) > 0 && (
         <button type="button" onClick={() => void reset()} className="w-full rounded-2xl border border-border py-2.5 text-[14px] font-medium">
           {t("Reset all granted permissions")}
@@ -529,93 +523,32 @@ function PermissionsView({ open }: { open: boolean }) {
   );
 }
 
-function grantUntil(g: Grant, t: (key: string, vars?: Record<string, string | number>) => string): string {
-  switch (g.scope) {
-    case "conversation":
-      return t("for this conversation");
-    case "session":
-      return t("until restart");
-    case "24h":
-      return g.expires_at ? t("until {time}", { time: timeShort(g.expires_at) }) : t("for 24 hours");
-    case "always":
-      return t("always");
-    default:
-      return g.scope;
-  }
-}
-
-/** The risk classes a tool can carry, the gravest first: the order the grants are listed in. */
-const RISK_ORDER = ["sensitive", "moderate", "safe"] as const;
-
-/**
- * Every standing permission you granted, revocable on its own, listed by the risk class of
- * the tool it covers (the phone does the same): the ones that matter most come first, and
- * a glance says which standing allowances touch sending, paying or the shell.
- */
+/** Devices that may operate this computer without a question, allowed in an earlier version.
+ * No new ones are added; each can be revoked. */
 function GrantList({ grants, onRevoke }: { grants: Grant[]; onRevoke: (g: Grant) => void }) {
   const t = useT();
-  const { state } = useStore();
-  const riskOf = (tool: string): string => state.settings?.tools.find((x) => x.name === tool)?.risk ?? "moderate";
-  const groups = RISK_ORDER.map((risk) => ({ risk, rows: grants.filter((g) => riskOf(g.tool) === risk) })).filter((x) => x.rows.length > 0);
   return (
-    <div className="space-y-3">
-      {grants.length === 0 ? (
-        <div>
-          <div className="text-[12px] uppercase tracking-wide text-muted font-semibold mb-1.5">{t("Permissions you granted")}</div>
-          <div className="text-[13px] text-muted">{t("No standing approvals. When you answer “always allow” to a risky step, it is listed here and can be revoked; approvals you give once are not kept.")}</div>
-        </div>
-      ) : (
-        groups.map((group, i) => (
-          <div key={group.risk}>
-            <div className="text-[12px] uppercase tracking-wide text-muted font-semibold mb-1.5">
-              {i === 0 ? `${t("Permissions you granted")} · ` : ""}
-              {t(group.risk)}
+    <section aria-labelledby="standing-devices">
+      <h3 id="standing-devices" className="text-[13px] font-semibold mb-1.5">{t("Devices that may operate this computer without a question")}</h3>
+      <ul className="space-y-1.5">
+        {grants.map((g) => (
+          <li key={g.key} className="flex items-center gap-2.5 rounded-2xl bg-surface-2/60 px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <div className="text-[13.5px] font-medium truncate">{grantSubject(g.tool, g.target)}</div>
+              <div className="text-[11.5px] text-muted">{t("granted {time}", { time: timeShort(g.granted_at) })}</div>
             </div>
-            <ul className="space-y-1.5">
-              {group.rows.map((g) => (
-                <li key={JSON.stringify([g.key, g.conversation_id ?? "", g.scope])} className="flex items-center gap-2.5 rounded-2xl bg-surface-2/60 px-3 py-2">
-                  <span className="text-accent">{toolIcon(g.tool, 15)}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13.5px] font-medium truncate">{grantSubject(g.tool, g.target)}</div>
-                    <div className="text-[11.5px] text-muted">
-                      {g.tool} · {grantUntil(g, t)} · {t("granted {time}", { time: timeShort(g.granted_at) })}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={t("Revoke {what}", { what: scopeLabel(g.scope, g.tool, g.target) })}
-                    onClick={() => onRevoke(g)}
-                    className="rounded-full p-1.5 text-muted hover:bg-surface active:scale-95"
-                  >
-                    <X size={15} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))
-      )}
-    </div>
-  );
-}
-
-function PermissionList({ title, tools, muted }: { title: string; tools: string[]; muted?: boolean }) {
-  const t = useT();
-  return (
-    <div>
-      <div className="text-[12px] uppercase tracking-wide text-muted font-semibold mb-1.5">{title}</div>
-      {tools.length === 0 ? (
-        <div className="text-[13px] text-muted">{t("None")}</div>
-      ) : (
-        <div className="flex flex-wrap gap-1.5">
-          {tools.map((tool) => (
-            <span key={tool} className={cx("rounded-full px-2.5 py-1 text-[12.5px] flex items-center gap-1", muted ? "bg-surface-2 text-muted" : "bg-accent/12 text-accent")}>
-              {toolIcon(tool, 12)} {tool}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
+            <button
+              type="button"
+              aria-label={t("Revoke {what}", { what: grantSubject(g.tool, g.target) })}
+              onClick={() => onRevoke(g)}
+              className="rounded-full p-1.5 text-muted hover:bg-surface active:scale-95"
+            >
+              <X size={15} />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -638,11 +571,11 @@ function AuditRow({ entry }: { entry: AuditEntry }) {
           {entry.risk && <RiskBadge risk={entry.risk as RiskLevel} />}
           {entry.approved === true && (
             <span className="text-emerald-600 dark:text-emerald-300">
-              {t("approved by you")}{entry.approval_scope && entry.approval_scope !== "once" ? ` (${t(entry.approval_scope)})` : ""}
+              {t("approved by you")}{entry.covers === "task" ? ` (${t("for this task")})` : ""}
             </span>
           )}
-          {entry.approved == null && entry.approval_scope && entry.approval_scope !== "once" && (
-            <span className="text-emerald-600 dark:text-emerald-300">{t("covered by your {scope} permission", { scope: t(entry.approval_scope) })}</span>
+          {entry.approved == null && entry.covers === "task" && (
+            <span className="text-emerald-600 dark:text-emerald-300">{t("covered by your yes for this task")}</span>
           )}
           {denied && <span className="text-rose-600 dark:text-rose-300">{t("blocked")}</span>}
           {failed && <span className="text-amber-700 dark:text-amber-300">{t("failed")}</span>}

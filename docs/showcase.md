@@ -4,7 +4,7 @@ nanoMuse is one agent with several hands. It reads and writes files, searches th
 
 Nothing here spends money: every send, order or payment stops for your approval, and the operator never fills in passwords or codes. Which services stand behind the cases, and which have been run where: [services.md](services.md).
 
-**Traces.** Each case links to what actually happened: the chat's timeline as the app stores it, or a phone trace with every screen and tap. Cases marked *pending* have not been run end to end yet, and the line says what they wait for: the four Tier-1 services need the owner's keys and logins (a 高德 key, a 飞书 and a 腾讯会议 login), and the phone cases need an Android phone with the apps on it. The [launch checklist](launch-checklist.md#9-chinese-services-and-the-showcase-p0) tracks them.
+**Traces.** Each case links to what actually happened: the chat's timeline as the app stores it, or a phone trace with every screen and tap. Cases marked *pending* have not been run end to end yet, and the line says what they wait for: the four Tier-1 services need the owner's keys and logins (a 高德 key, a 飞书 and a 腾讯会议 login), and the phone cases need an Android phone with the apps on it.
 
 ## 1. A business trip in one sentence
 
@@ -65,7 +65,7 @@ The second rung (a page with your login, in the app) before any screen: 京东 h
 
 Third rung: a public site, no login, browsed in the background while you do something else. The agent does not book; "只看不订" is also what the `browser` tool's Sentinel rules enforce for order and payment buttons.
 
-**Trace:** *pending*: tried on the computer on 2026-09-24, where 去哪儿 sent the headless desktop Chromium to its homepage and rendered only the footer (bot detection); 21 tool calls, then stopped. To be run through the phone's WebView, the backend meant for it; the [launch checklist](launch-checklist.md#9-chinese-services-and-the-showcase-p0) tracks it.
+**Trace:** *pending*: tried on the computer on 2026-09-24, where 去哪儿 sent the headless desktop Chromium to its homepage and rendered only the footer (bot detection); 21 tool calls, then stopped. To be run through the phone's WebView, the backend meant for it.
 
 ## 5. Book a meeting and tell the group
 

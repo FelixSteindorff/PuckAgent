@@ -31,7 +31,7 @@ function renderMath(latex, displayMode, fontSize) {
       displayMode: displayMode,
       throwOnError: false,
       strict: false,
-      trust: true,
+      trust: false, // Puck: a formula loads no picture and carries no link
       output: 'html'
     });
     // Render into the DOM to measure size.

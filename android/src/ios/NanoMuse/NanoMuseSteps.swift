@@ -35,15 +35,17 @@ enum NanoMuseSteps {
     /// keeps a persisted "off" authoritative across chat resets and process launches, and drops
     /// finalized whitespace-only text separators between tool calls. A trailing blank text block
     /// stays while the turn is active so live streaming can fill and reconfigure that cell once
-    /// the first visible character arrives.
+    /// the first visible character arrives. `standsIn` keeps the one step that speaks for a
+    /// reply without words while VoiceOver runs (PuckSteps.standsIn).
     static func visibleBlocks(
         _ blocks: [AssistantBlock],
         active: Bool,
-        showSteps: Bool
+        showSteps: Bool,
+        standsIn: (AssistantBlock) -> Bool = { _ in false }
     ) -> [AssistantBlock] {
         let lastIndex = blocks.count - 1
         return blocks.enumerated().compactMap { index, block in
-            if hidden(block.kind, active: active, showSteps: showSteps) { return nil }
+            if hidden(block.kind, active: active, showSteps: showSteps), !standsIn(block) { return nil }
             if case .text = block.kind, !hasVisibleText(block.content) {
                 if !(active && index == lastIndex) { return nil }
             }

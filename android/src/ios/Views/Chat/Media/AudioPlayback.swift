@@ -303,6 +303,8 @@ struct AudioPiPCapsule: View {
                     .frame(width: 36, height: 40)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(String(format: AppLocalized("Open audio: %@"), player.fileName))) // nanoMuse:
+            .accessibilityValue(Text(verbatim: PuckAudio.place(player.currentTime, of: player.duration))) // nanoMuse:
 
             Spacer()
 
@@ -315,6 +317,7 @@ struct AudioPiPCapsule: View {
                     .frame(width: 36, height: 40)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(player.isPlaying ? AppLocalized("Pause") : AppLocalized("Play"))) // nanoMuse:
 
             Spacer()
 
@@ -327,6 +330,7 @@ struct AudioPiPCapsule: View {
                     .frame(width: 36, height: 40)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(AppLocalized("Stop"))) // nanoMuse:
         }
         .padding(.horizontal, 16)
         .frame(width: 160, height: 40)
@@ -395,6 +399,7 @@ struct MinisAudioPlayerView: View {
                         .foregroundColor(ChatColors.secondaryText)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(AppLocalized("Open"))) // nanoMuse:
             }
             .foregroundColor(ChatColors.secondaryText)
 
@@ -411,6 +416,7 @@ struct MinisAudioPlayerView: View {
                         .foregroundColor(.accentColor)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(isActive && player.isPlaying ? AppLocalized("Pause") : AppLocalized("Play"))) // nanoMuse:
 
                 if isActive && player.isLoaded {
                     Slider(
@@ -420,6 +426,7 @@ struct MinisAudioPlayerView: View {
                         ),
                         in: 0...max(player.duration, 0.01)
                     )
+                    .modifier(PuckAudioPlace(time: player.currentTime, duration: player.duration) { player.seek(to: $0) }) // nanoMuse:
                     .tint(.accentColor)
 
                     Text(formatTime(player.duration))
@@ -431,6 +438,7 @@ struct MinisAudioPlayerView: View {
                     Slider(value: .constant(0), in: 0...1)
                         .tint(.accentColor)
                         .disabled(true)
+                        .accessibilityHidden(true) // nanoMuse:
 
                     Text(formatTime(0))
                         .font(.caption2)

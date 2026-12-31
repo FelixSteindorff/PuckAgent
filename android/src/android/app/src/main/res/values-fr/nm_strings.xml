@@ -1576,4 +1576,14 @@
     <string name="nm_storage_clear_chats">La suppression des fichiers des discussions sélectionnées est définitive. Les messages et le texte collé sont conservés, ainsi que les médias utilisés ailleurs ou dont l’origine est incertaine.</string>
     <string name="nm_storage_delete_failed">Certains éléments n’ont pas pu être supprimés. Vérifiez la liste et réessayez.</string>
     <string name="nm_storage_read_failed">Impossible de lire ce dossier.</string>
+    <string name="nm_open_address_title">Ouvrir cette adresse ?</string>
+    <string name="nm_open_address_open">Ouvrir</string>
+    <string name="nm_open_address_no_app">Aucune application de ce téléphone n’ouvre cette adresse.</string>
+    <string name="nm_own_page_old_webview">Cette page s’affiche sans ses scripts, car il n’est pas certain qu’ils restent sur ce téléphone. Il faut Android System WebView 152 ou plus récent.</string>
+    <string name="nm_picture">Image</string>
+    <string name="nm_picture_load">Charger l’image depuis %1$s</string>
+    <string name="nm_picture_load_named">Charger l’image : %1$s, depuis %2$s</string>
+    <string name="nm_picture_loading">Chargement de l’image : %1$s</string>
+    <string name="nm_picture_loaded">Image chargée : %1$s</string>
+    <string name="nm_picture_failed">L’image n’a pas pu être chargée.</string>
 </resources>

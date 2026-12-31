@@ -30,6 +30,8 @@ final class NanoMuseProviderSync: ObservableObject {
         static let sinceRev = "nanomuse.psync.since_rev"
         static let enabled = "nanomuse.psync.enabled"
         static let count = "nanomuse.psync.count"
+        static let retired = "nanomuse.psync.retired"
+        static let restored = "nanomuse.psync.restored"
         static let trackedSyncIds = "nanomuse.psync.tracked_ids"
         static func rev(_ syncId: String) -> String { "nanomuse.psync.rev.\(syncId)" }
         static func hash(_ syncId: String) -> String { "nanomuse.psync.hash.\(syncId)" }
@@ -40,18 +42,62 @@ final class NanoMuseProviderSync: ObservableObject {
     private static let pushDelayNs: UInt64 = 800_000_000
     private static let maxModels = 200
 
+    /// The server keeps the providers: this phone neither sends its own nor takes any
+    /// (NanoMuseOldProviders.swift). Set once, for every account.
+    @Published private(set) var retired = false
+
     private var applying = false
     private var pulls = NanoMusePullQueue()
     private var pendingPushes: [String: Task<Void, Never>] = [:]
 
-    private var who: String { NanoMuseAccountData.shared.current }
+    var who: String { way.who() }
 
-    private init() {
-        let defaults = UserDefaults.standard
+    /// What the sync reaches outside itself: the relay and what this phone keeps.
+    struct Way {
+        var signedIn: @MainActor () -> Bool = { NanoMuseCloud.isSignedIn }
+        /// The sign-in on the Puck Server is kept like a provider, and is none.
+        var relay: @MainActor () -> String? = { NanoMuseCloud.instance?.id }
+        var relayAddresses: @MainActor () -> [String] = { [NanoMuseCloud.baseURL, NanoMuseCloud.defaultBase] }
+        var who: @MainActor () -> String = { NanoMuseAccountData.shared.current }
+        var list: @MainActor (Int) async throws -> [String: Any] = { try await NanoMuseCloud.providers(sinceRev: $0) }
+        var put: @MainActor (String, [String: Any]) async throws -> [String: Any] = {
+            try await NanoMuseCloud.putProvider($0, payload: $1, device: NanoMuseHub.shared.deviceId)
+        }
+        var delete: @MainActor (String) async throws -> [String: Any] = {
+            try await NanoMuseCloud.deleteSyncedProvider($0, device: NanoMuseHub.shared.deviceId)
+        }
+        var page: @MainActor () async throws -> [String: Any] = { try await NanoMuseCloud.modelsPage() }
+        var instances: @MainActor () -> [ProviderInstance] = { ProviderConfigStore.shared.config.instances }
+        var entries: @MainActor (String) -> [ModelEntry] = { ProviderConfigStore.shared.entries(for: $0) }
+        var key: @MainActor (String) -> String? = { ProviderKeychainHelper.loadAPIKey(instanceId: $0) }
+        var remove: @MainActor (String) -> Void = { ProviderConfigStore.shared.removeInstance($0) }
+    }
+
+    let way: Way
+    let defaults: UserDefaults
+
+    init(way: Way = Way(), defaults: UserDefaults = .standard) {
+        self.way = way
+        self.defaults = defaults
         if defaults.object(forKey: Keys.enabled) != nil {
             enabled = defaults.bool(forKey: Keys.enabled)
         }
         count = defaults.integer(forKey: Keys.count)
+        retired = defaults.bool(forKey: Keys.retired)
+    }
+
+    func retire() {
+        for (_, task) in pendingPushes { task.cancel() }
+        pendingPushes.removeAll()
+        defaults.set(true, forKey: Keys.retired)
+        retired = true
+    }
+
+    /// A backup brought providers back: they are handed over as the first ones were, now or as
+    /// soon as the server answers. Counted, so that a backup restored meanwhile is not missed.
+    func restored() {
+        defaults.set(defaults.integer(forKey: Keys.restored) + 1, forKey: Keys.restored)
+        pull()
     }
 
     func start() {
@@ -66,7 +112,6 @@ final class NanoMuseProviderSync: ObservableObject {
         enabled = true
         count = 0
         lastError = nil
-        let defaults = UserDefaults.standard
         let tracked = defaults.stringArray(forKey: Keys.trackedSyncIds) ?? []
         for sid in tracked {
             if let instId = defaults.string(forKey: Keys.inst(sid)) {
@@ -83,10 +128,10 @@ final class NanoMuseProviderSync: ObservableObject {
     }
 
     func onHubFrame(_ frame: [String: Any]) {
+        guard !retired else { return }
         let device = (frame["device"] as? String) ?? ""
         if !device.isEmpty && device == NanoMuseHub.shared.deviceId { return }
         let rev = Self.intValue(frame["rev"])
-        let defaults = UserDefaults.standard
         if let nextEnabled = frame["enabled"] as? Bool {
             enabled = nextEnabled
             defaults.set(nextEnabled, forKey: Keys.enabled)
@@ -105,19 +150,25 @@ final class NanoMuseProviderSync: ObservableObject {
     }
 
     func pull() {
-        guard !unsupported, NanoMuseCloud.isSignedIn else { return }
+        guard !retired || defaults.integer(forKey: Keys.restored) > 0, !unsupported, way.signedIn() else { return }
         let accountKey = who
         guard pulls.begin(for: accountKey) else { return }
         Task { @MainActor [self] in
             defer { if pulls.finish(for: who) { pull() } }
-            guard who == accountKey, NanoMuseCloud.isSignedIn else { return }
+            guard who == accountKey, way.signedIn() else { return }
+            let restored = defaults.integer(forKey: Keys.restored)
+            if await handOver() {
+                if defaults.integer(forKey: Keys.restored) == restored { defaults.removeObject(forKey: Keys.restored) }
+                return
+            }
+            guard !retired else { return } // a backup's providers wait for the next time
             await syncAll(expectedAccount: accountKey)
         }
     }
 
     func changed(_ instanceId: String) {
-        guard !applying, !unsupported, enabled, NanoMuseCloud.isSignedIn else { return }
-        if instanceId == NanoMuseCloud.instance?.id { return }
+        guard !retired, !applying, !unsupported, enabled, way.signedIn() else { return }
+        if instanceId == way.relay() { return }
         pendingPushes[instanceId]?.cancel()
         let accountKey = who
         pendingPushes[instanceId] = Task { @MainActor in
@@ -129,11 +180,10 @@ final class NanoMuseProviderSync: ObservableObject {
     }
 
     func removed(_ instanceId: String, snapshot: ProviderInstance? = nil) {
-        guard !applying, !unsupported, enabled, NanoMuseCloud.isSignedIn else { return }
-        if instanceId == NanoMuseCloud.instance?.id { return }
+        guard !retired, !applying, !unsupported, enabled, way.signedIn() else { return }
+        if instanceId == way.relay() { return }
         pendingPushes[instanceId]?.cancel()
         pendingPushes.removeValue(forKey: instanceId)
-        let defaults = UserDefaults.standard
         let syncId = defaults.string(forKey: Keys.sync(instanceId))
             ?? snapshot.flatMap { computeSyncId(for: $0) }
         guard let syncId, !syncId.isEmpty else { return }
@@ -144,13 +194,13 @@ final class NanoMuseProviderSync: ObservableObject {
     }
 
     func refreshState() async {
-        guard NanoMuseCloud.isSignedIn else { return }
+        guard !retired, way.signedIn() else { return }
         lastError = nil
         _ = await pullProviders(force: unsupported, expectedAccount: who)
     }
 
     func setEnabled(_ on: Bool) async {
-        guard NanoMuseCloud.isSignedIn else { return }
+        guard !retired, way.signedIn() else { return }
         lastError = nil
         let accountKey = who
         do {
@@ -160,8 +210,7 @@ final class NanoMuseProviderSync: ObservableObject {
             let nextEnabled = (reply["enabled"] as? Bool) ?? on
             let nextCount = Self.intValue(reply["count"])
             let nextRev = Self.intValue(reply["rev"])
-            let defaults = UserDefaults.standard
-            defaults.set(nextEnabled, forKey: Keys.enabled)
+                defaults.set(nextEnabled, forKey: Keys.enabled)
             defaults.set(nextCount, forKey: Keys.count)
             if nextRev > defaults.integer(forKey: Keys.sinceRev) {
                 defaults.set(nextRev, forKey: Keys.sinceRev)
@@ -182,7 +231,7 @@ final class NanoMuseProviderSync: ObservableObject {
     }
 
     func deleteSynced() async {
-        guard NanoMuseCloud.isSignedIn else { return }
+        guard !retired, way.signedIn() else { return }
         lastError = nil
         let accountKey = who
         do {
@@ -191,8 +240,7 @@ final class NanoMuseProviderSync: ObservableObject {
             unsupported = false
             let nextEnabled = (reply["enabled"] as? Bool) ?? enabled
             let nextRev = Self.intValue(reply["rev"])
-            let defaults = UserDefaults.standard
-            defaults.set(nextEnabled, forKey: Keys.enabled)
+                defaults.set(nextEnabled, forKey: Keys.enabled)
             defaults.set(0, forKey: Keys.count)
             if nextRev > defaults.integer(forKey: Keys.sinceRev) {
                 defaults.set(nextRev, forKey: Keys.sinceRev)
@@ -228,12 +276,11 @@ final class NanoMuseProviderSync: ObservableObject {
     }
 
     private func pullProviders(force: Bool, expectedAccount: String) async -> Bool {
-        let defaults = UserDefaults.standard
         let since = force ? 0 : defaults.integer(forKey: Keys.sinceRev)
         let enabledAtStart = enabled
         let reply: [String: Any]
         do {
-            reply = try await NanoMuseCloud.providers(sinceRev: since)
+            reply = try await way.list(since)
         } catch let error as NanoMuseCloudError where error.status == 404 || error.status == 405 {
             guard who == expectedAccount else { return false }
             unsupported = true
@@ -244,7 +291,7 @@ final class NanoMuseProviderSync: ObservableObject {
             return false
         }
         // A hub notification may have switched sync off in flight. Rev can reset on disable.
-        guard who == expectedAccount, enabled == enabledAtStart else { return false }
+        guard !retired, who == expectedAccount, enabled == enabledAtStart else { return false }
         unsupported = false
         let remoteEnabled = (reply["enabled"] as? Bool) ?? true
         let remoteRev = Self.intValue(reply["rev"])
@@ -279,7 +326,7 @@ final class NanoMuseProviderSync: ObservableObject {
                 defaults.removeObject(forKey: Keys.hash(syncId))
                 let localInstId = defaults.string(forKey: Keys.inst(syncId)) ?? localBySyncId[syncId]?.instance.id
                 if let localInstId,
-                   localInstId != NanoMuseCloud.instance?.id,
+                   localInstId != way.relay(),
                    let existing = store.config.instances.first(where: { $0.id == localInstId }),
                    (since > 0 || knownRev > 0 || existing.createdAt.timeIntervalSince1970 <= remoteTs) {
                     applying = true
@@ -315,7 +362,6 @@ final class NanoMuseProviderSync: ObservableObject {
 
     private func applyRemoteItem(syncId: String, item: [String: Any], remoteFingerprint: String) {
         let store = ProviderConfigStore.shared
-        let defaults = UserDefaults.standard
         let providerSlug = ((item["provider"] as? String) ?? "custom").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let proto = ((item["protocol"] as? String) ?? "openai").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let baseURL = ((item["base_url"] as? String) ?? "")
@@ -336,7 +382,7 @@ final class NanoMuseProviderSync: ObservableObject {
             .filter { !$0.isEmpty }
 
         let mapping = Self.resolveTargetMapping(providerSlug: providerSlug, protocolName: proto, baseURL: baseURL, appendV1: appendV1)
-        let cloudId = NanoMuseCloud.instance?.id
+        let cloudId = way.relay()
         let linkedId = defaults.string(forKey: Keys.inst(syncId))
         let existing = linkedId
             .flatMap { id in id == cloudId ? nil : store.config.instances.first(where: { $0.id == id }) }
@@ -391,11 +437,6 @@ final class NanoMuseProviderSync: ObservableObject {
                 _ = store.addEntry(entry)
             }
             applying = false
-        } else if target.isEnabled && store.entries(for: target.id).isEmpty {
-            let instanceToRefresh = target
-            Task { @MainActor in
-                await store.refreshModels(for: instanceToRefresh)
-            }
         }
 
         rememberLink(syncId: syncId, instanceId: target.id)
@@ -403,18 +444,17 @@ final class NanoMuseProviderSync: ObservableObject {
     }
 
     private func pushInstance(_ instanceId: String, expectedAccount: String) async {
-        guard !unsupported, enabled, NanoMuseCloud.isSignedIn, who == expectedAccount else { return }
-        guard let inst = ProviderConfigStore.shared.config.instances.first(where: { $0.id == instanceId }),
+        guard !retired, !unsupported, enabled, way.signedIn(), who == expectedAccount else { return }
+        guard let inst = way.instances().first(where: { $0.id == instanceId }),
               let entry = buildSyncEntry(for: inst) else { return }
         await pushEntry(entry, expectedAccount: expectedAccount)
     }
 
     private func pushEntry(_ entry: LocalSyncEntry, expectedAccount: String) async {
-        guard !unsupported, enabled, NanoMuseCloud.isSignedIn, who == expectedAccount else { return }
-        let defaults = UserDefaults.standard
+        guard !retired, !unsupported, enabled, way.signedIn(), who == expectedAccount else { return }
         if defaults.string(forKey: Keys.hash(entry.syncId)) == entry.fingerprint { return }
         do {
-            let saved = try await NanoMuseCloud.putProvider(entry.syncId, payload: entry.payload, device: NanoMuseHub.shared.deviceId)
+            let saved = try await way.put(entry.syncId, entry.payload)
             guard who == expectedAccount, enabled else { return }
             let rev = Self.intValue(saved["rev"])
             let changed = (saved["changed"] as? Bool) ?? false
@@ -446,10 +486,9 @@ final class NanoMuseProviderSync: ObservableObject {
     }
 
     private func pushDeleted(instanceId: String, syncId: String, expectedAccount: String) async {
-        guard !unsupported, enabled, NanoMuseCloud.isSignedIn, who == expectedAccount else { return }
-        let defaults = UserDefaults.standard
+        guard !retired, !unsupported, enabled, way.signedIn(), who == expectedAccount else { return }
         do {
-            let saved = try await NanoMuseCloud.deleteSyncedProvider(syncId, device: NanoMuseHub.shared.deviceId)
+            let saved = try await way.delete(syncId)
             guard who == expectedAccount, enabled else { return }
             let rev = Self.intValue(saved["rev"])
             let changed = (saved["changed"] as? Bool) ?? false
@@ -479,7 +518,7 @@ final class NanoMuseProviderSync: ObservableObject {
 
     // MARK: - Local Extraction & Tracking
 
-    private struct LocalSyncEntry {
+    struct LocalSyncEntry {
         let instance: ProviderInstance
         let syncId: String
         let payload: [String: Any]
@@ -487,7 +526,6 @@ final class NanoMuseProviderSync: ObservableObject {
     }
 
     private func trackSyncId(_ syncId: String) {
-        let defaults = UserDefaults.standard
         var tracked = defaults.stringArray(forKey: Keys.trackedSyncIds) ?? []
         if !tracked.contains(syncId) {
             tracked.append(syncId)
@@ -496,14 +534,12 @@ final class NanoMuseProviderSync: ObservableObject {
     }
 
     private func rememberLink(syncId: String, instanceId: String) {
-        let defaults = UserDefaults.standard
         trackSyncId(syncId)
         defaults.set(instanceId, forKey: Keys.inst(syncId))
         defaults.set(syncId, forKey: Keys.sync(instanceId))
     }
 
     private func clearTrackingKeys() {
-        let defaults = UserDefaults.standard
         let tracked = defaults.stringArray(forKey: Keys.trackedSyncIds) ?? []
         for sid in tracked {
             defaults.removeObject(forKey: Keys.rev(sid))
@@ -511,10 +547,10 @@ final class NanoMuseProviderSync: ObservableObject {
         }
     }
 
-    private func collectSyncable() -> [LocalSyncEntry] {
+    func collectSyncable() -> [LocalSyncEntry] {
         var out: [LocalSyncEntry] = []
         var seen = Set<String>()
-        for inst in ProviderConfigStore.shared.config.instances {
+        for inst in way.instances() {
             guard let entry = buildSyncEntry(for: inst), !seen.contains(entry.syncId) else { continue }
             seen.insert(entry.syncId)
             out.append(entry)
@@ -538,7 +574,13 @@ final class NanoMuseProviderSync: ObservableObject {
         return Self.defaultBaseURLOf(inst.providerType)
     }
 
-    private func computeSyncId(for inst: ProviderInstance) -> String? {
+    /// The provider's name in the account's list, as it was linked or as every device computes it.
+    func record(of inst: ProviderInstance) -> String? {
+        let linked = defaults.string(forKey: Keys.sync(inst.id)) ?? ""
+        return linked.isEmpty ? computeSyncId(for: inst) : linked
+    }
+
+    func computeSyncId(for inst: ProviderInstance) -> String? {
         guard inst.credentialType == .apiKey else { return nil }
         guard inst.providerType != .kimiCode, inst.providerType != .antigravity, inst.providerType != .unsupported else { return nil }
         let baseURL = effectiveWireBaseURL(for: inst)
@@ -550,13 +592,13 @@ final class NanoMuseProviderSync: ObservableObject {
         return Self.canonicalSyncId(provider: slug, protocolName: proto, baseURL: baseURL, officialURLs: official)
     }
 
-    private func buildSyncEntry(for inst: ProviderInstance) -> LocalSyncEntry? {
-        if inst.id == NanoMuseCloud.instance?.id { return nil }
+    func buildSyncEntry(for inst: ProviderInstance) -> LocalSyncEntry? {
+        if inst.id == way.relay() { return nil }
         guard inst.credentialType == .apiKey else { return nil }
         guard inst.providerType != .kimiCode, inst.providerType != .antigravity, inst.providerType != .unsupported else { return nil }
         let baseURL = effectiveWireBaseURL(for: inst)
         guard !baseURL.isEmpty, !Self.isLoopbackURL(baseURL), !Self.hasUserinfo(baseURL) else { return nil }
-        let apiKey = (ProviderKeychainHelper.loadAPIKey(instanceId: inst.id) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = (way.key(inst.id) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if apiKey.isEmpty && !inst.allowsEmptyAPIKey { return nil }
         if apiKey.rangeOfCharacter(from: .whitespacesAndNewlines) != nil { return nil }
 
@@ -564,12 +606,12 @@ final class NanoMuseProviderSync: ObservableObject {
         let slug = vendor?.id ?? "custom"
         let official = [vendor?.baseURL, vendor?.baseURLGlobal].compactMap { $0 }.filter { !$0.isEmpty }
         let proto = Self.protocolOf(inst.providerType)
-        let savedSync = UserDefaults.standard.string(forKey: Keys.sync(inst.id))
+        let savedSync = defaults.string(forKey: Keys.sync(inst.id))
         let syncId = (savedSync?.isEmpty == false)
             ? savedSync!
             : Self.canonicalSyncId(provider: slug, protocolName: proto, baseURL: baseURL, officialURLs: official)
 
-        let entries = Self.syncableEntries(for: inst, entries: ProviderConfigStore.shared.entries(for: inst.id))
+        let entries = Self.syncableEntries(for: inst, entries: way.entries(inst.id))
         let customEntries = entries.filter(\.isCustom)
         var modelIds: [String] = []
         var seenModels = Set<String>()

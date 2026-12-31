@@ -18,22 +18,24 @@ struct NanoMuseFromDeviceCaption: View {
     /// `ChatMessage.nmWorkingDevice`: the sentence about the device at work on the conversation
     /// (`NanoMusePresence.sentence`), or nil.
     let working: String?
+    /// The message above it says all this itself, to VoiceOver (`NanoMuseSpeaker.from`).
+    let spoken: Bool
+    @ObservedObject private var voiceOver = NanoMuseVoiceOver.shared
 
-    init(_ device: String?, working: String? = nil) {
+    init(_ device: String?, working: String? = nil, spoken: Bool = false) {
         self.device = device
         self.working = working
+        self.spoken = spoken
     }
 
     var body: some View {
         if let device, !device.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(format: AppLocalized("From %@"), device))
-                    .accessibilityLabel(String(format: AppLocalized("From %@"), device))
-                if let working, !working.isEmpty {
-                    Text(working)
-                        .accessibilityLabel(working)
-                }
+                if let working, !working.isEmpty { Text(working) }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityHidden(spoken && voiceOver.running)
             .font(.system(size: FontSettings.shared.scaledMessage(11.5)))
             .foregroundStyle(ChatColors.secondaryText)
             .padding(.horizontal, 4)

@@ -80,6 +80,8 @@ class Hold:
     status: str = "on"  # on | off
     ts: float = field(default_factory=time.time)
     done_ts: float | None = None
+    # when the person last did something with it: they are still there
+    touched: float = field(default_factory=time.monotonic, repr=False)
     # set when the hold goes off; whoever waits on it wakes up
     released: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
@@ -125,10 +127,10 @@ class Holds:
     def get(self, hold_id: str) -> Hold | None:
         return self._holds.get(hold_id)
 
-    def current(self, thread: str, tool: str) -> Hold | None:
-        """The open hold for this chat and tool, if any."""
+    def current(self, thread: str | None, tool: str) -> Hold | None:
+        """The open hold for this chat and tool, if any; ``None`` asks for every chat."""
         for hold in self._holds.values():
-            if hold.open and hold.thread == thread and hold.tool == tool:
+            if hold.open and thread in (None, hold.thread) and hold.tool == tool:
                 return hold
         return None
 
@@ -137,7 +139,7 @@ class Holds:
             h for h in self._holds.values() if h.open and (thread is None or h.thread == thread)
         ]
 
-    def is_held(self, thread: str, tool: str) -> bool:
+    def is_held(self, thread: str | None, tool: str) -> bool:
         return self.current(thread, tool) is not None
 
     def view(self) -> list[dict[str, Any]]:
@@ -151,6 +153,12 @@ class Holds:
             return "main"
 
     # ------------------------------------------------------------------ changing
+    def touch(self, thread: str, tool: str) -> None:
+        """The person did something: the agent's hand-over waits its full time again."""
+        hold = self.current(thread, tool)
+        if hold is not None:
+            hold.touched = time.monotonic()
+
     def open(self, thread: str, tool: str, by: str = "user", reason: str = "") -> Hold:
         """Put a hold on: the person took over (``by="user"``) or the agent asked them to
         (``by="agent"``). A second call for the same chat and tool returns the open hold —
@@ -207,7 +215,7 @@ class Holds:
             self._holds.pop(hold.id, None)
 
     # ------------------------------------------------------------------ waiting
-    async def wait(self, thread: str, tool: str, timeout: float | None = None) -> bool:
+    async def wait(self, thread: str | None, tool: str, timeout: float | None = None) -> bool:
         """Block while a hold is on for this chat and tool. True when there was one (so the
         caller knows to look again), False when the way was clear. With a ``timeout`` the
         wait ends after that many seconds whether or not the hold is off."""
@@ -235,10 +243,18 @@ class Holds:
     ) -> bool:
         """The agent's own hand-over: a hold goes on (``by: agent``) and this waits for the
         person's Done. True when they finished, False when they did not come back in time
-        (the hold is taken off then, so the next action does not wait again)."""
+        (the hold is taken off then, so the next action does not wait again). In time means
+        since they last did something: a slow form is not taken out of their hands."""
         hold = self.open(thread, tool, by="agent", reason=reason)
+        hold.touched = time.monotonic()
         try:
-            await asyncio.wait_for(hold.released.wait(), timeout)
+            while hold.open:
+                left = hold.touched + timeout - time.monotonic()
+                try:
+                    await asyncio.wait_for(hold.released.wait(), max(left, 0))
+                except TimeoutError:
+                    if hold.touched + timeout <= time.monotonic():
+                        raise
         except TimeoutError:
             if hold.open:
                 hold.status = "off"

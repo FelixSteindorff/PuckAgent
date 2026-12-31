@@ -36,9 +36,6 @@ ALLOWED_IDENTIFIERS=
 ALLOWANCE_CNY=10
 INVITE_BONUS_CNY=5
 OWN_KEY_DOCS=https://nanomuse.cn/own-key
-# what "Help improve nanoMuse's AI models" starts as for new accounts (1 = on
-# until turned off under Settings → Data controls); say it in PRIVACY_URL
-IMPROVE_DEFAULT=1
 PRIVACY_URL=https://nanomuse.cn/privacy/
 DAY_OFFSET_H=8
 USD_CNY=7.1

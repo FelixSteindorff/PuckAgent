@@ -22,6 +22,7 @@ from nanomuse.server import create_app
 from nanomuse.server.events import Timeline
 from nanomuse.server.service import MuseService, _parse_ideas
 from nanomuse.server.webui import current_thread
+from tests.noted import words
 
 
 def tc(name: str, **args: Any) -> ToolCall:
@@ -275,105 +276,43 @@ def test_approval_card_flow(server, settings: Settings):
     assert client.get("/api/state").json()["pending_approvals"][0]["id"] == card["id"]
 
     assert card["purpose"] == "run echo"
-    assert card["grant_key"] == "shell:echo" or card["grant_key"] == "shell"
-    assert "session" in card["grant_options"]
+    assert card["kind"] == "command" and card["covers"] == "task"
 
-    r = client.post(f"/api/approvals/{card['id']}", json={"approved": True, "scope": "session"})
+    # what an earlier client says about how long changes nothing
+    r = client.post(f"/api/approvals/{card['id']}", json={"approved": True, "scope": "always"})
     assert r.status_code == 200
     wait_for(lambda: [e for e in events_of(client, kind="approval") if e["status"] == "approved"])
     tool = wait_for(lambda: [e for e in events_of(client, kind="tool") if e["status"] == "ok"])[0]
     assert "approved-run" in tool["output"]
-    grants = client.get("/api/activity").json()["grants"]
-    assert [g["scope"] for g in grants] == ["session"] and grants[0]["tool"] == "shell"
+    assert client.get("/api/activity").json()["grants"] == []
     # deciding twice is rejected
     assert client.post(f"/api/approvals/{card['id']}", json={"approved": False}).status_code == 404
-    # revoke one permission, then reset everything
-    assert client.delete(f"/api/approvals/grants/{grants[0]['key']}").status_code == 200
-    assert client.delete(f"/api/approvals/grants/{grants[0]['key']}").status_code == 404
-    assert client.get("/api/activity").json()["grants"] == []
+    assert client.delete("/api/approvals/grants/shell").status_code == 404
     assert client.delete("/api/approvals").status_code == 200
 
 
-@pytest.mark.parametrize("mode", ["unattended", "unattended_local"])
-def test_unattended_saves_mode_and_only_runs_newly_permitted_steps(server, settings, mode):
-    from nanomuse.config import apply_app_settings, load_app_settings
-
+def test_a_reply_names_the_pictures_that_may_load_by_themselves(server):
     client, service, llm = server
-    llm.script.extend(
-        [
-            LLMResponse(tool_calls=[tc("shell", command="echo pending")]),
-            LLMResponse(content="First step stopped."),
-            LLMResponse(tool_calls=[tc("shell", command="echo new")]),
-            LLMResponse(content="Finished the second request."),
-        ]
-    )
-    client.post("/api/threads/main/send", json={"text": "run one command"})
-    wait_for(lambda: events_of(client, kind="approval"))
-    assert client.put("/api/settings", json={"sentinel_mode": mode}).status_code == 200
-    assert service.ui.unattended
-    wait_for(lambda: events_of(client, kind="approval")[0]["status"] == "denied")
-    wait_for(lambda: not service.threads["main"].busy)
-    client.post("/api/threads/main/send", json={"text": "run another command"})
-    wait_for(lambda: len(events_of(client, kind="tool")) == 2)
-    wait_for(lambda: not service.threads["main"].busy)
-    assert len(events_of(client, kind="approval")) == 1
-    tools = events_of(client, kind="tool")
-    assert [e["status"] for e in tools] == [
-        "blocked",
-        "ok" if mode == "unattended_local" else "blocked",
+    cat, secret = "https://pics.example/cat.jpg", "https://evil.example/x.png?d=my-diary"
+    text = f"![A cat]({cat}) ![Another]({secret})"
+    llm.script = [
+        LLMResponse(tool_calls=[tc("feed_post", title="Cats", body=text)]),
+        LLMResponse(content=text),
+        LLMResponse(content=f"![Another]({secret})"),
     ]
-    if mode == "unattended_local":
-        assert "new" in tools[-1]["output"]
-    assert not any(m["category"] == "approval_feedback" for m in client.get("/api/memory").json())
-    fresh = Settings()
-    apply_app_settings(fresh, load_app_settings(settings.data_dir))
-    assert fresh.sentinel.mode == mode
-
-
-@pytest.mark.parametrize("mode", ["unattended", "unattended_local"])
-def test_unattended_skips_protected_write_and_question_without_cards(server, tmp_path, mode):
-    from nanomuse.tools.files import Files
-
-    client, service, llm = server
-    extra = tmp_path / "extra"
-    extra.mkdir()
-    destination = extra / "draft.txt"
-    files = service.app.tools.get("files")
-    assert isinstance(files, Files)
-    files.extra_roots.append(extra)
-    client.put("/api/settings", json={"sentinel_mode": mode}).raise_for_status()
-    llm.script.extend(
-        [
-            LLMResponse(
-                tool_calls=[tc("files", action="write", path=str(destination), content="draft")]
-            ),
-            LLMResponse(tool_calls=[tc("ask_user", question="Which city?")]),
-            LLMResponse(content="Skipped the protected write."),
-        ]
-    )
-    client.post("/api/threads/main/send", json={"text": "Save my draft"})
+    client.post("/api/threads/main/send", json={"text": f"Show me {cat}"})
     wait_idle(service)
-    assert not destination.exists()
-    assert not events_of(client, kind="approval")
-    assert not events_of(client, kind="question")
-    assert not service.ui.pending_questions and not service.app.sentinel.active_grants()
-    assert any(e["status"] == "blocked" for e in events_of(client, kind="tool"))
-
-
-def test_unattended_closes_a_pending_question(server):
-    client, service, llm = server
-    llm.script.extend(
-        [
-            LLMResponse(tool_calls=[tc("ask_user", question="Which city?")]),
-            LLMResponse(content="No destination selected."),
-        ]
-    )
-    client.post("/api/threads/main/send", json={"text": "Plan a trip"})
-    wait_for(lambda: events_of(client, kind="question"))
-    client.put("/api/settings", json={"sentinel_mode": "unattended_local"}).raise_for_status()
+    client.post("/api/threads/main/send", json={"text": "And the other"})
     wait_idle(service)
-    assert events_of(client, kind="question")[0]["status"] == "expired"
-    assert not service.ui.pending_questions
+    first, second = events_of(client, kind="assistant")[-2:]
+    assert first["pictures"] == [cat]
+    assert "pictures" not in second
+    post = next(p for p in client.get("/api/feed/posts").json()["posts"] if p["title"] == "Cats")
+    assert post["pictures"] == [cat]
+    # a reply that is completed later is looked at again, and another chat has seen nothing
+    service.ui.patch("main", second["id"], text=text)
+    assert events_of(client, kind="assistant")[-1]["pictures"] == [cat]
+    assert service.ui.pictures("other", text) == []
 
 
 def test_denied_approval_blocks_tool(server):
@@ -470,7 +409,9 @@ def test_feed_posts_written_for_the_user(server):
     client, service, llm = server
     r = client.get("/api/feed/posts")
     # The daily routine and local chat follow-ups are available without configuration.
-    assert r.json() == {
+    first = r.json()
+    assert first.pop("discovery")["enabled"] is True
+    assert first == {
         "revision": service.feed_revision(service.feed_posts()),
         "chat_followups": True,
         "on_change": True,
@@ -479,6 +420,7 @@ def test_feed_posts_written_for_the_user(server):
         "generated_at": None,
         "posts": [],
         "daily": True,
+        "discover": True,
         "time": "08:00",
     }
     assert not service.feed_posts_due()  # nothing known yet, nothing to write from
@@ -514,6 +456,15 @@ def test_feed_posts_written_for_the_user(server):
     assert len(again["posts"]) == 2  # nothing parsable → nothing added
 
     post_id = data["posts"][1]["id"]
+    like = f"/api/feed/posts/{post_id}/liked"
+    for liked in (True, False):
+        assert client.put(like, json={"liked": liked}).status_code == 200
+        shown = {
+            p["id"]: p.get("liked", False) for p in client.get("/api/feed/posts").json()["posts"]
+        }
+        assert shown == {data["posts"][0]["id"]: False, post_id: liked}
+    assert client.put("/api/feed/posts/none/liked", json={"liked": True}).status_code == 404
+    assert client.put(like, json={}).status_code == 422
     assert client.delete(f"/api/feed/posts/{post_id}").status_code == 200
     assert client.delete(f"/api/feed/posts/{post_id}").status_code == 404
     assert [p["title"] for p in client.get("/api/feed/posts").json()["posts"]] == [
@@ -683,7 +634,7 @@ def test_messages_sent_while_busy_are_folded_into_the_run(server):
     wait_for(
         lambda: [e for e in events_of(client, kind="assistant") if e["text"] == "second reply"]
     )
-    user_msgs = [m.content for m in llm.calls[1]["messages"] if m.role.value == "user"]
+    user_msgs = [words(m) for m in llm.calls[1]["messages"] if m.role.value == "user"]
     assert "also do task two" in user_msgs, (
         "queued message should be visible to the model in the same run"
     )
@@ -706,6 +657,31 @@ def test_websocket_hello_and_live_events(server):
             if msg["kind"] == "event" and msg["event"]["type"] in ("user", "assistant"):
                 seen.append(msg["event"]["text"])
         assert seen == ["hello over ws", "ws reply"]
+
+
+@pytest.mark.parametrize("path", ["/ws", "/ws?token=old"])
+async def test_who_leaves_before_signing_in_is_no_error(server, path):
+    """The client is gone when the socket is refused: nothing for the log."""
+    client, _, _ = server
+    frames = iter([{"type": "websocket.connect"}, {"type": "websocket.disconnect", "code": 1006}])
+
+    async def receive():
+        return next(frames)
+
+    async def send(message):
+        if message["type"] != "websocket.accept":
+            raise OSError("gone")
+
+    path, _, query = path.partition("?")
+    scope = {
+        "type": "websocket",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": query.encode(),
+        "headers": [],
+        "subprotocols": [],
+    }
+    await client.app(scope, receive, send)
 
 
 def test_send_carries_the_clients_language(server):
@@ -823,7 +799,7 @@ def test_cloud_turn_queued_behind_gated_turn_stays_separate(server, settings, mo
     wait_idle(service)
 
     assert len(own.calls) == 1 and len(cloud.calls) == 1
-    assert [m.content for m in cloud.calls[0]["messages"] if m.role.value == "user"][-1] == "second"
+    assert [words(m) for m in cloud.calls[0]["messages"] if m.role.value == "user"][-1] == "second"
     wait_for(lambda: cloud.closed)
     replies = events_of(client, kind="assistant")
     assert [(r["text"], r.get("model_used")) for r in replies[-2:]] == [
@@ -1724,7 +1700,7 @@ def test_llm_models_live_then_catalogue(server, monkeypatch):
     fallback = client.post(
         "/api/llm/models", json={"preset": "kimi", "base_url": "https://dead.example.com/v1"}
     ).json()
-    assert fallback["source"] == "catalogue" and "kimi-k2.6" in fallback["models"]
+    assert fallback["source"] == "catalogue" and "kimi-k3" in fallback["models"]
     assert fallback["error"] == "ConnectError"
     # a preset alone asks the preset's endpoint; a 404 there means the catalogue
     glm = client.post("/api/llm/models", json={"preset": "glm"}).json()
@@ -2838,6 +2814,15 @@ def test_reminders_fire_in_their_chat_and_are_pushed_once(server, monkeypatch):
     said = events_of(client, "main", "assistant")[-1]
     assert said["about"] == "Routine: summarise unread email" and said["final"] is True
     assert pushed[-1]["title"] == "summarise unread email"
+    asked = [m for m in llm.calls[-1]["messages"] if m.role == "user"][-1].content
+    assert "their own request says that some runs need no message" in asked
+
+    # the task itself may ask for silence on some days: nothing is sent then
+    count = len(pushed)
+    llm.script.append(LLMResponse(content="[quiet] Nothing unread."))
+    assert client.post(f"/api/reminders/{routine['id']}/fire").status_code == 200
+    wait_idle(service, "main")
+    assert events_of(client, "main", "assistant")[-1]["quiet"] is True and len(pushed) == count
 
     # cancel from the app: gone from Upcoming, 404/409 afterwards
     assert client.delete(f"/api/reminders/{routine['id']}").json()["status"] == "cancelled"
@@ -3078,7 +3063,8 @@ def test_cards_and_background_results_reach_the_phone(server, monkeypatch):
         lambda: [e for e in events_of(client, kind="approval") if e["status"] == "pending"]
     )[0]
     assert pushed and pushed[-1]["kind"] == "approval"
-    assert pushed[-1]["title"].endswith("needs your approval") and pushed[-1]["badge"] == 1
+    assert pushed[-1]["title"] == "Run a command?" and pushed[-1]["badge"] == 1
+    assert pushed[-1]["card"] == card["id"] and pushed[-1]["form"] == "open"
     assert pushed[-1]["tag"] == f"approval-{card['id']}" and pushed[-1]["url"] == "/"
     client.post(f"/api/approvals/{card['id']}", json={"approved": True})
     wait_idle(service)
@@ -3147,6 +3133,7 @@ def test_browser_frames_make_one_live_card_per_run(server):
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
     assert r.content == b"\xff\xd8two"
     assert client.get("/api/browser/main/frames/f_nope.jpg").status_code == 404
+    assert "no-store" in r.headers["cache-control"]
 
     ui.end_run("main")
     assert events_of(client, kind="browser")[0]["status"] == "done"
@@ -3270,7 +3257,7 @@ async def test_browser_tool_reports_frames_and_user_takeover(
         await tool.user_action("type", "main", text="alice")
         result = await tool.execute(action="extract")
         assert "the user took over the browser" in result.output
-        assert "typed 5 characters" in result.output and "clicked at" in result.output
+        assert "typed into the page" in result.output and "clicked at" in result.output
         # reported once
         result = await tool.execute(action="extract")
         assert "took over" not in result.output
@@ -3310,9 +3297,11 @@ def test_calendar_feed_from_the_app(server, settings: Settings, tmp_path: Path):
     assert cal["configured"] and [e["summary"] for e in cal["events"]] == ["Team offsite"]
     assert cal["events"][0]["all_day"] is True
 
-    # the agent sees today's events in its system prompt
-    prompt = service.threads["main"].agent.build_system_prompt("hi")
-    assert "## Calendar" in prompt and "Team offsite" in prompt and "(today)" in prompt
+    # the agent sees today's events with a message, and how to read them in its system prompt
+    agent = service.threads["main"].agent
+    prompt, events = agent.build_system_prompt(), agent.calendar_status() or ""
+    assert "## Calendar" in prompt and "Team offsite" not in prompt
+    assert "Team offsite" in events and "(today)" in events
 
     assert client.post("/api/connections/calendar/test").json()["ok"] is True
     r = client.put("/api/connections/calendar", json={"day_start": "08:30", "day_end": "17:00"})
@@ -4575,3 +4564,23 @@ def test_watch_trigger_and_further_mailboxes(server, settings: Settings, monkeyp
     client.delete(f"{url}/Home").raise_for_status()
     assert client.delete(f"{url}/Work").json()["more"] == []
     assert "read_emails" not in service.app.tools
+
+
+async def test_a_question_left_from_before_a_restart_has_expired(settings: Settings):
+    """Nobody listens to it any more: no device shows it as open, and a yes to it is refused."""
+    service = MuseService(settings, llm=MockLLM([]))
+    card = service.ui.emit(
+        {
+            "type": "approval",
+            "thread": "main",
+            "tool": "shell",
+            "summary": "x",
+            "status": "pending",
+        }
+    )
+    service.threads["main"].timeline.flush_sync()
+    again = MuseService(settings, llm=MockLLM([]))
+    [left] = [e for e in again.threads["main"].timeline.events if e["id"] == card["id"]]
+    assert left["status"] == "expired"
+    assert again.state()["pending_approvals"] == []
+    assert again.tasks.view()["waiting"] == []

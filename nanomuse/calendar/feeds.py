@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from nanomuse.config import CalendarSettings
     from nanomuse.vault import CredentialVault
 
+READ_LIMIT_S = 300.0  # for one calendar in all: a server may send a little at a time for ever
 MAX_FEED_BYTES = 8 * 1024 * 1024
 
 
@@ -203,7 +204,8 @@ class CalendarFeeds:
                 try:
                     url = self._url(feed.url)
                     account = next((a for a in self.accounts() if a.name == feed.name), None)
-                    text = await (account.read() if account else self._read(url))
+                    async with asyncio.timeout(READ_LIMIT_S):
+                        text = await (account.read() if account else self._read(url))
                     if "BEGIN:VCALENDAR" not in text[:2000]:
                         raise ValueError("not an iCalendar file (no BEGIN:VCALENDAR)")
                     state.events = parse_ics(text, self.tz, calendar=feed.name)

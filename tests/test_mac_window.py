@@ -19,7 +19,8 @@ import pytest
 from nanomuse.computer import mac_window as mw
 from nanomuse.computer import operator as op
 from nanomuse.computer.link import ComputerLink
-from nanomuse.config import GUISettings, HandsSettings, Settings
+from nanomuse.config import GUISettings, HandsSettings, SentinelRule, Settings
+from nanomuse.permissions import Kind
 from nanomuse.phone.link import DeviceError
 from nanomuse.sentinel import AuditLog, Sentinel
 from nanomuse.tools.computer import ComputerAct, ComputerScreen
@@ -608,12 +609,10 @@ class AskingUI(AutoApproveUI):
         return self.answers.pop(0) if self.answers else ApprovalDecision(approved=True)
 
 
-async def test_the_first_action_in_an_application_asks(settings: Settings, fake_screen) -> None:
+async def test_the_first_action_on_the_screen_asks(settings: Settings, fake_screen) -> None:
     ui = AskingUI(
         [
-            ApprovalDecision(approved=True, scope="conversation"),
-            ApprovalDecision(approved=False, reason="not that one"),
-            ApprovalDecision(approved=True, scope="always"),
+            ApprovalDecision(approved=True),
         ]
     )
     sentinel = Sentinel(settings.sentinel, AuditLog(settings.data_dir / "audit.jsonl"), ui)
@@ -633,35 +632,28 @@ async def test_the_first_action_in_an_application_asks(settings: Settings, fake_
         r = await act.execute(action="click", x=10, y=10, label="File")
         assert r.ok
         assert ui.asked[0].summary == "Let Nova use Firefox?"
-        assert ui.asked[0].grant_key == "computer_app:firefox"
-        assert ui.asked[0].grant_options == ["once", "conversation", "always"]
-        # covered for the conversation: no second ask
+        assert ui.asked[0].kind == Kind.SCREEN and ui.asked[0].covers == "task"
         r = await act.execute(action="type", text="hello")
         assert r.ok and len(ui.asked) == 1
-        # another application: asked again; a refusal ends the action with a plain reason
+        # another application belongs to the same yes, unless a rule keeps it apart
         fake_screen[0]["app"], fake_screen[0]["app_name"] = "org.gimp", "GIMP"
         await link.screen()
         r = await act.execute(action="click", x=10, y=10, label="Filters")
-        assert not r.ok and "did not allow the hands in GIMP" in (r.error or "")
-        assert ui.asked[1].summary == "Let Nova use GIMP?"
-        # "always" lands in the grant store under computer_app:<id>, where Permissions lists it
-        r = await act.execute(action="click", x=10, y=10, label="Filters")
-        assert r.ok and len(ui.asked) == 3
-        keys = {g.key for g in sentinel.active_grants()}
-        assert "computer_app:org.gimp" in keys and "computer_app:firefox" in keys
-        assert sentinel.revoke("computer_app:org.gimp")
-        # open_app asks for the application being opened; wait asks nobody
-        r = await act.execute(action="open_app", app="Calculator")
-        assert r.ok and ui.asked[-1].summary == "Let Nova use Calculator?"
-        n = len(ui.asked)
-        r = await act.execute(action="wait", seconds=0.2)
-        assert r.ok and len(ui.asked) == n
+        assert r.ok and len(ui.asked) == 1
+        sentinel.settings.rules = [
+            SentinelRule(tool="computer_app", match={"app": "org.bank"}, action="deny")
+        ]
+        fake_screen[0]["app"], fake_screen[0]["app_name"] = "org.bank", "Bank"
+        await link.screen()
+        r = await act.execute(action="click", x=10, y=10, label="Balance")
+        assert not r.ok and "did not allow the hands in Bank" in (r.error or "")
+        assert not sentinel.active_grants()
     finally:
         sentinel.end_task(token)
     # auto mode asks nobody
     settings.sentinel.mode = "auto"
     assert await sentinel.allow_app("com.apple.Safari", "Safari") is True
-    assert len(ui.asked) == n
+    assert len(ui.asked) == 1
 
 
 def _crc_png(width: int, height: int) -> bytes:  # a second PNG writer keeps the helper honest

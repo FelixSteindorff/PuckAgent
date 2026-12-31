@@ -28,12 +28,13 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from nanomuse import __version__
+from nanomuse import apart, release
 from nanomuse.computer.screen import BlackScreen, take_screenshot
 from nanomuse.stdio import decode_output
 from nanomuse.tools.base import number_arg
 from nanomuse.tools.files import refuses_windows_path
 from nanomuse.tools.shell import kill_tree, scrubbed_env
+from nanomuse.workspace import open_checked, write_inside
 
 OUTPUT_LIMIT = 200_000
 FILE_LIMIT = 8 * 1024 * 1024  # base64 inside one hub frame
@@ -60,6 +61,18 @@ def expand(path: str | None) -> Path:
     return Path(expanded).resolve()
 
 
+def expand_open(path: str | None) -> Path:
+    """The same for a file or folder another device looks into: not one of Puck's own, where
+    the commands of the agent are kept from those too."""
+    p = expand(path or apart.open_folder())
+    if apart.on():
+        # judged and opened by where it leads now; a link put there later is not followed
+        p = p.resolve()
+    if apart.closed(p):
+        raise ActionError("forbidden", f"{p} is not open to other devices, the workspace is")
+    return p
+
+
 def shell_name() -> str:
     if os.name == "nt":
         return os.environ.get("COMSPEC", "cmd.exe")
@@ -77,7 +90,9 @@ def info(extra_actions: tuple[str, ...] = (), *, operable: bool = True) -> dict[
         "os": platform.system(),
         "os_version": platform.release(),
         "arch": platform.machine(),
-        "runtime": __version__,
+        "runtime": release.ID,
+        # the newest build for each kind of device, so that an older one can say it is
+        "release": release.view(),
         "actions": [*ACTIONS, *extra_actions] if operable else ["info"],
     }
     if operable:
@@ -101,7 +116,18 @@ def _text(b: bytes) -> str:
     return s
 
 
-def shell(command: str, cwd: str | None = None, timeout: Any = 120) -> dict[str, Any]:
+def shell(
+    command: str,
+    cwd: str | None = None,
+    timeout: Any = 120,
+    *,
+    argv: list[str] | None = None,
+    env: dict[str, str] | None = None,
+    pass_fds: tuple[int, ...] = (),
+) -> dict[str, Any]:
+    """Run a command line. ``argv`` is the same command already put into a box
+    (:mod:`nanomuse.helper.box`), ``env`` what it may see and ``pass_fds`` what the box
+    reports to."""
     if not command or not command.strip():
         raise ActionError("usage", "a command is required")
     timeout = number_arg(timeout, 120, 1.0, SHELL_TIMEOUT_MAX)
@@ -109,14 +135,15 @@ def shell(command: str, cwd: str | None = None, timeout: Any = 120) -> dict[str,
     timed_out = False
     try:
         proc = subprocess.Popen(
-            command,
-            shell=True,
+            argv or (apart.wrap(["/bin/sh", "-c", command]) if apart.on() else command),
+            shell=argv is None and not apart.on(),
             cwd=str(expand(cwd)) if cwd else None,
-            env=scrubbed_env(),
+            env=scrubbed_env() if env is None else env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=os.name != "nt",
+            pass_fds=pass_fds,
         )
     except (OSError, ValueError) as exc:
         return {
@@ -155,7 +182,7 @@ FILES_MAX = 2000
 
 
 def files(path: str | None = None) -> dict[str, Any]:
-    p = expand(path)
+    p = expand_open(path)
     if not p.exists():
         raise ActionError("not_found", f"{p} does not exist")
     if p.is_file():
@@ -178,7 +205,7 @@ def files(path: str | None = None) -> dict[str, Any]:
 
 
 def file_get(path: str) -> dict[str, Any]:
-    p = expand(path)
+    p = expand_open(path)
     if not p.is_file():
         raise ActionError("not_found", f"{p} is not a file")
     size = p.stat().st_size
@@ -186,17 +213,22 @@ def file_get(path: str) -> dict[str, Any]:
         raise ActionError(
             "too_large", f"{p.name} is {size} bytes; the limit over the hub is {FILE_LIMIT}"
         )
+    try:
+        with open_checked(p) as file:
+            data = file.read(FILE_LIMIT)
+    except OSError as exc:
+        raise ActionError("not_found", f"{p.name} could not be read") from exc
     return {
         "path": str(p),
         "name": p.name,
-        "bytes": size,
+        "bytes": len(data),
         "mime": mimetypes.guess_type(p.name)[0] or "application/octet-stream",
-        "data": base64.b64encode(p.read_bytes()).decode(),
+        "data": base64.b64encode(data).decode(),
     }
 
 
 def file_put(path: str, data: str, force: bool = False) -> dict[str, Any]:
-    p = expand(path)
+    p = expand_open(path)
     try:
         raw = base64.b64decode(data or "", validate=True)
     except (ValueError, binascii.Error) as exc:
@@ -209,6 +241,12 @@ def file_put(path: str, data: str, force: bool = False) -> dict[str, Any]:
         raise ActionError("is_dir", f"{p} is a folder")
     if p.exists() and not force:
         raise ActionError("exists", f"{p} already exists; force replaces it")
+    if apart.on():
+        try:
+            write_inside(Path(p.anchor), p, raw)
+        except OSError as exc:
+            raise ActionError("forbidden", f"{p.name} could not be written") from exc
+        return {"path": str(p), "bytes": len(raw)}
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f".{p.name}.{uuid.uuid4().hex[:8]}.nanomuse-part")
     try:

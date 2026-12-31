@@ -24,7 +24,7 @@ const LIVE_POLL_MS = 1000;
  * hands the page to you itself ("Your turn — sign in to Gmail") the same controls are on
  * and the same Done gives it back.
  */
-export function BrowserViewer({ thread, eventId, onClose }: { thread: string; eventId: string; onClose: () => void }) {
+export function BrowserViewer({ thread, eventId, onClose, onPage }: { thread: string; eventId: string; onClose: () => void; onPage: () => void }) {
   const { state, toast } = useStore();
   const t = useT();
   const event = (state.events[thread] ?? []).find((e) => e.id === eventId) as BrowserEvent | undefined;
@@ -285,6 +285,9 @@ export function BrowserViewer({ thread, eventId, onClose }: { thread: string; ev
         )
       }
     >
+      <button type="button" onClick={onPage} className="mb-2 rounded-full bg-surface-2 px-3.5 py-2 text-[13px] font-medium">
+        {t("Use it as text and controls")}
+      </button>
       {hold && hold.by === "agent" && (
         <div className="mb-2">
           <HoldStrip hold={hold} compact />

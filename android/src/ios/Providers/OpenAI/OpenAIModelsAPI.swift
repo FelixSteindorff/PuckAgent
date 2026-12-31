@@ -73,7 +73,7 @@ enum OpenAIModelsAPI {
             request.setValue(accountId, forHTTPHeaderField: "Chatgpt-Account-Id")
         }
         do {
-            let (data, response) = try await NanoMuseProxy.session.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                let rows = json["models"] as? [[String: Any]] {
@@ -103,7 +103,7 @@ enum OpenAIModelsAPI {
     }
 
     private static func performFetch(_ request: URLRequest, filterOpenAIOnly: Bool = true) async throws -> [LLMModel] {
-        let (data, response) = try await NanoMuseProxy.session.data(for: request) // nanoMuse: Settings → Network
+        let (data, response) = try await URLSession.shared.data(for: request)
         let http = response as? HTTPURLResponse
         let statusCode = http?.statusCode ?? -1
 

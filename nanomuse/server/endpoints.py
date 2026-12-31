@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from nanomuse.server.connections import Connections
 
 #: the slots an endpoint can serve, in the order of the Models contract
-SLOTS: tuple[str, ...] = ("chat", "hands", "image", "video")
+SLOTS: tuple[str, ...] = ("chat", "hands", "image", "video", "listen", "speak")
 #: how many model ids a person may type for one endpoint, and how long each may be
 MAX_TYPED_MODELS = 40
 MAX_MODEL_ID = 120
@@ -161,7 +161,7 @@ class Endpoints:
             used.append("chat")
         if s.gui.model and self._same(s.gui.endpoint, row["base_url"]):
             used.append("hands")
-        for slot in ("image", "video"):
+        for slot in ("image", "video", "listen", "speak"):
             media = getattr(s, slot)
             if media.configured and self._same(media.endpoint, row["base_url"]):
                 used.append(slot)
@@ -277,22 +277,35 @@ class Endpoints:
             raise ValueError(_unlisted_sentence(error))
         return models
 
-    async def add(self, body: dict[str, Any]) -> dict[str, Any]:
+    async def add(
+        self,
+        body: dict[str, Any],
+        *,
+        models: list[str] | None = None,
+        about: dict[str, list[str]] | None = None,
+    ) -> dict[str, Any]:
         """A new endpoint: ``base_url`` (required), ``label`` (the host when empty),
         ``api_key`` (into the vault; empty for a server that wants none), ``models`` (typed
         ids; the endpoint's own list is added after them). An address another endpoint
-        already has is refused."""
+        already has is refused. ``models`` when the endpoint has been asked already, and
+        ``about``, what it says they are good for (:mod:`nanomuse.llm.abilities`)."""
         async with self._lock:
-            return await self._add(body)
+            return await self._add(body, models, about)
 
-    async def _add(self, body: dict[str, Any]) -> dict[str, Any]:
+    async def _add(
+        self,
+        body: dict[str, Any],
+        models: list[str] | None = None,
+        about: dict[str, list[str]] | None = None,
+    ) -> dict[str, Any]:
         base_url = self._check_url(str(body.get("base_url") or ""))
         self._check_unique(base_url)
         key = str(body.get("api_key") or "").strip()
         if key and re.search(r"\s", key):
             raise ValueError("a key has no spaces in it")
-        typed = typed_model_ids(body.get("models"))
-        models = await self._models_for(base_url, key, typed)
+        if models is None:
+            typed = typed_model_ids(body.get("models"))
+            models = await self._models_for(base_url, key, typed)
         endpoint_id = self._new_id()
         row: dict[str, Any] = {
             "id": endpoint_id,
@@ -302,6 +315,10 @@ class Endpoints:
             "models": models,
             "at": int(time.time()),
         }
+        if about:
+            row["about"] = about
+        if typed := typed_model_ids(body.get("models")):
+            row["typed"] = typed  # a list read later does not take these away
         if key:
             name = key_name(endpoint_id)
             self.conn.vault.set(name, key)
@@ -346,6 +363,8 @@ class Endpoints:
             changed["api_key"] = ""
             rekeyed = True
         typed = typed_model_ids(body.get("models")) if body.get("models") is not None else []
+        if typed:
+            changed["typed"] = typed
         if typed or moved or rekeyed:
             key = self.conn.vault.resolve(changed["api_key"] or "", strict=False)
             if self.conn.vault.has_placeholders(key):
@@ -357,13 +376,24 @@ class Endpoints:
                 if not kept:
                     raise
                 changed["models"] = kept
-        used = self.slots_of(endpoint_id)
+        used, recall = self.slots_of(endpoint_id), self._recalls(row)
         self._write([changed if r.get("id") == endpoint_id else r for r in self.rows()])
         if moved or rekeyed:
-            for slot in used:
-                self._follow(slot, endpoint_id)
+            self._follow_all(used, recall, endpoint_id)
         self.conn._publish()
         return self._one(endpoint_id)
+
+    def _recalls(self, row: dict[str, Any] | None) -> bool:
+        """Whether recall by meaning sends its texts to the endpoint."""
+        address = self.conn.settings.memory.embedding_base_url
+        return row is not None and self._same(address, row.get("base_url"))
+
+    def _follow_all(self, slots: list[str], recall: bool, endpoint_id: str) -> None:
+        for slot in slots:
+            self._follow(slot, endpoint_id)
+        if recall:
+            self.conn.set_embeddings({"endpoint": endpoint_id})
+        self.conn.svc.swap_background_llm()
 
     def _follow(self, slot: str, endpoint_id: str) -> None:
         """A slot that used the endpoint takes its new address or key."""
@@ -393,8 +423,13 @@ class Endpoints:
                 self.conn.set_media(
                     slot, {"provider": "", "model": "", "base_url": "", "api_key": ""}
                 )
+        own = "{{vault:" + key_name(endpoint_id) + "}}"
+        if self._recalls(row) and self.conn.settings.memory.embedding_api_key == own:
+            # without its key it would only fail; and the texts go nowhere that nobody chose
+            self.conn.set_embeddings({"mode": "off", "model": "", "base_url": "", "api_key": ""})
         self.conn.vault.delete(key_name(endpoint_id))
         self._write([r for r in self.rows() if r.get("id") != endpoint_id])
+        self.conn.svc.swap_background_llm()
         self.conn._publish()
         return True
 
@@ -419,6 +454,7 @@ class Endpoints:
         row = dict(found or {"id": self._new_id(), "at": int(time.time()), "api_key": ""})
         endpoint_id = str(row["id"])
         used = self.slots_of(endpoint_id) if found else []
+        recall = self._recalls(found)
         name = key_name(endpoint_id)
         if api_key:
             self.conn.vault.set(name, api_key)
@@ -437,8 +473,7 @@ class Endpoints:
             self._write([row if r.get("id") == endpoint_id else r for r in self.rows()])
         else:
             self._write([*self.rows(), row])
-        for slot in used:
-            self._follow(slot, endpoint_id)
+        self._follow_all(used, recall, endpoint_id)
         self.conn._publish()
         return endpoint_id
 

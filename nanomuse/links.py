@@ -110,6 +110,27 @@ def find_links(text: str, *, bare: bool = False) -> list[str]:
     return [url for url in found if url]
 
 
+#: a backslash before a sign is Markdown's way to write the sign itself
+_ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
+
+
+def as_markdown(text: str) -> str:
+    """``text`` with its entities and escaped signs turned into the signs themselves, the way
+    Markdown reads it."""
+    return _ESCAPED.sub(r"\1", html.unescape(text))
+
+
+def known_pictures(text: str, knows: Callable[[str], bool]) -> list[str]:
+    """The addresses in ``text`` an app may load a picture from by itself: those ``knows`` takes.
+    A picture loads as soon as somebody looks at it, so an address the model wrote could carry
+    out what it knows. In one spelling, for the app to compare with what it would request."""
+    if "![" not in text:
+        return []
+    links = find_links(as_markdown(text))
+    found = (canonical(url) for url in links if knows(url))
+    return list(dict.fromkeys(url for url in found if url))
+
+
 def page_links(page: str, base: str) -> list[str]:
     """The absolute addresses an HTML page links to."""
     from bs4 import BeautifulSoup, SoupStrainer
@@ -153,9 +174,14 @@ class SeenLinks:
         old = (datetime.now(UTC) - timedelta(days=KEEP_DAYS)).isoformat()
         self._conn.execute("DELETE FROM seen WHERE at < ?", (old,))
         self._conn.commit()
+        self._full: set[str] = set()
 
     def close(self) -> None:
         self._conn.close()
+
+    def freeze(self, conversation: str) -> None:
+        """Take no further address for ``conversation`` in this run of the app."""
+        self._full.add(conversation)
 
     @staticmethod
     def _digest(address: str) -> str:
@@ -167,6 +193,8 @@ class SeenLinks:
         """Remember ``links`` for ``conversation``; how many were taken. An address that also
         stands in ``args``, the call's own arguments, is the model's text come back and is
         left out."""
+        if conversation in self._full:
+            return 0
         written = _written(args) if args else ""
         taken: dict[str, None] = {}
         for link in links:
@@ -212,6 +240,15 @@ class SeenLinks:
         self._conn.commit()
         return True
 
+    def copy(self, source: str, target: str) -> None:
+        """What ``source`` has seen counts as seen in ``target`` too."""
+        self._conn.execute(
+            "INSERT OR IGNORE INTO seen (conversation, link, at)"
+            " SELECT ?, link, at FROM seen WHERE conversation=?",
+            (target, source),
+        )
+        self._conn.commit()
+
     def forget(self, conversation: str) -> None:
         self._conn.execute("DELETE FROM seen WHERE conversation=?", (conversation,))
         self._conn.commit()
@@ -219,8 +256,10 @@ class SeenLinks:
 
 __all__ = [
     "SeenLinks",
+    "as_markdown",
     "canonical",
     "find_links",
+    "known_pictures",
     "may_redirect",
     "page_links",
     "redirect_allowed",

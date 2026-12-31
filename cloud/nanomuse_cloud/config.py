@@ -687,16 +687,12 @@ class Settings:
     # The ledger is the account's money and is never swept.
     events_keep_days: int = field(default_factory=lambda: _int("EVENTS_KEEP_DAYS", 365))
     # 0.29: the record (record.py) — every chat turn in full, with its pictures as files
-    # under MEDIA_DIR (next to the database when unset). RECORD_TURNS=0 keeps none of it;
+    # under MEDIA_DIR (next to the database when unset). Off unless RECORD_TURNS=1 asks for it;
+    # what was kept before stays readable and is deleted by the person or RECORD_KEEP_DAYS;
     # RECORD_KEEP_DAYS=0 keeps a turn until the person deletes it; past MEDIA_MAX_GB the
     # files least recently used go first and their turns keep a reference to nothing.
     # BLOB_MAX_BYTES caps one file a client puts up (PUT /v1/blobs: a clip, a picture).
-    record_turns: bool = field(default_factory=lambda: _env("RECORD_TURNS", "1") in ("1", "true", "yes"))
-    # Set WRITE_LEGACY_SAMPLES=0 to stop dual-writing uncompressed copies into `samples`
-    # when `record_turns=True` (turns + msg_chunks already hold the lossless compressed
-    # record; `sample_stats` continues to be written for quality analytics and `/v1/admin/samples*`
-    # derives the stripped training view on demand from `turns`).
-    write_legacy_samples: bool = field(default_factory=lambda: _env("WRITE_LEGACY_SAMPLES", "1") in ("1", "true", "yes"))
+    record_turns: bool = field(default_factory=lambda: _env("RECORD_TURNS", "0") in ("1", "true", "yes"))
     record_keep_days: int = field(default_factory=lambda: _int("RECORD_KEEP_DAYS", 0))
     media_dir: str = field(default_factory=lambda: _env("MEDIA_DIR", ""))
     media_max_gb: float = field(default_factory=lambda: float(_env("MEDIA_MAX_GB", "50")))
@@ -764,40 +760,32 @@ class Settings:
     # Money (0.5). Every account has one allowance for its lifetime, not a day:
     # ALLOWANCE_CNY yuan of the operator's provider bill (0 = no limit), counted
     # at the list prices above across chat, pictures and clips alike — a clip is
-    # not counted apart, it just costs more. The pool grows by INVITE_BONUS_CNY
-    # for each friend who signs up with the account's code — the friend's pool
-    # grows by the same (0.9) — and by whatever the operator credits. The
+    # not counted apart, it just costs more. The operator can add
+    # to it. Before 0.38 an invitation did too (INVITE_BONUS_CNY now only settles
+    # those made then). The
     # members below (ALLOWED_IDENTIFIERS, or flagged by the operator) have no
     # limit. DAY_OFFSET_H only groups the operator's reports by local day
     # (8 = Beijing). USD_CNY is for display: the apps show both currencies.
     #
-    # Since 0.15 the allowance, the invite bonus and SIGNUP_OPEN can also be set
+    # Since 0.15 the allowance and SIGNUP_OPEN can also be set
     # from the operator's page while the relay runs (POST /v1/admin/settings);
     # a value set there is kept in the database and wins over the environment
     # until it is cleared — what is here is the starting point.
     allowance_cny: float = field(default_factory=lambda: float(_env("ALLOWANCE_CNY", "10")))
-    # When ALLOWANCE_CNY=0 (unlimited while "Help improve nanoMuse" is on), accounts that
-    # turn "Help improve nanoMuse" off revert to this standard free allowance (CNY).
-    non_contribute_allowance_cny: float = field(default_factory=lambda: float(_env("NON_CONTRIBUTE_ALLOWANCE_CNY", "10")))
+    # With ALLOWANCE_CNY=0, a limit all the same for accounts that never gave their chats to an
+    # older version ("Help improve", gone since). 0, the default: ALLOWANCE_CNY=0 means no limit.
+    non_contribute_allowance_cny: float = field(default_factory=lambda: float(_env("NON_CONTRIBUTE_ALLOWANCE_CNY", "0")))
+    # No invitations since 0.38: this only settles links made before, at the newcomer's first
+    # charged request (service.settle_invite).
     invite_bonus_cny: float = field(default_factory=lambda: float(_env("INVITE_BONUS_CNY", "5")))
     # Minimum cumulative successful provider spend (in micro-yuan) by an invited account
     # before its invite bonus is settled; default 200 micro-yuan refuses single-line
     # scripted probes while settling normal chat turns.
     invite_settle_min_spent_uy: int = field(default_factory=lambda: _int("INVITE_SETTLE_MIN_SPENT_UY", 200))
     day_offset_h: int = field(default_factory=lambda: _int("DAY_OFFSET_H", 8))
-    # Data controls (0.9): "Help improve nanoMuse's AI models" keeps the text of an
-    # account's chat turns — what the person wrote and what the model answered, the
-    # model's tool calls, never the system prompt, a tool's result or a picture — for
-    # the community's own model. IMPROVE_DEFAULT is what an account *created from now
-    # on* starts with (1 = on until the person turns it off under Settings → Data
-    # controls; 0 = off until they turn it on). Accounts from before keep their own
-    # setting either way. State the default in the relay's privacy policy.
-    improve_default: bool = field(default_factory=lambda: _env("IMPROVE_DEFAULT", "0") in ("1", "true", "yes"))
     usd_cny: float = field(default_factory=lambda: float(_env("USD_CNY", "7.1")))
-    # INVITE_URL is the link the apps offer to share; the code is appended.
     # OWN_KEY_DOCS is the guide the apps open when the allowance is used up and
     # the person wants to bring their own model key.
-    invite_url: str = field(default_factory=lambda: _env("INVITE_URL", ""))
     own_key_docs: str = field(
         default_factory=lambda: _env("OWN_KEY_DOCS", "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/own-key.md")
     )

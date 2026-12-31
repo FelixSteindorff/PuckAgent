@@ -18,13 +18,13 @@ finger. If there is no such element, the Sentinel asks conservatively.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import ConfigDict
 
 from nanomuse.agent.holds import HAND_OVER_TIMEOUT_S
 from nanomuse.config import GUISettings
+from nanomuse.permissions import Kind, names_a_loss, said_kind
 from nanomuse.phone.link import STOP_MARKER, DeviceError, DeviceStopped, PhoneLink
 from nanomuse.phone.screen import Screen
 from nanomuse.prompts import detect_language
@@ -35,8 +35,12 @@ from nanomuse.tools.surface import (
     hand_over,
     inside,
     num,
+    on_keyboard,
+    on_screen_sum,
+    said_on_screen,
     screen_result,
     trusted_node_words,
+    types_a_search,
     wait_hold,
 )
 
@@ -66,6 +70,7 @@ class PhoneScreen(BaseTool):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     name: str = "phone_screen"
+    on_call: Literal["too", "only", "never"] = "never"
     description: str = (
         "Look at the phone's current screen: a screenshot, plus which app is open, the screen "
         "size in pixels and whether the keyboard is up. Coordinates for `phone_act` are pixels "
@@ -95,6 +100,7 @@ class PhoneAct(BaseTool):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     name: str = "phone_act"
+    on_call: Literal["too", "only", "never"] = "never"
     description: str = (
         "Do one thing on the phone and get the screen after it. Actions: `tap`, `long_press`, "
         "`double_tap` at `x`/`y` (pixels of the last screenshot), with `label`, the words of "
@@ -139,11 +145,11 @@ class PhoneAct(BaseTool):
     }
     risk: RiskLevel = RiskLevel.MODERATE
     reads_private_data: bool = True
+    live: bool = True
     link: PhoneLink
     gui: GUISettings
     holds: Any = None
     hand_over_timeout: float = HAND_OVER_TIMEOUT_S
-    can_hand_over: Callable[[object], bool] | None = None
 
     # ------------------------------------------------------------------ risk
     def assess(self, args: dict[str, Any]) -> CallAssessment:
@@ -187,6 +193,7 @@ class PhoneAct(BaseTool):
 
         words = list(self.gui.sensitive_words)
         risk, warnings, egress = RiskLevel.MODERATE, [], False
+        kind = Kind.SCREEN
         hit: list[str] = []
         # A label is the model's claim, useful for the audit summary but not evidence about
         # the target. Only the element bounds and words reported by the device can make a
@@ -199,16 +206,21 @@ class PhoneAct(BaseTool):
                     "the device reported no element under the finger; the target cannot be "
                     "verified from the screen"
                 )
+                kind = Kind.DESTROY  # it may be any button, the worst one too
             elif not self._is_app_name(trusted):
                 hit = [w for w in words if w.lower() in trusted.lower()]
+                kind = said_on_screen(screen, trusted) or (Kind.SEND if hit else kind)
         elif action == "enter" and label:
             hit = [w for w in words if w.lower() in label.lower()]
+        if action == "enter" and not types_a_search(screen):
+            kind = said_kind(label) or Kind.SEND
         if action in POINTED and not label:
             warnings.append("a tap with no `label`: the action has no useful audit description")
         if action == "type" and args.get("submit"):
             # the send button only shows once there is text, so nothing yet says whether this
             # is a search box or a chat: submitting blind is a step the user gets to see
             risk, egress = RiskLevel.SENSITIVE, True
+            kind = kind if types_a_search(screen) else Kind.SEND
             warnings.append(
                 "this types and submits in one step; the text goes out (a message, a search, an "
                 "order) before anyone sees the screen"
@@ -221,6 +233,11 @@ class PhoneAct(BaseTool):
             )
         return CallAssessment(
             risk=risk,
+            kind=kind,
+            loses=kind == Kind.DESTROY
+            and names_a_loss(trusted or "")
+            and not on_keyboard(screen, _point(args, "x", "y")),
+            amount=on_screen_sum(screen) if kind == Kind.BUY else "",
             reads_private_data=True,
             egress=egress,
             egress_target=app,
@@ -241,10 +258,6 @@ class PhoneAct(BaseTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         action = str(kwargs.get("action") or "")
         if action == "hand_over":
-            if self.can_hand_over is not None and not self.can_hand_over(kwargs.get("reason")):
-                return ToolResult.fail(
-                    "Only local sign-in or verification can interrupt unattended work."
-                )
             return await hand_over(
                 self.holds,
                 self.link,
@@ -386,6 +399,7 @@ class PhoneTask(BaseTool):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     name: str = "phone_task"
+    on_call: Literal["too", "only", "never"] = "never"
     description: str = (
         "Hand a job on the user's phone to the GUI operator: it opens the app, looks at the "
         "screen, taps, types and swipes step by step until the job is done, then reports what it "
@@ -423,6 +437,7 @@ class PhoneTask(BaseTool):
         app = str(args.get("app") or "").strip() or None
         return CallAssessment(
             risk=self.risk,
+            kind=Kind.SCREEN,
             reads_private_data=True,
             target=app,
             summary=f"phone_task: {goal[:80]}" + (f" ({app})" if app else ""),

@@ -23,7 +23,6 @@ struct InlineVoiceInputView: View {
     /// declines to change anything. Verified on device: with an empty DB and no context,
     /// "张山说食堂今天关门" comes back unchanged; with context, "石塘"→"食堂" is caught
     /// immediately. Context is what makes the feature work on day one.
-    var conversationContext: (() -> ConversationContext)?
     /// nanoMuse: the keyboard button in the panel's header — the way back to typing. The
     /// composer owns the switch (it keeps the transcript in the field and focuses it).
     var onBackToTyping: (() -> Void)? = nil // nanoMuse:
@@ -41,10 +40,6 @@ struct InlineVoiceInputView: View {
 
     // [voice-correction] Manual AI correction. True while a user-requested correction is
     // running — drives the button's spinner and blocks re-taps.
-    @State private var isCorrecting = false
-    /// One-time opt-in prompt for correction data collection, shown on the FIRST
-    /// tap of the AI-correction button (T-voice-correction-collection-consent).
-    @State private var showCollectionConsentPrompt = false
     @ObservedObject private var voiceSelection = VoiceSelectionStore.shared
     /// Measured intrinsic height of the transcript text, so the panel can grow
     /// with content and then scroll once it hits the 60%-screen cap.
@@ -452,9 +447,6 @@ struct InlineVoiceInputView: View {
             VoiceLog.log("[panel-lifecycle] onAppear expanded=\(expanded) transcript=\(viewModel.transcript.count)ch state=\(viewModel.state) effectiveH=\(Int(effectiveHeight))")
             viewModel.accumulate = true
             refreshActiveLabels()
-            // Pay the jieba dictionary load (~1.9s on an iPhone 11, first call only) now,
-            // while the user is still speaking — not inside the correction that follows.
-            VoiceCorrectionEngine.warmUp()
             // Seamless text → voice: carry whatever was typed into the transcript
             // so dictation appends to it (and it shows in the panel). Voice → text
             // already carries because inputText mirrors the transcript live.
@@ -934,146 +926,16 @@ struct InlineVoiceInputView: View {
         .accessibilityLabel(Text("Recognition language: \(VoiceLanguages.option(for: viewModel.language).label)", comment: "Inline voice language switch"))
     }
 
-    // MARK: - Voice correction — design §15.3
-
-    /// Top-right slot: globe (switch recognition language) ⇄ manual AI-correction button.
-    ///
-    /// [voice-correction] MANUAL by design. Correction is user-initiated: the button is a
-    /// standing affordance whenever a transcript exists, and nothing runs until the user
-    /// taps it. There is NO automatic background pass and NO auto glyph swap — the earlier
-    /// auto-on-transcript flow was removed because a correction should happen when the user
-    /// asks for it, not on its own.
+    /// Top-right slot: the recognition language. nanoMuse: the correction by a model of this phone's own is gone.
     @ViewBuilder
     private var voiceCorrectionOrLanguageMenu: some View {
         if viewModel.isEditingTranscript {
             // Editing: the user's attention is on the keyboard. Show nothing here rather
             // than a button competing for it.
             Color.clear.frame(width: 30, height: 30)
-        } else if !viewModel.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            // A transcript exists → offer manual AI correction. Switching the RECOGNITION
-            // language is meaningless once the audio is already transcribed, so this slot is
-            // free to host the correction button.
-            correctionButton
-                .transition(.scale.combined(with: .opacity))
         } else {
             languageMenu
                 .transition(.scale.combined(with: .opacity))
-        }
-    }
-
-    /// Standing "AI correction" button. Tap → run correction on the current transcript;
-    /// apply the result in place if the model changed anything, otherwise tell the user
-    /// there was nothing to fix.
-    private var correctionButton: some View {
-        Button {
-            // One-time collection-consent prompt on the very first tap
-            // (T-voice-correction-collection-consent). After the user answers
-            // once — either way — it never shows again; the correction itself
-            // runs regardless of the choice.
-            if !VoiceCorrectionCollectionConsent.shared.hasPrompted {
-                showCollectionConsentPrompt = true
-            } else {
-                runManualCorrection()
-            }
-        } label: {
-            // Same 30×30 pill as the globe so swapping the glyph never reflows the layout.
-            ZStack {
-                if isCorrecting {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(ChatColors.secondaryText)
-                }
-            }
-            .frame(width: 30, height: 30)
-            .background(Circle().fill(ChatColors.inputIconBg))
-            .overlay(Circle().strokeBorder(ChatColors.inputIconBorder, lineWidth: 0.5))
-        }
-        .disabled(isCorrecting)
-        .accessibilityLabel(Text("Correct transcript with AI", comment: "Voice manual-correction button"))
-        .alert(AppLocalized("Improve voice corrections?",
-                      comment: "One-time prompt: enable correction data collection"),
-               isPresented: $showCollectionConsentPrompt) {
-            Button(AppLocalized("Enable", comment: "Enable correction data collection")) {
-                VoiceCorrectionCollectionConsent.shared.isEnabled = true
-                VoiceCorrectionCollectionConsent.shared.hasPrompted = true
-                runManualCorrection()
-            }
-            Button(AppLocalized("Not Now", comment: "Decline correction data collection"),
-                   role: .cancel) {
-                VoiceCorrectionCollectionConsent.shared.hasPrompted = true
-                runManualCorrection()
-            }
-        } message: {
-            Text("Puck can store your transcript fixes (original → corrected pairs) and accepted AI corrections in a local on-device database to make future voice corrections smarter. Nothing is uploaded. You can change this or clear the data anytime in Settings → Permissions.",
-                 comment: "One-time prompt body: correction data collection")
-        }
-    }
-
-    /// User tapped the AI-correction button. Run the engine on the current transcript and
-    /// apply the result in place. Manual, one-shot: no debounce, no auto pass.
-    ///
-    /// Applying a real change is ALSO the "accepted" signal for learning — the user asked
-    /// for the correction and took it — so it records the acceptance the same way the old
-    /// apply-suggestion button did. That is what lets the confusion dictionary grow (the
-    /// prior auto-flow left acceptance at zero because it required a second explicit tap on
-    /// a menu the user rarely opened).
-    private func runManualCorrection() {
-        let text = viewModel.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !viewModel.isEditingTranscript, !isCorrecting else { return }
-        isCorrecting = true
-        VoiceLog.log("[VoiceCorrection] manual correction requested transcript=\"\(text.prefix(40))\" len=\(text.count)")
-
-        let context = conversationContext?() ?? .empty
-        Task {
-            let suggestion = await VoiceCorrectionEngine.shared.correct(
-                transcript: text,
-                locale: PhoneticNormalizerRegistry.normalizedLocaleKey(viewModel.language),
-                context: context,
-                trigger: "manual")
-            await MainActor.run {
-                isCorrecting = false
-                // Bail if the transcript changed under us (re-recorded / edited / sent while
-                // the model was running) — applying to text no longer on screen is wrong.
-                guard viewModel.transcript.trimmingCharacters(in: .whitespacesAndNewlines) == text else {
-                    VoiceLog.log("[VoiceCorrection] manual result discarded — transcript changed during run")
-                    return
-                }
-                if suggestion.hasChange {
-                    VoiceLog.log("[VoiceCorrection] manual applied: \(suggestion.diffSummary)")
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        viewModel.setTranscript(suggestion.corrected)
-                    }
-                    inputText = suggestion.corrected
-                    // Taking a requested correction is the acceptance signal (learning).
-                    Task.detached(priority: .utility) {
-                        await VoiceCorrectionRecorder.shared.recordSuggestionAccepted(
-                            original: suggestion.original,
-                            corrected: suggestion.corrected,
-                            summary: suggestion.diffSummary)
-                    }
-                } else {
-                    let reason = suggestion.rejectedReason ?? "none"
-                    VoiceLog.log("[VoiceCorrection] manual: no change (reason=\(reason))")
-                    if reason == "llm_timeout" || reason.hasPrefix("llm_error") {
-                        // Infrastructure failure (timeout / empty stream / API
-                        // error) — the model never actually judged "no fix
-                        // needed". Saying "No corrections needed" here disguises
-                        // an outage as a semantic verdict (exactly how the
-                        // adaptive-thinking token-burn bug stayed hidden).
-                        MinisToast.show(AppLocalized("Correction failed, original kept",
-                                               comment: "Voice: AI correction call failed (timeout/error); transcript left unchanged"),
-                                        systemImage: "exclamationmark.triangle.fill")
-                    } else {
-                        // Model genuinely found nothing to fix — tell the user so
-                        // the tap doesn't read as "nothing happened".
-                        MinisToast.show(AppLocalized("No corrections needed",
-                                               comment: "Voice: AI found nothing to fix"),
-                                        systemImage: "sparkles")
-                    }
-                }
-            }
         }
     }
 

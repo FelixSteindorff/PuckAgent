@@ -122,11 +122,10 @@ def test_the_platform_claim_beats_the_user_agent_only_when_it_is_one_of_ours():
 # -- through the relay -----------------------------------------------------------------------
 
 
-async def test_a_cloud_turn_carries_who_ran_it_into_the_record_the_training_view_and_the_calls(tmp_path):
+async def test_a_cloud_turn_carries_who_ran_it_into_the_record_and_the_calls(tmp_path):
     app, client, sender, up, cloud = relay(tmp_path)
     data = await sign_up(client, sender, identifier="prov-a@example.com")
     headers = {"Authorization": f"Bearer {data['api_key']}", "User-Agent": "nanoMuse-Android/1.0.8"}
-    assert (await client.post("/v1/me/contribute", headers=headers, json={"on": True})).status_code == 200
     said = {
         "X-NanoMuse-Device": "pixel-1",
         "X-NanoMuse-Conversation": "conv-9",
@@ -162,105 +161,9 @@ async def test_a_cloud_turn_carries_who_ran_it_into_the_record_the_training_view
     assert t["conversation"] == "conv-9" and t["platform"] == "android"
     st = by_id[streamed_id]
     assert st["run"] == "person" and st["turn"] == 1 and st["script"] == "latin" and "step" not in st and "trajectory" not in st
-    admin_turn = (await client.get("/v1/admin/turns?conversation=conv-9", headers=ADMIN)).json()["turns"][0]
-    assert admin_turn["run"] == "schedule" and admin_turn["trajectory"] == "hands-01"
-    # the record's export carries the subject beside the account id
-    lines = [json.loads(ln) for ln in (await client.get("/v1/admin/turns/export", headers=ADMIN)).text.splitlines() if ln]
-    assert {ln["subject"] for ln in lines} == {cloud.subject_of(data["account"]["id"])} and all(ln["account_id"] for ln in lines)
-
-    # the training view: the kept turn's meta says the same, names the record's turn, and the export's subject
-    samples = (await client.get("/v1/admin/samples", headers=ADMIN)).json()["samples"]
-    assert len(samples) == 2
-    first = next(s for s in samples if s["meta"]["turn_id"] == request_id)
-    assert first["meta"]["source"] == "cloud" and first["meta"]["run"] == "schedule" and first["meta"]["turn"] == 4
-    assert first["meta"]["trajectory"] == "hands-01" and first["meta"]["trajectory_step"] == 3 and first["meta"]["script"] == "zh"
-    assert first["meta"]["conversation"] == "conv-9" and "ip" in first["meta"]
-    r = await client.get("/v1/admin/samples/export", headers=ADMIN)
-    lines = [json.loads(ln) for ln in r.text.splitlines() if ln]
-    assert all("account_id" not in ln and "ip" not in ln["meta"] for ln in lines)
-    assert {ln["subject"] for ln in lines} == {cloud.subject_of(data["account"]["id"])}
-    assert {ln["platform"] for ln in lines} == {"android"}
-    # the shape rows beside them, for the quality page
-    stats = cloud.db._conn.execute("SELECT run, source, turn_id FROM sample_stats ORDER BY ts").fetchall()
-    assert sorted((r["run"], r["source"], r["turn_id"]) for r in stats) == sorted(
-        [("schedule", "cloud", request_id), ("person", "cloud", streamed_id)]
-    )
     # and the telemetry row
     calls = cloud.db._conn.execute("SELECT request_id, run FROM calls ORDER BY id").fetchall()
     assert {(r["request_id"], r["run"]) for r in calls} == {(request_id, "schedule"), (streamed_id, "person")}
-
-
-async def test_an_own_key_turn_joins_the_training_view_when_the_switch_is_on(tmp_path):
-    app, client, sender, up, cloud = relay(tmp_path)
-    data = await sign_up(client, sender, identifier="prov-own@example.com")
-    # the desktop's uploads go out from Node, whose user agent says nothing; the header does
-    headers = {"Authorization": f"Bearer {data['api_key']}", "User-Agent": "node", "X-NanoMuse-Platform": "desktop"}
-    turn = {
-        "id": "t-1",
-        "ts": 1792800000,
-        "model": "gpt-5.6",
-        "provider": "openai",
-        "conversation": "conv-1",
-        "run": "goal",
-        "turn": 6,
-        "step": 1,
-        "messages": [
-            {"role": "system", "content": "SOUL: the person's name is Ada"},
-            {"role": "user", "content": "check whether the report went out"},
-            {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}],
-            },
-            {"role": "tool", "tool_call_id": "c1", "content": "SECRET contents of the file"},
-        ],
-        "response": {
-            "message": {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "send", "arguments": "{}"}}],
-            },
-            "usage": {"prompt_tokens": 12, "completion_tokens": 5},
-        },
-    }
-    # switch off: the record keeps the turn for the user's own devices, while admin endpoints hide it
-    r = await client.post("/v1/turns", headers=headers, json=turn)
-    assert r.status_code == 201, r.text
-    assert (await client.get("/v1/admin/samples", headers=ADMIN)).json()["total"] == 0
-    assert (await client.get("/v1/admin/turns", headers=ADMIN)).json()["total"] == 0
-    kept = (await client.get("/v1/turns", headers=headers)).json()["turns"][0]
-    assert kept["source"] == "own" and kept["platform"] == "desktop" and kept["run"] == "goal" and kept["turn"] == 6 and kept["step"] == 1
-    assert kept["script"] == "latin" and kept["meta"]["platform"] == "desktop"
-    # the body's own fields do not land in the request the record keeps
-    assert not ({"run", "turn", "step", "trajectory", "platform"} & set(kept["request"]))
-
-    # switch on: the training view too, in the same shape as a Cloud turn's, never the system prompt or the tool's result
-    assert (await client.post("/v1/me/contribute", headers=headers, json={"on": True})).status_code == 200
-    r = await client.post("/v1/turns", headers=headers, json={**turn, "id": "t-2", "trajectory": "desk-7", "trajectory_step": 2})
-    assert r.status_code == 201, r.text
-    own_id = r.json()["id"]
-    got = (await client.get("/v1/admin/samples", headers=ADMIN)).json()
-    assert got["total"] == 1
-    s = got["samples"][0]
-    assert s["platform"] == "desktop" and s["model"] == "gpt-5.6"
-    assert [m["role"] for m in s["request"]] == ["user", "assistant", "tool"]
-    assert s["request"][2] == {"role": "tool", "tool_call_id": "c1", "content": "", "omitted": True}
-    dumped = json.dumps(s, ensure_ascii=False)
-    assert "SECRET" not in dumped and "Ada" not in dumped
-    assert s["response"] == "" and s["meta"]["tool_calls"][0]["function"]["name"] == "send"  # a turn that only called a tool
-    assert s["meta"]["source"] == "own" and s["meta"]["provider"] == "openai" and s["meta"]["turn_id"] == own_id
-    assert (
-        s["meta"]["run"] == "goal" and s["meta"]["turn"] == 6 and s["meta"]["trajectory"] == "desk-7" and s["meta"]["trajectory_step"] == 2
-    )
-    assert s["meta"]["platform"] == "desktop" and s["meta"]["script"] == "latin" and s["prompt_tokens"] == 12
-    # the quality page's shape row says source and run too
-    row = cloud.db._conn.execute("SELECT platform, run, source, turn_id FROM sample_stats").fetchone()
-    assert tuple(row) == ("desktop", "goal", "own", own_id)
-    # a partial own-key turn is in the record, not in the training view
-    r = await client.post("/v1/turns", headers=headers, json={**turn, "id": "t-3", "status": "partial", "ended": "aborted"})
-    assert r.status_code == 201 and (await client.get("/v1/admin/samples", headers=ADMIN)).json()["total"] == 1
-    # /v1/me counts the sample like any other
-    assert (await client.get("/v1/me", headers=headers)).json()["contribute"]["samples"] == 1
 
 
 async def test_the_apps_reports_are_kept_tied_to_their_turns_and_deleted_with_the_data(tmp_path):
@@ -310,10 +213,6 @@ async def test_the_apps_reports_are_kept_tied_to_their_turns_and_deleted_with_th
     assert {e["kind"] for e in only} == {"turn.feedback", "turn.stopped"}
     assert (await client.get(f"/v1/admin/client-events?account_id={data['account']['id']}", headers=ADMIN)).json()["total"] == 4
     assert (await client.get("/v1/admin/client-events?account_id=nobody", headers=ADMIN)).json()["total"] == 0
-    # the export: subject, no account id
-    lines = [json.loads(ln) for ln in (await client.get("/v1/admin/client-events/export", headers=ADMIN)).text.splitlines() if ln]
-    assert len(lines) == 4 and all("account_id" not in ln for ln in lines)
-    assert {ln["subject"] for ln in lines} == {cloud.subject_of(data["account"]["id"])}
     # the summary: figures by kind and the split of each kind's codes
     summary = (await client.get("/v1/admin/client-events/summary?days=30", headers=ADMIN)).json()
     assert summary["total"] == 4 and summary["accounts"] == 1 and summary["kinds"]["sentinel.decision"] == 1

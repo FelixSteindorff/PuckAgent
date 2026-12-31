@@ -29,7 +29,7 @@ from nanomuse.channels.base import json_object
 from nanomuse.config import Settings, find_config_file, load_settings
 
 channels_app = typer.Typer(
-    help="Chat apps: Feishu, DingTalk, WeCom, Telegram.", no_args_is_help=True
+    help="Chat apps: Telegram, Feishu, DingTalk, WeCom.", no_args_is_help=True
 )
 console = Console()
 

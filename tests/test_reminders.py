@@ -12,10 +12,9 @@ from nanomuse.tools import Reminders
 
 
 def test_parse_when_reads_what_the_model_writes():
-    tz = datetime.now().astimezone().tzinfo
-    assert parse_when("2026-09-23 18:00") == datetime(2026, 9, 23, 18, 0, tzinfo=tz)
-    assert parse_when("2026-09-23T18:00") == datetime(2026, 9, 23, 18, 0, tzinfo=tz)
-    assert parse_when("2026-09-23 18:00:30") == datetime(2026, 9, 23, 18, 0, 30, tzinfo=tz)
+    assert parse_when("2026-09-23 18:00") == datetime(2026, 9, 23, 18, 0).astimezone()
+    assert parse_when("2026-09-23T18:00") == datetime(2026, 9, 23, 18, 0).astimezone()
+    assert parse_when("2026-09-23 18:00:30") == datetime(2026, 9, 23, 18, 0, 30).astimezone()
     # an explicit offset is kept
     assert parse_when("2026-09-23T18:00:00+02:00").utcoffset() == timedelta(hours=2)
     assert parse_when("tomorrow at six") is None

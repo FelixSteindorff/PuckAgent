@@ -56,17 +56,14 @@ def test_the_showcase_gateways_shares_are_named():
 
 
 def test_an_exhausted_allowance_carries_the_ways_on():
-    """relay 0.9: ``429 allowance_exhausted`` says what is left and where an invitation
-    (+¥5 for both sides) and one's own key lead; the notice passes that on for the card.
+    """relay 0.9: ``429 allowance_exhausted`` says what is left and where
+    one's own key leads; the notice passes that on for the card.
     The 0.5 co-creation fields ride along as the relay still sends them (false / 0)."""
     body = {
         "code": "allowance_exhausted",
-        "message": "Your free allowance (¥10) is used up. …",
+        "message": "The limit the operator of this server set for your account is used up. …",
         "left": 0,
         "grant": 10,
-        "invite_url": "https://nanomuse.cn/web/?invite=ABCD2345",
-        "invite_bonus_cny": 5,
-        "invitee_bonus_cny": 5,
         "contribute_bonus_available": False,
         "contribute_bonus_cny": 0,
         "own_key_docs": "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/own-key.md",
@@ -76,7 +73,7 @@ def test_an_exhausted_allowance_carries_the_ways_on():
     code, text = describe_failure(exc)
     assert (
         code == "allowance"
-        and "Invite a friend" in text
+        and "They can raise it" in text
         and "co-creation" not in text
         and "keep working" in text
     )
@@ -84,9 +81,6 @@ def test_an_exhausted_allowance_carries_the_ways_on():
     assert notice["code"] == "allowance" and notice["allowance"] == {
         "left": 0,
         "grant": 10,
-        "invite_url": "https://nanomuse.cn/web/?invite=ABCD2345",
-        "invite_bonus_cny": 5,
-        "invitee_bonus_cny": 5,
         "contribute_bonus_available": False,
         "contribute_bonus_cny": 0,
         "own_key_docs": "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/own-key.md",
@@ -116,7 +110,7 @@ def test_the_remaining_relay_refusals_are_sentences():
 
     exc = _status_error(openai.PermissionDeniedError, 403, {"code": "not_invited", "message": "x"})
     code, text = describe_failure(exc)
-    assert code == "account" and "invite code" in text
+    assert code == "account" and "not on its list" in text
 
 
 def test_the_operators_switches_say_paused_not_broken():
@@ -151,23 +145,21 @@ def test_the_operators_switches_say_paused_not_broken():
 
     body = {
         "code": "allowance_exhausted",
-        "message": "The free allowance is paused on this relay for now …",
+        "message": "The operator of this server has paused its models for now …",
         "paused": True,
         "reason": "allowance_paused",
         "left": 7,
         "grant": 10,
-        "invite_url": "https://nanomuse.cn/web/?invite=ABCD2345",
-        "invite_bonus_cny": 5,
     }
     exc = _status_error(openai.RateLimitError, 429, body)
     code, text = describe_failure(exc)
     assert code == "allowance" and "paused" in text and "not used up" in text
-    assert not text.startswith("The free allowance is used up.")
+    assert not text.startswith("The usage limit the operator of this server set")
     notice = failure_notice(exc, "t1")
     assert notice["allowance"]["paused"] is True and notice["allowance"]["left"] == 7
     # without the flag the spent-pool sentence is unchanged
     spent = _status_error(openai.RateLimitError, 429, {**body, "paused": False})
-    assert describe_failure(spent)[1].startswith("The free allowance is used up.")
+    assert describe_failure(spent)[1].startswith("The usage limit the operator of this server set")
     assert "paused" in failure_notice(spent, "t1")["allowance"]
 
 

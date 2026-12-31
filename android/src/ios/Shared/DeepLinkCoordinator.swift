@@ -6,10 +6,7 @@ import SwiftUI
 /// matching screen on the other.
 enum SettingsDeepLinkTarget: Equatable {
     case home
-    case providers
-    case providerDetail(instanceId: String)
-    case modelGroups
-    case modelGroupDetail(groupId: String)
+    case models // nanoMuse: the server's page; the old links to providers and groups lead there
     case usage
     case skills
     /// [T-ios-assistant-header-open-soul] Soul settings (SOUL.md identity:

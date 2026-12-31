@@ -1,10 +1,10 @@
 #!/bin/bash
-# Checks the exported app, uploads it to TestFlight and sets the test notes. Usage: release/ios-upload.sh <build number>
+# Checks the exported app, uploads it to TestFlight and sets the test notes.
 # Needs `asc` signed in (~/.asc/config.json) and release.env.
 export PATH=/opt/homebrew/bin:$PATH
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/release.env" || exit 1
-: "${ASC_APP_ID:?}" "${ASC_GROUP:?}"; B=${1:?build number}
-V=$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' "$HERE/../android/src/ios/Minis.xcodeproj/project.pbxproj" | sort -V | tail -1)
+: "${ASC_APP_ID:?}" "${ASC_GROUP:?}"
+P=$(python3 "$HERE/../scripts/version.py" package); V=${P%+*}; B=${P#*+}
 IPA=$(find "${RELEASE_DIR:-$HOME/puck-release}/ipa" -name '*.ipa' | head -1); [ -n "$IPA" ] || exit 1
 K=$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/.asc/config.json')))['key_id'])")
 I=$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/.asc/config.json')))['issuer_id'])")

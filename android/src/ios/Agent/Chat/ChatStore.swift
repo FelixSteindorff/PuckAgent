@@ -2433,16 +2433,6 @@ actor ChatStore {
         listFolders().first(where: { $0.id == id })
     }
 
-    // nanoMuse: identify an exact public source update already delivered through conversation sync.
-    func nmMatchingPublicNotices(session: String, item: NanoMuseWatchItem) -> [String] {
-        NanoMuseOutreachJournal.matchingPublicNotices(db: db, session: session, item: item)
-    }
-
-    // nanoMuse: suppress paid reviews after the daily delivery even across process restarts.
-    func nmPublicReviewReady(owner: String, day: String, session: String) -> Bool {
-        NanoMuseOutreachJournal.readyForPublicReview(db: db, owner: owner, session: session, day: day, at: Date())
-    }
-
     // nanoMuse: persist assistant outreach and its daily receipt together, then refresh live chat consumers.
     func nmDeliverOutreach(owner: String, session: String, day: String, now: Date, references: [NanoMuseFeedChatContext.Reference],
                            goal: NanoMuseGoal?, permit: NanoMuseOutreachPermit, version: UInt,
@@ -2582,11 +2572,8 @@ actor ChatStore {
         return sqlite3_step(stmt) == SQLITE_ROW
     }
 
-    // nanoMuse: the low-level delete synchronously crosses to the grant owner.
     private func deleteSessionLocalRowsOnly(_ id: String) async {
         defer { NotificationCenter.default.post(name: .nmFeedChatChanged, object: nil) } // nanoMuse: revalidate derived cards
-        // nanoMuse: every local and synced deletion invalidates this chat's approval grants.
-        await MainActor.run { NanoMuseRemoteApprovals.shared.resetSessionGrants(for: id) }
         // [T-ios-listsessions-cache] Invalidate here (the low-level row delete)
         // so ALL callers are covered — deleteSession AND deleteSessionLocalOnly.
         invalidateSessionListCache()

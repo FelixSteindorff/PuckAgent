@@ -151,6 +151,9 @@ struct NanoMuseTableFullscreenView: View {
         (snapshot.headers.isEmpty ? [] : [snapshot.headers]) + snapshot.rows
     }
 
+    /// For VoiceOver a cell says which column it stands in.
+    private var columns: PuckTable { PuckTable(headers: snapshot.headers, rows: [], markdown: "") }
+
     private var columnWidths: [CGFloat] {
         let cols = snapshot.colCount
         guard cols > 0 else { return [] }
@@ -235,6 +238,9 @@ struct NanoMuseTableFullscreenView: View {
                                     .font(.system(size: 14, weight: isHeader ? .semibold : .regular))
                                     .multilineTextAlignment(align)
                                     .textSelection(.enabled)
+                                    .accessibilityLabel(Text(verbatim: isHeader ? cell : columns.cell(cell, col)))
+                                    .accessibilityAddTraits(isHeader ? .isHeader : [])
+                                    .accessibilityHidden(cell.isEmpty)
                                     .frame(width: widths[col], alignment: frameAlign)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)

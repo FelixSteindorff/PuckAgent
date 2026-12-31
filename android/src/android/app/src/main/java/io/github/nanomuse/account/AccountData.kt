@@ -228,7 +228,7 @@ object AccountData {
         if (ids.isEmpty()) return
         // the mappings first: a push that ran now would otherwise read the gap as a deletion
         // and send tombstones for chats that still exist on the account's other devices
-        ids.chunked(500).forEach { dao.removeMessagesOfAll(it); dao.removeConversations(it) }
+        ids.chunked(500).forEach { dao.removeMessagesOfAll(it); dao.removePicturesOf(it); dao.removeConversations(it) }
         for (id in ids) {
             runCatching {
                 repo.dao.deleteMessages(id)

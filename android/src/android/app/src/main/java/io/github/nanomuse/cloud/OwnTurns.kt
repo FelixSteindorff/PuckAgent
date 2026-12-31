@@ -221,6 +221,7 @@ object OwnTurns {
         imageParts: List<LLMMessage.ImagePart>, tools: List<AgentToolDefinition>, g: Gathered, at: Long,
     ) {
         if (NanoMuseCloud.apiKey(context) == null) return // signed out meanwhile: nothing to send it as
+        if (NanoMuseCloud.account(context)?.record?.on != true) return // refused since it was queued
         val files = LinkedHashMap<String, TurnFile>()
         val out = JSONArray()
         if (!systemPrompt.isNullOrEmpty()) out.put(JSONObject().put("role", "system").put("content", systemPrompt))
@@ -260,7 +261,12 @@ object OwnTurns {
         for (f in files.values) {
             if (!NanoMuseCloud.hasBlob(context, f.sha256)) NanoMuseCloud.putBlob(context, f.sha256, f.mime, f.data)
         }
-        NanoMuseCloud.postTurn(context, turn)
+        try {
+            NanoMuseCloud.postTurn(context, turn)
+        } catch (e: NanoMuseCloud.CloudException) {
+            if (e.status == 404) NanoMuseCloud.recordRefused(context)
+            throw e
+        }
         sent.incrementAndGet()
         Provenance.noteOwnTurn(g.sessionId, id) // the events about this turn name it by this id, with "source": "own"
     }

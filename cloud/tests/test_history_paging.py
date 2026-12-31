@@ -25,8 +25,6 @@ def seed(db, table, rows):
 
 
 def page(db, kind, cursor=None, limit=3, **filters):
-    if kind == "backfill":
-        return db.samples_page_before(cursor["ts"] if cursor else 0, cursor["rowid"] if cursor else 0, limit)
     return getattr(db, kind)(
         before=cursor["ts"] if cursor else 0,
         before_id=cursor["id"] if cursor else "",
@@ -35,10 +33,10 @@ def page(db, kind, cursor=None, limit=3, **filters):
     )
 
 
-@pytest.mark.parametrize("kind", ["samples", "turns", "backfill"])
+@pytest.mark.parametrize("kind", ["turns"])
 def test_history_pages_keep_every_row_at_a_timestamp_boundary(history_db, kind):
     db = history_db
-    table = "samples" if kind == "backfill" else kind
+    table = kind
     # Random-looking ids deliberately disagree with insertion order.
     values = [(f"row-{23 - i:02d}", "one", 100 + i // 8) for i in range(24)]
     seed(db, table, values)
@@ -57,7 +55,7 @@ def test_history_pages_keep_every_row_at_a_timestamp_boundary(history_db, kind):
     assert page(db, kind, cursor) == []
 
 
-@pytest.mark.parametrize("kind", ["samples", "turns"])
+@pytest.mark.parametrize("kind", ["turns"])
 def test_history_cursor_keeps_account_time_and_missing_id_behavior(history_db, kind):
     db = history_db
     seed(db, kind, [("old", "one", 98), ("kept", "one", 99), ("tie", "one", 100), ("cursor", "one", 100), ("foreign", "two", 99)])
@@ -78,10 +76,10 @@ def test_turn_cursor_keeps_conversation_filter(history_db):
     assert [r["id"] for r in page(db, "turns", {"id": "cursor", "ts": 101}, account_id="one", conversation="chat-a")] == ["first"]
 
 
-@pytest.mark.parametrize("kind", ["samples", "turns", "backfill"])
+@pytest.mark.parametrize("kind", ["turns"])
 def test_history_deep_page_does_not_rescan_the_newer_prefix(history_db, kind):
     db = history_db
-    table = "samples" if kind == "backfill" else kind
+    table = kind
     seed(db, table, [(f"row-{i:05d}", "one", 100000 - i // 10) for i in range(20000)])
     ordered = db._conn.execute(f"SELECT rowid,id,ts FROM {table} ORDER BY ts DESC,rowid DESC").fetchall()
     cursor = dict(ordered[18000])

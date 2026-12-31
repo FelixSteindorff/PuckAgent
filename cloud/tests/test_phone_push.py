@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+import time
 
 import httpx
 import pytest
@@ -11,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from test_accounts import auth, make
 from test_cloud import sign_up
 
+from nanomuse_cloud.db import Database
 from nanomuse_cloud.phone_push import WAKES_PER_HOUR, PhonePush
 
 TOKEN = "ab" * 32
@@ -37,7 +40,7 @@ async def test_a_phone_registers_and_hears_from_the_runtime(tmp_path):
     app, client, sender, _up, _cloud, settings = make()
     key = (await sign_up(client, sender, "13800138088", "phone"))["api_key"]
     other = (await sign_up(client, sender, "13800138099", "phone"))["api_key"]
-    assert (await client.get("/v1/me/push", headers=auth(key))).json() == {"available": False, "phones": []}
+    assert (await client.get("/v1/me/push", headers=auth(key))).json() == {"available": False, "settled": True, "phones": []}
     answers: list[httpx.Response] = []
     seen = with_key(app, settings, tmp_path, answers)
     path = "/v1/me/push/phone"
@@ -120,3 +123,103 @@ def test_half_a_key_is_refused_at_startup(tmp_path):
     object.__setattr__(settings, "apns_key_file", str(tmp_path / "key.p8"))
     with pytest.raises(ValueError):
         PhonePush(settings, cloud.db)
+
+
+async def ready(tmp_path, **phone):
+    app, client, sender, _up, cloud, settings = make()
+    key = (await sign_up(client, sender, "13800138088", "phone"))["api_key"]
+    seen = with_key(app, settings, tmp_path, [])
+    await client.put("/v1/me/push/phone", headers=auth(key), json={"token": TOKEN, **phone})
+
+    async def send(**note):
+        await client.post("/v1/me/push/send", headers=auth(key), json={"kind": "approval", **note})
+        return seen[-1], json.loads(seen[-1].content)
+
+    return send, seen, cloud
+
+
+ASK = {"title": "Send mail to Anna?", "body": "To anna@example.com.", "id": "ap_1", "form": "ask", "until": 0}
+
+
+@pytest.mark.parametrize(
+    ("phone", "note", "category"),
+    [
+        ({"forms": ["ask", "open"]}, {}, "puck.ask"),
+        ({"forms": ["ask", "open"]}, {"form": "open"}, "puck.open"),
+        ({"forms": ["open"]}, {}, "puck.open"),
+        ({"forms": ["ask", "open"], "preview": False}, {}, "puck.open"),
+        ({"forms": ["ask", "open"]}, {"body": "x" * 256}, "puck.ask"),
+        ({"forms": ["ask", "open"]}, {"body": "x" * 257}, "puck.open"),
+        ({"forms": ["ask", "open"]}, {"body": "\U0001f389" * 129}, "puck.open"),
+        ({"forms": ["ask", "open"]}, {"title": "x" * 121}, "puck.open"),
+        ({"forms": ["ask", "open"]}, {"form": "else"}, None),
+        ({"forms": ["nonsense"]}, {}, None),
+        ({}, {}, None),
+    ],
+)
+async def test_a_yes_stands_only_under_the_whole_question(tmp_path, phone, note, category):
+    send, _seen, _cloud = await ready(tmp_path, **phone)
+    _, body = await send(**ASK | note)
+    assert body["aps"].get("category") == category
+    # an app from before the buttons gets what it always got
+    assert body["puck"].get("id") == ("ap_1" if phone.get("forms", ["x"])[0] in ("ask", "open") else None)
+
+
+async def test_the_mark_of_the_whole_step_goes_along_with_a_yes_only(tmp_path):
+    send, _seen, _cloud = await ready(tmp_path, forms=["ask", "open"])
+    mark = "ab" * 32
+    assert (await send(**ASK | {"mark": mark}))[1]["puck"]["mark"] == mark
+    for more in ({"form": "open", "mark": mark}, {"mark": "x" * 64}, {"mark": 7}, {}):
+        assert "mark" not in (await send(**ASK | more))[1]["puck"]
+
+
+async def test_a_question_lives_as_long_as_it_waits_and_fits_apples_limit(tmp_path):
+    send, _seen, _cloud = await ready(tmp_path, forms=["ask", "open"])
+    until = int(time.time()) + 24 * 3600
+    request, body = await send(**ASK | {"until": until, "body": "\U0001f389" * 600})
+    assert request.headers["apns-expiration"] == str(until) and "until" not in body
+    assert len(request.content) <= 4096
+    request, body = await send(
+        **ASK | {"title": "\U0001f389" * 120, "body": "\U0001f389" * 600, "url": "/" + "\U0001f389" * 299, "id": "\U0001f389" * 80}
+    )
+    assert len(request.content) <= 4096 and body["aps"]["category"] == "puck.open"
+
+
+async def test_an_answered_question_is_taken_back_silently(tmp_path):
+    send, seen, _cloud = await ready(tmp_path, forms=["ask", "open"])
+    request, body = await send(kind="settled", ids=["ap_1", "ap_2"], badge=1)
+    assert (request.headers["apns-push-type"], request.headers["apns-priority"]) == ("background", "5")
+    assert body == {"aps": {"content-available": 1}, "puck": {"kind": "settled", "ids": ["ap_1", "ap_2"], "badge": 1}}
+
+
+async def test_an_older_app_is_not_sent_what_it_does_not_know(tmp_path):
+    send, seen, _cloud = await ready(tmp_path)
+    await send(**ASK)
+    before = len(seen)
+    await send(kind="settled", ids=["ap_1"])
+    assert len(seen) == before
+
+
+async def test_phones_of_an_older_database_get_the_new_column(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute(
+        "CREATE TABLE phones (token TEXT PRIMARY KEY, account_id TEXT NOT NULL, environment TEXT NOT NULL DEFAULT 'production',"
+        " preview INTEGER NOT NULL DEFAULT 1, device TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)"
+    )
+    old.execute("INSERT INTO phones VALUES ('t', 'a', 'production', 1, 'iPhone', 1)")
+    old.commit()
+    old.close()
+    assert [p["forms"] for p in Database(str(path)).phones("a")] == [""]
+
+
+async def test_why_an_answer_came_too_late_reaches_the_phone():
+    app, client, sender, _up, _cloud, settings = make()
+    key = (await sign_up(client, sender, "13800138088", "phone"))["api_key"]
+    object.__setattr__(settings, "model_roles", True)
+    error = {"message": "answered", "type": "upstream", "reason": "answered", "approved": False, "on": "web", "path": "/private"}
+    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(410, json={"error": error})))
+    r = await client.post("/v1/me/plan", headers=auth(key), json={"op": "approval_decide", "id": "ap_1", "approved": True})
+    said = r.json()["error"]
+    assert r.status_code == 410 and said["code"] == "gone" and "path" not in said
+    assert (said["reason"], said["approved"], said["on"]) == ("answered", False, "web")

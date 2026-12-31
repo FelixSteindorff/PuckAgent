@@ -23,7 +23,7 @@ from loguru import logger
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt
 
 from nanomuse import __version__
-from nanomuse.config import DEFAULT_DATA_DIR, LLMSettings
+from nanomuse.config import CHATGPT_PROVIDER, DEFAULT_DATA_DIR, LLMSettings
 from nanomuse.llm.base import BaseLLM, DeltaCallback, begin_call, end_call
 from nanomuse.llm.chatgpt import (
     DEFAULT_MODEL,
@@ -38,9 +38,10 @@ from nanomuse.llm.chatgpt import (
     classify_transport,
     http_client,
 )
+from nanomuse.llm.manners import fit, learn, level_of
 from nanomuse.llm.openai_chat import PartialStreamError
 from nanomuse.llm.retry import is_retryable_llm_error, wait_with_retry_after
-from nanomuse.llm.session import new_fallback, session_id
+from nanomuse.llm.session import header_safe, new_fallback, session_id
 from nanomuse.llm.vision import content_parts, has_images, without_images
 from nanomuse.schema import Function, LLMResponse, Message, ToolCall
 
@@ -106,7 +107,11 @@ def _arguments(value: Any) -> str:
 
 
 def to_codex(body: dict[str, Any]) -> dict[str, Any]:
-    """A Chat Completions request body → the Codex Responses body (always streaming)."""
+    """A Chat Completions request body → the Codex Responses body (always streaming).
+
+    The system text is the first item of the input, a ``developer`` message, as Codex itself
+    sends it: newer models put top-level ``instructions`` behind the conversation, where no
+    two requests begin alike. Only system text gets that role, joined and in its order."""
     instructions: list[str] = []
     items: list[dict[str, Any]] = []
     call_id_counts: dict[str, int] = {}
@@ -168,11 +173,14 @@ def to_codex(body: dict[str, Any]) -> dict[str, Any]:
                     "output": output,
                 }
             )
+    if instructions:
+        text = "\n\n".join(instructions)
+        content = [{"type": "input_text", "text": text}]
+        items.insert(0, {"type": "message", "role": "developer", "content": content})
     out: dict[str, Any] = {
         "model": str(body.get("model") or DEFAULT_MODEL),
         "store": False,
         "stream": True,
-        "instructions": "\n\n".join(instructions),
         "input": items,
         # the shape Codex itself sends for the gpt-5 family (nanobot does the same)
         "text": {"verbosity": "medium"},
@@ -219,8 +227,16 @@ def _tool_choice(choice: Any) -> Any:
     return "auto"
 
 
-def headers_for(token: Token) -> dict[str, str]:
+def headers_for(token: Token, cache_key: str = "") -> dict[str, str]:
+    """``cache_key`` is the request's ``prompt_cache_key``: ChatGPT keeps the beginning of a
+    conversation by the ids in these headers, which Codex fills with the same value."""
+    key = header_safe(cache_key) if cache_key else ""
     return {
+        **(
+            {name: key for name in ("session-id", "thread-id", "x-client-request-id")}
+            if key
+            else {}
+        ),
         "Authorization": f"Bearer {token.access}",
         "chatgpt-account-id": token.account_id,
         "OpenAI-Beta": "responses=experimental",
@@ -603,9 +619,12 @@ class CodexClient:
 
     async def events(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         token = await self.auth.token()
-        for attempt in (1, 2):
+        body = fit(body, CHATGPT_PROVIDER)
+        renewed = False
+        while True:
+            headers = headers_for(token, str(body.get("prompt_cache_key") or ""))
             req = self.http.build_request(
-                "POST", self.url, json=body, headers=headers_for(token), timeout=self.timeout
+                "POST", self.url, json=body, headers=headers, timeout=self.timeout
             )
             try:
                 response = await self.http.send(req, stream=True)
@@ -614,7 +633,8 @@ class CodexClient:
             limits = Limits.from_headers(response.headers)
             if limits is not None:
                 self.limits = limits
-            if response.status_code == 401 and attempt == 1:
+            if response.status_code == 401 and not renewed:
+                renewed = True
                 await response.aclose()
                 logger.info("Codex answered 401; refreshing the ChatGPT token once")
                 token = await self.auth.token(force_refresh=True)
@@ -622,6 +642,13 @@ class CodexClient:
             if response.status_code != 200:
                 text = (await response.aread()).decode("utf-8", "replace")
                 await response.aclose()
+                # a level the plan's model does not take: once more without it, not no answer
+                if learn(body, CHATGPT_PROVIDER, response.status_code, text):
+                    logger.info(
+                        "ChatGPT refused {}: asking without it", level_of(body) or "a field"
+                    )
+                    body = fit(body, CHATGPT_PROVIDER)
+                    continue
                 raise UpstreamError.from_error(
                     classify_http(response.status_code, text, response.headers)
                 )
@@ -710,6 +737,7 @@ class CodexLLM(BaseLLM):
         # a turn on the person's own sign-in: counted in its turn and, when the runtime is
         # signed in to nanoMuse Cloud, sent up to the account's record afterwards
         call = begin_call(None)
+        on_delta = call.measured.heard(on_delta)
         try:
             async for attempt in AsyncRetrying(
                 retry=retry_if_exception(is_retryable_llm_error),

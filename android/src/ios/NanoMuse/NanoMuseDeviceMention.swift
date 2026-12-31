@@ -122,20 +122,22 @@ enum NanoMuseDeviceMention {
                     switch stage {
                     case "approval":
                         // That Muse asks whether it may do something risky. The question is answered
-                        // here, where the task was typed (docs/hub.md): the card, or a remembered answer.
+                        // here, where the task was typed (docs/hub.md): the card.
                         guard let id = body["approval_id"] as? String, let question = NanoMuseRemoteQuestion(body: body) else { return }
                         Task { @MainActor in
                             guard live.connection() != nil else { return }
                             let outcome = await NanoMuseRemoteApprovals.shared.decide(question, from: device, sessionId: sessionId)
                             switch outcome {
-                            case .allowed(let standing): if standing { notes.standing += 1 }
+                            case .allowed: break
                             case .denied: notes.declined += 1
                             case .settledElsewhere: break
                             }
                             guard let allow = outcome.allow else { return }
                             var args: [String: Any] = ["approval_id": id, "allow": allow]
                             if let reason = outcome.declineReason { args["reason"] = reason }
-                            _ = try? await live.connection()?.call(to: device.id, action: "approve", args: args, timeout: 30)
+                            let answer = try? await live.connection()?.call(to: device.id, action: "approve", args: args, timeout: 30)
+                            // that computer has a confirmation of its own, which only it can take: its own sentence says so
+                            if answer?["error"] as? String == "confirm_needed", let words = answer?["message"] as? String { PuckTresor.announce(words) }
                         }
                     case "approval_result":
                         // Decided at the other device, or expired there: the card here goes.
@@ -162,9 +164,6 @@ enum NanoMuseDeviceMention {
                 if notes.declined > 0 {
                     answer += "\n\n" + String(format: AppLocalized("%@ asked for permission for a step and did not get it from here."), device.name)
                 }
-                if notes.standing > 0 {
-                    answer += "\n\n" + AppLocalized("A step ran on a standing approval given on this phone; Approvals on the agent's page lists it.")
-                }
                 await live.finish(header: String(format: AppLocalized("%@ answered:"), device.name), answer: answer, replacing: true, completion: .answered)
             } catch {
                 if let failure = error as? HubError, failure.code == "timeout" {
@@ -189,7 +188,6 @@ enum NanoMuseDeviceMention {
     @MainActor
     private final class Notes {
         var declined = 0
-        var standing = 0
     }
 }
 

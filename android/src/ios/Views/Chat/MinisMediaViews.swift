@@ -419,6 +419,7 @@ struct AsyncImageTile: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: meta.nmSpoken)) // nanoMuse: a picture says nothing to VoiceOver
         // Fingerprint id (path + size + mtime) so an in-place rewrite of
         // the underlying minis:// file invalidates the displayed
         // thumbnail (T-image-cache-mtime-35133). URL string alone would
@@ -486,6 +487,7 @@ struct AsyncVideoTile: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: meta.nmSpoken)) // nanoMuse: a picture says nothing to VoiceOver
         // Fingerprint id (path + size + mtime) so an in-place rewrite of
         // the underlying minis:// file invalidates the displayed
         // thumbnail (T-image-cache-mtime-35133). URL string alone would
@@ -575,7 +577,7 @@ struct OpenMinisURLAction {
 }
 
 private struct OpenMinisURLKey: EnvironmentKey {
-    static let defaultValue = OpenMinisURLAction { _ in .systemAction }
+    static let defaultValue = OpenMinisURLAction { url in MainActor.assumeIsolated { PuckLinks.openOwn(url) } ? .handled : .systemAction } // nanoMuse: a cell stands outside the chat's environment; was `.systemAction` for every link
 }
 
 extension EnvironmentValues {

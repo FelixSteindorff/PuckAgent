@@ -1,34 +1,34 @@
-# 自己运行 nanoMuse {#自己部署-nanomuse}
+# 自己运行 Puck {#自己部署-nanomuse}
 
-nanoMuse 可以在你自己的设备上运行，使用时不一定要经过我们提供的服务器。下面按维护工作从少到多，介绍三种做法。多数人只需给 App 填入自己的模型 key；家庭或小团队如果还想自己管理登录账号，可以部署中继；需要在自己的机器上使用网页版，则部署 Python 运行时。
+Puck 可以在你自己的设备上运行，使用时不一定要经过我们提供的服务器。**通常的做法是运行 `sudo bash server/install.sh`**，它会一起装好智能体、网页版和中继，见 [server/README.md](../../server/README.md)。本页分别介绍各个部分，供只需要其中一部分的人参考。
 
 > 术语说明：中继是负责登录和设备通信的服务器；hub 是同一账号下的设备互联服务；运行时是实际运行智能体、调用工具的程序；key 是模型服务商用来识别账号和计费的密钥。
 
 | | 需要运行什么 | 可以做什么 |
 |---|---|---|
-| [1. 不部署服务器，使用自己的 key](#_1-no-server-your-own-key) | 不需要额外运行服务 | App 直接向模型服务商发请求；登录和设备发现仍使用社区中继 |
-| [2. 部署自己的中继](#_2-your-own-relay) | 在小型 VPS 或家用服务器上运行 nanoMuse Cloud | 自己管理账号、登录验证码、hub 和对话同步；账号信息不经过 nanomuse.cn |
+| [1. 不部署服务器，使用自己的 key](#_1-no-server-your-own-key) | 不需要额外运行服务 | App 直接向模型服务商发请求，只在这台设备上使用；iPhone App 需要服务器 |
+| [2. 部署自己的中继](#_2-your-own-relay) | 在小型 VPS 或家用服务器上运行 Puck Server | 自己管理账号、登录验证码、hub 和对话同步；账号信息不会交给其他人 |
 | [3. 为网页版部署自己的运行时](#_3-a-runtime-of-your-own-for-the-web-app) | 在 Docker 中运行 Python 运行时 | 在常开的电脑上运行网页版和执行设备操作的「手」 |
 
 ## 1. 不部署服务器，使用自己的 key {#_1-no-server-your-own-key}
 
-社区中继提供的免费额度会用完。你可以在用完后，或提前在 App 中填入自己的 key。在中国大陆可以使用阿里云百炼，其他地区可以使用 OpenRouter 或任何兼容 OpenAI 接口的服务。此后，模型请求会从设备直接发送给所选服务商。如果仍登录账号，中继还会处理账号和设备之间通过 hub 传递的消息帧（协议中的一条消息）；启用记录功能时，App 也会把使用自有 key 的对话轮次上传到中继的账号记录。对话同步与训练数据开关分别控制其他用途，详见[隐私说明](privacy.md)。各个 App 的设置步骤见 [own-key.md](own-key.md)。这种方式无需安装或维护额外服务。
+在 App 中填入自己的 key 即可。在中国大陆可以使用阿里云百炼，其他地区可以使用 OpenRouter 或任何兼容 OpenAI 接口的服务。此后，模型请求会从设备直接发送给所选服务商。如果登录了服务器，其中继还会处理账号和设备之间通过 hub 传递的消息帧（协议中的一条消息）；启用记录功能时，App 也会把使用自有 key 的对话轮次上传到中继的账号记录。对话同步另行控制，详见[隐私说明](privacy.md)。各个 App 的设置步骤见 [own-key.md](own-key.md)。这种方式无需安装或维护额外服务。
 
 ## 2. 部署自己的中继 {#_2-your-own-relay}
 
-nanoMuse Cloud 是 nanomuse.cn 使用的中继服务。它提供邮箱或手机号登录，通过一个兼容 OpenAI 的接口提供账号可用的模型，还负责 hub、对话同步、`/app` 网页控制台和 `/app/admin/` 管理页。它由一个 Python 服务和一个 SQLite 数据库文件组成，代码在仓库的 [`cloud/`](../../cloud/README.md) 目录中，也可以部署到你自己的服务器上。
+Puck Server 是各台设备连接的中继服务。它提供邮箱或手机号登录，通过一个兼容 OpenAI 的接口提供账号可用的模型，还负责 hub、对话同步、`/app` 网页控制台和 `/app/admin/` 管理页。它由一个 Python 服务和一个 SQLite 数据库文件组成，代码在仓库的 [`cloud/`](../../cloud/README.md) 目录中，也可以部署到你自己的服务器上。
 
 ### 准备条件 {#what-you-need}
 
 - **机器**。家庭使用时，1 vCPU、1 GB 内存的 VPS（虚拟服务器）即可。中继空闲时只占几十 MB 内存，模型计算由服务商完成。这类服务器在中国大陆每月约 ¥30–60，在其他地区约 US$4–6，选择哪家主机服务商都可以。如果只在局域网使用，家用服务器或闲置笔记本也能运行。
 - **域名**。通过 A 记录将域名指向服务器，并开放 80 和 443 端口。与中继一起运行的 Caddy 会自动申请并续期 Let's Encrypt 证书。只在局域网使用时，可以省去域名和证书。
-- **模型服务商的 key**。中继使用你的 key 向你的模型服务商付费。所有登录到这个中继的用户，都按服务商价格计费到这个 key，并受你设置的额度和注册规则限制：`ALLOWANCE_CNY`、`SIGNUP_OPEN`、`SIGNUP_PER_DOMAIN_DAY`、`SIGNUP_DOMAIN_BLOCK`，以及 `ALLOWED_IDENTIFIERS` 中的成员。配置说明见 [cloud/README.md](../../cloud/README.md#settings)。不填 key 时，登录和 hub 可以使用，但无法聊天。
+- **模型服务商的 key**。中继使用你的 key 向你的模型服务商付费。所有登录到这个中继的用户，都按服务商价格计费到这个 key，并受你设置的额度和注册规则限制：`ALLOWANCE_CNY`（0 表示不设上限）、`SIGNUP_OPEN`、`SIGNUP_PER_DOMAIN_DAY`、`SIGNUP_DOMAIN_BLOCK`，以及 `ALLOWED_IDENTIFIERS` 中的成员。配置说明见 [cloud/README.md](../../cloud/README.md#settings)。不填 key 时，登录和 hub 可以使用，但无法聊天。
 - **Docker**，需带 compose 插件，并安装 `curl`。
 
 ### 用脚本部署 {#in-one-command}
 
 ```bash
-git clone https://github.com/nano-muse/nanoMuse.git && cd nanoMuse
+git clone https://github.com/FelixSteindorff/PuckAgent.git && cd PuckAgent
 bash scripts/self-host.sh
 ```
 
@@ -39,7 +39,7 @@ bash scripts/self-host.sh --local          # 只给这台机器用：http://127.
 bash scripts/self-host.sh --local --bind 0.0.0.0   # 同一网络里的手机也能用：各处 URL 写的是这台机器的局域网地址
 ```
 
-使用 `--bind 0.0.0.0` 时，中继监听所有网络接口。脚本会查找本机的局域网地址，例如 `192.168.1.20`，并将它用于 `PUBLIC_BASE`、邀请链接和打印的访问地址，因为手机需要通过这个地址连接。找不到局域网地址时，脚本会提示，并改用 `127.0.0.1`。如果为 `--bind` 指定一个地址，例如 Tailscale 地址，端口就只发布到该地址，链接也原样使用它。再次运行并更换 `--bind` 后，这些链接也会更新。
+使用 `--bind 0.0.0.0` 时，中继监听所有网络接口。脚本会查找本机的局域网地址，例如 `192.168.1.20`，并将它用于 `PUBLIC_BASE` 和打印的访问地址，因为手机需要通过这个地址连接。找不到局域网地址时，脚本会提示，并改用 `127.0.0.1`。如果为 `--bind` 指定一个地址，例如 Tailscale 地址，端口就只发布到该地址，链接也原样使用它。再次运行并更换 `--bind` 后，这些链接也会更新。
 
 也可以手动配置：运行 `cd cloud && cp .env.example .env`，填写 `CLOUD_DOMAIN`、`PUBLIC_BASE`、`ACME_EMAIL`、`CLOUD_SECRET`、`CLOUD_ADMIN_TOKEN`、`UPSTREAM_KEY` 和验证码发送设置，再运行 `docker compose up -d`。不使用 Caddy 时，改为 `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d`。如果需要让其他机器访问，还要在 `cloud/.env` 中设置 `RELAY_BIND=0.0.0.0` 或本机地址，并设置 `PUBLIC_BASE=http://<那个地址>:8787`。容器内的中继使用 uid 10001 运行，因此挂载的数据目录 `cloud/data` 在宿主机上也必须归该 uid 所有。首次启动前，执行 `mkdir -p data && sudo chown -R 10001:10001 data`；从以 root 运行的旧镜像升级时，也要执行一次。部署脚本会自动处理；如果中继无法写入目录，会在启动时说明原因并停止。
 
@@ -53,7 +53,7 @@ bash scripts/self-host.sh --local --bind 0.0.0.0   # 同一网络里的手机也
 
 - `log`：只写入中继日志。运行 `cd cloud && docker compose logs relay` 可以看到 `verification code for …`。家庭使用时，你可以从日志中读取并转告验证码。`--local` 默认采用这种方式。
 - `smtp`：通过你自己的邮箱发送邮件，需要填写 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASSWORD`、`SMTP_FROM`。任何支持 SMTP（邮件发送协议）的邮箱都可以，几个人使用时免费邮箱即可。
-- `aliyun`：通过阿里云向中国大陆手机号发送短信。默认使用号码认证服务及其预设模板，即 `ALIYUN_SMS_API=dypns`；也可以使用短信服务和自己申请的模板，即 `ALIYUN_SMS_API=dysms`。相关变量见 `cloud/.env.example`。设为 `both` 时，邮箱地址走 SMTP，手机号走阿里云。短信只支持中国大陆手机号，其他用户请用邮箱登录。
+- `aliyun`：通过阿里云向中国大陆手机号发送短信。默认使用号码认证服务及其预设模板，即 `ALIYUN_SMS_API=dypns`；也可以使用短信服务和自己申请的模板，即 `ALIYUN_SMS_API=dysms`。相关变量见 `cloud/.env.example`。设为 `both` 时，邮箱地址走 SMTP，手机号走阿里云。短信只支持中国大陆手机号，其他用户请用邮箱登录。只有设为 `aliyun` 或 `both` 时，登录页才会提到手机号。
 
 ### 管理页 {#the-admin-page}
 
@@ -61,11 +61,11 @@ bash scripts/self-host.sh --local --bind 0.0.0.0   # 同一网络里的手机也
 
 ### 让各个 App 连接你的中继 {#pointing-the-apps-at-it}
 
-各个 App 默认登录 `https://cloud.nanomuse.cn`。使用自建中继时，需要分别修改服务器地址。同一账号的所有设备必须连接同一个中继，因为设备互联和对话都由它管理。
+各个 App 都没有内置服务器，需要分别填写你的服务器地址。同一账号的所有设备必须连接同一个中继，因为设备互联和对话都由它管理。
 
 - **Android**（0.1.38）。点击登录表单下方的「使用其他服务器」，填写中继地址。「检查」会请求服务器的 `/healthz` 并显示版本；「使用这个服务器」会保存地址，重启 App 后仍然有效。在自己的网络之外必须使用 `https://`；私有地址允许使用明文 `http://`，包括 `10.x`、`172.16-31.x`、`192.168.x`、`localhost`，以及 `.local` 或 `.ts.net` 域名。设置 → 账号中会显示当前服务器；点击「更换」会先退出手机上的账号，见 [android.md](android.md)。
 - **iPhone / iPad**。登录页有相同入口，规则也相同。
-- **nanoMuse 桌面版**。中继地址由插件 cloud 配置项中的 `baseURL` 决定。桌面版配置目录是 `~/.nanomuse/desktop/profiles/nanomuse/`，Windows 上为 `%USERPROFILE%\.nanomuse\desktop\profiles\nanomuse\`；也可以通过 `NANOMUSE_DESKTOP_HOME` 更改目录。将以下内容加入其中的 `cordis.patch.yml`，然后重启应用：
+- **Puck 桌面版**。中继地址由插件 cloud 配置项中的 `baseURL` 决定。桌面版配置目录是 `~/.nanomuse/desktop/profiles/nanomuse/`，Windows 上为 `%USERPROFILE%\.nanomuse\desktop\profiles\nanomuse\`；也可以通过 `NANOMUSE_DESKTOP_HOME` 更改目录。将以下内容加入其中的 `cordis.patch.yml`，然后重启应用：
 
   ```yaml
   - id: nanomuse-cloud
@@ -80,12 +80,10 @@ bash scripts/self-host.sh --local --bind 0.0.0.0   # 同一网络里的手机也
 - **终端运行时和托管的网页版**，即 `nanomuse …` 和仓库根目录 `docker-compose.yml` 启动的服务：在环境变量或 `.env` 中设置 `NANOMUSE_CLOUD_BASE_URL=https://cloud.example.com`，也可以修改 `config/config.toml` 的 `[cloud] base_url`，见 [configuration.md](configuration.md)。
 - **网页控制台**由中继自身的 `/app` 提供，地址为 `https://<your domain>/app/`，不需要另设服务器地址。
 
-你的中继发出的邀请链接会指向自己的控制台。这个地址由脚本设置的 `INVITE_URL` 决定，因此受邀朋友会进入你的中继。
-
 ### 更新 {#updating}
 
 ```bash
-cd nanoMuse && git pull
+cd Puck && git pull
 bash scripts/self-host.sh        # Enter through the questions; secrets and accounts are kept
 # or: cd cloud && docker compose up -d --build
 ```
@@ -125,11 +123,11 @@ Caddy 证书保存在 `caddy_data` 卷中；如果丢失，Caddy 会重新申请
 ### 你的中继保存哪些数据 {#what-your-relay-stores}
 
 
-中继保存经过哈希和加密的标识符、每次请求的数量和价格，以及 hub 中的设备。默认配置 `RECORD_TURNS=1` 还会保存完整的模型请求与回复，包括已登录 App 上传的自有 key 对话轮次；图片、音频和短片保存在 `MEDIA_DIR` 中。设置 `RECORD_TURNS=0` 可以关闭这份账号记录。「在我的设备之间同步对话」控制的是另一份供设备显示的聊天副本，训练数据开关则决定哪些内容用于训练。完整数据清单及各开关的作用见 [privacy.md](privacy.md)。部署自己的中继后，那一页所说的运营者就是你。
+中继保存经过哈希和加密的标识符、每次请求的数量和价格，以及 hub 中的设备。默认不保存完整的模型请求与回复；设置 `RECORD_TURNS=1` 才会保存，此时也接收已登录 App 上传的自有 key 对话轮次。此前的版本默认开启：从未设置过 `RECORD_TURNS` 的中继，更新后不再新增记录，已有的记录会保留，直到账号本人在「数据控制」中删除。图片、音频和短片（包括同步对话中的）保存在 `MEDIA_DIR` 中。「在我的设备之间同步对话」控制的是另一份供设备显示的聊天副本。Puck 不收集任何内容来训练模型。完整数据清单及各开关的作用见 [privacy.md](privacy.md)。部署自己的中继后，那一页所说的运营者就是你。
 
 ## 3. 为网页版部署自己的运行时 {#_3-a-runtime-of-your-own-for-the-web-app}
 
-手机 App 和桌面版都自带智能体，网页版则连接 Python 运行时。在 nanomuse.cn 上，每位访客都有自己的运行时容器。你也可以在自己的机器上用 Docker 运行它，然后通过任意浏览器打开随附的网页版：
+手机 App 和桌面版都自带智能体，网页版则连接 Python 运行时。你可以在自己的机器上用 Docker 运行它，然后通过任意浏览器打开随附的网页版：
 
 ```bash
 cp .env.example .env && $EDITOR .env      # a model key, NANOMUSE_SERVER_TOKEN; NANOMUSE_CLOUD_BASE_URL for your own relay
@@ -157,3 +155,30 @@ bash scripts/self-host.sh --local --with-runtime --runtime-port 9000   # 网页�
 更新时先运行 `git pull`，再执行同一条部署命令。脚本会重新构建两个镜像，保留中继的 `cloud/data` 和运行时的 `nanomuse-data` 卷。脚本不会删除这两处数据；但如果你在仓库根目录手动执行 `docker compose down -v`，仍会删除运行时的数据卷。
 
 运行时默认只监听回环地址，也就是仅允许本机访问；即使中继配置了域名，这一点也不变。中继的 Caddy TLS 配置不保护运行时的 HTTP 端口。远程访问时，请使用 SSH 隧道或 TLS 反向代理。显式设置 `--local --bind 0.0.0.0` 才会将两个端口都发布到局域网。运行时创建、加入中继网络或启动失败时，脚本会报错，已运行的中继会继续运行。
+
+## 4. 通话 {#calls}
+
+[与 Puck 通话](app.md#calls)需要另一个容器 `puck-voice`。它在你的设备和 Puck 之间传送声音，并判断一句话是否说完。它没有任何密钥，不保存内容，也不连接互联网上的服务。不装它，其他功能照旧。
+
+**使用 `server/install.sh`**：重新运行脚本，在「Calls」一问回答 *yes*，或执行 `PUCK_VOICE=yes sudo -E bash server/install.sh --yes`。然后在「模型」页面选好语音识别和朗读。
+
+需要的条件：
+
+| | |
+|---|---|
+| 磁盘 | 镜像约 0.75 GB |
+| 内存 | 无通话时约 65 MB，两个通话时约 125 MB；上限为 1 GB |
+| 端口 | 服务器上的 **UDP 8800 至 8819**，你的设备要能访问。每个通话占用一个，不再开放其他端口 |
+| 地址 | 网页版需要 `https`，否则浏览器不提供麦克风。Linux 应用在家中也可以使用 `http` |
+
+在家中或通过 VPN 使用，这样就够了。不用 VPN 从外部访问时，路由器和防火墙要放行这些 UDP 端口。反向代理只能转发网页，不能转发声音。针对封锁 UDP 的网络的转发服务（TURN）目前还没有。
+
+**如果防火墙不让容器访问家庭网络**，只要允许应答通过，就不必为通话另开规则。设备会先发送，语音服务沿同一条路返回声音。这样通话开始时会慢大约半秒，断线后重新连接也是如此。想省下这半秒，只需允许从语音容器的地址、源端口 8800 至 8819 发出的新 UDP，其他都不用放行。
+
+设备会在打开 Puck 时所用的地址上寻找声音。如果那个地址由另一台机器上的代理应答，或者域名并不指向这台服务器，请把服务器自己的地址写进 `server/.env`，例如 `VOICE_ADDRESS=192.168.1.20`，多个地址或名称用逗号分隔，然后在 `server/` 中执行 `docker compose up -d`。
+
+**使用自己的 Compose 文件**：从 [server/docker-compose.yml](https://github.com/FelixSteindorff/PuckAgent/blob/puck/server/docker-compose.yml) 复制 `voice` 服务，并为 Puck 的容器设置 `NANOMUSE_VOICE_URL=http://voice:8791`。端口范围在容器内外以及 `net.ipv4.ip_local_port_range` 中必须一致。不要开放 8791 端口，它没有密码。
+
+**回答需要多久**取决于所用的模型。`sudo bash server/measure-calls.sh` 会呼叫 Puck，用 Puck 自己的声音提出十个虚构的问题，并列出每次何时判断句子说完、何时得到文字、模型何时开始回答、何时听到第一个声音。它不显示密钥，结束后会删除所用的聊天。使用自己的 Compose 文件时也可以运行，不需要文件夹里的其他文件：它按镜像名 `puck-app` 和 `puck-voice` 找到容器。如果你的镜像名不同，请写明容器名：`sudo APP=my-puck VOICE=my-voice bash measure-calls.sh`。
+
+**停用**：再次运行 `install.sh` 并回答 *no*。

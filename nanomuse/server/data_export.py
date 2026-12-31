@@ -56,6 +56,7 @@ FILES = (
     "calendar-cache.json",
     "firstrun.json",
     "audit.jsonl",
+    "usage.jsonl",
 )
 
 # The SQLite databases among the files: shipped as a self-consistent snapshot, not as the
@@ -79,7 +80,7 @@ goals.db                  goals and their steps
 reminders.db              reminders and routines
 triggers.db               standing instructions that fire on something happening
 scheduled-deliveries.db   what a reminder or routine still owes a chat, mid-delivery
-nudges.json               the relay's nudges as last fetched
+nudges.json               from before build 26: when to ask for a star
 approvals.json            the approvals it was given
 contacts.vcf              the agent's address book
 contacts-cache.json       the contacts it looked up
@@ -90,6 +91,7 @@ phone-traces/             what ran on the phone, one file per task
 computer-traces/          what ran on the computer, one file per task
 firstrun.json             the first-conversation state
 audit.jsonl               every tool call it made, in order
+usage.jsonl               tokens and times of the model calls, numbers only
 threads/                  the chats, one file each
 sessions/                 the running state of a conversation
 

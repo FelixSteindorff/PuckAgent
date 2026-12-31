@@ -2,7 +2,8 @@
 
 ``chat`` is the chat model slot of the app; ``background`` answers the runs nobody waits for
 (goals, routines, the Feed, tidying). The model in the config file stands in for either when it
-is not chosen or does not answer: signed out, over its limit, unreachable.
+is not chosen or does not answer: signed out, over its limit, unreachable. Another model can be
+chosen to step in for one that does not answer (:meth:`ModelRoles.steps_in`).
 
 :func:`build_router` serves both as the models ``chat`` and ``background`` of one
 OpenAI-compatible address, ``/models/v1``, behind a key of its own. The account's relay takes it
@@ -17,6 +18,7 @@ import json
 import os
 import secrets
 import time
+import uuid
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
@@ -24,19 +26,32 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from nanomuse.cloud import model_url
-from nanomuse.config import CHATGPT_PROVIDER, LLMSettings
+from nanomuse.cloud import CLOUD_KEY, model_url
+from nanomuse.config import CHATGPT_PROVIDER, GEMINI_OAUTH_PROVIDER, LLMSettings
 from nanomuse.hub.provider_sync import CHATGPT_SHARE_KEY
+from nanomuse.llm import effort, manners
+from nanomuse.llm import session as llm_session
+from nanomuse.llm.abilities import abilities
 from nanomuse.llm.chatgpt_proxy import bearer_check
 from nanomuse.logger import logger
+from nanomuse.server.ask_note import Refused
+from nanomuse.server.chat_models import CALL_PREFIX, CALLS, PREFIX
 
 if TYPE_CHECKING:
     from nanomuse.server.service import MuseService
 
 ROLES = ("chat", "background")
 DATA_KEY = "background_model"
+#: who steps in for a model that does not answer, when it is not the config file's
+STANDIN_KEY = "standin_model"
+#: how long the chat's model thinks; absent for "as the provider does it"
+EFFORT_KEY = "chat_effort"
+#: the model for calls; absent for "as in the chat"
+CALL_KEY = "call_model"
 GATEWAY_KEY = "MODEL_GATEWAY_KEY"
 CHATGPT_LABEL = "ChatGPT"
+#: what an app says it has words for on the page *Models*: the tasks for speech, who steps in, calls
+KNOWS = ("speech", "standin", "call")
 #: how long a model that failed is left alone before it is asked again
 REST_S = 120.0
 #: how long it may take to begin its answer
@@ -49,6 +64,8 @@ class ModelRoles:
         self._client: httpx.AsyncClient | None = None
         #: address and model → (when it failed, why)
         self._failed: dict[tuple[str, str], tuple[float, str]] = {}
+        #: the ones whose last answer was a good one
+        self._good: set[tuple[str, str]] = set()
 
     @property
     def on(self) -> bool:
@@ -83,11 +100,101 @@ class ModelRoles:
                 return None
             # the file's extras were written for the file's model
             return self.svc.settings.llm.model_copy(update={"extra_body": {}, "extra_headers": {}})
-        row = self.data.get(DATA_KEY)
+        return self._row_slot(self.data.get(DATA_KEY))
+
+    def own_standin(self) -> LLMSettings | None:
+        """The model chosen to step in; None while the config file's does."""
+        return self._row_slot(self.data.get(STANDIN_KEY)) if self.on else None
+
+    def on_calls(self) -> LLMSettings | None:
+        """The model chosen for calls; None while they go as in the chat."""
+        return self._row_slot(self.data.get(CALL_KEY))
+
+    def steps_in(self) -> LLMSettings:
+        """Who answers when the model asked first does not."""
+        return self.own_standin() or self.standin()
+
+    # ------------------------------------------------------------------ how long it thinks
+    def about(self, slot: LLMSettings) -> list[str]:
+        """What the provider's own list said about the slot's model."""
+        if slot.provider == CHATGPT_PROVIDER:
+            known = (self.data.get("provider_sync") or {}).get("chatgpt_about")
+        else:
+            endpoints = self.svc.connections.endpoints
+            row = endpoints.get(endpoints.id_for(slot.endpoint)) or {}
+            known = row.get("about")
+        return list((known or {}).get(slot.model) or [])
+
+    def effort(self) -> dict[str, Any]:
+        """For the chat's model: the ``levels`` it has, the one ``chosen`` ("" for automatic,
+        also when the model does not have it) and what ``automatic`` is, where that is known."""
+        slot = self.chosen("chat") or self.standin()
+        levels, automatic = effort.levels(slot, self.about(slot))
+        levels = [x for x in levels if not manners.refuses_level(self._at(slot), slot.model, x)]
+        chosen = str(self.data.get(EFFORT_KEY) or "")
+        return {
+            "levels": levels,
+            "chosen": chosen if chosen in levels else "",
+            "automatic": automatic,
+        }
+
+    @staticmethod
+    def _at(slot: LLMSettings) -> str:
+        return (
+            CHATGPT_PROVIDER if slot.provider == CHATGPT_PROVIDER else slot.endpoint or slot.address
+        )
+
+    def choose_effort(self, level: str) -> None:
+        if level and level not in self.effort()["levels"]:
+            raise ValueError(f"the chat's model has no level {level!r}")
+        if level:
+            self.data[EFFORT_KEY] = level
+        else:
+            self.data.pop(EFFORT_KEY, None)
+        self.svc.connections._save()
+        self.svc.connections._swap_llm()
+
+    def settle_effort(self) -> None:
+        """Another chat model: a level it does not have is forgotten."""
+        if self.data.get(EFFORT_KEY) and not self.effort()["chosen"]:
+            self.data.pop(EFFORT_KEY)
+            self.svc.connections._save()
+
+    def forget_refused(self) -> None:
+        """A level the chat's model turned out not to take is no choice any more: the page says
+        *Automatic*, which is what the model is asked with since."""
+        said = str(self.data.get(EFFORT_KEY) or "")
+        if said:
+            chat = self.chosen("chat") or self.standin()
+            if manners.refuses_level(self._at(chat), chat.model, said):
+                self.settle_effort()
+
+    def _thinking(self, slot: LLMSettings) -> LLMSettings:
+        """The slot with the level chosen for the chat's model in every request, when it is that
+        model. A chat's own model, whoever steps in and the background keep their own way."""
+        self.forget_refused()
+        chat = self.chosen("chat") or self.standin()
+        level = self.effort()["chosen"]
+        if not level or self._mark(slot) != self._mark(chat):
+            return slot
+        return slot.model_copy(
+            update={"extra_body": {**slot.extra_body, **effort.fields(slot, level)}}
+        )
+
+    def _row_slot(self, row: Any) -> LLMSettings | None:
         if not isinstance(row, dict) or not row.get("model"):
             return None
         if row.get("source") == CHATGPT_PROVIDER:
             return LLMSettings(provider=CHATGPT_PROVIDER, model=row["model"], base_url=None)
+        if row.get("source") == "gemini":
+            return LLMSettings(provider=GEMINI_OAUTH_PROVIDER, model=row["model"], base_url=None)
+        if row.get("source") == "account":
+            return LLMSettings(
+                provider="openai",
+                model=row["model"],
+                base_url=model_url(self.svc.settings.cloud.base_url),
+                api_key="{{vault:" + CLOUD_KEY + "}}",
+            )
         try:
             fields: dict[str, Any] = self.svc.connections.endpoints.slot_fields(
                 str(row.get("source") or "")
@@ -96,12 +203,15 @@ class ModelRoles:
             return None
         return LLMSettings(**fields, model=row["model"])
 
-    def choose(self, role: str, source: str, model: str) -> dict[str, Any]:
-        """``source``: ``chatgpt``, an endpoint's id, or "" for the config file's model."""
+    def choose(
+        self, role: str, source: str, model: str, *, checked: bool = False
+    ) -> dict[str, Any]:
+        """``source``: ``chatgpt``, an endpoint's id, or "" for the config file's model.
+        ``checked``: the page *Models* has looked at the source and the model already."""
         if role not in ROLES:
             raise ValueError("role must be 'chat' or 'background'")
         source, model = source.strip(), model.strip()
-        if source:
+        if source and not checked:
             options = {c["source"]: c["models"] for c in self.choices()}
             if source not in options:
                 raise ValueError(f"no model provider {source!r}")
@@ -123,10 +233,30 @@ class ModelRoles:
             conn._save()
             for name, value in self.standin():
                 setattr(self.svc.settings.llm, name, value)
-        self._failed.clear()
+        self.forget()
         conn._swap_llm()
         conn._publish()
         return self.view()
+
+    def choose_standin(self, source: str, model: str) -> None:
+        """As the page *Models* has looked at them; "" for the config file's model."""
+        if source:
+            self.data[STANDIN_KEY] = {"source": source, "model": model}
+        else:
+            self.data.pop(STANDIN_KEY, None)
+        self.svc.connections._save()
+        self.forget()
+        self.svc.connections._swap_llm()
+
+    def choose_for_calls(self, source: str, model: str) -> None:
+        """As the page *Models* has looked at them; "" for "as in the chat"."""
+        if source:
+            self.data[CALL_KEY] = {"source": source, "model": model}
+        else:
+            self.data.pop(CALL_KEY, None)
+        self.svc.connections._save()
+        self.svc.chat_models.answered(CALLS)
+        self.forget()
 
     def choices(self) -> list[dict[str, Any]]:
         out = []
@@ -140,7 +270,7 @@ class ModelRoles:
 
     def view(self) -> dict[str, Any]:
         """For the app and the agent: the choice, and why the stand-in answers when it does."""
-        standin = self.standin()
+        standin, steps_in = self.standin(), self.steps_in()
         roles = {}
         for role in ROLES:
             slot = self.chosen(role)
@@ -150,7 +280,7 @@ class ModelRoles:
                 "source": self._source(slot),
                 "model": (slot or standin).model,
                 "provider": self._label(slot or standin),
-                "answers": standin.model if failed or slot is None else slot.model,
+                "answers": steps_in.model if failed else (slot or standin).model,
                 "failed": failed,
             }
         return {
@@ -161,8 +291,25 @@ class ModelRoles:
                 "name": standin.model.split(":")[0],
                 "provider": self._label(standin),
             },
-            "choices": self.choices(),
+            "choices": self._talkers(),
         }
+
+    def _talkers(self) -> list[dict[str, Any]]:
+        """The choices without what is known not to talk: an app from before the page *Models*
+        offers them for the chat. What is chosen stays."""
+        used = {(self._source(s), s.model) for r in ROLES if (s := self.chosen(r)) is not None}
+        out = []
+        for choice in self.choices():
+            row = self.svc.connections.endpoints.get(choice["source"]) or {}
+            about = row.get("about") or {}
+            models = [
+                m
+                for m in choice["models"]
+                if (choice["source"], m) in used or "talk" in abilities(m, about.get(m))
+            ]
+            if models or not choice["models"]:
+                out.append({**choice, "models": models})
+        return out
 
     def _source(self, slot: LLMSettings | None) -> str:
         """As :meth:`choose` takes it; ``other`` for a vendor typed straight into the chat slot."""
@@ -189,22 +336,36 @@ class ModelRoles:
             vault.set(GATEWAY_KEY, key)
         return str(key)
 
-    def route(self, role: str) -> LLMSettings | None:
-        """The slot this runtime's client for the role is built from; None: the stand-in itself."""
-        slot = self.chosen(role)
-        if not self.on or slot is None:
-            return None if role == "chat" else self.standin()
-        if self._target(slot) is None:
-            return slot  # a protocol the address below does not carry: asked directly
+    def routed(self, slot: LLMSettings, name: str) -> LLMSettings:
+        """The slot by the address below under ``name``, so that somebody can step in for it; the
+        slot itself where that address is off or does not carry its protocol."""
+        if not self.on or self._target(slot) is None:
+            return slot if name == "background" else self._thinking(slot)
         return slot.model_copy(
             update={
                 "provider": "openai",
                 "base_url": f"http://127.0.0.1:{self.svc.settings.server.port}/models/v1",
                 "api_key": self.key(),
-                "model": role,
+                "model": name,
                 "proxy": "",
+                # `answer` below takes it out again for whoever does not want it
+                "pass_reasoning": slot.pass_reasoning or manners.wants_thoughts(slot.endpoint),
             }
         )
+
+    def route(self, role: str) -> LLMSettings | None:
+        """The slot this runtime's client for the role is built from; None: the stand-in itself."""
+        slot = self.chosen(role)
+        if slot is None and self.own_standin() is not None:
+            slot = self.standin()  # by the address below, so that the other one can step in
+        thinks = role == "chat" and bool(self.effort()["chosen"])
+        if slot is None and thinks and self.on:
+            slot = self.standin()  # by the address below, which knows how long to think
+        if not self.on or slot is None:
+            if role != "chat":
+                return self.standin()
+            return self._thinking(self.svc.settings.llm) if thinks else None
+        return self.routed(slot, role)
 
     # ------------------------------------------------------------------ the address
     def _target(self, slot: LLMSettings) -> tuple[str, str, LLMSettings] | None:
@@ -228,19 +389,62 @@ class ModelRoles:
         at, why = self._failed.get(self._mark(slot), (0.0, ""))
         return why if at and time.monotonic() - at < REST_S else ""
 
+    def forget(self) -> None:
+        """Another choice: what was seen of the models before says nothing about it."""
+        self._failed.clear()
+        self._good.clear()
+
+    def note(self, slot: LLMSettings, ok: bool) -> None:
+        """A model answered, or did not."""
+        mark = self._mark(slot)
+        if ok:
+            self._failed.pop(mark, None)
+            self._good.add(mark)
+        else:
+            self._good.discard(mark)
+
+    def answered(self, slot: LLMSettings) -> bool:
+        return self._mark(slot) in self._good
+
+    def _first(self, asked: str) -> dict[str, LLMSettings]:
+        """The models a chat or a call chose for itself, by who chose (``ChatModels.first``)."""
+        for prefix in (PREFIX, CALL_PREFIX):
+            if asked.startswith(prefix):
+                chat = asked.removeprefix(prefix)
+                return self.svc.chat_models.first(chat, prefix == CALL_PREFIX)
+        return {}
+
     def _targets(self, model: str) -> list[tuple[str, str, LLMSettings]]:
         slots: list[LLMSettings] = []
-        slot = self.chosen(model) if model in ROLES else None
-        if slot is not None and not self._resting(slot):
-            slots.append(slot)
-        slots.append(self.standin())
+        first = list(self._first(model).values())
+        if model.startswith((PREFIX, CALL_PREFIX)):
+            model = "chat"  # also when the choice went away while the turn was running
+        if model in ROLES:
+            # the model for calls, the chat's own, then the one chosen for all chats
+            wanted = [*first, self.chosen(model) or self.standin()]
+            for one in wanted:
+                if not self._resting(one) and self._mark(one) not in map(self._mark, slots):
+                    slots.append(self._thinking(one) if model == "chat" else one)
+            last = self.steps_in()
+            if not slots or self._mark(last) not in map(self._mark, wanted):
+                slots.append(last)
+        else:
+            slots.append(self.standin())
         return [t for s in slots if (t := self._target(s)) is not None]
 
     async def answer(self, body: dict[str, Any]) -> Response:
-        targets = self._targets(str(body.get("model") or ""))
-        for i, (url, key, slot) in enumerate(targets):
+        self.forget_refused()
+        asked = str(body.get("model") or "")
+        targets = self._targets(asked)
+        first = self._first(asked)
+        i = 0
+        while i < len(targets):
+            url, key, slot = targets[i]
             last = i == len(targets) - 1
-            sent = {**slot.extra_body, **body, "model": slot.model}
+            sent = manners.fit({**slot.extra_body, **body, "model": slot.model}, url)
+            sent = _with_cache_key(sent, slot, url)
+            if not slot.pass_reasoning and not manners.wants_thoughts(url):
+                sent = _without_thoughts(sent)
             headers = dict(slot.extra_headers)
             if key:
                 headers["Authorization"] = f"Bearer {key}"
@@ -259,7 +463,12 @@ class ModelRoles:
                 why = f"not reachable ({type(exc).__name__})"
             else:
                 if response.status_code < 400:
-                    self._failed.pop(self._mark(slot), None)
+                    self.note(slot, True)
+                    for who, one in first.items():
+                        if self._mark(one) == self._mark(slot):
+                            self.svc.chat_models.answered(who)
+                            break
+                        self.svc.chat_models.missed(who, slot.model)
                     return StreamingResponse(
                         _pass_on(response),
                         response.status_code,
@@ -268,6 +477,9 @@ class ModelRoles:
                     )
                 await response.aread()
                 await response.aclose()
+                if manners.learn(sent, url, response.status_code, _reason(response)):
+                    self.forget_refused()
+                    continue  # the same one again, without the field it does not take
                 if last:
                     kind = response.headers.get("content-type")
                     return Response(response.content, response.status_code, media_type=kind)
@@ -277,8 +489,44 @@ class ModelRoles:
             logger.warning("model {} did not answer: {}; the stand-in does", slot.model, why)
             if response is None or response.status_code not in (400, 413, 422):
                 # not the fault of this one request
+                self.note(slot, False)
                 self._failed[self._mark(slot)] = (time.monotonic(), why)
+            i += 1
         return _error(503, "no model is set up")
+
+
+def _with_cache_key(body: dict[str, Any], slot: LLMSettings, url: str) -> dict[str, Any]:
+    """The conversation's key for the vendors that keep the beginning of a chat by it. One the
+    person set for this model stands; anybody else is not sent the field. A device that sends
+    none (through the relay) gets one from the account and the first message of its chat."""
+    if "prompt_cache_key" in slot.extra_body:
+        return {**body, "prompt_cache_key": slot.extra_body["prompt_cache_key"]}
+    if slot.provider == CHATGPT_PROVIDER or llm_session.takes_cache_key(url):
+        if body.get("prompt_cache_key") or not (first := _first_message(body)):
+            return body
+        key = uuid.uuid5(uuid.NAMESPACE_URL, json.dumps([body.get("user"), first], default=str))
+        return {**body, "prompt_cache_key": str(key)}
+    return {k: v for k, v in body.items() if k != "prompt_cache_key"}
+
+
+def _first_message(body: dict[str, Any]) -> Any:
+    """What the person wrote first; it stays while the chat grows."""
+    messages = body.get("messages")
+    for m in messages if isinstance(messages, list) else []:
+        if isinstance(m, dict) and m.get("role") == "user":
+            return m.get("content")
+    return None
+
+
+def _without_thoughts(body: dict[str, Any]) -> dict[str, Any]:
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return body
+    kept = [
+        {k: v for k, v in m.items() if k != "reasoning_content"} if isinstance(m, dict) else m
+        for m in messages
+    ]
+    return {**body, "messages": kept}
 
 
 async def _pass_on(response: httpx.Response) -> AsyncIterator[bytes]:
@@ -298,8 +546,9 @@ def _reason(response: httpx.Response) -> str:
     return f"HTTP {response.status_code} {str(text or '')[:200]}".strip()
 
 
-def _error(status: int, message: str) -> JSONResponse:
-    return JSONResponse({"error": {"message": message, "type": "upstream"}}, status_code=status)
+def _error(status: int, message: str, **facts: Any) -> JSONResponse:
+    error = {"message": message, "type": "upstream", **facts}
+    return JSONResponse({"error": error}, status_code=status)
 
 
 def build_router(roles: ModelRoles) -> APIRouter:
@@ -333,6 +582,29 @@ def build_router(roles: ModelRoles) -> APIRouter:
         except (ValueError, AttributeError) as exc:
             return _error(400, str(exc))
 
+    @router.get("/v1/page")
+    async def page(request: Request) -> Any:
+        """The page *Models* (:mod:`nanomuse.server.models_page`), for the account's devices."""
+        if not await guard(request):
+            return _error(404, "off")
+        # an app that does not say so was made before speech and has no words for it
+        asks = request.query_params
+        page = roles.svc.models_page
+        return page.opened(**{k: asks.get(k) == "1" for k in KNOWS})
+
+    @router.post("/v1/page")
+    async def change_page(request: Request) -> Any:
+        if not await guard(request):
+            return _error(404, "off")
+        try:
+            body = json.loads(await request.body())
+            if not isinstance(body, dict):
+                raise ValueError("the body is not a JSON object")
+            knows = {k: body.get(k) is True for k in KNOWS}
+            return await roles.svc.models_page.act({**body, **knows})
+        except ValueError as exc:
+            return _error(400, str(exc))
+
     @router.get("/v1/plan")
     async def plan(request: Request) -> Any:
         """The goals and routines, for the account's devices."""
@@ -348,12 +620,60 @@ def build_router(roles: ModelRoles) -> APIRouter:
             if not isinstance(body, dict):
                 raise ValueError("the body is not a JSON object")
             answer = roles.svc.shared_plan.apply(body)
+        except Refused as exc:
+            return _error(410, str(exc.args[0]), **exc.facts)
         except KeyError as exc:
             return _error(410, str(exc.args[0]))
         except ValueError as exc:
             return _error(400, str(exc))
         await roles.svc.hub.docs.push_plan()
         return answer
+
+    @router.get("/v1/avatar")
+    async def avatar(request: Request) -> Any:
+        """The avatar studio (:mod:`nanomuse.avatar.studio`), for the account's phones."""
+        return roles.svc.avatar.remote() if await guard(request) else _error(404, "off")
+
+    @router.post("/v1/avatar")
+    async def change_avatar(request: Request) -> Any:
+        if not await guard(request):
+            return _error(404, "off")
+        try:
+            body = json.loads(await request.body())
+            if not isinstance(body, dict):
+                raise ValueError("the body is not a JSON object")
+            return await roles.svc.avatar.act(body)
+        except ValueError as exc:
+            return _error(400, str(exc))
+
+    @router.get("/v1/avatar/{session}/{index}")
+    async def candidate(session: str, index: int, request: Request) -> Any:
+        """One of the pictures to choose from."""
+        if not await guard(request):
+            return _error(404, "off")
+        target = roles.svc.avatar.candidate(session, index)
+        if target is None:
+            return _error(410, "no such picture")
+        return FileResponse(target, media_type="image/webp", headers={"Cache-Control": "no-store"})
+
+    @router.get("/v1/watches")
+    async def watches(request: Request) -> Any:
+        """The public sources the runtime follows, for the account's phones."""
+        if not await guard(request):
+            return _error(404, "off")
+        return roles.svc.context_watch.watches.view()
+
+    @router.post("/v1/watches")
+    async def change_watches(request: Request) -> Any:
+        if not await guard(request):
+            return _error(404, "off")
+        try:
+            body = json.loads(await request.body())
+            if not isinstance(body, dict):
+                raise ValueError("the body is not a JSON object")
+            return roles.svc.context_watch.watches.act(body)
+        except ValueError as exc:
+            return _error(400, str(exc))
 
     @router.get("/v1/rooms")
     async def rooms(request: Request) -> Any:

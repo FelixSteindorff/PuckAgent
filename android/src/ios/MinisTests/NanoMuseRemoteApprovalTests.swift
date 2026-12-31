@@ -11,23 +11,13 @@ final class NanoMuseRemoteApprovalTests: XCTestCase {
         XCTAssertTrue(one.identity.contains(prefix + "one"))
     }
 
-    func testLegacyAndMalformedEventsCanOnlyBeAllowedOnce() {
+    func testMalformedStepsHaveNoName() {
         let legacy = NanoMuseRemoteQuestion(body: [
             "approval_id": "legacy",
             "preview": String(repeating: "same", count: 30),
             "grant_key": "old:string:key",
         ])
         XCTAssertNil(legacy?.grantTarget)
-
-        let request = NanoMuseRemoteApprovals.Request(
-            id: "legacy", deviceId: "device", deviceName: "Desk", sessionId: "chat",
-            risk: .delete, wireRisk: "destructive",
-            preview: "same visible prefix", reason: "",
-            grantTarget: legacy?.grantTarget, timeout: 180
-        )
-        XCTAssertFalse(request.canSession)
-        XCTAssertFalse(request.canAlways)
-        XCTAssertNil(request.target)
         XCTAssertNil(target(resource: "resource", digest: "not-hex"))
         XCTAssertNil(NanoMuseApprovalGrantTarget(wire: [
             "version": 1, "tool": "shell", "resource": "x",
@@ -35,37 +25,36 @@ final class NanoMuseRemoteApprovalTests: XCTestCase {
         ]))
     }
 
-    func testSessionGrantsAreIsolatedAndResetByChat() {
-        var grants = NanoMuseApprovalSessionGrants()
-        let base = NanoMuseApprovalSessionGrants.Key(
-            sessionId: "chat-one", deviceId: "device-one",
-            risk: "delete", target: "target"
-        )
-        grants.insert(base)
-        XCTAssertTrue(grants.allows(base))
-        XCTAssertFalse(grants.allows(.init(
-            sessionId: "chat-two", deviceId: base.deviceId,
-            risk: base.risk, target: base.target
-        )))
-        XCTAssertFalse(grants.allows(.init(
-            sessionId: base.sessionId, deviceId: "device-two",
-            risk: base.risk, target: base.target
-        )))
-        XCTAssertFalse(grants.allows(.init(
-            sessionId: base.sessionId, deviceId: base.deviceId,
-            risk: "send", target: base.target
-        )))
+    /// A side that does not say what a yes covers means the one step.
+    func testTheCardSaysWhatAYesCovers() {
+        func covers(_ body: [String: Any]) -> String? {
+            NanoMuseRemoteQuestion(body: body.merging(["approval_id": "a"]) { one, _ in one })?.covers
+        }
+        XCTAssertEqual(covers(["covers": "task"]), "task")
+        XCTAssertNil(covers([:]))
+        XCTAssertNotEqual(PuckAskLevel.words(covers: "task"), PuckAskLevel.words(covers: "once"))
+        XCTAssertEqual(PuckAskLevel.words(covers: nil), PuckAskLevel.words(covers: "once"))
+        XCTAssertEqual(PuckAskLevel.words(covers: "always"), PuckAskLevel.words(covers: "once"))
+    }
 
-        let other = NanoMuseApprovalSessionGrants.Key(
-            sessionId: "chat-two", deviceId: base.deviceId,
-            risk: base.risk, target: base.target
-        )
-        grants.insert(other)
-        grants.reset(for: base.sessionId)
-        XCTAssertFalse(grants.allows(base))
-        XCTAssertTrue(grants.allows(other))
-        grants.resetAll()
-        XCTAssertFalse(grants.allows(other))
+    /// An hour is told in minutes, a short wait in seconds.
+    func testTheCardTellsTheWaitInWords() {
+        XCTAssertTrue(NanoMuseRemoteApprovalSheet.silence(after: 45).contains("45"))
+        XCTAssertTrue(NanoMuseRemoteApprovalSheet.silence(after: 3598).contains("60"))
+    }
+
+    /// The same step asks again: no answer is kept on this phone, whatever the older versions stored.
+    @MainActor
+    func testAYesIsNotRemembered() async {
+        let approvals = NanoMuseRemoteApprovals.shared
+        XCTAssertNil(UserDefaults.standard.data(forKey: "nanomuse.remote_approvals.always"))
+        for _ in 0 ..< 2 {
+            let asked = Task { await approvals.askLocalHandsApproval(preview: "Tap", reason: "", risk: .other, critical: false) }
+            while approvals.current == nil { await Task.yield() }
+            approvals.answer(approvals.current?.id ?? "", .once)
+            let allowed = await asked.value
+            XCTAssertTrue(allowed)
+        }
     }
 
     private func target(resource: String, digest: String) -> NanoMuseApprovalGrantTarget? {

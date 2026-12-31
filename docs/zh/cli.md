@@ -2,7 +2,7 @@
 
 CLI（命令行界面）是通过在终端输入命令来使用程序的方式。本页命令针对 Python 运行时，也就是执行智能体任务的程序。
 
-所有命令都支持 `--config PATH`，简写为 `-c`，用于指定配置文件。`--auto` 会将本次运行的哨兵（Sentinel，操作权限检查组件）切换为 `auto` 模式；你明确设置的拒绝规则仍会生效。
+所有命令都支持 `--config PATH`，简写为 `-c`，用于指定配置文件。`--auto` 会将本次运行的哨兵（Sentinel，操作权限检查组件）切换为「自主」级别（`auto`，见 [sentinel.md](sentinel.md#levels)）；你明确设置的拒绝规则仍会生效。
 
 ## 和智能体对话 {#talking-to-the-agent}
 
@@ -26,9 +26,9 @@ nanomuse chat [--resume] [--show-thinking] [--auto]
 | `/audit [n]` | 显示最近的操作与权限判定记录，可指定条数 |
 | `/tools` | 智能体此刻能用的工具 |
 | `/tainted` | 这段对话有没有读过私密数据 |
-| `/permissions` | 显示已授予的长期权限，包括授权键和有效期 |
-| `/revoke <key>` | 撤销指定权限，例如 `/revoke shell:git` |
-| `/forget-approvals` | 清掉所有已授予的权限 |
+| `/permissions` | 显示可以免询问使用这台电脑的设备 |
+| `/revoke <key>` | 收回其中一台的许可 |
+| `/forget-approvals` | 清掉目前为止的所有回答和这些许可 |
 | `/exit` | 退出（`/quit`、`/q` 也可以） |
 
 加上 `--resume` 可继续最近一次会话。会话数据保存在 `<data_dir>/sessions/` 中，`data_dir` 是配置的数据目录。
@@ -43,7 +43,7 @@ nanomuse run "Summarise the top three Hacker News stories into hn.md" [--auto]
 nanomuse daemon [--interval 3600] [--once]
 ```
 
-`daemon` 会分别为每个进行中的目标创建临时会话，推进一轮并打印结果，等待指定时间后重复执行。它使用哨兵的 `auto` 模式，应配合拒绝规则和严格的 `egress_allowlist`（允许向外发送数据的主机列表）。
+`daemon` 会分别为每个进行中的目标创建临时会话，推进一轮并打印结果，等待指定时间后重复执行。它按「自主」级别（`auto`）运行，没有人可以回答，需要询问的步骤会被拒绝，应配合拒绝规则和严格的 `egress_allowlist`（允许向外发送数据的主机列表）。
 
 App 的「后台工作」由 `nanomuse serve` 提供：每个周期只选一个目标，使用原聊天的上下文和哨兵，将进展发回聊天，并能在重启后恢复未完成的轮次，见 [app.md](app.md#background-work)。`daemon` 是独立的无人值守命令，没有关联聊天，也不保存各轮执行进度。
 
@@ -108,7 +108,7 @@ nanomuse triggers cancel t_1a2b3c
 
 触发器根据事件启动任务。`mail` 需要邮件连接器，服务器每隔 `triggers.mail_poll_minutes` 分钟检查收件箱，按 IMAP UID（邮件在该邮箱中的唯一编号）记录已处理项，避免重复执行。`event` 需要日历订阅。`hook` 提供带密钥的 URL，其他程序可以向它发送 `POST` 请求，请求体会作为任务上下文。
 
-`device` 要求这台电脑已登录 nanoMuse Cloud 并开启 hub（账号下的设备通信服务）。当其他设备从离线变为在线时，它会按设备名称或类型中的词匹配触发条件。本机不会触发自身上线事件，App 启动时已经在线的设备也不算新上线。
+`device` 要求这台电脑已登录 Puck Server 并开启 hub（账号下的设备通信服务）。当其他设备从离线变为在线时，它会按设备名称或类型中的词匹配触发条件。本机不会触发自身上线事件，App 启动时已经在线的设备也不算新上线。
 
 每次触发都会在创建它的聊天中执行一轮后台任务，动态中显示 *New mail: …*、*Coming up: …*、*Webhook: …* 或 *Device online: …*。邮件和外部请求只作为数据交给模型，模型会被明确要求只按你预设的任务说明行动。
 
@@ -220,15 +220,19 @@ nanomuse phone trace pt-20260923-230710-5be7 -o trace.html   # a self-contained 
 
 ```bash
 nanomuse audit [-n 20] [--json]        # recent decisions, approvals, tool calls
+nanomuse usage [--days 7] [--json]     # 按模型和用途列出 token 数、缓存占比和耗时
 nanomuse config init [--path config/config.toml] [--force]
 nanomuse config show                   # effective settings, secrets masked
 nanomuse config path                   # which file is in use
 nanomuse doctor [--no-model]           # config, data dir, model, connectors, one screen
+nanomuse confirm reset                 # 所有确认方式都丢失时，结束购买和删除的确认设置；之后重启
 nanomuse version                       # also: nanomuse --version / -V
 nanomuse mcp                           # this computer's screen and hands as an MCP server on stdio, for another host
 ```
 
-`nanomuse mcp` 通过 MCP（让智能体接入外部工具的协议）向其他宿主提供 `computer_screen` 和 `computer_act`，工具描述与本运行时一致。用法见[在 DeepSeek Harness 中运行 nanoMuse](harness.md)。对于回车、提交、可能产生较大影响的快捷键，以及涉及敏感词的点击，哨兵会拒绝执行并说明原因，直到调用包含 `confirmed: true`。模型只有在对话中得到用户同意后，才能设置该字段。
+`nanomuse usage` 为每个模型和每种用途输出一句话。用途有 `chat`（聊天）、`call`（通话）、`routine`（例行任务）、`feed`、`goal`（目标）、`device`（其他设备通过 hub 发起）、`screen`（操作屏幕）和 `background`（标题、审核等辅助调用）。耗时取中位数，首字时间从发出请求算起；服务商没有报告缓存时会注明。数据保存在数据目录的 `usage.jsonl` 中，不含任何文字、标题或对话名称，也不会发送到任何地方。失败的调用，以及其他设备使用本服务器模型的调用，不在其中。
+
+`nanomuse mcp` 通过 MCP（让智能体接入外部工具的协议）向其他宿主提供 `computer_screen` 和 `computer_act`，工具描述与本运行时一致。用法见[在 DeepSeek Harness 中运行 Puck](harness.md)。对于回车、提交、可能产生较大影响的快捷键，以及涉及敏感词的点击，哨兵会拒绝执行并说明原因，直到调用包含 `confirmed: true`。模型只有在对话中得到用户同意后，才能设置该字段。
 
 排查问题时先运行 `nanomuse doctor`，提交错误报告时也可附上诊断结果。它会检查配置文件路径及未被程序使用的配置键、数据目录、模型与服务地址、密钥是否已设置、语义记忆检索与索引数量、网页搜索服务及其密钥或 URL、命令是否在沙箱中运行及未启用的原因、可用工具，以及邮箱、日历和通讯录的连接状态。沙箱是限制命令可访问资源的隔离环境。
 

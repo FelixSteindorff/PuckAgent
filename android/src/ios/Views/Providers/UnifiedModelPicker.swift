@@ -154,19 +154,16 @@ struct ModelPickerConfig {
             title: "Voice Input",
             mode: .single,
             explicitPreferModality: [.audioInput],
-            groupScope: .single(store.voiceInputGroupId),
+            groupScope: .none, // nanoMuse: Apple's own engine only, no models and no groups
+            candidateFilter: { VoiceProviderResolver.isSystemEntry($0.providerInstanceId) }, // nanoMuse:
             isDisabled: { !canServe($0.model, direction: .input) },
-            showCreateGroup: true,
-            createGroupDirection: .input,
+            showGroups: false, // nanoMuse:
             // Effective selection mirrors VoiceProviderResolver: explicit override
             // first; with no override the configured group is the selection; with
             // neither, the offline System engine is the effective default.
             currentEntryId: {
-                if let sel = selection.inputEntryId { return sel }
-                return store.voiceInputGroupId == nil ? VoiceProviderResolver.systemEntryId : nil
-            },
-            currentGroupId: {
-                selection.inputEntryId == nil ? store.voiceInputGroupId : nil
+                if let sel = selection.inputEntryId, VoiceProviderResolver.isSystemEntry(sel) { return sel } // nanoMuse:
+                return VoiceProviderResolver.resolvedInputEntry()?.id ?? VoiceProviderResolver.systemEntryId // nanoMuse:
             },
             onSelect: { entry in
                 if VoiceProviderResolver.isSystemEntry(entry.providerInstanceId) {
@@ -197,16 +194,13 @@ struct ModelPickerConfig {
             title: "Voice Output",
             mode: .single,
             explicitPreferModality: [.audioOutput],
-            groupScope: .single(store.voiceOutputGroupId),
+            groupScope: .none, // nanoMuse: Apple's own engine only, no models and no groups
+            candidateFilter: { VoiceProviderResolver.isSystemEntry($0.providerInstanceId) }, // nanoMuse:
             isDisabled: { !canServe($0.model, direction: .output) },
-            showCreateGroup: true,
-            createGroupDirection: .output,
+            showGroups: false, // nanoMuse:
             currentEntryId: {
-                if let sel = selection.outputEntryId { return sel }
-                return store.voiceOutputGroupId == nil ? VoiceProviderResolver.systemEntryId : nil
-            },
-            currentGroupId: {
-                selection.outputEntryId == nil ? store.voiceOutputGroupId : nil
+                if let sel = selection.outputEntryId, VoiceProviderResolver.isSystemEntry(sel) { return sel } // nanoMuse:
+                return VoiceProviderResolver.resolvedOutputEntry()?.id ?? VoiceProviderResolver.systemEntryId // nanoMuse:
             },
             onSelect: { entry in
                 if VoiceProviderResolver.isSystemEntry(entry.providerInstanceId) {

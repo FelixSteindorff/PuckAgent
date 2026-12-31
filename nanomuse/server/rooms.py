@@ -17,8 +17,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from nanomuse.background import spawn
+from nanomuse.links import canonical, known_pictures
 from nanomuse.logger import logger
+from nanomuse.permissions import mode_of
 from nanomuse.schema import MAIN_THREAD, now_iso
+from nanomuse.server import ask_note
 from nanomuse.server.spaces import valid_space_name
 from nanomuse.server.tasks import digest
 
@@ -37,7 +40,8 @@ MEDIA = frozenset(
 )
 #: bus messages after which a room may look different
 MOVES = frozenset(
-    "event update thread goals reminders triggers ideas rooms_changed hello settings working".split()
+    "event update thread goals reminders triggers ideas rooms_changed hello settings working "
+    "tresor confirm".split()
 )
 _COMMON = frozenset(
     "about after also aber alle auch dein deine deinen dich dir eine einen einem einer for from "
@@ -96,12 +100,23 @@ class Rooms:
 
     # ------------------------------------------------------------------ read
     def view(self) -> dict[str, Any]:
-        rooms = {
+        rooms: dict[str, Any] = {
             "tasks": self.svc.tasks.view(),
             "ideas": self.ideas(),
             "triggers": self._triggers(),
             "posts": self.state["posts"],
+            # when the Feed is looked after next, and a way to ask for it (feed_look); what it is
+            # to be about (feed_wishes)
+            "feed": {
+                **self.svc.discovery.view(),
+                "wishes": self.svc.feed_posts()["instructions"],
+            },
         }
+        if self.svc.confirm.active:
+            rooms["confirm"] = True  # buying and deleting take Face ID, a passkey or the PIN
+        if self.svc.tresor is not None:
+            # since when the password vault waits for an answer: no word about what
+            rooms["vault_waits"] = self.svc.tresor_waits
         app = self.svc.app
         # what the devices read beside the rooms, so that they look again when it changes
         beside = [
@@ -232,21 +247,89 @@ class Rooms:
             "trigger_run": self._trigger_run,
             "file_star": self._star,
             "post_save": self._post,
+            "feed_look": self._look,
+            "feed_wishes": self._wishes,
+            "proactivity_set": self._level,
+            "safety_level_set": self._safety,
+            "notify_mail_text_set": self._mail_text,
+            "voice_keep_set": self._voice_keep,
         }
 
+    def _look(self, _: dict[str, Any]) -> str:
+        self.svc.discovery.look_now()
+        return ""
+
+    def _wishes(self, body: dict[str, Any]) -> str:
+        """What the Feed is about. ``before`` is the text the person saw: one written elsewhere
+        meanwhile is not lost."""
+        text, before = body.get("text"), body.get("before")
+        if not isinstance(text, str) or len(text.strip()) > 2000:
+            raise ValueError("text must be a text of at most 2000 characters")
+        if before != self.svc.feed_posts()["instructions"]:
+            raise ValueError("the wishes were changed meanwhile")
+        self.svc.set_feed_instructions(text)
+        return ""
+
+    def _level(self, body: dict[str, Any]) -> str:
+        from nanomuse.server.service import PROACTIVITY
+
+        level = str(body.get("level") or "")
+        if level not in PROACTIVITY:
+            raise ValueError("level must be one of " + ", ".join(PROACTIVITY))
+        self.svc.update_profile({"proactivity": level})
+        return ""
+
+    def _safety(self, body: dict[str, Any]) -> str:
+        """How often Puck asks: the one setting, for every device of the account."""
+        self.svc.update_settings({"sentinel_mode": mode_of(str(body.get("level") or ""))})
+        return ""
+
+    def _mail_text(self, body: dict[str, Any]) -> str:
+        if not isinstance(body.get("on"), bool):
+            raise ValueError("on must be true or false")
+        self.svc.update_settings({"notify_mail_text": body["on"]})
+        return ""
+
+    def _voice_keep(self, body: dict[str, Any]) -> str:
+        self.svc.update_settings({"voice_keep_days": body.get("days", "")})
+        return ""
+
     def _decide(self, body: dict[str, Any]) -> str:
-        """Allow or refuse, once. The card in the chat and this list are the same card."""
+        """Allow or refuse. The card in the chat and this list are the same card, with the same
+        answers, yes and no. What a yes covers is the runtime's to say (``covers``)."""
         svc, card = self.svc, str(body.get("id") or "")
         if not isinstance(body.get("approved"), bool):
             raise ValueError("approved must be true or false")
+        approved: bool = body["approved"]
         reason = str(body.get("reason") or "")[:400]
-        if card in svc.hub.remote_approvals:
-            spawn(
-                svc.hub.decide_remote(card, body["approved"], reason=reason), "answering a device"
-            )
-        elif not svc.decide(card, body["approved"], "once", reason, user_entered=True):
-            raise KeyError("this has been answered already")
+        device = str(body.get("device") or "").strip()[:80]
+        noted = body.get("via") == "notification"
+        remote = card in svc.hub.remote_approvals
+        if not remote and card not in svc.ui.pending_approvals:
+            return self._too_late(card, approved, device if noted else "")
+        if noted and approved:
+            # a no stops something and counts whatever was shown
+            event = svc.ui.card(card) or {"id": card}
+            ask_note.check(event, svc.ui.asked.get(card), str(body.get("seen") or ""))
+        if remote and approved:
+            svc.ui.check_hand(card, None)  # here, where the device still hears why not
+        if remote:
+            spawn(svc.hub.decide_remote(card, approved, reason=reason), "answering a device")
+        elif not svc.decide(card, approved, reason, user_entered=True, on=device):
+            return self._too_late(card, approved, device if noted else "")
         return card
+
+    def _too_late(self, card: str, approved: bool, device: str) -> str:
+        """Nobody waits for this answer. The same one again from the same notification is told
+        what it was told before: the first reply may have been lost on the way."""
+        event = self.svc.ui.card(card) or {}
+        status = event.get("status")
+        if status not in ("approved", "denied"):
+            raise ask_note.Refused("expired", "this question has expired")
+        before, on = status == "approved", str(event.get("decided_on") or "")
+        if device and device == on and approved is before:
+            return card
+        raise ask_note.Refused("answered", "this has been answered already", approved=before, on=on)
 
     def _proposal(self, body: dict[str, Any]) -> str:
         goals = self.svc.app.goals
@@ -408,12 +491,30 @@ class Rooms:
         if body.get("on") is True:
             if not title or not text:
                 raise ValueError("a post needs a title and a text")
-            row = {"id": key, "title": title[:200], "body": text[:8000]}
+            row: dict[str, Any] = {"id": key, "title": title[:200], "body": text[:8000]}
             row |= {"area": str(body.get("area") or "")[:40], "ts": str(body.get("ts") or "")[:40]}
+            if seen := self._pictures(key, text[:8000]):
+                row["pictures"] = seen
             rest = [{**row, "saved_at": now_iso()}, *rest][:KEEP_POSTS]
         self.state["posts"] = rest
         self._save()
         return key
+
+    def _pictures(self, key: str, body: str) -> list[str]:
+        """Which pictures of a kept post load by themselves: those of the Feed's own copy, never
+        what the device that keeps it says."""
+        copies = [
+            *self.svc.feed_posts()["posts"],
+            *self.svc.sync.feed.posts(),
+            *self.state["posts"],
+        ]
+        found = (
+            next((p for p in copies if p.get("id") == key or p.get("body") == body), {}).get(
+                "pictures"
+            )
+            or []
+        )
+        return known_pictures(body, lambda url: canonical(url) in found)
 
     # ------------------------------------------------------------------ tell the devices
     def start(self) -> None:

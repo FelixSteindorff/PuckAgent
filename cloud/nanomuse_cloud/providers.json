@@ -67,17 +67,18 @@
       "regions": ["cn", "global"],
       "capabilities": ["chat", "vision"],
       "defaults": {
-        "chat": "kimi-k2.6",
-        "hands": "kimi-k2.6"
+        "chat": "kimi-k3",
+        "hands": "kimi-k3"
       },
-      "note": "Two editions: api.moonshot.cn for mainland China, api.moonshot.ai elsewhere, each with its own console and keys. kimi-k2.6 and kimi-k3 read pictures. The phone apps can sign in with a Kimi account (device code) instead of a key.",
-      "note_zh": "两个版本：中国大陆用 api.moonshot.cn，海外用 api.moonshot.ai，各自有控制台和 key。kimi-k2.6、kimi-k3 能看图。手机 App 可以用 Kimi 账号登录（设备码），不用贴 key。",
-      "note_de": "Zwei Ausgaben: api.moonshot.cn für das chinesische Festland, api.moonshot.ai für alle anderen, jede mit eigener Konsole und eigenen Schlüsseln. kimi-k2.6 und kimi-k3 lesen Bilder. Die Apps auf dem Telefon können sich statt mit einem Schlüssel mit einem Kimi-Konto anmelden (Gerätecode).",
+      "note": "Two editions: api.moonshot.cn for mainland China, api.moonshot.ai elsewhere, each with its own console and keys. kimi-k3 reads pictures. The phone apps can sign in with a Kimi account (device code) instead of a key.",
+      "note_zh": "两个版本：中国大陆用 api.moonshot.cn，海外用 api.moonshot.ai，各自有控制台和 key。kimi-k3 能看图。手机 App 可以用 Kimi 账号登录（设备码），不用贴 key。",
+      "note_de": "Zwei Ausgaben: api.moonshot.cn für das chinesische Festland, api.moonshot.ai für alle anderen, jede mit eigener Konsole und eigenen Schlüsseln. kimi-k3 liest Bilder. Die Apps auf dem Telefon können sich statt mit einem Schlüssel mit einem Kimi-Konto anmelden (Gerätecode).",
       "verified": "2026-10",
       "reasoning": {
         "doc": "https://platform.moonshot.ai/docs/api/chat",
         "wire": "reasoning_effort",
         "rules": [
+          { "models": "^kimi-k3\\.2-flash", "levels": ["low", "medium", "high", "xhigh", "max"], "default": "max" },
           { "models": "^kimi-k3", "levels": ["low", "high", "max"], "default": "max" }
         ]
       }

@@ -1305,6 +1305,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     private lazy var speechDelegate = SpeechFinishedDelegate()
     /// True when speech is paused (not stopped). Toggled by the floating speech button.
     @Published var speechPaused = false
+    var nmReadsOnce = false // nanoMuse: this one answer is read although Read replies is off (NanoMuseReadAloud)
 
     /// Accumulates reasons for provider fallbacks within a single attempt, consumed by runAgentLoop to insert info blocks.
     var fallbackReasons: [(model: String, instance: String, reason: String)] = []
@@ -1376,6 +1377,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
             .joined(separator: "\n\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !fullText.isEmpty else { return }
+        if NanoMuseServerChat.thinks { NanoMuseReadAloud.shared.read(fullText, mid: message.id.uuidString, in: self); return } // nanoMuse: once, with the server's voice; no switch is turned
 
         // Clear whatever THIS session is playing/queuing so the replay starts
         // clean — other concurrent sessions' queued speech is left alone.
@@ -1648,7 +1650,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     private var canSpeakNow: Bool {
         // Enabled AND not muted AND not capturing. `canPlay` folds in the temporary
         // mute (capsule speaker) on top of the full on/off `isEnabled`.
-        VoiceOutputState.shared.canPlay && !VoiceModePreference.shared.isCapturing
+        (VoiceOutputState.shared.canPlay || nmReadsOnce) && !VoiceModePreference.shared.isCapturing // nanoMuse: or this one answer
     }
 
     /// True when a configured cloud TTS model is selected (not the offline System
@@ -1720,6 +1722,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
         guard let firstMatch = matches.first, firstMatch.numberOfRanges >= 2,
               let urlRange = Range(firstMatch.range(at: 1), in: text) else { return }
         let rawURL = String(text[urlRange])
+        guard !PuckPictures.isForeign(rawURL) else { return } // nanoMuse: nothing is fetched from another site by itself
 
         // Strip query parameters to get clean file URL
         guard let url = URL(string: rawURL),
@@ -1946,23 +1949,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
             + "overlap <img1> <img2> [img3...] (detect vertical overlapping regions between consecutive image pairs — uses anchor row scan + multi-row verification to find exact stitch points; returns overlap_px, confidence, and region coordinates). Both similarity and overlap accept --threshold 0.0-1.0 (default 0.9). overlap also accepts --skip-top <px> and --skip-bottom <px> to exclude fixed UI (status bar, tab bar) that would cause false matches.\n"
             + "minis-open <url-or-path>: Opens a resource inside Puck without leaving the chat. Accepts http/https URLs (→ built-in WebKit preview) and chat-resource file paths under /var/minis/** (→ built-in file preview, routed by extension: images to the image viewer, .md to markdown preview, .html to HTML preview, .pdf/office docs to QuickLook, audio/video to the media player, else share sheet). Examples: `minis-open https://example.com`, `minis-open /var/minis/workspace/report.md`, `minis-open /var/minis/attachments/chart.png`. Prefer this over `apple-open` for anything that can be previewed in-app so the user doesn't lose conversation context. Use `apple-open` for non-web schemes (tel:, mailto:, maps://, settings, etc.) or when the user explicitly wants the system handler.\n"
             + "minis-sessions-cli: Manage chat sessions. `list` recent or by date range, `search --keywords` cross-session, `messages --id` to read, `send` to create/continue a session, `retry` to re-run, `status` to check, `open` to navigate the app UI. Run --help for full options.\n"
-            + "minis-model-use: Invoke other LLM models pre-configured by the user. "
-            + "Use `minis-model-use list` to see them (includes each model's modality capabilities like image_output, audio_output, etc.), "
-            + "`search <query>` to filter by name/provider. "
-            + "`run --model <id_or_name>` sends an OpenAI Chat Completions request; pass input via --input <json_file> or stdin, "
-            + "output goes to stdout or --output <path>. "
-            // [T-agent-prompt-consistency-pass] Synced with the passthrough-era CLI
-            // (T-model-use-passthrough-mode): the old unconditional "Never hand-write
-            // provider-native bodies" predated extra_body/--endpoint/passthrough and
-            // blocked the model from ever discovering them via --help.
-            + "The input JSON is OpenAI Chat Completions shape — a `messages` array — as the PRIMARY input for every model and modality; standard params are auto-converted to the underlying provider, so do not hand-write provider-native bodies as the primary input. "
-            + "For provider-specific extras the standard schema doesn't model (web-search plugins, image-to-image fields, TTS/video or other custom endpoints), escape hatches exist for OpenAI-compatible providers (they error or are ignored on Anthropic/Gemini models): `extra_body` (object merged verbatim into the request body), `--endpoint <kind|/custom/path>`, and a top-level `passthrough` envelope for fully verbatim requests with RAW (unparsed) responses. "
-            + "Results may carry `warnings` (fields that were ignored/downgraded and why) and `applied_extras` (which extras actually took effect) — read them to self-correct. Run --help for the full contract before using these. "
-            + "Models may support multimodal output (image generation, TTS/audio, video) — check the modalities field in list output. "
-            + "For image_output models, put the prompt in the user message and image params under `generation_config`: OpenAI image models use `generation_config.{n,size,quality}`, Gemini image models use `generation_config.{aspect_ratio,image_size,number_of_images,person_generation}`. "
-            + "Example: {\"messages\":[{\"role\":\"user\",\"content\":\"<prompt>\"}],\"generation_config\":{\"size\":\"1024x1024\",\"n\":1}}. "
-            + "IMPORTANT: image generation is SLOW (typically 1-5 min) — a single long blocking call with a large timeout (e.g. timeout: 600) is correct here (one render, one wait); use `delay` chains only when repeatedly CHECKING on something, not for one slow command. "
-            + "Run with --help for full usage.\n"
+            // nanoMuse: no minis-model-use; calling other models is the server's
             + "minis-browser-use: CLI wrapper around the in-app browser_use tool — accepts the exact same actions and parameters as the browser_use tool call, just exposed as `<action> --flag value` pairs (or `--json '<obj>'`). "
             + "Run `minis-browser-use` with no arguments (or --help) for the full action list. "
             + "Example: `minis-browser-use navigate --url https://example.com`. "
@@ -2243,9 +2230,6 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
         // nanoMuse: only accept a send explicitly made from the local chat composer.
         let feedTicket = fromFeedComposer && pendingAttachments.isEmpty && sessionSource == nil && NanoMuseFeedChatContext.textLength.contains(text.count)
             ? NanoMuseFeedChatIndex.ticket(session: sessionId, memory: memoryEnabled) : nil
-        // nanoMuse: source discovery uses only direct composer text in the current local main chat.
-        let watchTicket = fromFeedComposer && pendingAttachments.isEmpty && sessionSource == nil && (2...6000).contains(text.count)
-            ? NanoMusePublicWatches.shared.captureTicket(session: sessionId, memory: memoryEnabled) : nil
         #if DEBUG
         logger.info("🔑DRAFT [vm=\(self.vmInstanceId)] send() text=\(text.count)ch attachments=\(pendingAttachments.count) isProcessing=\(self.isProcessing) sessionId=\(self.sessionId ?? "nil") draftId=\(self.draftId ?? "nil") inputText='\(String(self.inputText.prefix(30)))'")
         #else
@@ -2669,9 +2653,6 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
                 // nanoMuse: retain only an opaque pointer, recheck the original row when preparing a card.
                 if let feedTicket, let sid = self.sessionId, userMsg.nmRoutine == nil {
                     NanoMuseFeedChatIndex.record(feedTicket, session: sid, message: persistedId)
-                }
-                if let watchTicket, let sid = self.sessionId, userMsg.nmRoutine == nil { // nanoMuse: observe only after the user's turn is safely stored.
-                    NanoMusePublicWatches.shared.observe(watchTicket, session: sid, id: persistedId, text: text, memory: self.memoryEnabled)
                 }
             }
             if let sid = self.sessionId { // nanoMuse: C8 — the person's line goes up now, the reply when the turn ends
@@ -6389,6 +6370,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
               blockIdx >= 0, blockIdx < messages[msgIdx].blocks.count else { return }
         let message = messages[msgIdx]
         let block = message.blocks[blockIdx]
+        PuckPictures.shared.wrote(message.id, done: shouldCacheAttributedString) // nanoMuse:
 
         // Record the streaming flush into the hang-logger's ring buffer so
         // any main-thread stall that occurs during streaming is logged

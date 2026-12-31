@@ -6,30 +6,87 @@ services:
     build:
       context: ..
       args: {WITH_BROWSER: "${WITH_BROWSER:-1}"}
-    image: puck-app
+    image: puck-app:1.1.0_32
     restart: unless-stopped
     command: ["serve", "--host", "0.0.0.0", "--no-qr"]
     env_file: app.env
+    # root only until it has read ./tresor/app; then it is the image's ordinary user
+    # (nanomuse/launch.py). One small helper stays root: it runs the agent's commands under
+    # another user, who can read neither Puck's data nor its browser (nanomuse/apart.py)
+    user: "0:0"
+    environment: {NANOMUSE_RUN_AS: muse}
+    networks: [default, tresor-inside]
     ports: ["${BIND:-0.0.0.0}:${APP_PORT:-8787}:8787"]
     volumes:
+      # z: where SELinux runs (Fedora, RHEL) the container may read the file; elsewhere no effect
       - app-data:/data
       - app-files:/workspace
-      - ./config.toml:/app/config/config.toml:ro
+      - ./config.toml:/app/config/config.toml:ro,z
+      - ./tresor/app:/run/tresor:ro,z
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+    # to become those users, and to stop what they run. The last two set the rules that keep
+    # commands out of the home network (nanomuse/fence.py) and are given up at once
+    cap_add: [SETUID, SETGID, KILL, NET_ADMIN, SETPCAP]
     pids_limit: 1024
   relay:
     build: ../cloud
-    image: puck-relay
+    image: puck-relay:1.1.0_32
     restart: unless-stopped
     env_file: relay.env
     ports: ["${BIND:-0.0.0.0}:${RELAY_PORT:-8790}:8787"]
     volumes:
       - relay-data:/srv/nanomuse-cloud/data
-      - ./apns:/apns:ro
+      - ./apns:/apns:ro,z
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     pids_limit: 256
+  # Optional (profile "tresor"): hands the agent single logins from a Bitwarden account of its own,
+  # see ../tresor/README.md. No port to the outside; only the app shares a network with it.
+  tresor:
+    build: ../tresor
+    image: puck-tresor
+    profiles: [tresor]
+    restart: unless-stopped
+    environment:
+      TRESOR_IDLE_MINUTES: "${TRESOR_IDLE_MINUTES:-30}"
+      TRESOR_MAX_MINUTES: "${TRESOR_MAX_MINUTES:-120}"
+      TRESOR_PER_DAY: "${TRESOR_PER_DAY:-10}"
+      TZ: "${TZ:-UTC}"
+    networks: [tresor-inside, tresor-outside]
+    volumes:
+      - tresor-data:/data
+      # the key to the stored master password and the one Puck signs in with: not in the volume
+      - ./tresor/guard:/run/tresor:ro,z
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    pids_limit: 128
+    # both the same: nothing of it is swapped to disk
+    mem_limit: 768m
+    memswap_limit: 768m
+    ulimits: {core: 0}
+  # Optional (profile "voice"): the sound of a call with Puck, see ../docs/voice.md. It keeps
+  # nothing and has no key; only the app speaks to it, over the network the two share.
+  voice:
+    build: ../voice
+    image: puck-voice
+    profiles: [voice]
+    restart: unless-stopped
+    environment: {PUCK_VOICE_ADDRESS: "${VOICE_ADDRESS:-}"}
+    # the sound itself, from the devices. The numbers must be the same inside and outside, and
+    # the service takes its ports from this range only
+    ports: ["8800-8819:8800-8819/udp"]
+    sysctls: {net.ipv4.ip_local_port_range: "8800 8819"}
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    pids_limit: 128
+    # both the same: no sound is swapped to disk
+    mem_limit: 1g
+    memswap_limit: 1g
+    ulimits: {core: 0}
   caddy:
     image: caddy:2
     profiles: [https]
@@ -37,10 +94,16 @@ services:
     ports: ["80:80", "443:443"]
     env_file: .env
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro,z
       - caddy-data:/data
+networks:
+  tresor-inside:
+    internal: true
+  # the way to the Bitwarden server
+  tresor-outside:
 volumes:
   app-data:
   app-files:
   relay-data:
   caddy-data:
+  tresor-data:

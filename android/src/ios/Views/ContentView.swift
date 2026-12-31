@@ -554,9 +554,6 @@ private struct FolderPickerSheet: View {
     @State private var newFolderDesc = ""
     @FocusState private var nameFieldFocused: Bool
     @Environment(\.dismiss) private var dismiss
-    @State private var suggesting = false
-    @State private var suggestedMerge: (folderId: String, folderName: String)?
-    @State private var suggestFailed = false
 
     private var sessionCount: Int { sessionIds.count }
 
@@ -580,31 +577,7 @@ private struct FolderPickerSheet: View {
                         .onChange(of: newFolderDesc) { v in
                             if v.count > 100 { newFolderDesc = String(v.prefix(100)) }
                         }
-                    // ✨ AI suggest — nothing auto-applies. A merge suggestion
-                    // renders as its own confirm row below; a create
-                    // suggestion prefills the name field and waits for the
-                    // user's Create tap. Failure degrades silently to the
-                    // manual flow (the sheet is already the manual flow).
-                    // Bottom row of the create area: AI Suggest leading,
-                    // Create trailing. Two independent tap targets in one
-                    // List row need .borderless — a plain Button row would
-                    // swallow the whole-row tap.
                     HStack {
-                        Button {
-                            runSuggest()
-                        } label: {
-                            HStack {
-                                if suggesting {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Image(systemName: "sparkles")
-                                        .foregroundStyle(Color.accentColor)
-                                }
-                                Text(suggestFailed ? "AI Suggest (failed — try again)" : "AI Suggest")
-                            }
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(suggesting)
                         Spacer()
                         Button("Create", action: createIfNamed)
                             .buttonStyle(.borderless)
@@ -631,19 +604,6 @@ private struct FolderPickerSheet: View {
                             } icon: {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .foregroundStyle(.orange)
-                            }
-                        }
-                    }
-                    if let merge = suggestedMerge {
-                        Button {
-                            onChoose(.existing(merge.folderId))
-                        } label: {
-                            Label {
-                                // Folder name is user data — interpolated, not a key.
-                                Text("Move into “\(merge.folderName)”?")
-                            } icon: {
-                                Image(systemName: "sparkles")
-                                    .foregroundStyle(Color.accentColor)
                             }
                         }
                     }
@@ -779,32 +739,6 @@ private struct FolderPickerSheet: View {
         let d = newFolderDesc.trimmingCharacters(in: .whitespacesAndNewlines)
         onChoose(.create(name: trimmedName, desc: d.isEmpty ? nil : d))
     }
-
-    private func runSuggest() {
-        suggesting = true
-        suggestFailed = false
-        suggestedMerge = nil
-        let ids = sessionIds
-        Task { @MainActor in
-            defer { suggesting = false }
-            do {
-                switch try await AIChatViewModel.suggestFolder(forSessionIds: ids) {
-                case .merge(let folderId, let folderName):
-                    suggestedMerge = (folderId, folderName)
-                case .create(let name, let desc):
-                    newFolderName = name
-                    if let desc { newFolderDesc = desc }
-                    nameFieldFocused = true
-                }
-            } catch {
-                // [T-ios-folder-suggest-retry] This catch used to swallow the
-                // error entirely — the user saw "failed — try again" and the
-                // log had nothing. Keep the UI flag, but record why.
-                AppLogger(category: "AIChatVM").error("[FolderSuggest] UI caught error=\(error)")
-                suggestFailed = true
-            }
-        }
-    }
 }
 
 private enum SessionMenuAction {
@@ -812,7 +746,6 @@ private enum SessionMenuAction {
     case exportJSON(String)
     case exportText(String)
     case editTitle(String)
-    case regenerateTitle(String)
     case lockSession(String)
     case unlockSession(String)
     case duplicate(String)
@@ -1119,7 +1052,6 @@ struct ContentView: View {
     @State private var singleDeleteInfo: DeleteInfo?
 
     // Title regeneration
-    @State private var regeneratingTitleSessionId: String?
 
     // Edit session
     @State private var sessionToEdit: ChatSession?
@@ -2824,14 +2756,6 @@ struct ContentView: View {
                                 // gesture layer is where system gestures are
                                 // beaten (see the WebView sheet-dismiss fix).
                                 .draggable(session.id)
-                                .overlay {
-                                    if regeneratingTitleSessionId == session.id {
-                                        ZStack {
-                                            Color(.systemBackground).opacity(0.7)
-                                            ProgressView()
-                                        }
-                                    }
-                                }
                                 .background(
                                     NavigationLink(value: session.id) { EmptyView() }
                                         .opacity(0)
@@ -2960,14 +2884,6 @@ struct ContentView: View {
                                 // gesture layer is where system gestures are
                                 // beaten (see the WebView sheet-dismiss fix).
                                 .draggable(session.id)
-                                .overlay {
-                                    if regeneratingTitleSessionId == session.id {
-                                        ZStack {
-                                            Color(.systemBackground).opacity(0.7)
-                                            ProgressView()
-                                        }
-                                    }
-                                }
                                 // [T-ios-selected-session-contextmenu] Attach the
                                 // contextMenu to the row CONTENT, not to the list-row
                                 // modifier chain. On iPadOS / macOS this List uses
@@ -3737,8 +3653,6 @@ struct ContentView: View {
                 if let current = sessions.first(where: { $0.id == sid }) {
                     sessionToEdit = current
                 }
-            case .regenerateTitle(let sid):
-                regenerateTitle(sessionId: sid)
             case .lockSession(let sid):
                 SessionLockStore.shared.lock(sid)
             case .unlockSession(let sid):
@@ -3917,15 +3831,8 @@ struct ContentView: View {
 
     // MARK: - Empty State
 
-    @StateObject private var providerStore = ProviderConfigStore.shared
-    @State private var showAddProvider = false
-    @State private var showSelectModels = false
-
     private var emptyState: some View {
-        let hasProviders = !providerStore.instances.isEmpty
-        let hasGroups = !providerStore.modelGroups.isEmpty
-
-        return VStack(spacing: 32) {
+        VStack(spacing: 32) {
             Spacer()
             // App icon / hero
             Image(systemName: "sparkles")
@@ -3944,40 +3851,14 @@ struct ContentView: View {
 
             // Setup steps
             VStack(spacing: 16) {
-                // Step 1 – Add Provider
+                // nanoMuse: providers and models are the server's, so one step is left
                 setupStep(
                     number: 1,
-                    title: "Add a Provider",
-                    subtitle: hasProviders ? "Done" : "Configure an API key or sign in with OAuth",
-                    isDone: hasProviders
-                ) {
-                    if !hasProviders {
-                        showAddProvider = true
-                    }
-                }
-
-                // Step 2 – Select Models
-                setupStep(
-                    number: 2,
-                    title: "Select Models",
-                    subtitle: hasGroups ? "Done" : (hasProviders ? "Choose the models you want to use" : "Complete step 1 first"),
-                    isDone: hasGroups
-                ) {
-                    if hasProviders && !hasGroups {
-                        showSelectModels = true
-                    }
-                }
-
-                // Step 3 – Start chatting
-                setupStep(
-                    number: 3,
                     title: "Start a Conversation",
-                    subtitle: hasGroups ? "Tap the button below to begin" : "Complete step 2 first",
+                    subtitle: "Tap the button below to begin",
                     isDone: false
                 ) {
-                    if hasGroups {
-                        openSession(Self.makeNewSessionId())
-                    }
+                    openSession(Self.makeNewSessionId())
                 }
             }
             .padding(.horizontal, 8)
@@ -3986,16 +3867,6 @@ struct ContentView: View {
         }
         .frame(maxHeight: .infinity)
         .padding(.horizontal, 32)
-        .sheet(isPresented: $showAddProvider) {
-            NavigationStack {
-                AddProviderView()
-            }
-        }
-        .sheet(isPresented: $showSelectModels) {
-            NavigationStack {
-                OnboardingModelSelectionView()
-            }
-        }
     }
 
     // title/subtitle must stay LocalizedStringKey, not String. A string literal at
@@ -4961,7 +4832,7 @@ struct ContentView: View {
             // without this button rather than seeing it hit a no-op.
             // Same gate as the single-session menu — drop the action bar
             // entry entirely when iCloud sync is off.
-            if #available(iOS 17.0, *), iCloudSyncEnabled {
+            if #available(iOS 17.0, *), iCloudSyncEnabled, AppIdentity.usesICloud { // nanoMuse: a switch left on does nothing without iCloud
                 Button {
                     runForceSyncOnSelection()
                 } label: {
@@ -5207,28 +5078,6 @@ struct ContentView: View {
             .appendingPathComponent(sessionId, isDirectory: true)
         try? fm.removeItem(at: base)
         BrowserTabPool.deletePersistedData(for: sessionId)
-    }
-
-    private func regenerateTitle(for session: ChatSession) {
-        regenerateTitle(sessionId: session.id)
-    }
-
-    private func regenerateTitle(sessionId: String) {
-        guard regeneratingTitleSessionId == nil else { return }
-        regeneratingTitleSessionId = sessionId
-
-        // [T-ios-state-publish-offmain-crash] @MainActor for the @State writes
-        Task { @MainActor in
-            defer { regeneratingTitleSessionId = nil }
-            do {
-                try await AIChatViewModel.regenerateSessionTitle(sessionId: sessionId)
-                refreshSessionList()
-            } catch {
-                AppLogger(category: "RegenerateTitle").error(
-                    "session=\(sessionId) failed: \(error.localizedDescription) — \(String(describing: error))"
-                )
-            }
-        }
     }
 
     enum ExportFormat { case json, plainText }
@@ -6091,11 +5940,6 @@ private struct SessionContextMenu: View, Equatable {
         } label: {
             Label("Edit Title & Category", systemImage: "square.and.pencil")
         }
-        Button {
-            actions.send(.regenerateTitle(key.sid))
-        } label: {
-            Label("Regenerate Title", systemImage: "arrow.triangle.2.circlepath")
-        }
         if BiometricAuth.isAvailable {
             if SessionLockStore.shared.isLocked(key.sid) {
                 Button {
@@ -6169,7 +6013,7 @@ private struct SessionContextMenu: View, Equatable {
 
     private var iCloudSyncVisible: Bool {
         if #available(iOS 17.0, *) {
-            return UserDefaults.standard.bool(forKey: "cloudSync.v2.enabled")
+            return AppIdentity.usesICloud && UserDefaults.standard.bool(forKey: "cloudSync.v2.enabled") // nanoMuse: as above
         }
         return false
     }
@@ -6779,7 +6623,6 @@ struct SessionEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editTitle: String = ""
     @State private var editCategory: String = ""
-    @State private var isRegenerating = false
 
     private static let categories: [(key: String, label: String, icon: String, color: Color)] = [
         ("code",         "Code",         "terminal.fill",               .orange),
@@ -6832,24 +6675,6 @@ struct SessionEditSheet: View {
                     }
                     .padding(.vertical, 8)
                 }
-
-                Section {
-                    Button {
-                        regenerate()
-                    } label: {
-                        HStack {
-                            if isRegenerating {
-                                SpinningRing(color: .accentColor)
-                                    .frame(width: 18, height: 18)
-                            } else {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                            }
-                            Text("Regenerate Title")
-                        }
-                        .frame(maxWidth: .infinity, alignment: .center)
-                    }
-                    .disabled(isRegenerating)
-                }
             }
             .navigationTitle("Edit Session")
             .navigationBarTitleDisplayMode(.inline)
@@ -6870,25 +6695,6 @@ struct SessionEditSheet: View {
             .onAppear {
                 editTitle = session.title ?? ""
                 editCategory = session.category ?? ""
-            }
-        }
-    }
-
-    private func regenerate() {
-        guard !isRegenerating else { return }
-        isRegenerating = true
-        Task { @MainActor in
-            defer { isRegenerating = false }
-            do {
-                try await AIChatViewModel.regenerateSessionTitle(sessionId: session.id)
-                if let updated = await ChatStore.shared.getSession(session.id) {
-                    if let title = updated.title { editTitle = title }
-                    editCategory = updated.category ?? editCategory
-                }
-            } catch {
-                AppLogger(category: "RegenerateTitle").error(
-                    "session=\(session.id) failed: \(error.localizedDescription) — \(String(describing: error))"
-                )
             }
         }
     }
@@ -7391,10 +7197,7 @@ private struct InteractivePopGestureDisabler: UIViewRepresentable {
 // MARK: - Settings Sheet
 
 private enum SettingsDestination: Hashable {
-    case providers
-    case providerDetail(instanceId: String)
-    case modelGroups
-    case modelGroupDetail(groupId: String)
+    case models // nanoMuse: the server's, in place of the phone's providers and model groups
     case usage
     case skills
     // [T-ios-assistant-header-open-soul]
@@ -7439,20 +7242,10 @@ private struct SettingsSheet: View {
                 } // nanoMuse:
 
                 Section {
-                    NavigationLink {
-                        ProviderInstancesView()
+                    NavigationLink { // nanoMuse: providers and models are the server's
+                        NanoMuseModelsView()
                     } label: {
-                        if #available(iOS 26, *) {
-                            Label("Manage Providers", systemImage: "key.circle.fill")
-                        } else {
-                            Label("Manage Providers", systemImage: "lock.circle.fill")
-                        }
-                    }
-
-                    NavigationLink {
-                        ModelGroupsView()
-                    } label: {
-                        Label("Model Groups", systemImage: "gearshape.circle.fill")
+                        Label("Models", systemImage: "key.circle")
                     }
 
                     NavigationLink {
@@ -7460,10 +7253,6 @@ private struct SettingsSheet: View {
                     } label: {
                         Label("Token Usage", systemImage: "chart.line.uptrend.xyaxis.circle.fill")
                     }
-                } header: {
-                    Text("LLM Providers")
-                } footer: {
-                    Text("Configure which models the agent uses, manage API keys & OAuth for each provider, and create model groups for fallback or load balancing.")
                 }
 
                 Section("Appearance") {
@@ -7523,7 +7312,7 @@ private struct SettingsSheet: View {
                         }
                     }
                     NavigationLink {
-                        NanoMuseConnectorsView() // nanoMuse: the connectors catalogue; "Your own servers" inside leads to MCPIntegrationsView
+                        NanoMuseServerConnectorsView() // nanoMuse: the connectors catalogue, connected to the account's server
                     } label: {
                         Label {
                             Text(AppLocalized("Connectors")) // nanoMuse: replaces the "MCP Integrations" entry
@@ -7740,14 +7529,8 @@ private struct SettingsSheet: View {
             }
             .navigationDestination(for: SettingsDestination.self) { dest in
                 switch dest {
-                case .providers:
-                    ProviderInstancesView()
-                case .providerDetail(let id):
-                    ProviderInstanceDetailView(instanceId: id)
-                case .modelGroups:
-                    ModelGroupsView()
-                case .modelGroupDetail(let id):
-                    ModelGroupDetailView(groupId: id)
+                case .models: // nanoMuse:
+                    NanoMuseModelsView()
                 case .usage:
                     UsageStatsView()
                 case .skills:
@@ -7841,16 +7624,8 @@ private struct SettingsSheet: View {
         switch target {
         case .home:
             break // already at Settings root
-        case .providers:
-            navPath.append(SettingsDestination.providers)
-        case .providerDetail(let id):
-            navPath.append(SettingsDestination.providers)
-            navPath.append(SettingsDestination.providerDetail(instanceId: id))
-        case .modelGroups:
-            navPath.append(SettingsDestination.modelGroups)
-        case .modelGroupDetail(let id):
-            navPath.append(SettingsDestination.modelGroups)
-            navPath.append(SettingsDestination.modelGroupDetail(groupId: id))
+        case .models: // nanoMuse:
+            navPath.append(SettingsDestination.models)
         case .usage:
             navPath.append(SettingsDestination.usage)
         case .skills:

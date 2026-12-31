@@ -214,6 +214,7 @@ fun KaTeXRenderView(
                     layoutParams = ViewGroup.LayoutParams(1, 1)
                     settings.javaScriptEnabled = true
                     settings.allowFileAccess = true
+                    settings.blockNetworkLoads = true // nanoMuse: a formula needs nothing from outside
                     // T208 Layer A: keep WebView text-zoom at 100% regardless
                     // of the user's accessibility font-size setting. Without
                     // this, the bitmap KaTeX renders is multiplied by the

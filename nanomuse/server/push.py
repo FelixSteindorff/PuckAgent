@@ -20,14 +20,17 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import time
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from nanomuse.background import keep_task
 from nanomuse.logger import logger
 from nanomuse.private import keep_private
+from nanomuse.server.notices import Notices
 
 VAPID_FILE = "push-vapid.json"
 SUBSCRIPTIONS_FILE = "push-subscriptions.json"
@@ -44,6 +47,10 @@ def available() -> bool:
 
 def _b64url(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _apples(endpoint: str) -> bool:
+    return (urlsplit(endpoint).hostname or "").endswith("push.apple.com")
 
 
 def _write_private(path: Path, text: str) -> None:
@@ -69,6 +76,14 @@ class PushService:
         #: Hands a notification to the account's phones through the relay; None while signed out.
         self.to_phones: Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None = None
         self.phones = 0
+        #: The relay can take a notification back (an older one would show an empty message).
+        self.phones_settle = False
+        #: Tags of notifications that ask something, until the question is settled.
+        self._asking: set[str] = set()
+        #: To the phones one after the other, so that taking back never overtakes showing.
+        self._phone_line = asyncio.Lock()
+        #: Desktop windows with a line open (``/ws/notices``).
+        self.notices = Notices()
         self._load()
 
     # ------------------------------------------------------------------ keys / storage
@@ -125,8 +140,9 @@ class PushService:
 
     @property
     def reachable(self) -> bool:
-        """Somebody gets to see it: a browser that subscribed, or a phone."""
-        return (self.enabled and bool(self.subscriptions)) or self.phones > 0
+        """Somebody gets to see it: a browser that subscribed, a phone, or a desktop window."""
+        browsers = self.enabled and bool(self.subscriptions)
+        return browsers or self.phones > 0 or self.notices.listening
 
     def view(self) -> dict[str, Any]:
         return {
@@ -180,8 +196,18 @@ class PushService:
         url: str = "/",
         badge: int | None = None,
         kind: str = "",
+        card: str = "",
+        form: str = "",
+        whole: str = "",
+        mark: str = "",
+        until: int = 0,
     ) -> None:
-        """Queue a notification to every device. Fire-and-forget; failures are logged."""
+        """Queue a notification to every device. Fire-and-forget; failures are logged.
+
+        For a question: ``card`` is its id, ``until`` the end of its waiting (seconds since 1970),
+        ``form`` what may be answered on a phone (:mod:`nanomuse.server.ask_note`) and ``whole``
+        the words for it, which are never cut here. ``mark`` stands for the whole step, and the
+        phone's answer carries it back."""
         if not self.reachable:
             return
         payload = {
@@ -193,22 +219,61 @@ class PushService:
             "kind": kind,
             "ts": datetime.now(UTC).isoformat(timespec="seconds"),
         }
+        if card and tag:
+            self._asking.add(tag)
+        ttl = max(60, int(until - time.time())) if until else 6 * 3600
         browsers = self.enabled and bool(self.subscriptions)
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            self._forget(self._send_all(payload))
+            self._forget(self._send_all(payload, ttl))
             return
 
         async def deliver() -> None:
             # the network goes to a worker thread; the list and its file are only ever
             # touched on the loop, where subscribe() and unsubscribe() run too
-            self._forget(await asyncio.to_thread(self._send_all, payload))
+            self._forget(await asyncio.to_thread(self._send_all, payload, ttl))
 
+        self.notices.tell(payload)
         if browsers:
             keep_task(loop.create_task(deliver()))
         if self.phones and self.to_phones is not None:
-            keep_task(loop.create_task(self.to_phones(payload)))
+            more = {"id": card, "form": form, "until": until, "mark": mark} if card else {}
+            words = {"body": whole} if whole else {}
+            keep_task(loop.create_task(self._tell_phones({**payload, **words, **more})))
+
+    async def _tell_phones(self, payload: dict[str, Any]) -> None:
+        async with self._phone_line:
+            if self.to_phones is not None:
+                await self.to_phones(payload)
+
+    def settle(
+        self, tag: str, card: str, *, title: str, badge: int | None = None, shown: bool = False
+    ) -> None:
+        """A question was answered or has run out: take its notification back everywhere.
+        ``shown`` for one from before a restart, of which this process knows nothing."""
+        if tag not in self._asking and not shown:
+            return
+        self._asking.discard(tag)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self.notices.settle(tag)
+        # `title` is for a service worker from before this: it shows it in the question's place
+        payload = {"kind": "settled", "tag": tag, "title": title, "body": "", "badge": badge}
+        # Safari ends a subscription whose pushes show nothing; the web app cleans up there
+        # when it is opened (web/src/push.ts)
+        quiet = [s for s in self.subscriptions if not _apples(s["endpoint"])]
+        if self.enabled and quiet:
+
+            async def deliver() -> None:
+                self._forget(await asyncio.to_thread(self._send_all, payload, 6 * 3600, quiet))
+
+            keep_task(loop.create_task(deliver()))
+        if self.phones and self.phones_settle:
+            phones = {"kind": "settled", "ids": [card], "badge": badge}
+            keep_task(loop.create_task(self._tell_phones(phones)))
 
     def _forget(self, gone: list[str]) -> None:
         """Drop the endpoints a push service reported gone (404/410)."""
@@ -217,21 +282,26 @@ class PushService:
         self.subscriptions = [s for s in self.subscriptions if s["endpoint"] not in gone]
         self._save_subscriptions()
 
-    def _send_all(self, payload: dict[str, Any]) -> list[str]:
+    def _send_all(
+        self,
+        payload: dict[str, Any],
+        ttl: int = 6 * 3600,
+        to: list[dict[str, Any]] | None = None,
+    ) -> list[str]:
         """Send ``payload`` to a snapshot of the devices; returns the endpoints that are
         gone. Reads the list, never writes it: it may run in a worker thread."""
         from pywebpush import WebPushException, webpush
 
         data = json.dumps(payload)
         gone: list[str] = []
-        for sub in list(self.subscriptions):
+        for sub in list(self.subscriptions if to is None else to):
             try:
                 webpush(
                     subscription_info={"endpoint": sub["endpoint"], "keys": sub["keys"]},
                     data=data,
                     vapid_private_key=self.private_key_pem,
                     vapid_claims={"sub": self.contact},
-                    ttl=6 * 3600,
+                    ttl=ttl,
                     timeout=10,
                 )
             except WebPushException as exc:

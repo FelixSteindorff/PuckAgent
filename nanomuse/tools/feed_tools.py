@@ -20,6 +20,8 @@ FEED_AREAS = (
     "files",
     "fun",
 )
+#: the area of the personal post of the day, which every device shows as "Your day"
+DAY_AREA = "day"
 
 
 class FeedPost(BaseTool):
@@ -77,4 +79,4 @@ class FeedPost(BaseTool):
         return ToolResult(output=f"Posted to the Feed: {post['title']}")
 
 
-__all__ = ["FEED_AREAS", "FeedPost"]
+__all__ = ["DAY_AREA", "FEED_AREAS", "FeedPost"]

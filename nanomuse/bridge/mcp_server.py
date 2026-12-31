@@ -43,6 +43,7 @@ from nanomuse.config import Settings
 from nanomuse.schema import STEP_KEY, RiskLevel, ToolResult
 from nanomuse.tools.base import BaseTool, with_step
 from nanomuse.tools.computer import ComputerAct, ComputerScreen
+from nanomuse.workspace import open_checked
 
 SERVER_NAME = "nanomuse"
 CONFIRMED = "confirmed"
@@ -250,9 +251,12 @@ def content_blocks(result: ToolResult) -> list[dict[str, Any]]:
         mime = _MIME.get(p.suffix.lower())
         if mime is None or not p.is_file():
             continue
-        blocks.append(
-            {"type": "image", "data": base64.b64encode(p.read_bytes()).decode(), "mimeType": mime}
-        )
+        try:
+            with open_checked(p) as file:
+                data = base64.b64encode(file.read()).decode()
+        except OSError:
+            continue
+        blocks.append({"type": "image", "data": data, "mimeType": mime})
     return blocks
 
 

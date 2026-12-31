@@ -34,7 +34,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { mountGuarded } from './admit.ts'
 import { dshHome, json, message, sameOrigin, send } from './cloud.ts'
-import { CATALOGUE, catalogueEntry, type CatalogueAuth } from './connectors-catalogue.ts'
+import { CATALOGUE, catalogueEntry, type Access, type CatalogueAuth } from './connectors-catalogue.ts'
 import { hasUserinfo, USERINFO_TEXT } from './providers.ts'
 import { RelayError } from './relay.ts'
 import { resourceSession } from './context-resource.ts'
@@ -367,7 +367,7 @@ export default class NanomuseConnectors extends Service {
    * page should do next: open the authorization URL, ask for a key, or show the
    * connection that is already there.
    */
-  async connect(input: { service?: string; url?: string; label?: string; serverName?: string; key?: string; clientId?: string; clientSecret?: string; reconnect?: string; fresh?: boolean; followOffer?: string; share?: boolean }): Promise<
+  async connect(input: { service?: string; url?: string; label?: string; serverName?: string; key?: string; clientId?: string; clientSecret?: string; reconnect?: string; fresh?: boolean; followOffer?: string; share?: boolean; access?: Access }): Promise<
     | { kind: 'authorize'; url: string; flow: string }
     | { kind: 'key'; service: string; where: string }
     /** The service does not register clients by itself: an OAuth app made at `developer` with `redirectUri`, its client id pasted here. */
@@ -410,7 +410,7 @@ export default class NanomuseConnectors extends Service {
     const redirectUri = `http://127.0.0.1:${this.port}/oauth/callback`
     // Never borrow the previous service's client or expose a manually entered
     // secret to another MCP server that advertises the same issuer.
-    const regKey = `${as.issuer}|${redirectUri}${issuer ? `|${url}` : ''}`
+    const regKey = `${as.issuer}|${redirectUri}${wants.kind === 'oauth' && wants.provider ? `|${wants.provider.id}` : issuer ? `|${url}` : ''}`
     // a stored registration is reused — one "nanoMuse" in the person's list of authorized apps,
     // not one per sign-in — unless it has lapsed or the person asked to start over (`fresh`)
     const stored = this.store.registrations[regKey]
@@ -433,6 +433,8 @@ export default class NanomuseConnectors extends Service {
       this.store.registrations[regKey] = client
       await this.save()
     }
+    // where the catalogue names a smaller set, not everything the server knows
+    const scope = wants.kind === 'oauth' && wants.scopes ? wants.scopes[input.access === 'write' ? 'write' : 'read'].join(' ') : probe.scope
     const flow: Flow = {
       id: randomBytes(8).toString('hex'),
       state: randomBytes(16).toString('base64url'),
@@ -443,7 +445,7 @@ export default class NanomuseConnectors extends Service {
       regKey,
       client,
       resource: probe.resource,
-      scope: probe.scope,
+      scope,
       redirectUri,
       createdAt: Date.now(),
       status: 'pending',
@@ -459,7 +461,8 @@ export default class NanomuseConnectors extends Service {
     authorize.searchParams.set('code_challenge_method', 'S256')
     authorize.searchParams.set('state', flow.state)
     authorize.searchParams.set('resource', probe.resource)
-    if (probe.scope) authorize.searchParams.set('scope', probe.scope)
+    if (scope) authorize.searchParams.set('scope', scope)
+    if (wants.kind === 'oauth') for (const [name, value] of Object.entries(wants.params ?? {})) authorize.searchParams.set(name, value)
     return { kind: 'authorize', url: authorize.toString(), flow: flow.id }
   }
 

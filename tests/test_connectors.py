@@ -9,6 +9,7 @@ import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -47,7 +48,7 @@ def test_every_entry_makes_a_valid_server() -> None:
 def test_addresses_and_keys() -> None:
     row = connectors.entry("home-assistant")
     body = connectors.server_body(row, " homeassistant.local:8123/ ", "abc")
-    assert body["url"] == "http://homeassistant.local:8123/api/mcp"
+    assert body["url"] == "http://homeassistant.local:8123/api/mcp/assist"
     assert body["headers"] == {"Authorization": "Bearer abc"}
     for bad in ("", "ftp://x", "http://user:pw@x", "http://x/?a=1"):
         with pytest.raises(ValueError):
@@ -141,7 +142,11 @@ class Vendor(BaseHTTPRequestHandler):
         if self.path == "/register":
             self._json({**json.loads(raw), "client_id": "client-1"}, 201)
         elif self.path == "/token":
-            assert parse_qs(raw)["code"] == ["good"]
+            form = parse_qs(raw)
+            if form["code"] != ["good"]:
+                bad = {"error": "invalid_client", "error_description": "no such client"}
+                self._json(bad, 400)
+                return
             self._json({"access_token": "tok-1", "token_type": "Bearer", "expires_in": 3600})
         elif self.headers.get("authorization") != "Bearer tok-1":
             where = f'Bearer resource_metadata="{self.base}/.well-known/oauth-protected-resource"'
@@ -159,7 +164,10 @@ class Vendor(BaseHTTPRequestHandler):
             }
             if call["method"] == "tools/list":
                 tool = {"name": "find", "inputSchema": {"type": "object"}}
-                result = {"tools": [tool, {**tool, "name": "rarely_needed"}]}
+                names = ("rarely_needed", "send_message")
+                result = {"tools": [tool, *({**tool, "name": n} for n in names)]}
+            elif call["method"] == "tools/call":
+                result = {"content": [{"type": "text", "text": "found"}]}
             self._json({"jsonrpc": "2.0", "id": call["id"], "result": result})
 
     def log_message(self, *_: Any) -> None:
@@ -203,6 +211,8 @@ def test_signing_in_connects_the_service(
         client.cookies.clear()
         stranger = client.get(back.path, params=returned, follow_redirects=False)
         assert "connector=failed" in stranger.headers["location"]
+        client.headers["Authorization"] = "Bearer secret-token"
+        assert client.get("/api/connectors").json()["failure"]["why"] == "session"
         for name, value in cookies.items():
             client.cookies.set(name, value)
         done = client.get(back.path, params=returned, follow_redirects=False)
@@ -213,5 +223,89 @@ def test_signing_in_connects_the_service(
         assert names == ["find"]
         kept = (svc.data_dir / "app-settings.json").read_text() + str(svc.app.vault.names())
         assert "tok-1" not in kept
+        assert client.get("/api/connectors").json()["reading_only"] == ["vendor"]
+        assert client.get("/api/connectors").json()["failure"] is None
+
+        # once more, with more allowed: now what sends is there too
+        del row["tools"]  # type: ignore[arg-type]
+        origin = {"Origin": "https://puck.test"}
+        for code, extra in (
+            ("bad", {}),
+            ("", {"error": "access_denied"}),
+            ("good", {}),
+        ):
+            started = client.post(
+                "/api/connectors/vendor", json={"access": "write"}, headers=origin
+            )
+            page = parse_qs(urlsplit(started.json()["sign_in"]).query)
+            back = urlsplit(page["redirect_uri"][0])
+            answer = {**returned, "code": code, "state": page["state"][0], **extra}
+            client.get(back.path, params=answer, follow_redirects=False)
+            why = (client.get("/api/connectors").json()["failure"] or {}).get("why")
+            assert why == {"bad": "credentials", "": "cancelled", "good": None}[code]
+            if code != "good":  # what was connected before is still there
+                assert client.get("/api/connectors").json()["reading_only"] == ["vendor"]
+        listed = client.get("/api/connectors").json()
+        assert listed["reading_only"] == [] and listed["added"] == ["vendor"]
+        names = [t.original_name for t in svc.app.tools if getattr(t, "server", "") == "vendor"]
+        assert names == ["find", "rarely_needed", "send_message"]
     finally:
         server.shutdown()
+
+
+async def test_a_phone_connects_a_service_for_the_server(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("mcp.client.oauth")
+    svc = MuseService(settings, llm=MockLLM([]))
+    monkeypatch.setattr(type(svc.hub.chats), "offered", property(lambda _self: True))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Vendor)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    row = {"id": "vendor", "name": "Vendor", "url": base + "/mcp", "auth": {"kind": "oauth"}}
+    monkeypatch.setattr(connectors, "entry", lambda _id: row)
+
+    async def ask(action: str, sender: str = "phone-1", **args: Any) -> tuple[str, Any]:
+        out: list[tuple[str, Any]] = []
+
+        async def result(body: Any) -> None:
+            out.append(("ok", body))
+
+        async def fail(code: str, message: str = "") -> None:
+            out.append((code, message))
+
+        call = SimpleNamespace(
+            action=action, args=args, sender_id=sender, sender_name="Phone", result=result
+        )
+        call.fail = fail
+        await svc.hub.on_call(call)  # type: ignore[arg-type]
+        return out[0]
+
+    phone = "http://localhost:54546"
+    try:
+        assert "connector.start" in svc.hub._extra_actions()
+        for elsewhere in ("https://elsewhere.example", "http://localhost:54546.example.org"):
+            code, _ = await ask("connector.start", id="vendor", origin=elsewhere)
+            assert code == "failed"
+        _, started = await ask("connector.start", id="vendor", origin=phone)
+        asked = {k: v[0] for k, v in parse_qs(urlsplit(started["sign_in"]).query).items()}
+        assert asked["redirect_uri"].startswith(phone + "/")
+        back = f"{asked['redirect_uri']}?code=good&state={asked['state']}&iss={base}"
+        code, _ = await ask("connector.finish", "phone-2", url=back)
+        assert code.startswith("sign_in_")
+        assert await ask("connector.finish", url=back) == ("ok", {"connected": "vendor"})
+        _, listed = await ask("connector.list")
+        assert listed["added"] == ["vendor"] and listed["reading_only"] == ["vendor"]
+        assert "tok-1" not in json.dumps(listed)
+        assert await ask("connector.remove", id="vendor") == ("ok", {"removed": True})
+    finally:
+        server.shutdown()
+        await svc.connections.close()
+
+
+def test_the_web_app_has_every_reason_in_its_languages() -> None:
+    folder = Path(__file__).parent.parent / "web" / "src" / "i18n"
+    for name in ("de.ts", "zh-CN.ts", "ja.ts"):
+        text = (folder / name).read_text("utf-8")
+        for sentence in connectors.SIGN_IN_WHY.values():
+            assert json.dumps(sentence) + ":" in text, (name, sentence)

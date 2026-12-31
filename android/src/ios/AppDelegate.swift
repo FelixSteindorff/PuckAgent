@@ -19,7 +19,10 @@ import UIKit
 
 private let logger = AppLogger(category: "AppDelegate")
 
-final class AppDelegate: NSObject, UIApplicationDelegate {
+final class AppDelegate: UIResponder, UIApplicationDelegate { // nanoMuse: a responder, the last one VoiceOver asks
+
+    // nanoMuse: the two-finger double tap hangs up during a call; else it begins a voice message from anywhere in the chat and sends it.
+    override func accessibilityPerformMagicTap() -> Bool { PuckCall.shared.magicTap() || NanoMuseVoiceControl.magicTap() }
 
     func application(
         _ application: UIApplication,
@@ -36,6 +39,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // the wrong (new) session. The .onAppear registration in MinisApp
         // remains as an idempotent backstop.
         ShortcutNotificationDelegate.shared.register()
+        PuckNotificationCategories.register() // Puck: the buttons of the server's questions.
 
         // Refresh the dynamic shortcut list every cold launch. The
         // items themselves are stable, but their localized titles
@@ -63,6 +67,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         Task { @MainActor in PuckPush.shared.failed(error) }
+    }
+
+    // Puck: questions that were answered elsewhere or ran out; their notifications go.
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        guard let puck = userInfo["puck"] as? [String: Any], puck["kind"] as? String == "settled" else { return completionHandler(.noData) }
+        Task { @MainActor in
+            await PuckAnswer.settled(puck)
+            completionHandler(.newData)
+        }
     }
 
     /// Tell UIKit to instantiate our `SceneDelegate` for every window

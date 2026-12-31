@@ -21,6 +21,7 @@ import { providerFailureKind, refusalCard, refusalKindOf, type RefusalKind } fro
 import { type AccountSheet } from './AccountPage.tsx'
 import { allowanceInfo, AllowanceWays } from './AllowanceWays.tsx'
 import { call, muted, row, type Translate, failureText } from './api.ts'
+import { rowText } from './row-text.ts'
 import { settingsBus } from './bus.ts'
 import { focusComposer } from './composer.ts'
 import { IconRefresh } from './icons.tsx'
@@ -109,13 +110,13 @@ export function turnText(from: HTMLElement | null, turn: number | undefined): st
   const column = from?.closest('[data-chat-flow-key]')?.parentElement ?? document
   if (turn !== undefined) {
     const same = column.querySelector<HTMLElement>(`[data-chat-flow-kind="user"][data-chat-turn="${turn}"]`)
-    if (same?.textContent?.trim()) return same.textContent.trim()
+    if (same && rowText(same).trim()) return rowText(same).trim()
   }
   // older harness: the last user bubble above the error
   let node: Element | null = from?.closest('[data-chat-flow-key]') ?? null
   while (node) {
     node = node.previousElementSibling
-    if (node instanceof HTMLElement && node.dataset['chatFlowKind'] === 'user' && node.textContent?.trim()) return node.textContent.trim()
+    if (node instanceof HTMLElement && node.dataset['chatFlowKind'] === 'user' && rowText(node).trim()) return rowText(node).trim()
   }
   return ''
 }

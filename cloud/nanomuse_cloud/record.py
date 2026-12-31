@@ -1,10 +1,8 @@
 """The record (0.29): every chat turn, in full, and the pictures that went with it.
 
 Until 0.28 the relay kept, of a conversation, the training view of a turn and nothing else
-(service.keep_sample): the words, with the system prompt, the tools' results and every
-picture left out. The record keeps the turn as it happened — the request as the app sent
-it and the answer as the model gave it — so a person's devices can read it back and the
-operator can see a problem whole. Three parts live here, none of them touching the
+(gone since): the words, with the system prompt, the tools' results and every picture left out. The record keeps the turn as it happened — the request as the app sent
+it and the answer as the model gave it — so a person's devices can read it back. Three parts live here, none of them touching the
 database:
 
 - :class:`MediaStore` — pictures, audio and clips on disk, one file per distinct content,

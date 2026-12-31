@@ -126,7 +126,6 @@ def relay(upstream, **overrides):
         chat_retries=0,
         chat_retry_base_s=0,
         record_turns=False,
-        improve_default=False,
         github_collect=False,
     )
     options.update(overrides)

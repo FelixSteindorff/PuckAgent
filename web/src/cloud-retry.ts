@@ -20,7 +20,8 @@ export function cloudRetryTarget(events: readonly TimelineEvent[], index: number
   for (let j = index - 1; j >= 0; j--) {
     const u = events[j];
     if (u?.type === "user") {
-      const files = (u.files ?? []).map((f) => f.path);
+      // of a voice message its words go again, not the recording
+      const files = (u.files ?? []).filter((f) => !f.voice).map((f) => f.path);
       return u.text || files.length > 0 ? { text: u.text, files } : undefined;
     }
   }

@@ -17,11 +17,12 @@ import sys
 import threading
 import traceback
 
-from nanomuse import __version__, loopback
+from nanomuse import __version__, loopback, release
 from nanomuse.certs import ensure_ca_bundle
 from nanomuse.config import Settings
 from nanomuse.server.api import STATIC_DIR, create_app
 from nanomuse.server.service import MuseService
+from nanomuse.tresor import take_key
 
 __all__ = ["MuseService", "STATIC_DIR", "bridge_url", "create_app", "lan_ip", "port_taken", "serve"]
 
@@ -111,7 +112,10 @@ def serve(
             flush=True,
         )
         raise SystemExit(98)
+    tresor_key = take_key()
     service = MuseService(settings)
+    if tresor_key is not None:
+        service.use_tresor(tresor_key)
     service.bridge.base_url = bridge_url(host, port)
     app = create_app(settings, service)
 
@@ -125,7 +129,10 @@ def serve(
     # the banner once the socket is about to open (a desktop shell reads the log when the
     # app takes long to answer); the services may still be coming up behind it, and
     # /api/health says which one
-    print(f"Puck {__version__} starting on {host}:{port} (pid {os.getpid()})", flush=True)
+    print(
+        f"Puck {__version__}, build {release.BUILD}, starting on {host}:{port} (pid {os.getpid()})",
+        flush=True,
+    )
     serving = threading.Event()
 
     def on_ready() -> None:

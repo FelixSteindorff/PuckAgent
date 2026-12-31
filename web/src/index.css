@@ -251,22 +251,24 @@ html.desktop[data-platform="darwin"] .titlebar-room {
 .md li {
   margin: 0.15em 0;
 }
-.md h1,
-.md h2,
-.md h3,
-.md h4 {
+/* data-level: the level a heading was written at, when the chat gives it a lower one to be
+   read under its message; it is drawn as written */
+.md :is(h1, h2, h3, h4):not([data-level]),
+.md :is([data-level="1"], [data-level="2"], [data-level="3"], [data-level="4"]) {
   font-weight: 650;
   margin: 0.7em 0 0.3em;
   line-height: 1.3;
 }
-.md h1 {
+.md h1:not([data-level]),
+.md [data-level="1"] {
   font-size: 1.15em;
 }
-.md h2 {
+.md h2:not([data-level]),
+.md [data-level="2"] {
   font-size: 1.08em;
 }
-.md h3,
-.md h4 {
+.md :is(h3, h4):not([data-level]),
+.md :is([data-level="3"], [data-level="4"]) {
   font-size: 1em;
 }
 .md a {

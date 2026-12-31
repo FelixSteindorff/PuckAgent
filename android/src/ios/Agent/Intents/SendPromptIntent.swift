@@ -31,7 +31,8 @@ struct SendPromptIntent: AppIntent {
     @Parameter(title: "Session", description: "Existing session to continue. Leave empty for a new session.")
     var session: SessionEntity?
 
-    @Parameter(title: "Model", description: "Specify a model or model group to use. Leave empty to use the app default.")
+    // nanoMuse: kept so that shortcuts made before still run; the server chooses the model
+    @Parameter(title: "Model", description: "This has no effect any more. Your server chooses the model, in Settings under Models.")
     var model: ModelSelectionEntity?
 
     @Parameter(title: "Wait for Result", description: "When enabled, waits for the AI to finish and returns the full response. Use this to chain the result into subsequent Shortcuts actions.", default: false)
@@ -153,25 +154,10 @@ struct SendPromptIntent: AppIntent {
 
         let sid = vm.sessionId ?? "unknown"
 
-        // Resolve actual model from session binding (matches what the agent loop uses)
-        var modelName = vm.selectedModel.displayName
-        let store = ProviderConfigStore.shared
-        if let binding = store.binding(for: sid) {
-            switch binding.primarySource {
-            case .group(_, let resolvedEntryId):
-                if let entry = store.entry(for: resolvedEntryId) {
-                    modelName = entry.model.displayName
-                }
-            case .directEntry(let modelEntryId, _):
-                if let entry = store.entry(for: modelEntryId) {
-                    modelName = entry.model.displayName
-                }
-            }
-        }
+        // nanoMuse: the server answers and does not say with which model, so none is named here.
 
-        // Local notification: task started. Posted here — the prompt is sent and
-        // the model is resolved — so the user gets immediate confirmation that the
-        // run began; without it a long task reads as "nothing happened". Governed
+        // Local notification: task started. Posted here, once the prompt is
+        // sent, so the user gets immediate confirmation that the run began; without it a long task reads as "nothing happened". Governed
         // by the same toggle as the completion notification, so switching
         // notifications off silences both. Fire-and-forget: nothing below awaits it.
         if sendCompletionNotification {
@@ -179,7 +165,7 @@ struct SendPromptIntent: AppIntent {
             ShortcutNotification.post(
                 id: "shortcut-start-\(sid)",
                 title: AppLocalized("Puck Task Started"),
-                body: "\(modelName): \(promptPreview)\(prompt.count > 50 ? "…" : "")",
+                body: "\(promptPreview)\(prompt.count > 50 ? "…" : "")",
                 sessionId: sid
             )
         }
@@ -201,14 +187,13 @@ struct SendPromptIntent: AppIntent {
                 ShortcutNotification.post(
                     id: "shortcut-done-\(sid)",
                     title: AppLocalized("Puck Task Completed"),
-                    body: "\(modelName): \(String(responseText.prefix(200)))",
+                    body: String(responseText.prefix(200)),
                     sessionId: sid
                 )
             }
 
             let result = SendPromptResult(
                 sessionId: sid,
-                modelName: modelName,
                 status: "Completed",
                 isNewSession: isNewSession,
                 prompt: prompt,
@@ -218,7 +203,6 @@ struct SendPromptIntent: AppIntent {
         }
 
         // Async mode: return immediately, notify on completion in background
-        let capturedModelName = modelName
         let capturedSid = sid
         let capturedPendingId = pendingId
         let capturedSendCompletionNotification = sendCompletionNotification
@@ -236,7 +220,7 @@ struct SendPromptIntent: AppIntent {
                 ShortcutNotification.post(
                     id: "shortcut-done-\(capturedSid)",
                     title: AppLocalized("Puck Task Completed"),
-                    body: "\(capturedModelName): \(summary)",
+                    body: summary,
                     sessionId: capturedSid
                 )
             }
@@ -244,13 +228,12 @@ struct SendPromptIntent: AppIntent {
 
         let result = SendPromptResult(
             sessionId: sid,
-            modelName: modelName,
             status: "Running",
             isNewSession: isNewSession,
             prompt: prompt
         )
 
-        return .result(value: result, dialog: IntentDialog(stringLiteral: AppLocalized("Task started with \(modelName). I'll notify you when it's done.")))
+        return .result(value: result, dialog: IntentDialog(stringLiteral: AppLocalized("Task started. I'll notify you when it's done.")))
     }
 
     // [T-shortcuts-automation-no-prompt-field] Without a `parameterSummary` the
@@ -345,7 +328,7 @@ enum ShortcutNotification {
             actions: [],
             intentIdentifiers: []
         )
-        center.setNotificationCategories([category])
+        PuckNotificationCategories.add(category) // Puck: one place, or the buttons of the server's questions would go.
 
         let content = UNMutableNotificationContent()
         content.title = title
@@ -442,8 +425,9 @@ final class ShortcutNotificationDelegate: NSObject, UNUserNotificationCenterDele
     ) {
         let userInfo = response.notification.request.content.userInfo
         if let puck = userInfo["puck"] as? [String: Any] { // Puck: sent by the account's server.
-            let url = puck["url"] as? String ?? "/"
-            DispatchQueue.main.async { PuckPush.shared.tapped(url) }
+            if PuckAnswer.takes(response, done: completionHandler) { return }
+            let url = puck["url"] as? String ?? "/", question = puck["id"] as? String
+            DispatchQueue.main.async { PuckPush.shared.tapped(url, question: question) }
             completionHandler()
             return
         }
@@ -480,7 +464,8 @@ final class ShortcutNotificationDelegate: NSObject, UNUserNotificationCenterDele
             DispatchQueue.main.async { NanoMuseDeadlineNotifications.shared.refresh() }
             completionHandler([])
         } else {
-            completionHandler([.banner, .sound])
+            // Puck: a question of the server's also stays in the list, until it is answered.
+            completionHandler(notification.request.content.userInfo["puck"] == nil ? [.banner, .sound] : [.banner, .list, .sound])
         }
     }
 }

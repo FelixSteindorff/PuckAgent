@@ -27,13 +27,31 @@ final class PuckPush: ObservableObject {
     private static let wantedKey = "puck.push.wanted"
     private static let previewKey = "puck.push.preview"
     private static let sentKey = "puck.push.sent"
+    private static let answersKey = "puck.push.answers"
     private static let askedKey = "puck.push.asked"
     private let defaults = UserDefaults.standard
     private var token = ""
+    private var sentForms: [String]?
+    private var watchers: [NSObjectProtocol] = []
     private var offering = false
 
     var wanted: Bool { defaults.bool(forKey: Self.wantedKey) }
     var preview: Bool { defaults.object(forKey: Self.previewKey) as? Bool ?? true }
+
+    /// *Answer in the notification*.
+    var answers: Bool { defaults.object(forKey: Self.answersKey) as? Bool ?? true }
+
+    /// The forms of a question this phone puts buttons on. A yes must not pass Puck's own lock, and
+    /// must not stand where iOS shows no words.
+    nonisolated static func forms(answers: Bool, appLock: Bool, previews: UNShowPreviewsSetting) -> [String] {
+        guard answers else { return [] }
+        return appLock || previews == .never ? ["open"] : ["ask", "open"]
+    }
+
+    private func forms() async -> [String] {
+        let previews = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting
+        return Self.forms(answers: answers, appLock: SessionLockStore.shared.appLockEnabled, previews: previews)
+    }
 
     private static var environment: String {
         #if DEBUG
@@ -45,9 +63,28 @@ final class PuckPush: ObservableObject {
 
     /// Every launch: iOS may have given this app a new token.
     func start() {
+        watch()
         guard wanted else { state = .off; return }
         state = .waiting
         UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    /// The lock or the previews may have been changed, here or in the iPhone's settings.
+    private func watch() {
+        guard watchers.isEmpty else { return }
+        watchers = [UIApplication.didBecomeActiveNotification, UIApplication.didEnterBackgroundNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in
+                    if name == UIApplication.didBecomeActiveNotification { await PuckAnswer.clearResults() }
+                    await PuckPush.shared.checkForms()
+                }
+            }
+        }
+    }
+
+    private func checkForms() async {
+        guard state == .on, let sentForms, await forms() != sentForms else { return }
+        await register()
     }
 
     /// Once per sign-in, when the app is on screen: may the server notify this iPhone? Nothing is
@@ -66,7 +103,7 @@ final class PuckPush: ObservableObject {
         let yes = await withCheckedContinuation { (answer: CheckedContinuation<Bool, Never>) in
             let alert = UIAlertController(
                 title: AppLocalized("May Puck notify you?"),
-                message: AppLocalized("Your server tells this iPhone when Puck needs an approval, has a question or has something for you, also while the app is closed. The text passes through Apple. You can change this under Background & notifications."),
+                message: AppLocalized("Your server tells this iPhone when Puck needs an approval, has a question or has something for you, also while the app is closed. The text passes through Apple, for a mail its recipients and subject, and how its text begins only if you turn that on. You can change this under Background & notifications."),
                 preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: AppLocalized("Not now"), style: .cancel) { _ in answer.resume(returning: false) })
             let allow = UIAlertAction(title: AppLocalized("Allow notifications"), style: .default) { _ in answer.resume(returning: true) }
@@ -83,7 +120,7 @@ final class PuckPush: ObservableObject {
     }
 
     /// The view controller on top, or nil while one is coming or going.
-    private static func topController() -> UIViewController? {
+    static func topController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scene = scenes.first { $0.activationState == .foregroundActive }
         var top = scene?.windows.first { $0.isKeyWindow }?.rootViewController
@@ -131,6 +168,12 @@ final class PuckPush: ObservableObject {
         await register()
     }
 
+    func setAnswers(_ on: Bool) async {
+        defaults.set(on, forKey: Self.answersKey)
+        objectWillChange.send()
+        await register()
+    }
+
     func received(_ data: Data) async {
         token = data.map { String(format: "%02x", $0) }.joined()
         await register()
@@ -144,9 +187,11 @@ final class PuckPush: ObservableObject {
         guard wanted, !token.isEmpty else { return }
         guard NanoMuseCloud.isSignedIn else { state = .off; return }
         do {
+            let forms = await forms()
             _ = try await NanoMuseCloud.push("PUT", "/phone", [
-                "token": token, "environment": Self.environment, "preview": preview, "device": UIDevice.current.name
+                "token": token, "environment": Self.environment, "preview": preview, "device": UIDevice.current.name, "forms": forms
             ])
+            sentForms = forms
             defaults.set(token, forKey: Self.sentKey)
             state = .on
         } catch {
@@ -181,8 +226,9 @@ final class PuckPush: ObservableObject {
         }
     }
 
-    func tapped(_ url: String) {
+    func tapped(_ url: String, question: String? = nil) {
         destination = url
+        if let question { PuckServerApprovals.shared.wanted(question) }
     }
 
     /// The tab a notification leads to, once; nil while the app is locked.
@@ -219,6 +265,11 @@ struct PuckPushCard: View {
                     get: { push.preview },
                     set: { on in Task { await push.setPreview(on) } }))
                 NanoMuseRowDivider()
+                NanoMuseToggleRow(title: AppLocalized("Answer in the notification"), isOn: Binding(
+                    get: { push.answers },
+                    set: { on in Task { await push.setAnswers(on) } }))
+                NanoMuseRowDivider()
+                PuckMailText()
                 NanoMuseActionRow(title: AppLocalized("Send a test"), titleColor: NanoMuseTones.action, chevron: false) {
                     Task {
                         note = await push.test()
@@ -241,11 +292,43 @@ struct PuckPushCard: View {
     private var caption: String {
         if !note.isEmpty { return note }
         if !message.isEmpty { return message }
-        return AppLocalized("Puck reaches you when it needs an approval, has a question or finished something for you, also while the app is closed. The text passes through Apple; without it on the lock screen, only the kind of message does.")
+        return AppLocalized("Puck reaches you when it needs an approval, has a question or finished something for you, also while the app is closed. The text passes through Apple, for a mail its recipients and subject, and how its text begins only if you turn that on; without it on the lock screen, only the kind of message does. Buying and deleting for good can be allowed only in the app.")
     }
 
     private func say(_ text: String) {
         guard !text.isEmpty else { return }
         UIAccessibility.post(notification: .announcement, argument: text)
+    }
+}
+
+/// *Beginning of a mail's text in the notification*: one setting on the server for every phone, off at first.
+struct PuckMailText: View {
+    @ObservedObject private var server = NanoMuseServerPlan.shared
+    /// The choice on its way to the server.
+    @State private var sending: Bool?
+    @State private var problem = ""
+
+    var body: some View {
+        if let on = server.plan.notify_mail_text {
+            NanoMuseToggleRow(
+                title: AppLocalized("Beginning of a mail's text in the notification"),
+                subtitle: problem.isEmpty ? AppLocalized("When Puck asks whether to send a mail, you hear how it begins, and that part passes through Apple in readable form.") : problem,
+                isOn: Binding(get: { sending ?? on }, set: { choose($0) }))
+            NanoMuseRowDivider()
+        }
+    }
+
+    private func choose(_ on: Bool) {
+        guard sending == nil else { return }
+        (sending, problem) = (on, "")
+        Task { @MainActor in
+            defer { sending = nil }
+            do {
+                try await server.change(["op": "notify_mail_text_set", "on": on])
+            } catch {
+                problem = String(format: AppLocalized("The setting was not changed: %@"), NanoMuseServerRooms.words(error))
+                NanoMuseVoiceOver.say(problem)
+            }
+        }
     }
 }

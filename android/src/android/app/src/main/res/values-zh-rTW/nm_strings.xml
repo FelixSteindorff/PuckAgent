@@ -1541,4 +1541,14 @@
     <string name="nm_storage_clear_chats">清除所選對話的檔案後無法復原。聊天記錄和貼上的文字會保留，其他對話仍在使用或歸屬不明的媒體也會保留。</string>
     <string name="nm_storage_delete_failed">部分項目未能刪除，請檢查清單後重試。</string>
     <string name="nm_storage_read_failed">無法讀取此資料夾。</string>
+    <string name="nm_open_address_title">要開啟這個網址嗎？</string>
+    <string name="nm_open_address_open">開啟</string>
+    <string name="nm_open_address_no_app">手機上沒有應用程式能開啟這個網址。</string>
+    <string name="nm_own_page_old_webview">這個網頁的指令碼沒有執行，因為無法確定它們只留在這支手機上。指令碼需要 Android System WebView 152 或更新版本。</string>
+    <string name="nm_picture">圖片</string>
+    <string name="nm_picture_load">載入來自 %1$s 的圖片</string>
+    <string name="nm_picture_load_named">載入圖片：%1$s，來自 %2$s</string>
+    <string name="nm_picture_loading">正在載入圖片：%1$s</string>
+    <string name="nm_picture_loaded">圖片已載入：%1$s</string>
+    <string name="nm_picture_failed">無法載入圖片。</string>
 </resources>

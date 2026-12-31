@@ -9,10 +9,9 @@ import { MuseSwitchRow } from "./MuseList";
 import { SignIn } from "./SignIn";
 
 /**
- * nanoMuse Cloud: the free account that gives every device of yours one place to meet
- * (the hub) and a model to start with (the relay). The sign-in is the one form the whole
- * app uses (`SignIn`: a code or the password, the invite code, the SMS note); the key lands
- * in the vault on this machine.
+ * The account on a Puck Server: one place for every device of yours to meet (the hub) and,
+ * when the server offers some, its models. The sign-in is the one form the whole app uses
+ * (`SignIn`: a code or the password); the key lands in the vault on this machine.
  */
 export function CloudCard({
   account,
@@ -63,7 +62,7 @@ export function CloudCard({
   };
 
   const signOut = async () => {
-    if (!window.confirm(t("Sign out of Puck Server on this device? The hub and the Cloud model stop working here until you sign in again."))) return;
+    if (!window.confirm(t("Sign your server out of Puck Server? The hub and the Cloud model stop working there until you sign in again."))) return;
     setBusy("out");
     try {
       await api.cloudSignOut();
@@ -80,7 +79,7 @@ export function CloudCard({
     ? account?.is_model
       ? t("{hint} · model and hub", { hint: account.hint })
       : t("{hint} · hub", { hint: account?.hint ?? "" })
-    : t("Free. One account for all your devices, and a model to start with.");
+    : t("One account for all your devices.");
 
   return (
     <Card
@@ -94,14 +93,14 @@ export function CloudCard({
       {signedIn ? (
         <div className="space-y-3">
           <p className="text-[13px] text-muted leading-relaxed">
-            {t("Signed in as {hint}. Your devices meet here; the Cloud model comes with a free allowance.", { hint: account?.hint ?? "" })}
+            {t("Signed in as {hint}. Your devices meet here.", { hint: account?.hint ?? "" })}
           </p>
           <div className="-mx-4 border-y border-border/60">
             <MuseSwitchRow label={t("Use Puck Server models")} checked={modelsOn} disabled={busy !== null} onChange={(v) => void setModels(v)} />
           </div>
           <p className="text-[12.5px] text-muted leading-relaxed">
             {modelsOn
-              ? t("Puck Server is one of the sources for the chat, the hands, pictures and clips; what runs on it comes off your allowance.")
+              ? t("The models this server offers are one of the sources for the chat, the hands, pictures and clips.")
               : t("Off: nothing runs on Puck Server unless you choose it yourself. You stay signed in for sync and your devices.")}
           </p>
           <div className="flex flex-wrap gap-2">

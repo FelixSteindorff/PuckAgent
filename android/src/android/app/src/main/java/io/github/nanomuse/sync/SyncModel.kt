@@ -56,7 +56,12 @@ data class RemoteMessage(
     val deleted: Boolean,
     /** The name of the device that wrote it (`device_name`), for the "From Pixel 8" caption. */
     val deviceName: String = "",
+    /** The addresses in [text] whose pictures may load by themselves (`pictures`, relay 0.41); without a list, none. */
+    val pictures: List<String> = emptyList(),
 )
+
+/** A thumb on a reply, on the wire (relay 0.36): [vote] is `up`, `down`, or empty for one taken back. */
+data class WireVote(val mid: String, val vote: String, val reason: String = "", val at: Long = 0)
 
 /** A page of changes since a cursor, in `seq` order. */
 data class Changes(
@@ -66,6 +71,8 @@ data class Changes(
     val messages: List<RemoteMessage>,
     /** A tail page (C9): how many older messages the relay kept back. 0 on an ordinary page. */
     val skipped: Int = 0,
+    /** The thumbs on replies that changed (relay 0.36; none before). */
+    val feedback: List<WireVote> = emptyList(),
 )
 
 /**

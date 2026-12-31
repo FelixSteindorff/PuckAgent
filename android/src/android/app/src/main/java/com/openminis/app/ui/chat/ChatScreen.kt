@@ -2452,7 +2452,11 @@ fun ChatScreen(
     // only contains still images. Resolution of `minis://` → host File is
     // deferred to the gallery's Coil model — Coil's MinisImageFetcher walks
     // the same session-aware resolver we use for inline rendering.
-    val markdownImageTapHandler = remember<(String, String) -> Unit>(messages, sessionId) {
+    // nanoMuse: which pictures of other sites may load, and which answer is still being written.
+    val nmPictures = io.github.nanomuse.pictures.rememberKnownPictures(
+        nmDisplayedSessionId, if (isStreaming) messages.lastOrNull { it.role == "assistant" }?.id else null,
+    )
+    val markdownImageTapHandler = remember<(String, String) -> Unit>(messages, sessionId, nmPictures) {
         handler@{ tappedMessageId, tappedUrl ->
             val imageRegex = Regex("!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)")
             data class Ref(val messageId: String, val source: String, val title: String)
@@ -2471,6 +2475,8 @@ fun ChatScreen(
                     // matching iOS minisVideoExtensions / minisAudioExtensions.
                     if (ext in setOf("mp4", "mov", "avi", "mkv", "webm",
                                      "mp3", "wav", "aac", "flac", "ogg", "m4a")) continue
+                    // nanoMuse: the gallery must not load what still waits for its button.
+                    if (io.github.nanomuse.pictures.KnownPictures.isForeign(context, src) && nmPictures.allowed(src, msg.id) == null) continue
                     val title = alt.ifEmpty { pathPart.substringAfterLast('/').ifEmpty { src } }
                     refs.add(Ref(msg.id, src, title))
                 }
@@ -2494,7 +2500,7 @@ fun ChatScreen(
                 // AsyncImage will route it through MinisImageFetcher anyway.
                 val resolved = resolveMdMediaFile(context, ref.source, sessionId)
                 com.openminis.app.ui.components.ImageGalleryItem(
-                    model = resolved ?: ref.source,
+                    model = resolved ?: nmPictures.allowed(ref.source, ref.messageId) ?: ref.source, // nanoMuse: the address that was compared
                     caption = ref.title,
                 )
             }
@@ -2508,6 +2514,7 @@ fun ChatScreen(
         LocalToolPreviewEnabled provides toolPreviewEnabled,
         LocalMarkdownUrlClickHandler provides urlClickHandler,
         LocalMarkdownImageTapHandler provides markdownImageTapHandler,
+        io.github.nanomuse.pictures.LocalKnownPictures provides nmPictures, // nanoMuse
         // Route markdown media resolution through this chat's session so
         // minis://attachments/* lookups don't rely on the global bindMounts
         // map (which is last-writer-wins across sessions).

@@ -273,7 +273,7 @@ final class NanoMuseRound5Tests: XCTestCase {
         let error = NanoMuseCloudError(code: "http_405", message: "HTTP 405", status: 405)
         XCTAssertTrue(NanoMuseCloud.describe(error).contains("405"))
         let known = NanoMuseCloudError(code: "bad_credentials", message: "HTTP 401", status: 401)
-        XCTAssertEqual(NanoMuseCloud.describe(known), AppLocalized("Wrong phone number, e-mail or password."))
+        XCTAssertEqual(NanoMuseCloud.describe(known), AppLocalized("That address and password do not match."))
     }
 
     func testPrivateHosts() {
@@ -319,5 +319,20 @@ final class NanoMuseRound5Tests: XCTestCase {
         let error = NanoMuseCloudError(code: "phone_region", message: "sms only for +86", status: 400)
         XCTAssertEqual(NanoMuseCloud.describe(error), NanoMuseCloud.phoneRegionSentence)
         XCTAssertFalse(NanoMuseCloud.phoneRegionSentence.isEmpty)
+    }
+
+    func testAPhoneNumberIsSpokenOfOnlyWhereTheServerSendsSMS() {
+        XCTAssertFalse(NanoMuseConfig().takesPhone, "an older relay does not say")
+        XCTAssertTrue(NanoMuseConfig().takesEmail)
+        XCTAssertFalse(NanoMuseConfig(signIn: ["email"]).takesPhone)
+        XCTAssertTrue(NanoMuseConfig(signIn: ["email", "phone"]).takesPhone)
+        XCTAssertFalse(NanoMuseConfig(signIn: ["phone"]).takesEmail)
+        func said(_ code: String, _ message: String) -> String {
+            NanoMuseCloud.describe(NanoMuseCloudError(code: code, message: message, status: 400))
+        }
+        XCTAssertEqual(said("bad_identifier", "Enter a mainland phone number or an e-mail address"), AppLocalized("Enter an e-mail address."))
+        XCTAssertEqual(said("bad_identifier", "Enter an e-mail address"), AppLocalized("Enter an e-mail address."))
+        XCTAssertEqual(said("bad_identifier", "Enter an e-mail address or a mainland China phone number"), AppLocalized("Enter an e-mail address or a mainland China phone number."))
+        XCTAssertEqual(said("channel_unsupported", "This server sends codes by e-mail only"), AppLocalized("This server sends codes by e-mail only."))
     }
 }

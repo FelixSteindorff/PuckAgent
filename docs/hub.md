@@ -30,22 +30,22 @@ After a disconnect, send `task.status {conversation, turn_id}` as a new Hub call
 
 A missing record means delivery is uncertain. An accepted turn without a terminal record after executor restart is interrupted and may already have had effects. Recovery never resends the turn. `stop {conversation, turn_id}` requests cancellation of the exact live turn. Its `stopped` field acknowledges the request, and the terminal state confirms the outcome. Once a stopped turn ends, it is retained as `cancelled`; late answer text cannot change it to `completed`. On Android, a persistent reply must follow the user message saved for that turn and precede the next user message. A busy or compacting session, a send that did not start, or an empty or errored result reports failure instead of reusing an older reply. Approval scopes follow the existing task rules. The relay forwards calls without storing the transcript or results.
 
-Sign in to the same nanoMuse Cloud account on a phone, a computer and a browser,
+Sign in to the same Puck Server account on a phone, a computer and a browser,
 and they see each other. Each device runs its own Muse with its own hands (the
 phone's apps and sandbox, the computer's shell and screen), and any of them can
 ask any other for something, from any network. The web console has no hands of
 its own; it is a front door to the rest.
 
 ```
-phone ──┐                         ┌── computer (nanoMuse Desktop)
-        ├──▶  nanoMuse Cloud  ◀───┤
+phone ──┐                         ┌── computer (Puck Desktop)
+        ├──▶  Puck Server  ◀───┤
 web  ───┘        /v1/hub          └── another phone / computer
 ```
 
 Every device opens one outbound WebSocket to the relay and keeps it. Nothing
 listens on the device, nothing needs a port forwarded or a shared Wi-Fi; the
 relay only routes frames between devices of one account and never looks inside
-a task. This is the way to add a computer: install nanoMuse Desktop on it and
+a task. This is the way to add a computer: install Puck Desktop on it and
 sign in with the same account; nothing to download by hand, no code to type.
 It is the only way in: the stand-alone host script that paired over the local
 network (0.1.13–0.1.23) is gone, so a computer that is missing from the phone's
@@ -77,14 +77,14 @@ On the phone, in any chat:
 - "让电脑把项目编译一遍，把日志发给我": `nanomuse-pc task "…" --on desk`
 - "电脑截个图给我看": `nanomuse-pc screen --on desk`
 
-On the computer, in nanoMuse Desktop (or `nanomuse chat` in a terminal):
+On the computer, in Puck Desktop (or `nanomuse chat` in a terminal):
 
 - "on my phone, take a screenshot": `device_screen`
-- "tell the phone's Muse to read me the last notification": `delegate`
+- "tell the phone's Puck to read me the last notification": `delegate`
 - "send the phone a notification: dinner's ready": `device_notify`
 
 In the web console (`/app`): pick a device, type. The task runs on that
-device's Muse; approvals show as cards in the page.
+device's Puck; approvals show as cards in the page.
 
 Two kinds of request travel over the hub:
 
@@ -115,14 +115,14 @@ Two kinds of request travel over the hub:
   for a conversation that is already running one fails at once with `busy`
   (the runtime): the caller waits for the first to answer, or stops it, and
   asks again. A task that has not answered within the hub's limit fails with
-  `timeout`, one the target's Muse could not run with `failed`. A task that reached its
+  `timeout`, one the target's Puck could not run with `failed`. A task that reached its
   conversation but never started (the step was refused before the model was asked) fails
   too, with `failed`, rather than answering with no words: the asking device shows that
-  sentence and not an empty result. On nanoMuse Desktop a chat of the conversation that
+  sentence and not an empty result. On Puck Desktop a chat of the conversation that
   was archived since the last delivery is brought back when a task arrives, as opening the
   chat and typing in it does.
   `stream: true` says the caller draws each `text` in place of the text since the last `tool`;
-  nanoMuse Desktop then also sends `text {text, interim, partial: true}` with the text of the
+  Puck Desktop then also sends `text {text, interim, partial: true}` with the text of the
   message the model is writing, at most every 250 ms, and the finished message as before. A
   caller that does not ask gets each message once (Android's `nanomuse-pc task` lists every
   `text` as a step); the runtime ignores `stream` for now.
@@ -140,22 +140,25 @@ Two kinds of request travel over the hub:
   the caller what to draw, so the run reads the same in the caller's chat as in
   the target's own: `tool {id, name, summary}` when a tool starts and
   `tool_result {id, name, ok, summary}` when it ends (same `id`), `approval
-  {approval_id, preview, risk, reason, device, timeout, grant_target, grant_key}` and, once decided on
+  {approval_id, preview, risk, reason, device, timeout, grant_target, covers}` and, once decided on
   either side, `approval_result {approval_id, status}`, `text {text, interim}`
   for what the Muse says along the way, `image` and `file` for things it made,
   `error`. The `result` frame carries the final answer. A caller draws a `text` in place of the
   text since the last `tool`, so a target may send the growing text of one message more than
   once and the caller shows it as it grows; a target that sends each message once is shown the same.
-  `grant_target` names what a remembered answer covers. It is
-  `{version:1, tool, resource, action}`, where `resource` is the complete Sentinel target or
-  main argument and `action` is `sha256:` plus the digest of the tool and complete canonical
-  arguments. Display-only fields such as `step` do not change the digest. A client validates
-  every field and uses the complete structure together with the sending device, risk class and
-  conversation. An event with no valid `grant_target` can only be allowed once: it cannot match
-  an existing grant and does not show or create conversation or standing grant choices.
-  `grant_key` remains in new events for one release so 1.0.6 clients can read them; new clients
-  never use it as authority. A sender that cannot recover complete canonical arguments omits
-  both grant fields instead of inventing a broader target.
+  `covers` says what a yes holds for: `task` (this task and this kind of step) or `once`; a
+  target that leaves it out means the one step. The side that asks keeps the answer; the
+  side that answers sends `allow` and remembers nothing.
+  `grant_target` is the step's complete name, `{version:1, tool, resource, action}`, where
+  `resource` is the complete Sentinel target or main argument and `action` is `sha256:` plus the
+  digest of the tool and complete canonical arguments. Display-only fields such as `step` do not
+  change the digest. An asking device files the reason given for a no under it. A sender that
+  cannot recover complete canonical arguments omits it. A client before 1.1.0 may still offer
+  lasting answers with it; those stay on that client.
+  A `task`, `shell` or any other action one device calls on another may carry `task` in its
+  arguments: an id that is the same for all calls of one task on the calling side. At the
+  target a yes then holds for this device, this task and this action; dangerous commands and
+  sending are asked about each time, and so is everything from a caller that sends no `task`.
 
 - **Coding agents.** `coding.agents`, `coding.sessions`, `coding.session`,
   `coding.send`, `coding.stop`, `coding.runs`: the Cursor / Codex / Claude Code
@@ -178,16 +181,16 @@ Two kinds of request travel over the hub:
   in [the coding contract](coding-agents.md#structured-browsing-protocol-2).
 
 Each device decides what it lets others do. On the phone, *Let other devices
-operate this phone* (*Settings → nanoMuse Cloud → Devices*) off makes the phone
+operate this phone* (*Settings → Puck Server → Devices*) off makes the phone
 answer `info` and nothing else; it still sees and drives the others. The
 runtime's `info` then names the computer and its system only (no account
 name, home or working directory, no shell) and lists `info` as the one
 action.
 With it on, a raw action that does something *to* the device (`shell`, `files`,
 `file.get`, `file.put`, `open`, `screen`, `coding.send`, `coding.stop`) is first
-agreed to by the person at that device: the usual approval card, *once* or
-*always for that device*; the standing answer is a grant
-(`remote_control:<device id>`) under Permissions. nanoMuse Desktop asks with the
+agreed to by the person at that device: the usual approval card, yes or no, where a yes
+holds for that task and that action. A device allowed without asking by an earlier version stays so
+(`remote_control:<device id>` under Permissions) until it is taken back. Puck Desktop asks with the
 same card by default; its *Remote control without asking* (*Settings → Devices*)
 lets every device of the account run things there without the card. Nobody there, and the caller
 hears `not_allowed` when the card expires. `info` and `notify` never ask; a
@@ -197,12 +200,41 @@ sent to it, never the card asking whether it may run something; the one exceptio
 computer's own card marked `any_device` ([below](#a-computer-s-own-cards-on-the-phone)), which
 any device of the account may answer.
 
-The Python runtime sends `notify` titles and messages as literal data to the operating system, including quotes, newlines and leading hyphens. It removes NUL characters and limits each field to 400 characters; an empty title uses `nanoMuse`. The response still reports `shown: false` if the operating system cannot display the notification. This does not change notification permissions or the Hub frame format.
+`info` of the Python runtime (1.1.0) also carries `release: {version, build, base, builds}`:
+what it runs, the Puck it rests on, and the newest build made for each kind of device
+(`server`, `linux`, `ios`). A device asks the account's server for it when it shows versions, since
+an older app cannot know of its successor.
+
+The Python runtime sends `notify` titles and messages as literal data to the operating system, including quotes, newlines and leading hyphens. It removes NUL characters and limits each field to 400 characters; an empty title uses `Puck`. The response still reports `shown: false` if the operating system cannot display the notification. This does not change notification permissions or the Hub frame format.
+
+### A computer with a helper
+
+A thin desktop app can offer a computer on which no Puck thinks: a helper that carries out single
+steps ([desktop-thin.md](desktop-thin.md#the-helper-steps-on-this-computer), `nanomuse/helper/`).
+It joins as a `computer` with a key the account's server fetched for it
+(`POST /api/computer/key`, [app.md](app.md)) and announces `info`, `shell`, `files`, `file.get`,
+`file.put`, `open`, `notify` and `level`. There is no `task`, so `delegate` refuses it and says
+which tools to use instead.
+
+- Only the server that fetched the key may call it; every other device hears `not_allowed`.
+- `level {level}` tells it the safety level (`cautious`, `balanced`, `independent`), at each
+  connection and after each change. It answers `{level, wanted}`: a freer level than its own waits
+  as `wanted` until a person agrees. The action is what marks a device as a helper.
+- `info` also carries `helper: true`, `level` and `wanted`.
+- It judges each step itself. `forbidden` is a place that is closed at every level, `not_allowed`
+  a no or no answer within 180 s, `busy` too many questions at once, `too_long` a command that
+  cannot be shown whole. The caller waits up to 200 s longer for steps that may be asked about.
+- `file.put` on a file that exists fails with `exists` without `force`; with it the old file is
+  copied first, and the answer names the copy.
+- Its questions go to the phones as [pushed cards](#a-computer-s-own-cards-on-the-phone) with
+  `scopes: ["once"]`. It takes `approve` from phones only. The relay binds a key to one device
+  and its kind, so the server's key, or one it fetches with it, cannot answer. A new sign-in as a
+  phone can: [what that means](desktop-thin.md#the-helper-steps-on-this-computer).
 
 ### The account's server
 
 One runtime of the account can be its always-on server: the one with `[server] share_url` set, as
-`server/install.sh` does. Only that one announces the five `chat.` actions, so a phone tells it
+`server/install.sh` does. Only that one announces the `chat.` and `connector.` actions, so a phone tells it
 from a computer that merely runs the runtime. The iPhone does not think for itself: a message
 written there runs in the same synced chat on the server, and the phone shows what happens. A
 `task` is something else, with a conversation of its own per device.
@@ -216,20 +248,89 @@ written there runs in the same synced chat on the server, and the phone shows wh
 - `chat.watch {mid}` replays the run's steps and follows it, ten minutes per call; the phone
   calls again while the state is `accepted`. A run itself has no time limit of the hub's. The
   `event` frames carry an `id`, so a repeated one changes a card and adds none. Stages: `status`,
-  `tool`, `tool_result`, `text {text, growing}` (the whole text so far; empty takes a draft
-  away), `question {text, pending}`, `approval`, `approval_result`.
+  `tool`, `tool_result`, `text {text, growing, pictures?}` (the whole text so far; empty takes a draft
+  away; [`pictures`](cloud.md#pictures) comes with the finished text), `question {text, pending}`, `approval`, `approval_result`.
 - `chat.status {mid}` answers `{state, attempt}`, where `state` is `unknown`, `accepted`,
-  `completed` (with the answer's `mid`, `text` and `attachments`), `failed`, `cancelled` or
+  `completed` (with the answer's `mid`, `text`, `attachments` and `pictures`, and `stays_here: true` when it
+  holds something very personal), `failed`, `cancelled` or
   `interrupted` (the server restarted). A phone that lost the connection asks this first.
 - `chat.stop {mid, attempt}` is the stop button. It also counts for a message whose files the
   server is still fetching (`accepted` meanwhile) and for one that has not arrived yet: that
   attempt ends as `cancelled` without a run. `chat.seen {mid}` says the answer is on the screen; without
   it the server sends a notification four seconds after the answer.
 
+**A voice message** is a `chat.send` without `text` and with one attachment that says
+`voice: true` and `seconds`. The server answers at once and then turns it into words, which are
+the message from there on. `no_recogniser` means that nothing is chosen for that
+([models.md](models.md#speech)). `chat.watch` has the stage `heard {state, text, code}` for it, and
+`chat.status` and the end of a watch carry the same as `heard`: `state` is `hearing`, `done`, `failed`,
+`silent` or `stopped`. When there are no words the message ends as `failed` with the error
+`voice_<code>`: `none`, `key`, `model`, `busy`, `timeout`, `unreachable`, `too_large`, `silent`, `gone`
+or `other`. *Try again* is a higher `attempt`, as for every message. The server, not the phone,
+puts the message on the relay, because it has the words.
+
+- `voice.speak {text, part, language, voice?, speed?}` answers `{parts, audio, mime}`: piece number `part` (from 0)
+  of the text as a WAV file in base64, and how many pieces there are. `voice` and `speed`
+  try another choice than the saved one. Errors are `voice_<code>`.
+- `voice.delete {mid}` deletes the recording of a message on every device. Its words stay.
+
+**Calls.** With a voice service beside it ([self-hosting.md](self-hosting.md#calls)) the server also
+announces the `call.` actions. The sound goes straight between the device and that service over
+WebRTC; here go only the offer, the answer and what happens. It is the same call as the web app's.
+Only the device that began a call acts on it; anybody else, and everybody after its end, gets `over`.
+
+- `call.begin {chat {cid, kind, title}, sdp, language, private}` answers `{call, sdp}`. `private`
+  says that headphones are connected. Errors: `listen` or `speak` (nothing is chosen for it),
+  `service` (the voice service does not answer), `busy`. A new call ends the one before it.
+- `call.watch {call}` first tells how the call stands and then what happens, ten minutes per call,
+  as `event` frames with the stage `call` and a `state`: `on`, `listening`, `thinking`, `away` (the
+  sound is gone), `ready {card, seen, about}` (a question was read out and takes a yes; `about` is its first line),
+  `proof {card, about, yes}` (a question was read out that takes [Face ID, a passkey or the PIN](sentinel.md#by-hand)),
+  `card_over {card, status}` with `approved`, `denied` or `expired`. A question gets `ready` or `proof`, never both.
+  The device shows what confirms the step over the call, as for any card with `by_hand`. With `yes: true` the
+  person has just said yes, so it is to come up if it is closed; that can be the first `proof` of a card. The word itself allows nothing.
+  It ends with `{state: "on"}`, and the device asks again, or with `{state: "end", reason}`:
+  `hung_up`, `lost`, `replaced`, `silence`, `listen`, `speak`, `gone` or `server`.
+- `call.again {call, sdp}` answers `{sdp}`: a new way for the sound, within 30 seconds of losing it.
+- `call.output {call, private, away, confirming}` says how it is on the device, always all of it; what is
+  missing is `false`. `private`: headphones are connected. `away`: the app is not in front or the device is
+  locked, so Puck says to unlock it. `confirming`: what confirms a step is open. Until it is closed, Puck
+  begins nothing new and silence does not end the call. It holds only while such a question is open, and
+  after a lost connection the device says it again. `call.end {call}` hangs up.
+- `call.yes {call, card, seen}` answers `{ok}`. A step that takes more than a yes answers
+  `{ok: false, error, message}`; the call goes on and the question waits in the app.
+  `call.no {call, card}` answers `{ok}`.
+
 A message sent while the chat is at work joins that run, or answers its question. Cards go back
 with `approve`, and only the device that was shown a card may answer it. The question and the
 answer also arrive by [conversation sync](cloud.md#conversation-sync) under the same `mid`s, so
 every device has them once.
+
+The same server takes the four `connector.` actions, so a service is connected from the phone and
+belongs to the server, where it is used:
+
+- `connector.list` answers the [catalogue](app.md) with what is connected (`added`), for reading
+  only (`reading_only`) and in need of a new sign-in (`ended`), and which apps of one's own are entered (`registered`). An entry with
+  `auth.provider` shares its app with the others of that provider.
+- `connector.start {id, address?, key?, client_id?, client_secret?, access?, origin?}` answers
+  `{connected}` or `{sign_in}`, the page to open. `origin` is a loopback address of the phone
+  (`http://localhost:54546`); the vendor sends the browser back to a path below it.
+- `connector.finish {url}` hands that address over. The server trades the code for the token and
+  keeps it; the phone never has it. Only the device that started a sign-in can finish it.
+- `connector.remove {id}` disconnects.
+
+A failed sign-in answers with the code `sign_in_<why>`: `cancelled`, `expired`, `session`,
+`address`, `credentials`, `permission`, `unavailable`, `refused`, `account`, `password`, `public`
+or `other`. A service with a
+key that could not be connected answers with `connect_<why>`: `unreachable`, `certificate`,
+`key`, `missing` (something else answers there, or access is switched off), `trouble` or `tools`.
+
+`confirm.status {}` and `confirm.person {key, nonce, data}` belong to the [confirmation for buying and deleting for good](sentinel.md#by-hand): what is set up on this server, and a message sealed for it, answered sealed. The relay can read neither. A card that takes it carries `by_hand: true`, with `kind` and `amount` where known. An `approve` with `allow: true` for such a card answers `{ok: false, error: "confirm_needed", message}` and the card goes on waiting; `message` is a sentence an older app can show.
+
+With a password vault beside it (`tresor/README.md`) the server also takes:
+
+- `tresor.status`: `{available, missing, waiting, open, id, key}`, whether a request waits and the public key of the vault's guard.
+- `tresor.person {key, nonce, data, pair?}` passes a message on that the device sealed for the guard and answers with `{nonce, data}`, sealed too. Neither the relay nor the server can read or make one. An error is the guard's own code, such as `wrong_code`, `no_code` or `unreachable`. The iPhone app approves this way ([tresor/IPHONE.md](../tresor/IPHONE.md)); that a request is open it learns from `vault_waits` in the rooms ([cloud.md](cloud.md)).
 
 `phone.tool {area, args[], file? {name, data}}` is the other direction: the server asks the
 iPhone for one thing of its own. The areas are `photos`, `location`, `health`, `homekit`,
@@ -241,7 +342,7 @@ With Puck closed on the phone the tool says so instead of waiting.
 
 ### A computer's own cards on the phone
 
-A scheduled task on nanoMuse Desktop runs while nobody may be at the computer, so the cards of
+A scheduled task on Puck Desktop runs while nobody may be at the computer, so the cards of
 its run also go to the account's phones. No call stands behind such a card, so it travels as a
 push (relay 0.31, [below](#frames)); the computer sends it only when `welcome.server.features`
 lists `event_push`, and the relay passes it only to devices whose `hello` announces
@@ -301,8 +402,7 @@ side:
   `hello` only while *Let my phone use this computer's connection for
   providers* is on (*Settings → Devices*); off, the action is `unknown_call`.
   Same trust as `device_shell`: the device's *Remote control* must be on, and
-  the first call from a device raises the usual card, *once* or *always for
-  this device* (a `remote_control:<device id>` grant).
+  the first call from a device raises the usual card.
 - **Hosts, not the open internet.** The computer forwards only to hosts of the
   provider catalogue (`providers.json`), `chatgpt.com` and `auth.openai.com`,
   and to the custom base URLs of its own configured providers; anything else
@@ -335,6 +435,7 @@ the key in `hello` instead).
 
 ```
 → hello    {device:{id,name,kind,os,version,actions[],llm?}}   kind: phone | computer | web
+           version: `1.1.0+18`, version and build; the desktop app puts `dsh-nanomuse ` in front; no build before 1.1.0
            llm (relay 0.28, optional): {provider, model}, the ids the device runs its model under ("cloud",
            "openrouter", a model id); plain ids only, never a key or a URL; kept on the device row for the operator
 ← welcome  {device_id, devices:[…], server:{version,frame_limit,time,features?}}   features (relay 0.31): ["event_push"]
@@ -350,7 +451,7 @@ the key in `hello` instead).
 
 → devices  {}        → rename {name}        → forget {device_id}        → ping  ← pong
 ← profile  {rev, device}       the account's name, look or connectors changed (PUT /v1/me/profile); fetch it
-← sync     {what:"conversations", cursor, from}   another device pushed or deleted synced conversations; pull /v1/sync/changes
+← sync     {what:"conversations", cursor, from}   another device pushed or deleted synced conversations, or set a thumb on a reply (relay 0.36); pull /v1/sync/changes
 ← working  {cid, from, device_name, working, at, state?, detail?}  another device started (true) or finished (false) a turn in that synced conversation; on a true, since relay 0.31, what it is doing (`state`: working | waiting; `detail`: the step, up to 160 characters)
 ```
 
@@ -439,7 +540,7 @@ For one compatibility release, an older client may omit both identity fields.
 Its credential binds on its first accepted `hello`, but only to an unused id.
 It cannot take an id already held by a credential that was bound when issued.
 A session key (`/v1/auth/session-key`) is issued with a server-generated
-`computer` reservation. The nanoMuse Web gateway does not know the installation
+`computer` reservation. The Puck Web gateway does not know the installation
 id that its container runtime will create, so the runtime's first `computer`
 hello atomically replaces the reservation with its id only when that id is
 unused. The credential is then fixed to that callable computer identity. It
@@ -463,7 +564,7 @@ holds; the relay keeps the other devices' entries, caps the list at 64 and
 refuses any entry that carries a token, secret, key, authorization or password
 field; credentials never leave the device that signed in. The other devices
 list those entries under the connectors catalogue as *Connected on \<device\>;
-sign in here to use it on this device*, and the usual local sign-in is the
+sign in here to use it on your server*, and the usual local sign-in is the
 action.
 
 Since relay 0.29 the profile can also name the drawn face's **clips**: the
@@ -513,7 +614,7 @@ computer's own hands) is in [every-device.md](every-device.md).
   honoured), `HubService`
   (foreground, `remoteMessaging`). `nanomuse-pc` (`io.github.nanomuse.reach`)
   reaches the hub devices from the phone's sandbox shell.
-- nanoMuse Desktop: [`harness/dsh-nanomuse/src/hub.ts`](../harness/dsh-nanomuse/src/hub.ts)
+- Puck Desktop: [`harness/dsh-nanomuse/src/hub.ts`](../harness/dsh-nanomuse/src/hub.ts)
   (the socket, reconnect), [`harness/dsh-nanomuse/src/actions.ts`](../harness/dsh-nanomuse/src/actions.ts)
   (what this computer does for others, the card before a remote action); see [desktop.md](desktop.md).
 - iOS: [`NanoMuse/NanoMuseHub.swift`](../android/src/ios/NanoMuse/NanoMuseHub.swift):
@@ -531,8 +632,7 @@ computer's own hands) is in [every-device.md](every-device.md).
   has its `approval` events answered on the phone's card
   ([`NanoMuseRemoteApproval.swift`](../android/src/ios/NanoMuse/NanoMuseRemoteApproval.swift))
   and `approve` sent back; `approval_result` closes the card. A computer's pushed card
-  ([above](#a-computer-s-own-cards-on-the-phone)) lands on the same card with *Allow once*,
-  *Always in this task* and *Deny*. The reply is drawn while that
+  ([above](#a-computer-s-own-cards-on-the-phone)) lands on the same card. The answers are yes and no. The reply is drawn while that
   device works ([`NanoMuseDeviceReply.swift`](../android/src/ios/NanoMuse/NanoMuseDeviceReply.swift)):
   `tool`/`tool_result` as step capsules, `text` as it comes; the chat's stop sends `stop {call}`.
 - Runtime (`nanomuse serve`): [`nanomuse/cloud.py`](../nanomuse/cloud.py)
@@ -554,8 +654,7 @@ The relay authenticates every socket with a credential bound to its device id
 and kind, and routes only within the account; it stores device names and
 last-seen times, not what was asked. A device answers only devices of its own account, and only while its
 *Remote control* switch is on, and, for anything that runs, reads or writes
-there, after the person at that device agreed (once, or always for the asking
-device). Commands are judged where they are typed, before they leave; a remote
+there, after the person at that device agreed. Commands are judged where they are typed, before they leave; a remote
 Muse's approvals are answered by the person who asked, never by the other Muse. Signing out on a device revokes that device's key at
 the relay and takes it off the hub; the *Devices* list on the phone and the
 console shows every device that has ever signed in, so a device you no longer

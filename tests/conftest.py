@@ -3,7 +3,8 @@ from __future__ import annotations
 import os
 import socket
 import sqlite3
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,24 @@ def _is_example_host(host: bytes | str | None) -> bool:
         or h == "example.net"
         or h.endswith(".example.net")
     )
+
+
+@pytest.fixture(autouse=True)
+def _side_chats_keep_their_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No title for a side chat: it would take a line of a test's script. The tests of
+    :mod:`nanomuse.server.titles` turn it on again."""
+    monkeypatch.setattr("nanomuse.server.titles.TRIES", 0)
+
+
+@pytest.fixture(autouse=True)
+def _the_scheduler_writes_no_ideas(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scheduler looks once right after the start. On a busy machine that look came after a
+    test's first message, and the ideas took the line of the script meant as its answer. A test
+    of the ideas asks for them itself."""
+
+    async def nothing(_service: Any) -> None: ...
+
+    monkeypatch.setattr("nanomuse.server.service.MuseService._run_ideas", nothing)
 
 
 @pytest.fixture(autouse=True)
@@ -133,3 +152,18 @@ def _close_sqlite_connections(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]
             conn.close()
         except sqlite3.ProgrammingError:  # pragma: no cover - closed from another thread
             pass
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    """Puts this machine into a time zone: ``clock("Europe/Berlin")``."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("the time zone of a process cannot be set on Windows")
+
+    def put(zone: str) -> None:
+        monkeypatch.setenv("TZ", zone)
+        time.tzset()
+
+    yield put
+    monkeypatch.undo()
+    time.tzset()

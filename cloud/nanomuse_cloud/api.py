@@ -1,31 +1,33 @@
 """HTTP: the sign-up endpoints the app calls, and the OpenAI-shaped proxy.
 
     GET  /healthz                                               → {ok, version, models, paused}
-    GET  /v1/config                                             → the public figures the apps print (allowance, bonus, links, code_ttl_s, password_min_len); a minute's cache
+    GET  /v1/config                                             → the public figures the apps print (allowance, links, code_ttl_s, password_min_len); a minute's cache
     POST /v1/auth/code        {identifier}                      → 204 (400 phone_region: a number the SMS sender cannot reach; a disabled account gets the same 204 and no code is sent; 429 domain_limited: a new address of a domain at its day's sign-up limit)
-    POST /v1/auth/verify      {identifier, code, device, invite?, device_id?, device_kind?} → {api_key, base_url, account, tokens, models}
+    POST /v1/auth/verify      {identifier, code, device, device_id?, device_kind?} → {api_key, base_url, account, tokens, models}
     POST /v1/auth/login       {identifier, password, device, device_id?, device_kind?} → the same, for accounts that set a password
     POST /v1/auth/password    {password, current?}              → 204 (set / change; "" + current removes)
-    GET  /v1/me                                                 → account, tokens, spend (¥ spent / pool / left), invite, contribute, usage by kind, models, recent, nudges
-    GET  /v1/nudges                                             → when the apps may ask for a star (0.18; public, cached an hour; the operator's policy over the defaults)
-    GET  /v1/me/invite                                          → the invite code and link, who came with it, what they brought
+    GET  /v1/me                                                 → account, tokens, spend (spent / limit / left), invite (empty since 0.38), contribute, usage by kind, models, recent, nudges
+    GET  /v1/nudges                                             → for apps from before 0.38 that ask when to ask for a star: never
+    GET  /v1/me/invite                                          → empty since 0.38: there are no invitations; the shape stays for older apps
     GET  /v1/estimate         ?images=5&clips=4                 → what that would cost next to what is left (nothing charged)
     GET  /v1/me/sessions                                        → live sign-ins (device, via, when; the current one marked)
     DELETE /v1/me/sessions/{prefix}                             → 204 (sign one device out)
     GET  /v1/me/events                                          → the account's own timeline (sign-ins, password changes…)
-    POST /v1/me/contribute {on}                                 → Data controls: "help improve Puck's AI models" — keep the text of my chat turns (the default for new accounts is IMPROVE_DEFAULT)
-    DELETE /v1/me/samples                                       → delete every turn kept from me: the training turns and (0.29) the record, files included → {deleted, turns, files}
+    POST /v1/me/contribute {on}                                 → for the apps of before: always off, with what an older version kept
+    DELETE /v1/me/samples                                       → delete every turn kept from me: what an older version kept and (0.29) the record, files included → {deleted, turns, files}
     GET  /v1/turns            ?since=&limit=&before=&before_id=&conversation= → 0.29: the account's record — every turn in full, newest first (pictures as blob:sha256 references)
     GET  /v1/turns/{id}                                         → one turn
-    POST /v1/turns            {model, messages, response{message, usage?}, provider?, ts?, conversation?, id?, run?, turn?, step?, trajectory?, trajectory_step?, platform?} → 201 {id, ts}: a turn run on the app's own key, kept beside the Cloud ones (and, with the switch on, in the training view)
+    POST /v1/turns            {model, messages, response{message, usage?}, provider?, ts?, conversation?, id?, run?, turn?, step?, trajectory?, trajectory_step?, platform?} → 201 {id, ts}: a turn run on the app's own key, kept beside the Cloud ones
     POST /v1/events           {events: [{kind, ts?, turn?, conversation?, data}]} → 202 {kept}: 0.31, what happened in the app around a turn — the Sentinel's decision, an approval's result, a stopped reply's reason, a thumb; codes only, never a message
     PUT  /v1/blobs/{sha256}   raw body + Content-Type           → {sha256, bytes, mime, known}: a picture, audio or clip, stored once by its hash (HEAD first saves the upload)
     HEAD /v1/blobs/{sha256}  /  GET /v1/blobs/{sha256}          → the file, for an account that holds a reference to it (a turn, the profile's clips, an upload of its own)
+    DELETE /v1/blobs/{sha256}                                   → 0.39: 204; the account lets go of a file no message, turn or profile of its own names
     GET  /v1/sync/state                                         → 0.19: {enabled, cursor, counts, limits, working[]} — conversation sync between the account's devices
     PUT  /v1/sync/state       {enabled}                         → the switch; off deletes everything stored
     GET  /v1/sync/changes     ?since=&limit=&scope=&tail=       → conversations and messages after a cursor, in seq order (0.20: scope=all|main, tail=K with since=0)
     POST /v1/sync/changes     {device, conversations, messages} → {cursor, accepted, rejected}; the other devices hear a hub `sync` frame
     POST /v1/sync/working     {cid, working, device?, state?, detail?} → 0.20: 204; the other devices hear a hub `working` frame (presence, kept 10 min in memory; 0.31: state and step ride along)
+    POST /v1/sync/recordings  {device, recordings[{mid?, sha256?}]} → 0.39: {cursor, accepted}; the recordings of voice messages deleted, their words stay
     DELETE /v1/sync/changes                                     → the store emptied, the switch kept
     DELETE /v1/sync/conversations/{cid}                         → one chat tombstoned everywhere
     POST /v1/auth/sign-out                                      → 204 (revokes this key)
@@ -35,6 +37,8 @@
     GET  /v1/me/profile       ?face=false                       → the agent's name, look and connectors, shared by the account's devices
     PUT  /v1/me/profile       {device, name?, avatar?, face?, clips?, connectors?} → {rev, device}; partial since 0.25; clips (0.29) name files put up with PUT /v1/blobs
     DELETE /v1/me/profile                                       → 204
+    GET  /v1/me/avatar  POST /v1/me/avatar {op, …}  GET /v1/me/avatar/{session}/{index} → 0.40: the runtime's avatar studio, one step of it, one picture to choose from (docs/cloud.md)
+    GET  /v1/me/watches  POST /v1/me/watches {op: edit | take_over, …} → 0.40: the public sources the runtime follows
     GET  /v1/models                                             → OpenAI list, with modalities; for a member, the usable models under the operator's key after the menu (catalog: true)
     GET  /v1/models/{id}      ?kind=chat                        → one model, or a member's typed id checked (listed, priced_as)
     POST /v1/chat/completions                                   → forwarded; stream or not
@@ -55,8 +59,6 @@
     POST /v1/admin/disable    X-Admin-Token  {account_id | identifier, disabled}
     POST /v1/admin/unlimited  X-Admin-Token  {account_id | identifier, unlimited}  → a member: no limit
     POST /v1/admin/delete     X-Admin-Token  {account_id | identifier}
-    GET  /v1/admin/nudges     X-Admin-Token                     → the nudges policy in force, the defaults, whether the page set it and when (0.18)
-    PUT  /v1/admin/nudges     X-Admin-Token  {version?, star{…}} | {reset: true} → set the policy (version bumped by the server) or go back to the defaults
     GET  /v1/admin/accounts   X-Admin-Token                     → with identifiers in clear, tokens and money
     GET  /v1/admin/accounts/{id} X-Admin-Token ?days=30         → one account in full: usage by kind/model/day, sign-ins, devices, addresses, timeline
     GET  /v1/admin/accounts/{id}/ledger X-Admin-Token ?limit=&before= → the account's statement, every line, page by page (before = last id shown)
@@ -70,15 +72,8 @@
     GET  /v1/admin/series     X-Admin-Token  ?days=30           → by day: sign-ins, new / active accounts, invites, data switches turned on; devices by kind and OS; Puck Web's counts
     GET  /v1/admin/traffic    X-Admin-Token  ?days=30           → the site: pages, visitors, downloads per file, referrers, GitHub stars and release downloads (TRAFFIC_DB)
     GET  /v1/admin/demo       X-Admin-Token  ?days=30           → the phone in the browser: visitors with addresses and browsers, every demo and what it used (WEB_ADMIN_URL)
-    GET  /v1/admin/data       X-Admin-Token  ?days=30           → Data controls: accounts with the switch on, kept turns by day / model / app / account, switches on and off, the newest turns
-    GET  /v1/admin/samples    X-Admin-Token  ?account_id=&limit=&since=&before=&before_id= → kept turns (accounts with the switch on only)
-    GET  /v1/admin/samples/export X-Admin-Token ?since=&account_id= → the same as JSON lines, without account ids or addresses (each line carries the account's pseudonym, `subject`)
-    GET  /v1/admin/turns      X-Admin-Token  ?account_id=&limit=&since=&before=&before_id=&conversation= → 0.29: the record, whole turns, newest first
-    GET  /v1/admin/turns/export X-Admin-Token ?since=&account_id= → the record as JSON lines (account ids included: it is the account's data, not the training set)
     GET  /v1/admin/record     X-Admin-Token  ?days=30           → what the record holds: turns and files in all and per day, the store against MEDIA_MAX_GB
-    GET  /v1/admin/blobs/{sha256} X-Admin-Token                 → one file of the record
     GET  /v1/admin/client-events X-Admin-Token ?account_id=&kind=&since=&limit=&before= → 0.31: what the apps reported around turns, newest first
-    GET  /v1/admin/client-events/export X-Admin-Token ?since=&account_id= → the same as JSON lines, with the `subject` pseudonym and no account id
     GET  /v1/admin/client-events/summary X-Admin-Token ?days=30 → by day and kind: how many, from how many accounts; the Sentinel's and the thumbs' figures
     GET  /v1/admin/deletions  X-Admin-Token  ?since=            → 0.31: the deletions ledger — the `subject` of every account that deleted its data or itself since, to drop from a training set built earlier
     GET  /v1/admin/sync       X-Admin-Token                     → conversation sync in aggregate: accounts on / off, conversations, messages, bytes (never a text)
@@ -93,7 +88,6 @@
     GET  /v1/admin/analytics/platforms X-Admin-Token ?days=30   → the apps side by side: requests, accounts, money, latency, screen operation, versions, devices, reported own models
     GET  /v1/admin/analytics/cohorts   X-Admin-Token ?days=14   → the free pool and what came after it, who runs a key of their own, weekly retention
     GET  /v1/admin/analytics/hands     X-Admin-Token ?days=30   → screen operation: turns and accounts by day and platform, the tools called, operable devices
-    GET  /v1/admin/analytics/quality   X-Admin-Token ?days=30   → the kept turns' shape and quality: trivial and repeated shares, accounts scored and tiered (never a text)
     GET  /v1/admin/analytics/abuse     X-Admin-Token ?days=30   → clients that are not the apps: user-agent families, sign-ins by client, the heaviest such accounts, shared addresses
     GET  /v1/admin/settings   X-Admin-Token                     → the runtime settings in force (0.15);  POST …/settings {allowance_cny?, invite_bonus_cny?, signup_open?} sets them
     POST /v1/admin/allowance/apply X-Admin-Token                → the raised allowance reaches the accounts below it
@@ -121,8 +115,6 @@ import hashlib
 import json
 import logging
 import math
-import os
-import tempfile
 import time
 import uuid
 from collections import deque
@@ -136,7 +128,6 @@ import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, Request, Response, UploadFile, WebSocket
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
@@ -161,6 +152,7 @@ from .geo import Geo, collect_ips, group_places
 from .github_stats import GitHubCollector
 from .hub import Hub
 from .identifiers import BadIdentifier, normalize_code, parse
+from .nudges import policy as nudges_policy
 from .phone_push import PhonePush
 from .record import StreamAssembler, is_sha256
 from .service import Caller, Cloud, CloudError, Usage, dumps, estimate_tokens, prompt_chars, usage_from_json
@@ -538,14 +530,6 @@ def relay_error_body(status: int, raw: bytes, *, retry_after: int | None = None)
 PROVIDER_HOST_SUFFIXES = (".aliyuncs.com", ".alicdn.com")
 
 
-def _unlink_quietly(path: str) -> None:
-    """Remove a temporary file once its response has gone out; one already gone is no error."""
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
-
-
 def _provider_url_ok(url: object, own_hosts: tuple[str, ...] = ()) -> bool:
     """Only URLs on the provider's own hosts are fetched (the relay must not become an open proxy):
     the configured API hosts themselves, or https on Alibaba Cloud's storage domains."""
@@ -623,7 +607,6 @@ def create_app(
         # None, not 0.0: time.monotonic() counts from boot on Linux, so on a machine up for
         # less than an hour a zero start would hold the first sweep back until it is
         swept_at: float | None = None
-        repaired_at: float | None = None
         optimized_at: float | None = None
 
         # A backfill pauses after each page for as long as the page took (half a second at
@@ -634,22 +617,6 @@ def create_app(
 
         while True:
             try:
-                if not analytics.backfill_done:
-                    t0 = time.monotonic()
-                    n = await asyncio.to_thread(analytics.backfill_step, 200)
-                    if n and analytics.backfill_rows % 20000 < 200:
-                        log.info("analytics: %d kept turns described so far", analytics.backfill_rows)
-                    await asyncio.sleep(pause(t0, n))
-                    continue
-                if not analytics.tokens_done:
-                    # 0.30: the tokens of older kept turns copied beside their shape, a page at a
-                    # time (each page reads its turns' rows, so it is paced like the backfill)
-                    t0 = time.monotonic()
-                    n = await asyncio.to_thread(analytics.tokens_step, 200)
-                    if n and analytics.tokens_rows % 20000 < 200:
-                        log.info("analytics: tokens of %d kept turns copied so far", analytics.tokens_rows)
-                    await asyncio.sleep(pause(t0, n))
-                    continue
                 if not analytics.keys_done:
                     # 0.31: the rows kept before the relay told a question from the calls it
                     # took get their turn keys, oldest first, a page of each table at a time
@@ -672,25 +639,10 @@ def create_app(
                     # through (a file with no own turns is through at once): on to the hourly work
                     await asyncio.sleep(0.5 if analytics.figures_done else pause(t0, n))
                     continue
-                if not analytics.summaries_done:
-                    # 0.34: materialize turn_summaries for the last 30 days (newest first) so
-                    # Turn-based browsing loads in milliseconds without touching old blob rows
-                    t0 = time.monotonic()
-                    n = await asyncio.to_thread(analytics.turn_summaries_step, 80, 30)
-                    if n and (analytics.summaries_rows - n) // 5000 != analytics.summaries_rows // 5000:
-                        log.info("analytics: %d turn summaries materialized so far", analytics.summaries_rows)
-                    await asyncio.sleep(0.5 if analytics.summaries_done else pause(t0, n))
-                    continue
                 if optimized_at is None or time.monotonic() - optimized_at > 3600:
                     # the planner's statistics (Database.optimize): milliseconds, once an hour
                     optimized_at = time.monotonic()
                     await asyncio.to_thread(cloud.db.optimize)
-                if repaired_at is None or time.monotonic() - repaired_at > 86400:
-                    # once a day: the kept turns whose shape row never got written
-                    repaired_at = time.monotonic()
-                    fixed = await asyncio.to_thread(analytics.describe_missing, 500)
-                    if fixed:
-                        log.info("analytics: %d kept turns described late", fixed)
                 if swept_at is None or time.monotonic() - swept_at > 3600:
                     swept_at = time.monotonic()
                     gone = await asyncio.to_thread(cloud.db.sweep_calls, int(time.time()) - max(1, settings.calls_keep_days) * 86400)
@@ -856,8 +808,8 @@ def create_app(
 
     @app.get("/v1/config")
     async def public_config() -> Response:
-        """The figures a client prints before anyone signs in — the allowance, the invite
-        bonus, whether sign-up is open, the links — live from the operator's settings (0.15),
+        """The figures a client prints before anyone signs in — the allowance,
+        whether sign-up is open, the links — live from the operator's settings (0.15),
         so no app needs a release to show a new number. No secrets, no auth, a minute's cache."""
         return JSONResponse(cloud.public_config(), headers={"Cache-Control": "public, max-age=60"})
 
@@ -869,7 +821,7 @@ def create_app(
         try:
             ident = parse(str(body.get("identifier", "")))
         except BadIdentifier as e:
-            raise CloudError(400, "bad_identifier", "Enter a mainland phone number or an e-mail address") from e
+            raise cloud.bad_identifier() from e
         await asyncio.to_thread(cloud.request_code, ident, client_ip(request))
         return Response(status_code=204)
 
@@ -879,18 +831,16 @@ def create_app(
         try:
             ident = parse(str(body.get("identifier", "")))
         except BadIdentifier as e:
-            raise CloudError(400, "bad_identifier", "Enter a mainland phone number or an e-mail address") from e
+            raise cloud.bad_identifier() from e
         code = normalize_code(str(body.get("code", "")))
         if not code.isascii() or not code.isdigit() or len(code) != 6:
             raise CloudError(400, "code_wrong", "The code is six digits")
         device = str(body.get("device", ""))[:80]
-        invite = str(body.get("invite", ""))[:32]
         key, caller, created = await asyncio.to_thread(
             cloud.verify_code,
             ident,
             code,
             device,
-            invite,
             str(body.get("device_id") or ""),
             str(body.get("device_kind") or ""),
         )
@@ -904,7 +854,7 @@ def create_app(
         try:
             ident = parse(str(body.get("identifier", "")))
         except BadIdentifier as e:
-            raise CloudError(400, "bad_identifier", "Enter a mainland phone number or an e-mail address") from e
+            raise cloud.bad_identifier() from e
         password = str(body.get("password", ""))
         if not password:
             raise CloudError(400, "password_required", "Enter the password")
@@ -945,10 +895,8 @@ def create_app(
 
     @app.get("/v1/nudges")
     async def public_nudges() -> Response:
-        """When the apps may ask for a star on GitHub (0.18, nudges.py): the operator's policy
-        over the defaults every client also carries. No key, an hour's cache; the same object
-        rides along in /v1/me for a signed-in client."""
-        return JSONResponse(cloud.nudges(), headers={"Cache-Control": "public, max-age=3600"})
+        """Apps from before 0.38 ask here when to ask for a star on GitHub: never."""
+        return JSONResponse(nudges_policy(), headers={"Cache-Control": "public, max-age=3600"})
 
     @app.get("/v1/me")
     async def me(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
@@ -956,8 +904,8 @@ def create_app(
 
     @app.get("/v1/me/invite")
     async def me_invite(caller: Caller = Depends(caller_dep)) -> dict:
-        """The account's invite code and link, who came with it, the credit earned."""
-        return cloud.invite_view(caller)
+        """No invitations since 0.38: an empty answer for the apps of before."""
+        return cloud.invite_view()
 
     @app.get("/v1/estimate")
     async def estimate(
@@ -974,13 +922,10 @@ def create_app(
 
     @app.post("/v1/me/contribute")
     async def me_contribute(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
-        """Opt in (or out of) contributing chat turns to the community's training set."""
-        body = await _json(request)
-        on = bool(body.get("on"))
-        out = cloud.set_contribute(caller, on)
-        if not on:
-            meter.redact_account(caller.account_id)
-        return out
+        """The switch of the apps of before: nothing is collected any more, so it answers off
+        whatever they ask for, and what an older version kept with it."""
+        await _json(request)
+        return cloud.set_contribute(caller)
 
     @app.get("/v1/me/profile")
     async def me_profile(face: bool = True, caller: Caller = Depends(caller_dep)) -> dict:
@@ -1083,7 +1028,8 @@ def create_app(
     async def me_delete_doc(name: str, caller: Caller = Depends(caller_dep)) -> dict:
         return cloud.delete_docs(caller, name)
 
-    async def runtime_call(method: str, path: str, body: dict | None = None) -> dict:
+    async def runtime_call(method: str, path: str, body: dict | None = None, *, added: bool = False) -> dict:
+        """`added`: a runtime from before this passage answers 404, and the app hears it is too old."""
         if not settings.model_roles:
             raise CloudError(404, "not_found", "This relay has no runtime behind it")
         try:
@@ -1093,13 +1039,17 @@ def create_app(
             data = r.json()
         except (httpx.HTTPError, ValueError) as e:
             raise CloudError(502, "upstream", "The server did not answer") from e
+        if r.status_code == 404 and added:
+            raise CloudError(404, "too_old", "The server behind this relay needs an update for this")
         if r.status_code >= 400 or not isinstance(data, dict):
             error = data.get("error") if isinstance(data, dict) else None
             text = str(error.get("message") or "") if isinstance(error, dict) else ""
             if r.status_code == 400:
                 raise CloudError(400, "bad_request", text or "The server did not take this")
             if r.status_code == 410:
-                raise CloudError(410, "gone", text or "The server no longer has this")
+                # why an answer to a question no longer counts, for the phone that gave it
+                facts = {k: error[k] for k in ("reason", "approved", "on") if k in error} if isinstance(error, dict) else {}
+                raise CloudError(410, "gone", text or "The server no longer has this", facts)
             raise CloudError(502, "upstream", "The server did not answer")
         return data
 
@@ -1112,6 +1062,23 @@ def create_app(
     async def me_put_model_role(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
         body = await _json(request)
         return await runtime_call("PUT", "/roles", {k: str(body.get(k) or "")[:200] for k in ("role", "source", "model")})
+
+    @app.get("/v1/me/models/page")
+    async def me_models_page(speech: str = "", standin: str = "", call: str = "", caller: Caller = Depends(caller_dep)) -> dict:
+        """The page *Models*: every provider and every task, as the runtime has them. An app that
+        knows the tasks for speech says so with `speech=1`, one that
+        knows the choice of who steps in with `standin=1`, and one that knows the
+        model for calls with `call=1`."""
+        knows = "&".join(f"{k}=1" for k, v in (("speech", speech), ("standin", standin), ("call", call)) if v == "1")
+        return await runtime_call("GET", f"/page?{knows}" if knows else "/page")
+
+    @app.post("/v1/me/models/page")
+    async def me_change_models_page(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
+        """One change to it; the answer is the page afterwards."""
+        body = await _json(request)
+        if len(json.dumps(body)) > 32_768:
+            raise CloudError(400, "bad_request", "Too long for one change")
+        return await runtime_call("POST", "/page", body)
 
     @app.get("/v1/me/plan")
     async def me_plan(caller: Caller = Depends(caller_dep)) -> dict:
@@ -1139,11 +1106,46 @@ def create_app(
     @app.get("/v1/me/files/{path:path}")
     async def me_file(path: str, caller: Caller = Depends(caller_dep)) -> Response:
         """One of these files, passed through and never stored here."""
-        if not settings.model_roles:
-            raise CloudError(404, "not_found", "This relay has no runtime behind it")
         if ".." in path.split("/"):
             raise CloudError(400, "bad_request", "Not a file of the library")
-        url = settings.upstream_base.rstrip("/") + "/files/" + quote(path)
+        return await runtime_file("/files/" + quote(path))
+
+    @app.get("/v1/me/avatar")
+    async def me_avatar(caller: Caller = Depends(caller_dep)) -> dict:
+        """0.40: the avatar studio of the account's runtime: whether it can draw, and the
+        session under way."""
+        return await runtime_call("GET", "/avatar", added=True)
+
+    @app.post("/v1/me/avatar")
+    async def me_change_avatar(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
+        """0.40: one step of it; the answer is the studio afterwards."""
+        body = await _json(request)
+        if len(json.dumps(body)) > 4096:
+            raise CloudError(400, "bad_request", "Too long for one step")
+        return await runtime_call("POST", "/avatar", body, added=True)
+
+    @app.get("/v1/me/avatar/{session}/{index}")
+    async def me_avatar_picture(session: str, index: int, caller: Caller = Depends(caller_dep)) -> Response:
+        """0.40: one of the pictures to choose from, passed through and never stored here."""
+        return await runtime_file(f"/avatar/{quote(session, safe='')}/{index}")
+
+    @app.get("/v1/me/watches")
+    async def me_watches(caller: Caller = Depends(caller_dep)) -> dict:
+        """0.40: the public sources the account's runtime follows."""
+        return await runtime_call("GET", "/watches", added=True)
+
+    @app.post("/v1/me/watches")
+    async def me_change_watches(request: Request, caller: Caller = Depends(caller_dep)) -> dict:
+        """0.40: one change to them, or the list a phone kept itself until now."""
+        body = await _json(request)
+        if len(json.dumps(body)) > 400_000:
+            raise CloudError(400, "bad_request", "Too long for one change")
+        return await runtime_call("POST", "/watches", body, added=True)
+
+    async def runtime_file(path: str) -> Response:
+        if not settings.model_roles:
+            raise CloudError(404, "not_found", "This relay has no runtime behind it")
+        url = settings.upstream_base.rstrip("/") + path
         request = app.state.http.build_request("GET", url, headers=upstream_headers(), timeout=60)
         try:
             r = await app.state.http.send(request, stream=True)
@@ -1225,7 +1227,8 @@ def create_app(
         """Upsert or tombstone one synced own-key API provider."""
         body = await _json(request)
         device = str(body.get("device") or request.headers.get("x-nanomuse-device") or "")[:80]
-        out = cloud.put_provider(caller, provider_id, body, device=device)
+        iphone = (request.headers.get("user-agent") or "").startswith("nanoMuse-iOS/")
+        out = cloud.put_provider(caller, provider_id, body, device=device, keep_key=iphone)
         if out.get("changed"):
             hub = getattr(app.state, "hub", None)
             if hub is not None:
@@ -1262,9 +1265,8 @@ def create_app(
 
     @app.delete("/v1/me/samples")
     async def me_delete_samples(caller: Caller = Depends(caller_dep)) -> dict:
-        """Data controls' delete: the training turns and (0.29) the record, files included."""
+        """Data controls' delete: what an older version kept for training and (0.29) the record, files included."""
         out = cloud.delete_samples(caller)
-        meter.redact_account(caller.account_id)
         return out
 
     # -- 0.29: the record and its files (docs/cloud.md, "The record") ------------------------
@@ -1387,6 +1389,15 @@ def create_app(
         path, mime = found
         return FileResponse(path, media_type=mime, headers=cloud.blob_headers(mime))
 
+    @app.delete("/v1/blobs/{sha256}", status_code=204)
+    async def delete_blob(sha256: str, caller: Caller = Depends(caller_dep)) -> Response:
+        """0.39: the account does not need this file any more. One that a message, a turn or
+        the profile still names stays; one that is not here is no error."""
+        if not is_sha256(sha256.lower()):
+            raise CloudError(400, "bad_request", "the path is the file's hex SHA-256")
+        await asyncio.to_thread(cloud.delete_blob, caller, sha256.lower())
+        return Response(status_code=204)
+
     @app.get("/v1/me/sessions")
     async def me_sessions(caller: Caller = Depends(caller_dep)) -> dict:
         return {"sessions": cloud.sessions(caller)}
@@ -1447,7 +1458,6 @@ def create_app(
         sync = getattr(app.state, "sync", None)
         if sync is not None:
             sync.presence.forget(account_id)
-        meter.redact_account(account_id)
 
     @app.post("/v1/auth/delete", status_code=204)
     async def delete_account(caller: Caller = Depends(caller_dep)) -> Response:
@@ -1534,7 +1544,8 @@ def create_app(
         body = await _json(request)
         device = str(body.get("device") or "")[:80]
         messages = body.get("messages") or []
-        out = sync_store.push(caller.account_id, device, body.get("conversations") or [], messages)
+        server = sync_store.is_server(caller.account_id, device, caller.hub_device_id)
+        out = sync_store.push(caller.account_id, device, body.get("conversations") or [], messages, server=server)
         # 0.22: the day's sync volume for the console — counts, never a text
         cloud.db.daily_add("sync", "pushes")
         cloud.db.daily_add("sync", "messages_in", len(messages) if isinstance(messages, list) else 0)
@@ -1543,6 +1554,30 @@ def create_app(
         hub = getattr(app.state, "hub", None)
         if hub is not None and out["accepted"]:
             await hub.notify_sync(caller.account_id, int(out["cursor"]), device)
+        return out
+
+    @app.post("/v1/sync/feedback")
+    async def sync_push_feedback(request: Request, caller: Caller = Depends(sync_dep)) -> dict:
+        """0.36: {device, feedback[{mid, vote, reason?, at?}]}, the person's thumbs on replies.
+        The account's other sockets hear the `sync` frame and pull them with the next changes."""
+        body = await _json(request)
+        out = sync_store.push_feedback(caller.account_id, body.get("feedback"))
+        hub = getattr(app.state, "hub", None)
+        if hub is not None and out["accepted"]:
+            await hub.notify_sync(caller.account_id, int(out["cursor"]), str(body.get("device") or "")[:80])
+        return out
+
+    @app.post("/v1/sync/recordings")
+    async def sync_recordings(request: Request, caller: Caller = Depends(sync_dep)) -> dict:
+        """0.39: {device, recordings[{mid?, sha256?}]}: these recordings are deleted, here and
+        on every device; the messages keep their words. The account's other sockets hear the
+        `sync` frame."""
+        body = await _json(request)
+        out, orphans = sync_store.recordings_gone(caller.account_id, body.get("recordings"))
+        await asyncio.to_thread(cloud.remove_files, orphans)
+        hub = getattr(app.state, "hub", None)
+        if hub is not None and out["accepted"]:
+            await hub.notify_sync(caller.account_id, int(out["cursor"]), str(body.get("device") or "")[:80])
         return out
 
     @app.get("/v1/sync/feed")
@@ -1556,7 +1591,8 @@ def create_app(
         of the account's. The other sockets hear a `feed` frame, which older clients ignore."""
         body = await _json(request)
         device = str(body.get("device") or "")[:80]
-        out = sync_store.push_feed(caller.account_id, device, body.get("entries"))
+        server = sync_store.is_server(caller.account_id, device, caller.hub_device_id)
+        out = sync_store.push_feed(caller.account_id, device, body.get("entries"), server=server)
         hub = getattr(app.state, "hub", None)
         if hub is not None and out["accepted"]:
             await hub.notify_feed(caller.account_id, int(out["cursor"]), device)
@@ -1811,12 +1847,6 @@ def create_app(
         call.conversation = (request.headers.get("x-nanomuse-conversation") or "")[:80]
         call.turn_no = where["turn"]
         call.step = where["step"]
-        call.contribute = bool(caller.contribute)
-        if caller.contribute:
-            q_text = provenance.last_user_text(body.get("messages"))
-            if q_text:
-                call.question_preview = q_text[:600]
-                call.question_full = q_text[:4000]
         # 0.28 `apps_only`: the allowance is for nanoMuse; a pool worker, an SDK or another
         # app on a nanoMuse key is told where to go instead. Members are on the operator's
         # own bill by choice and may call from whatever they like.
@@ -1857,9 +1887,7 @@ def create_app(
             url = settings.upstream_base.rstrip("/") + "/chat/completions"
             request_body = dumps(body).encode()
             fallback_prompt_tokens = math.ceil(prompt_chars(body.get("messages") or []) / 3)
-            # For an account that opted in, the turn is kept once it is answered (service.keep_sample)
-            # with the platform and language hints from the headers and, since 0.10, the address
-            # (the export for training drops the address along with the account id).
+            # The platform and language hints from the headers and, since 0.10, the address.
             turn_meta = _turn_meta(request)
             # 0.29: the record keeps the whole turn once it is answered (service.record_turn, off
             # the loop); a 1.0.7 app names the device and the conversation the turn belongs to
@@ -1868,16 +1896,6 @@ def create_app(
                 "conversation": (request.headers.get("x-nanomuse-conversation") or "")[:80],
                 "provenance_": where,
             }
-            sample_messages = body.get("messages") if caller.contribute and isinstance(body.get("messages"), list) else []
-            sample_meta = None
-            if caller.contribute:
-                # 0.31: the kept turn says where it came from and names the record's turn, so the
-                # app's later word on it (a thumb, why it was stopped) joins it
-                sample_meta = dict(turn_meta)
-                sample_meta.update(
-                    cloud.sample_provenance("cloud", request_id, where, sample_messages, conversation=turn_where["conversation"])
-                )
-
         except BaseException:
             cloud.settle(caller, request_id)
             record_call(call, "broken", "request preparation failed", request_id=request_id)
@@ -1919,9 +1937,6 @@ def create_app(
                     record_call(call, "broken", "empty completion", retries=retries, request_id=request_id)
                     raise CloudError(502, "upstream", "The model provider returned an empty reply")
                 usage = usage_from_json(obj)
-                text = _reply_text(obj)
-                if text:
-                    call.append_reply(text)
                 non_stream_tools = reply_tool_names(obj)
                 if non_stream_tools:
                     call.tools_called.extend(non_stream_tools[:12])
@@ -1950,10 +1965,6 @@ def create_app(
                 retries=retries,
                 request_id=request_id,
             )
-            if sample_meta is not None:
-                cloud.keep_sample(
-                    caller, spec.id, sample_messages, text, usage.prompt, usage.completion, sample_meta, message=_reply_message(obj)
-                )
             record_later(caller, spec.id, body, _reply_message(obj), usage, request_id=request_id, meta=turn_meta, **turn_where)
             if isinstance(obj, dict):
                 obj["model"] = spec.id
@@ -2081,10 +2092,6 @@ def create_app(
                                             generated_parts.append(piece)
                                             has_output |= bool(piece.strip())
                                             call.tokens_out += 1
-                                            delta = ch.get("delta") if isinstance(ch, dict) else None
-                                            content_piece = delta.get("content") if isinstance(delta, dict) else None
-                                            if isinstance(content_piece, str) and content_piece:
-                                                call.append_reply(content_piece)
                                     step_tools = delta_tool_names(obj)
                                     if step_tools:
                                         called.extend(step_tools)
@@ -2139,17 +2146,6 @@ def create_app(
                         if usage is None:
                             usage = Usage(fallback_prompt_tokens, estimate_tokens("".join(generated_parts)))
                         cloud.charge_chat(caller, spec, usage.prompt, usage.completion, request_id, cached_tokens=usage.cached)
-                        if sample_meta is not None:
-                            cloud.keep_sample(
-                                caller,
-                                spec.id,
-                                sample_messages,
-                                "".join(assembler.content),
-                                usage.prompt,
-                                usage.completion,
-                                sample_meta,
-                                message=assembler.message(),
-                            )
                         # a turn kept short says why (0.30): `client_gone` is the app closing the
                         # stream (the person stopped, or the app gave up waiting), `upstream_timeout`
                         # and `broken` are the provider's end — the same words as the telemetry row
@@ -2959,10 +2955,6 @@ def create_app(
             await catalog.get(app.state.http, settings.upstream_base, settings.upstream_key)
         return {"enabled": settings.catalog_enabled, "probe": settings.catalog_probe, **catalog.summary()}
 
-    @app.get("/v1/admin/data", dependencies=[Depends(admin_data_read)])
-    async def admin_data(days: int = 30) -> dict:
-        return await asyncio.to_thread(cloud.reads.admin_data, max(1, min(days, 365)))
-
     @app.get("/v1/admin/accounts/{account_id}", dependencies=[Depends(admin_users_read)])
     async def admin_account(account_id: str, days: int = 30) -> dict:
         out = await asyncio.to_thread(cloud.reads.admin_account, account_id, max(1, min(days, 365)))
@@ -3043,160 +3035,10 @@ def create_app(
         the id of the last row shown, so the page reads on past the first 200."""
         return with_places({"events": await asyncio.to_thread(cloud.reads.admin_events, limit, _kinds(kind), max(0, before))})
 
-    @app.get("/v1/admin/samples", dependencies=[Depends(admin_data_read)])
-    async def admin_samples(account_id: str = "", limit: int = 100, since: int = 0, before: int = 0, before_id: str = "") -> dict:
-        """Contributed chat turns — only from accounts that turned contribution on. Pages
-        with `before` (the last row's ts) and `before_id` (its id), newest first."""
-        reads = cloud.reads
-        return with_places(
-            {
-                "samples": await asyncio.to_thread(reads.admin_samples, account_id or None, since, limit, before, before_id[:64]),
-                "total": await asyncio.to_thread(reads.sample_count_for, account_id or None, contributed_only=True),
-            }
-        )
-
-    @app.get("/v1/admin/turns", dependencies=[Depends(admin_data_read)])
-    async def admin_turns(
-        account_id: str = "", limit: int = 50, since: int = 0, before: int = 0, before_id: str = "", conversation: str = ""
-    ) -> dict:
-        """The record (0.29): whole turns from opted-in accounts (contribute=1), newest first."""
-        reads = cloud.reads
-        return with_places(
-            {
-                "turns": await asyncio.to_thread(reads.admin_turns, account_id or None, since, limit, before, before_id[:96], conversation),
-                "total": await asyncio.to_thread(reads.db.turn_count, account_id or None, contributed_only=True),
-            }
-        )
-
-    @app.get("/v1/admin/record/turns", dependencies=[Depends(admin_data_read)])
-    async def admin_record_turns(
-        account_id: str = "",
-        conversation: str = "",
-        platform: str = "",
-        run: str = "",
-        source: str = "",
-        model: str = "",
-        script: str = "",
-        q: str = "",
-        media: int = 0,
-        hands: int = 0,
-        multi: int = 0,
-        partial: int = 0,
-        summary: int = 0,
-        since: int = 0,
-        limit: int = 20,
-        before: int = 0,
-        before_key: str = "",
-    ) -> dict:
-        """The record one question at a time: each turn with every model call it took.
-        With ``summary=1``, reads materialized ``turn_summaries`` in milliseconds for fast
-        card browsing and expands individual turns on demand via GET /v1/admin/record/turns/{key}."""
-        return with_places(
-            await asyncio.to_thread(
-                lambda: cloud.reads.admin_turn_groups(
-                    since,
-                    max(1, min(limit, 100)),
-                    before,
-                    before_key[:96],
-                    account_id=account_id or None,
-                    conversation=conversation,
-                    platform=platform,
-                    run=run,
-                    source=source,
-                    media=bool(media),
-                    hands=bool(hands),
-                    multi=bool(multi),
-                    partial=bool(partial),
-                    script=script,
-                    model=model,
-                    q=q,
-                    summary=bool(summary),
-                )
-            )
-        )
-
-    @app.get("/v1/admin/record/turns/{turn_key}", dependencies=[Depends(admin_data_read)])
-    async def admin_record_turn_one(turn_key: str) -> dict:
-        """One Turn (user question + all tool steps + screenshots + final reply) on demand."""
-        found = await asyncio.to_thread(cloud.reads.admin_turn_group_one, turn_key[:96])
-        if found is None:
-            raise CloudError(404, "not_found", "No such turn")
-        return with_places({"turn": found})
-
-    @app.get("/v1/admin/record/conversations", dependencies=[Depends(admin_data_read)])
-    async def admin_record_conversations(account_id: str = "", since: int = 0, limit: int = 50) -> dict:
-        """Conversations for an account grouped cleanly from materialized ``turn_summaries``."""
-        if not account_id:
-            return {"conversations": []}
-        return {"conversations": await asyncio.to_thread(cloud.reads.admin_conversations, account_id[:64], since, max(1, min(limit, 200)))}
-
-    @app.get("/v1/admin/turns/export", dependencies=[Depends(admin_data_read)])
-    async def admin_turns_export(since: int = 0, account_id: str = "") -> Response:
-        """The record as JSON lines, account ids included (it is the account's data, not the
-        training set); pictures stay references, fetched by hash from /v1/admin/blobs. A
-        generator over the read-only connection: Starlette pulls each line in a thread."""
-        name = f"nanomuse-turns-{account_id[:8]}-{since}" if account_id else f"nanomuse-turns-{since}"
-        return StreamingResponse(
-            cloud.reads.export_turns(since, account_id or None),
-            media_type="application/x-ndjson",
-            headers={"Content-Disposition": f'attachment; filename="{name}.jsonl"', "Cache-Control": "no-store"},
-        )
-
-    @app.get("/v1/admin/turns/{turn_id}", dependencies=[Depends(admin_data_read)])
-    async def admin_turn_one(turn_id: str) -> dict:
-        """One call of the record in full: the whole request as the model saw it (the system
-        prompt, every message, the tools offered) and the answer."""
-        found = await asyncio.to_thread(cloud.reads.admin_turn, turn_id[:96])
-        if found is None:
-            raise CloudError(404, "not_found", "No such turn")
-        return with_places({"turn": found})
-
     @app.get("/v1/admin/record", dependencies=[Depends(admin_data_read)])
     async def admin_record(days: int = 30) -> dict:
         """What the record holds: turns and files in all and per day, the store against its cap."""
         return await asyncio.to_thread(cloud.reads.admin_record, max(1, min(days, 365)))
-
-    @app.get("/v1/admin/blobs/{sha256}", dependencies=[Depends(admin_data_read)])
-    async def admin_blob(sha256: str) -> Response:
-        found = await asyncio.to_thread(cloud.reads.blob_for, sha256.lower())
-        if found is None:
-            raise CloudError(404, "not_found", "No such file")
-        path, mime = found
-        return FileResponse(path, media_type=mime, headers=cloud.blob_headers(mime))
-
-    @app.get("/v1/admin/samples/export", dependencies=[Depends(admin_data_read)])
-    async def admin_samples_export(since: int = 0, account_id: str = "") -> Response:
-        """The training set as JSON lines (one turn per line, no account ids, no addresses);
-        with `account_id`, one account's turns. One whole response with its length, not a
-        stream: a stream that stopped short (a proxy compressing it, the connection dropping)
-        reached the browser as "Failed to fetch" with nothing to say why. The lines are
-        written to a temporary file in a thread, over the read-only connection, and the file
-        is sent and removed: the set is hundreds of thousands of turns, far too many to
-        build in memory, and far too slow a read to run on the loop."""
-        name = f"nanomuse-samples-{account_id[:8]}-{since}" if account_id else f"nanomuse-samples-{since}"
-        reads = cloud.reads
-
-        def write() -> str:
-            path_out = ""
-            try:
-                with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".jsonl", delete=False) as f:
-                    path_out = f.name
-                    for line in reads.export_samples(since, account_id or None):
-                        f.write(line)
-                    return path_out
-            except Exception:
-                if path_out:
-                    _unlink_quietly(path_out)
-                raise
-
-        path = await asyncio.to_thread(write)
-        return FileResponse(
-            path,
-            media_type="application/x-ndjson",
-            filename=f"{name}.jsonl",
-            headers={"Cache-Control": "no-store"},
-            background=BackgroundTask(_unlink_quietly, path),
-        )
 
     @app.get("/v1/admin/client-events", dependencies=[Depends(admin_data_read)])
     async def admin_client_events(account_id: str = "", kind: str = "", since: int = 0, limit: int = 200, before: int = 0) -> dict:
@@ -3208,17 +3050,6 @@ def create_app(
             "total": await asyncio.to_thread(reads.db.client_event_count, account_id or None),
             "kinds": list(provenance.KNOWN_EVENTS),
         }
-
-    @app.get("/v1/admin/client-events/export", dependencies=[Depends(admin_data_read)])
-    async def admin_client_events_export(since: int = 0, account_id: str = "") -> Response:
-        """The apps' reports as JSON lines, each with the account's `subject` pseudonym and
-        the turn's id, so they join the training set's lines; no account id."""
-        name = f"nanomuse-client-events-{account_id[:8]}-{since}" if account_id else f"nanomuse-client-events-{since}"
-        return StreamingResponse(
-            cloud.reads.export_client_events(since, account_id or None),
-            media_type="application/x-ndjson",
-            headers={"Content-Disposition": f'attachment; filename="{name}.jsonl"', "Cache-Control": "no-store"},
-        )
 
     @app.get("/v1/admin/client-events/summary", dependencies=[Depends(admin_data_read)])
     async def admin_client_events_summary(days: int = 30) -> dict:
@@ -3424,44 +3255,12 @@ def create_app(
     # -- 0.28: the live view and the analytics pages (analytics.py) --------------------------------
 
     @app.get("/v1/admin/live", dependencies=[Depends(admin_analytics_read)])
-    async def admin_live(request: Request) -> dict:
+    async def admin_live() -> dict:
         """The model endpoint right now: the provider gate (active, waiting, limit), the
         requests under way with their phase and age, the hub, per-minute throughput and
         latency for the last hour, the last ten minutes and the hour in summary, the newest
-        calls. Memory only; when the admin holds ``data.read``, includes live question previews."""
-        principal: AdminPrincipal | None = getattr(request.state, "admin", None)
-        can_read_data = bool(principal and principal.has("data.read"))
-        return {**analytics.live(include_content=can_read_data), "model_gates": model_gate_snapshot()}
-
-    @app.get("/v1/admin/live/call/{request_id}", dependencies=[Depends(admin_data_read)])
-    async def admin_live_call(request_id: str) -> dict:
-        """Inspect one live (in-flight) or recently finished request: shows the user's question
-        and streaming reply from memory immediately, plus the persisted Turn detail once stored.
-        Conversation text is strictly redacted if the account has Help improve Puck off."""
-        rid = request_id[:96]
-        live = meter.call_detail(rid)
-        if live is not None:
-            aid = str(live.get("account_id") or "")
-            if not live.get("contribute") or (aid and not await asyncio.to_thread(cloud.reads.db.account_contributes, aid)):
-                live = {
-                    **live,
-                    "contribute": False,
-                    "question": "",
-                    "reply": "",
-                    "question_preview": "",
-                    "reply_preview": "",
-                    "content_hidden": True,
-                }
-        turn_group = await asyncio.to_thread(cloud.reads.admin_turn_group_one, rid)
-        if live is None and turn_group is None:
-            raise CloudError(404, "not_found", "No such live call")
-        return with_places(
-            {
-                "live": live,
-                "turn": turn_group,
-                "recorded": turn_group is not None,
-            }
-        )
+        calls. Memory only, and never a word of a request."""
+        return {**analytics.live(), "model_gates": model_gate_snapshot()}
 
     @app.get("/v1/admin/analytics/usage", dependencies=[Depends(admin_analytics_read)])
     async def admin_analytics_usage(days: int = 30) -> dict:
@@ -3486,10 +3285,6 @@ def create_app(
     @app.get("/v1/admin/analytics/hands", dependencies=[Depends(admin_analytics_read)])
     async def admin_analytics_hands(days: int = 30) -> dict:
         return await asyncio.to_thread(analytics.hands, max(1, min(days, 365)))
-
-    @app.get("/v1/admin/analytics/quality", dependencies=[Depends(admin_analytics_read)])
-    async def admin_analytics_quality(days: int = 30) -> dict:
-        return await asyncio.to_thread(analytics.quality, max(1, min(days, 365)))
 
     @app.get("/v1/admin/analytics/abuse", dependencies=[Depends(admin_analytics_read)])
     async def admin_analytics_abuse(days: int = 30) -> dict:
@@ -3541,19 +3336,6 @@ def create_app(
     @app.put("/v1/admin/announcements/{identifier}", dependencies=[Depends(admin_ann_write)])
     async def admin_announcement_put(identifier: str, request: Request) -> dict:
         return await asyncio.to_thread(announcements.put, identifier, await _json(request), _actor(request))
-
-    @app.get("/v1/admin/nudges", dependencies=[Depends(admin_ann_read)])
-    async def admin_nudges_get() -> dict:
-        """The nudges policy (0.18): what is served, the defaults beside it, whether the page
-        set it and when."""
-        return cloud.admin_nudges()
-
-    @app.put("/v1/admin/nudges", dependencies=[Depends(admin_ann_write)])
-    async def admin_nudges_put(request: Request) -> dict:
-        """The whole policy (the shape of GET /v1/nudges; unknown keys dropped, values checked,
-        400 with a plain message otherwise); `version` is bumped by the server. `{"reset":
-        true}` goes back to the defaults. In force at once, kept across restarts."""
-        return cloud.admin_put_nudges(await _json(request))
 
     @app.post("/v1/admin/allowance/apply", dependencies=[Depends(admin_sys_write)])
     async def admin_allowance_apply(request: Request) -> dict:

@@ -1,29 +1,43 @@
 import { ArrowUp, ChevronDown, FileText, Loader2, Menu, MessageSquarePlus, Monitor, MonitorSmartphone, Moon, Phone, Plus, Smartphone, Square, Table2, Trash2, Wand2, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, fileUrl } from "../api";
 import { AllowanceHeadsUp } from "../components/AllowanceWays";
+import { chatHeadings, headingLabel, headingShift, newDay } from "../chat-headings";
 import { cloudRetryTarget } from "../cloud-retry";
+import { ConfirmError, confirmByHand, whyNot } from "../confirm";
 import { AvatarOptionsCard } from "../components/AvatarOptionsCard";
+import { pagePreferred, preferPage } from "../browser-page";
+import { BrowserPageSheet } from "../components/BrowserPage";
 import { BrowserViewer } from "../components/BrowserViewer";
+import { BusyDot } from "../components/ChatsDrawer";
 import { MicButton, useDictation } from "../components/Dictation";
 import { ApprovalCard, ArtifactCard, BrowserCard, HandsCard, HoldCard, Notice, QuestionCard, ToolChip } from "../components/Cards";
 import { IntroLines, NamingCard } from "../components/FirstConversation";
 import { Markdown, splitBlocks } from "../components/Markdown";
 import { MuseHeader, MuseRoundButton } from "../components/MuseHeader";
+import { ChatModelSheet } from "../components/ChatModelSheet";
 import { MoreMenu } from "../components/TabHeader";
+import { Suggestions, useSuggestions, type Suggestion } from "../components/Suggestions";
+import { UnsentMessages, UnsentNote } from "../components/Unsent";
+import { CallButton } from "../components/Call";
+import { KeptRecordings, ReadAloudButton, RecordingBar, useRecordingHere, VoiceBubble, VoiceButton } from "../components/Voice";
+import { focusLost } from "../components/useLayer";
 import { stripNamingFence } from "../fences";
 import { chatTitle, localDetail, localLabel, num, useLocale, useT } from "../i18n";
 import { mentionSuggestions, mentionTarget } from "../mention";
 import { WORKING_TTL_MS } from "../presence";
 import { useStore, type Stream } from "../store";
-import type { AttachmentInfo, HubDevice, SkillInfo, ThreadMeta, TimelineEvent, UserEvent, WorkingPresence } from "../types";
+import type { AssistantEvent, AttachmentInfo, HubDevice, SkillInfo, ThreadMeta, TimelineEvent, UserEvent, WorkingPresence } from "../types";
 import { cx, timeDivider, timeShort } from "../util";
 import { MuseSheet } from "./MuseSheet";
-import { countDay, countTask, StarNudgeOnce } from "../components/StarNudge";
-import { onStopRequested, StopAskCard, Thumbs, useStopAsk } from "../components/Feedback";
+import { noteStopped, StopAskCard, Thumbs, useStopAsk } from "../components/Feedback";
 import { useShowSteps } from "../steps";
+import { cannotRecord } from "../voice/microphone";
+import { useCall } from "../voice/calling";
+import { player } from "../voice/player";
+import { useReadAnswers } from "../voice/reading";
 
-export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
+export function ChatScreen({ drafts, fileDrafts }: { drafts: Map<string, string>; fileDrafts?: Map<string, AttachmentInfo[]> }) {
   const { state, send, sendViaCloud, decide, loadEvents, openFile, toast, setDrawer, setTab } = useStore();
   const t = useT();
   const { profile, status, activeThread, threads } = state;
@@ -33,9 +47,29 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
   const eventsLoaded = loaded !== undefined;
   const stream = state.streams[activeThread];
   const thread = threads.find((t) => t.id === activeThread);
+  const canSpeak = !!state.settings?.voice?.speak;
+  const reading = useReadAnswers(activeThread, events, eventsLoaded, canSpeak);
+  // what is said there is not told a second time, by a voice the microphone would hear
+  const onCall = useCall().thread === activeThread;
+  // Escape ends what is read aloud or played, unless something else on the page took it
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && player.now()) player.stop();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   const [activityOpen, setActivityOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
   // the browser card being watched (or driven) full-screen
   const [browserView, setBrowserView] = useState<string | null>(null);
+  // the same page as controls instead of a picture; the last view chosen here opens first
+  const [browserPage, setBrowserPage] = useState(false);
+  const showPage = (on: boolean) => {
+    preferPage(on);
+    setBrowserPage(on);
+  };
+  const lastBrowser = events.filter((e) => e.type === "browser").pop()?.id;
   const name = profile?.name ?? "Puck";
   // a chat addressed to another device: is that device still on the hub?
   const deviceOnline = thread?.device ? (state.hub?.devices.find((d) => d.id === thread.device)?.online ?? null) : null;
@@ -45,6 +79,8 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
   const listRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
+  // where the reader was when earlier messages were asked for, until those have arrived
+  const readingAt = useRef<{ thread: string; first: string; height: number; top: number; focus: boolean } | null>(null);
   const [showJump, setShowJump] = useState(false);
   // away from the latest message by any amount: the top edge fades into the canvas
   const [scrolledUp, setScrolledUp] = useState(false);
@@ -69,7 +105,6 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
   // the opening lines it speaks, the chooser. `fr` is null on an older runtime.
   const fr = state.firstrun;
   const bound = !!fr && fr.phase !== "none" && fr.session_id === activeThread;
-  const firstRunning = bound && fr.running;
   const locale = useLocale();
   const lang = locale === "zh-CN" ? "zh" : locale === "de" ? "de" : "en";
   const [intro, setIntro] = useState<{ lang: string; lines: string[] } | null>(null);
@@ -94,10 +129,9 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
   // drop what was queued behind it; ok:false means the race went to the run finishing
   const stopActive = async () => {
     try {
-      const stopped = onStopRequested(activeThread);
       const r = await api.stopThread(activeThread);
       if (!r.ok) toast(t("Nothing to stop"));
-      else stopped();
+      else noteStopped(activeThread);
     } catch (e) {
       toast((e as Error).message);
     }
@@ -115,32 +149,6 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
     }
     return null;
   }, [events, thread?.busy, stream]);
-
-  // A task this browser saw through (contract C1): busy → idle, the turn started by the person
-  // here (a `user` bubble, not a background notice or another device's ask) and ended with a
-  // reply. The first conversation never counts: a turn that began while it was running is
-  // its, whatever the phase says by the time the reply lands. The count reached is the
-  // moment for a word about a star when the policy names it.
-  const [taskCount, setTaskCount] = useState<number | null>(null);
-  const onboarded = state.settings?.onboarded === true;
-  const sawBusy = useRef(false);
-  const firstRunAtStart = useRef(false);
-  useEffect(() => {
-    if (thread?.busy) {
-      if (!sawBusy.current) firstRunAtStart.current = firstRunning;
-      sawBusy.current = true;
-      return;
-    }
-    if (!sawBusy.current) return;
-    sawBusy.current = false;
-    if (onboarded && !firstRunAtStart.current && !firstRunning && personStartedTurn(events)) setTaskCount(countTask());
-  }, [thread?.busy, events, onboarded, firstRunning]);
-  // the app was opened today: the 7th and the 30th day are moments too
-  const [dayCount, setDayCount] = useState<number | null>(null);
-  useEffect(() => {
-    const { days, fresh } = countDay();
-    if (fresh) setDayCount(days);
-  }, []);
 
   // Pinned to the bottom while the person is there (within 120px of it); the *Latest* pill
   // only once they have scrolled more than 400px away. The pin is redone whenever the list
@@ -161,9 +169,51 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
     if (!el) return;
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
     stickToBottom.current = gap < 120;
+    if (readingAt.current) readingAt.current.top = el.scrollTop;
     setShowJump(gap > 400);
     setScrolledUp(gap > 8);
   }, []);
+
+  // Earlier messages arrive above what is being read: the view stays on the message it was on,
+  // and a screen reader that pressed the button lands on that message's heading, with the
+  // older ones above it.
+  const loadEarlier = () => {
+    const el = listRef.current;
+    const first = events[0]?.id;
+    const content = contentRef.current;
+    if (loadingEarlier || !el || !content || !first) return;
+    readingAt.current = { thread: activeThread, first, height: content.offsetHeight, top: el.scrollTop, focus: el.contains(document.activeElement) };
+    setLoadingEarlier(true);
+    void loadEvents(activeThread, first).finally(() => setLoadingEarlier(false));
+  };
+  useLayoutEffect(() => {
+    const was = readingAt.current;
+    const el = listRef.current;
+    // the messages alone: the *Latest* pill comes and goes in the same list
+    const content = contentRef.current;
+    if (!was || !el || !content) return;
+    if (was.first === events[0]?.id) {
+      was.height = content.offsetHeight; // something was added at the end in the meantime
+      return;
+    }
+    readingAt.current = null;
+    if (was.thread !== activeThread || !events.some((e) => e.id === was.first)) return;
+    stickToBottom.current = false;
+    if (was.focus) {
+      // the message may have turned out to continue an answer: then that answer's heading
+      let heading: HTMLElement | null = null;
+      for (const e of events) {
+        heading = document.getElementById(`message-${e.id}`) ?? heading;
+        if (e.id === was.first) break;
+      }
+      heading?.focus({ preventScroll: true });
+    }
+    el.scrollTop = was.top + content.offsetHeight - was.height;
+    measure();
+  }, [events, stream?.text, activeThread, measure]);
+  useEffect(() => {
+    if (!loadingEarlier) readingAt.current = null; // the load failed or brought nothing
+  }, [loadingEarlier]);
 
   // a chat opens at its latest message whatever the previous chat's position was; the pill
   // of the previous chat never carries over
@@ -181,6 +231,8 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
     const content = contentRef.current;
     if (!el || !content || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
+      // the list grew while earlier messages are on their way: not by them, so not theirs to make up for
+      if (readingAt.current) readingAt.current.height = content.offsetHeight;
       if (stickToBottom.current) pin();
       else measure();
     });
@@ -214,7 +266,15 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
   const pendingApprovals = events.filter((e) => e.type === "approval" && e.status === "pending").length;
   // the steps (tool chips) stay out of the chat unless asked for; everything else always shows
   const steps = useShowSteps();
-  const shown = useMemo(() => (steps ? events : events.filter((e) => e.type !== "tool")), [events, steps]);
+  // the reply being written sits in the list under the id it will keep, so its heading and
+  // its words stay the same elements when it is finished
+  const live = stream && (stream.text || stream.reasoning) && !events.some((e) => e.id === stream.id) ? stream : null;
+  const withLive = useMemo(
+    () => (live ? [...events, { type: "assistant", id: live.id, ts: live.ts ?? "", thread: activeThread, text: live.text, reasoning: live.reasoning } satisfies AssistantEvent] : events),
+    [events, live, activeThread],
+  );
+  const shown = useMemo(() => (steps ? withLive : withLive.filter((e) => e.type !== "tool")), [withLive, steps]);
+  const headings = useMemo(() => chatHeadings(withLive), [withLive]);
   // *Use nanoMuse Cloud this time* under a failed turn of one's own model (see cloud-retry.ts)
   const cloudRetryCtx = { signedIn: Boolean(state.hub?.account.signed_in), chatOnCloud: Boolean(state.settings?.llm.cloud), deviceChat: Boolean(thread?.device) };
   const cloudRetryFor = (i: number): (() => Promise<void>) | undefined => {
@@ -229,6 +289,7 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
 
   return (
     <div className="relative flex h-full flex-col">
+      <h1 className="sr-only">{thread && thread.id !== "main" ? chatTitle(thread.title) : t("Chat with {name}", { name })}</h1>
       {/* Muse's header: the face on its disc, the name tag with what it is doing, the round hamburger
           and menu. A scrim over the list, which scrolls under it; no bar and no line below it. */}
       <div ref={headerRef} className="pointer-events-none absolute inset-x-0 top-0 z-10">
@@ -246,7 +307,12 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
               <Menu size={22} />
             </MuseRoundButton>
           }
-          trailing={<MoreMenu actions={[{ label: t("Coding agents"), onClick: () => setTab("coding") }]} />}
+          trailing={
+            <>
+              {thread && !thread.device && <CallButton thread={activeThread} />}
+              <MoreMenu actions={[...(thread?.device ? [] : [{ label: t("Model for this chat"), onClick: () => setModelOpen(true) }]), { label: t("Coding agents"), onClick: () => setTab("coding") }]} />
+            </>
+          }
           under={
             thread && thread.id !== "main" ? (
               thread.device ? (
@@ -277,21 +343,17 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
             <div className="flex justify-center">
               <button
                 type="button"
-                disabled={loadingEarlier}
-                className="text-[12.5px] text-accent px-3 py-1 rounded-full bg-surface-2 disabled:opacity-50"
-                onClick={() => {
-                  if (loadingEarlier) return;
-                  setLoadingEarlier(true);
-                  void loadEvents(activeThread, events[0]?.id).finally(() => setLoadingEarlier(false));
-                }}
+                aria-disabled={loadingEarlier}
+                className="text-[12.5px] text-accent px-3 py-1 rounded-full bg-surface-2 aria-disabled:opacity-50"
+                onClick={loadEarlier}
               >
                 {t("Load earlier messages")}
               </button>
             </div>
           )}
           {/* The first conversation's opening, where the history begins: the app speaks first */}
-          {bound && eventsLoaded && !state.hasMore[activeThread] && intro && <IntroLines lines={intro.lines} />}
-          {eventsLoaded && events.length === 0 && !stream && !bound && (
+          {bound && eventsLoaded && !state.hasMore[activeThread] && intro && <IntroLines lines={intro.lines} name={name} />}
+          {eventsLoaded && events.length === 0 && !stream && !bound && !state.unsent.some((m) => m.thread === activeThread) && (
             <EmptyChat
               name={name}
               device={thread?.device ? thread.device_name || thread.device : undefined}
@@ -303,28 +365,30 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
               key={ev.id}
               event={ev}
               prev={shown[i - 1]}
+              streaming={ev.id === live?.id}
+              heading={headings.has(ev.id) ? headingLabel(ev, headings.get(ev.id)!, name) : undefined}
               name={name}
-              onDecide={(approved, scope, reason) =>
-                decide(ev.id, approved, scope, reason).catch((e: Error) => toast(e.message || t("Could not send decision")))
+              onDecide={(approved, reason) =>
+                (approved && ev.type === "approval" && ev.by_hand ? confirmByHand(ev.id) : Promise.resolve("plain"))
+                  .then((how) => (how === "plain" ? decide(ev.id, approved, reason) : undefined))
+                  .catch((e: Error) => toast(e instanceof ConfirmError ? whyNot(e, t) : e.message || t("Could not send decision")))
               }
               onOpenFile={openFile}
-              onOpenBrowser={setBrowserView}
+              onOpenBrowser={(id) => {
+                setBrowserView(id);
+                setBrowserPage(pagePreferred());
+              }}
+              onOpenPage={() => setBrowserPage(true)}
               files={files}
               onCloudRetry={cloudRetryFor(i)}
               thread={activeThread}
               newestReplyId={newestReplyId}
+              canSpeak={canSpeak}
+              held={reading.private.has(ev.id)}
             />
           ))}
-          {stream && (stream.text || stream.reasoning) && (
-            <AssistantBubble
-              text={stream.text}
-              reasoning={stream.reasoning}
-              streaming
-              files={files}
-              onOpenFile={openFile}
-            />
-          )}
-          <LiveReply stream={stream} name={name} />
+          <UnsentMessages thread={activeThread} />
+          <LiveReply stream={stream} name={name} aloud={reading.aloud || onCall} />
           {(thread?.busy || status.state !== "idle") && !(stream?.text || stream?.reasoning) && status.state !== "waiting" && (
             <TypingIndicator label={thread?.queued ? t("{n} queued", { n: thread.queued }) : undefined} />
           )}
@@ -337,8 +401,6 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
           {working && !thread?.busy && <WorkingLine who={working} />}
           {/* the person pressed Stop a moment ago: one question, why, until answered, skipped or stale */}
           {stopAsk && !thread?.busy && <StopAskCard ask={stopAsk} className="mx-1 my-2" />}
-          {!thread?.busy && status.state === "idle" && taskCount !== null && <StarNudgeOnce moment="tasks" n={taskCount} className="mx-1 my-2" />}
-          {!thread?.busy && status.state === "idle" && dayCount !== null && <StarNudgeOnce moment="days_used" n={dayCount} className="mx-1 my-2" />}
         </div>
         {showJump && (
           <button
@@ -357,6 +419,7 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
         key={activeThread}
         thread={activeThread}
         drafts={drafts}
+        fileDrafts={fileDrafts}
         name={name}
         busy={!!thread?.busy && pendingApprovals === 0}
         waiting={events.some((e) => e.type === "question" && e.status === "pending")}
@@ -369,40 +432,82 @@ export function ChatScreen({ drafts }: { drafts: Map<string, string> }) {
         }
       />
 
+      <ChatModelSheet chat={activeThread} open={modelOpen} onClose={() => setModelOpen(false)} />
       <MuseSheet open={activityOpen} onClose={() => setActivityOpen(false)} />
-      {browserView && <BrowserViewer thread={activeThread} eventId={browserView} onClose={() => setBrowserView(null)} />}
+      {browserPage ? (
+        <BrowserPageSheet
+          key={activeThread}
+          thread={activeThread}
+          onClose={() => {
+            setBrowserPage(false);
+            setBrowserView(null);
+          }}
+          onPicture={
+            lastBrowser
+              ? () => {
+                  setBrowserView(browserView ?? lastBrowser);
+                  showPage(false);
+                }
+              : undefined
+          }
+        />
+      ) : (
+        browserView && <BrowserViewer thread={activeThread} eventId={browserView} onClose={() => setBrowserView(null)} onPage={() => showPage(true)} />
+      )}
     </div>
   );
 }
 
 // ------------------------------------------------------------------ pieces
+/** The heading a screen reader jumps to; the bubble's side and shape say the same to the eye. */
+function MessageHeading({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <h3 id={`message-${id}`} tabIndex={-1} className="sr-only">
+      {children}
+    </h3>
+  );
+}
+
 function EventView({
   event,
   prev,
+  streaming,
+  heading,
   name,
   onDecide,
   onOpenFile,
   onOpenBrowser,
+  onOpenPage,
   files,
   onCloudRetry,
   thread,
   newestReplyId,
+  canSpeak,
+  held = false,
 }: {
   event: TimelineEvent;
   prev?: TimelineEvent;
+  /** the reply is still being written */
+  streaming?: boolean;
+  /** the words of the heading over it, when it starts a message */
+  heading?: string;
   name: string;
-  onDecide: (approved: boolean, scope: string, reason?: string) => void | Promise<void>;
+  onDecide: (approved: boolean, reason?: string) => void | Promise<void>;
   onOpenFile: (path: string) => void;
   onOpenBrowser: (id: string) => void;
+  onOpenPage: () => void;
   files: readonly string[];
   /** a failed turn's *Use nanoMuse Cloud this time*, when it applies */
   onCloudRetry?: () => Promise<void>;
   /** the chat this list is of, and the reply the thumbs go under (none while a run is on) */
   thread?: string;
   newestReplyId?: string | null;
+  /** a voice is chosen on the page Models; `held`: this answer was not read by itself */
+  canSpeak?: boolean;
+  held?: boolean;
 }) {
   // a small centred time, iMessage style, when the conversation pauses for a while
-  const divider = needsDivider(prev, event) ? <TimeDivider ts={event.ts} /> : null;
+  const divider = needsDivider(prev, event) ? <TimeDivider ts={event.ts} day={newDay(prev?.ts, event.ts)} /> : null;
   const body = (() => {
     switch (event.type) {
       case "user":
@@ -413,12 +518,15 @@ function EventView({
           <AssistantBubble
             text={event.text}
             reasoning={event.reasoning}
-            continued={prev?.type === "assistant"}
+            streaming={streaming}
+            continued={!streaming && prev?.type === "assistant"}
             files={files}
             onOpenFile={onOpenFile}
+            pictures={event.pictures}
             spoken={event.via === "call"}
             modelUsed={event.model_used}
-            thumbs={thread ? { thread, eventId: event.id, vote: event.feedback ?? "", newest: event.id === newestReplyId } : undefined}
+            aloud={canSpeak && !streaming ? { id: event.id, held } : undefined}
+            thumbs={thread && !streaming ? { thread, eventId: event.id, vote: event.feedback ?? "", newest: event.id === newestReplyId } : undefined}
           />
         );
       case "tool":
@@ -436,7 +544,7 @@ function EventView({
       case "hands":
         return <HandsCard event={event} name={name} />;
       case "hold":
-        return <HoldCard event={event} name={name} />;
+        return <HoldCard event={event} name={name} onOpenPage={onOpenPage} />;
       case "avatar":
         return <AvatarOptionsCard event={event} name={name} />;
       default:
@@ -447,6 +555,7 @@ function EventView({
   return (
     <>
       {divider}
+      {heading && <MessageHeading id={event.id}>{heading}</MessageHeading>}
       {body}
     </>
   );
@@ -460,15 +569,18 @@ function needsDivider(prev: TimelineEvent | undefined, event: TimelineEvent): bo
   return new Date(event.ts).getTime() - new Date(prev.ts).getTime() >= DIVIDER_GAP_MS;
 }
 
-function TimeDivider({ ts }: { ts?: string }) {
+/** The first of a day is that day's heading; the others repeat the time the next message's heading says. */
+function TimeDivider({ ts, day }: { ts?: string; day: boolean }) {
   const label = timeDivider(ts);
   if (!label) return null;
-  return <div className="pt-2 pb-0.5 text-center text-[11.5px] font-medium text-muted">{label}</div>;
+  const cls = "pt-2 pb-0.5 text-center text-[11.5px] font-medium text-muted";
+  return day ? <h2 className={cls}>{label}</h2> : <div aria-hidden className={cls}>{label}</div>;
 }
 
 function UserBubble({ event, onOpenFile }: { event: UserEvent; onOpenFile: (path: string) => void }) {
   const t = useT();
-  const files = event.files ?? [];
+  const files = (event.files ?? []).filter((f) => !f.voice);
+  const spoken = !!event.voice || files.length < (event.files?.length ?? 0);
   const pictures = files.filter((f) => f.kind === "image");
   const others = files.filter((f) => f.kind !== "image");
   return (
@@ -478,14 +590,14 @@ function UserBubble({ event, onOpenFile }: { event: UserEvent; onOpenFile: (path
           <Phone size={11} /> {t("said on a call")}
         </span>
       ) : event.via ? (
-        <span className="mb-1 text-[11.5px] font-medium text-muted">{t("asked from {device}", { device: event.via })}</span>
+        <span aria-hidden className="mb-1 text-[11.5px] font-medium text-muted">{t("asked from {device}", { device: event.via })}</span>
       ) : event.to_device_name || event.to_device ? (
         <span className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-accent">
           <MonitorSmartphone size={11} /> {t("to {device}", { device: event.to_device_name || event.to_device || "" })}
         </span>
       ) : (
         (event.via_device_name || event.via_device) && (
-          <span className="mb-1 text-[11.5px] font-medium text-muted">{t("From {device}", { device: event.via_device_name || event.via_device || "" })}</span>
+          <span aria-hidden className="mb-1 text-[11.5px] font-medium text-muted">{t("From {device}", { device: event.via_device_name || event.via_device || "" })}</span>
         )
       )}
       {pictures.length > 0 && (
@@ -517,7 +629,8 @@ function UserBubble({ event, onOpenFile }: { event: UserEvent; onOpenFile: (path
           </span>
         </button>
       ))}
-      {event.text && (
+      {spoken && <VoiceBubble event={event} />}
+      {event.text && !spoken && (
         <div className="bubble-user max-w-full rounded-[20px] bg-bubble-user px-4 py-2.5 text-bubble-user-fg">
           <div className="md text-[15px] leading-[1.45] whitespace-pre-wrap break-words">{event.text}</div>
         </div>
@@ -541,6 +654,11 @@ interface Pending {
   error: string | null;
 }
 
+/** The chip of a file the server has already: shared from another app, or kept with the draft. */
+function uploaded(info: AttachmentInfo): Pending {
+  return { key: `shared-${info.path}`, file: new File([], info.name), preview: info.kind === "image" ? fileUrl(info.path) : null, info, error: null };
+}
+
 function chipKind(name: string): "data" | "other" {
   const ext = name.toLowerCase().split(".").pop() ?? "";
   return ["csv", "tsv", "json", "xlsx", "xls"].includes(ext) ? "data" : "other";
@@ -555,29 +673,39 @@ function AssistantBubble({
   continued,
   files,
   onOpenFile,
+  pictures,
   spoken,
   modelUsed,
   thumbs,
+  aloud,
 }: {
   text: string;
   reasoning?: string;
   streaming?: boolean;
   continued?: boolean;
   files?: readonly string[];
+  /** addresses whose pictures load by themselves */
+  pictures?: readonly string[];
   /** said aloud on a call rather than written */
   spoken?: boolean;
   /** *Use nanoMuse Cloud this time*: the account's model this reply came from */
   modelUsed?: string;
   /** the lightest feedback: two thumbs under the newest reply, the mark kept on one voted on */
   thumbs?: { thread: string; eventId: string; vote: "up" | "down" | ""; newest: boolean };
+  /** the button that reads it aloud */
+  aloud?: { id: string; held: boolean };
   onOpenFile?: (path: string) => void;
 }) {
   // live stream: thinking is open while it streams; a finished bubble keeps it folded
   const [showReasoning, setShowReasoning] = useState(!!streaming);
+  useEffect(() => {
+    if (!streaming) setShowReasoning(false);
+  }, [streaming]);
   const t = useT();
   // the model's block for the app (the first conversation's names) is never shown — not even
   // the half of it a stream has delivered so far
   const blocks = useMemo(() => splitBlocks(stripNamingFence(text, !!streaming)), [text, streaming]);
+  const shift = useMemo(() => headingShift(text), [text]);
   if (blocks.length === 0 && !streaming && !reasoning) return null;
   return (
     <div className={cx("rise flex items-end gap-2 pr-10", continued && "-mt-1")}>
@@ -596,7 +724,7 @@ function AssistantBubble({
         {blocks.map((b, i) =>
           b.bare ? (
             <div key={i} className="my-1 max-w-full">
-              <Markdown text={b.text} files={files} onOpenFile={onOpenFile} />
+              <Markdown text={b.text} files={files} onOpenFile={onOpenFile} shift={shift} pictures={pictures} writing={streaming} />
             </div>
           ) : (
             <div key={i} className={cx("my-1 max-w-[340px] rounded-[20px] bg-bubble-agent px-3.5 py-2.5 wide:max-w-[600px]", spoken && "border border-accent/15")}>
@@ -605,7 +733,7 @@ function AssistantBubble({
                   <Phone size={10} /> {t("said on a call")}
                 </div>
               )}
-              <Markdown text={b.text} files={files} onOpenFile={onOpenFile} />
+              <Markdown text={b.text} files={files} onOpenFile={onOpenFile} shift={shift} pictures={pictures} writing={streaming} />
               {streaming && i === blocks.length - 1 && <span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-accent/70 animate-pulse rounded-sm" />}
             </div>
           ),
@@ -616,6 +744,7 @@ function AssistantBubble({
           </div>
         )}
         {modelUsed && !streaming && <div className="ml-1 text-[11px] text-muted">{t("Answered by Puck Server this time ({model})", { model: modelUsed })}</div>}
+        {aloud && !streaming && blocks.length > 0 && <ReadAloudButton {...aloud} text={stripNamingFence(text)} />}
         {thumbs && !streaming && blocks.length > 0 && <Thumbs {...thumbs} />}
       </div>
     </div>
@@ -658,9 +787,9 @@ function TypingIndicator({ label }: { label?: string }) {
  * What a screen reader hears of a streamed reply: one line when the agent starts writing,
  * and the whole reply once it is complete. The tokens in between are not read out; a
  * live region that changed on every token would talk over itself. Sighted readers see the
- * bubble fill as before.
+ * bubble fill as before. `aloud`: Puck's own voice reads it, so it is not said twice.
  */
-function LiveReply({ stream, name }: { stream: Stream | undefined; name: string }) {
+function LiveReply({ stream, name, aloud }: { stream: Stream | undefined; name: string; aloud: boolean }) {
   const t = useT();
   const [said, setSaid] = useState("");
   // which announcement was made last, so a delta does not repeat it
@@ -675,8 +804,8 @@ function LiveReply({ stream, name }: { stream: Stream | undefined; name: string 
     const key = `${stream.id}:${stream.ended ? "end" : "start"}`;
     if (last.current === key) return;
     last.current = key;
-    setSaid(stream.ended ? stripNamingFence(stream.text) : t("{name} is writing a reply", { name }));
-  }, [stream, name, t]);
+    setSaid(!stream.ended ? t("{name} is writing a reply", { name }) : aloud ? "" : stripNamingFence(stream.text));
+  }, [stream, name, t, aloud]);
   return (
     <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
       {said}
@@ -740,7 +869,7 @@ function EmptyChat({ name, device, onSend }: { name: string; device?: string; on
   // The face is already in the header above; here the agent speaks, as it does on the phone.
   return (
     <div className="flex flex-col items-center text-center px-6 pt-10 pb-6 gap-3">
-      <div className="text-[20px] font-semibold">{device ? t("This chat goes to {device}.", { device }) : t("Hi, I'm {name}.", { name })}</div>
+      <h2 className="text-[20px] font-semibold">{device ? t("This chat goes to {device}.", { device }) : t("Hi, I'm {name}.", { name })}</h2>
       <p className="text-muted text-[14.5px] leading-snug max-w-sm">
         {device
           ? t("Whatever you ask here, the {name} on {device} does where it is: its shell, its files, its screen. Every step shows up here, and anything that needs an approval asks you here.", { name, device })
@@ -769,9 +898,11 @@ export function Composer({
   onSend,
   onStop,
   drafts,
+  fileDrafts,
   thread,
 }: {
   drafts?: Map<string, string>;
+  fileDrafts?: Map<string, AttachmentInfo[]>;
   thread?: string;
   name: string;
   busy: boolean;
@@ -788,6 +919,10 @@ export function Composer({
   }, [drafts, text, thread]);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
+  // a voice message, when a model here turns speech into words; without one the browser's own
+  // dictation stays. A chat that belongs to another device takes no recordings.
+  const voice = !!thread && !!state.settings?.voice?.listen && !cannotRecord() && !state.threads?.find((th) => th.id === thread)?.device;
+  const recording = useRecordingHere(thread) && voice;
   // voice input: the words recognised so far replace what dictation put in the box, after
   // whatever was typed before the mic was tapped
   const typedBefore = useRef("");
@@ -804,18 +939,27 @@ export function Composer({
     dictation.toggle();
   };
   const [skills, setSkills] = useState<SkillInfo[]>([]);
-  const [pending, setPending] = useState<Pending[]>([]);
+  const [pending, setPending] = useState<Pending[]>(() => (thread ? fileDrafts?.get(thread) ?? [] : []).map(uploaded));
+  // files that are on the server are part of the draft; one still on its way is not
+  useEffect(() => {
+    if (!thread || !fileDrafts) return;
+    const infos = pending.flatMap((p) => (p.info ? [p.info] : []));
+    if (infos.length) fileDrafts.set(thread, infos);
+    else fileDrafts.delete(thread);
+  }, [fileDrafts, pending, thread]);
+  // the chat was left while a file was going up: it waits in that chat's draft
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   // files shared from another app on the phone: uploaded already, they only need chips
   useEffect(() => {
     if (!state.draftFiles) return;
-    const items: Pending[] = state.draftFiles.map((info) => ({
-      key: `shared-${info.path}`,
-      file: new File([], info.name),
-      preview: info.kind === "image" ? fileUrl(info.path) : null,
-      info,
-      error: null,
-    }));
+    const items: Pending[] = state.draftFiles.map(uploaded);
     setPending((cur) => [...cur.filter((p) => !items.some((i) => i.key === p.key)), ...items].slice(0, 10));
     draftFiles(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -852,9 +996,15 @@ export function Composer({
       error: null,
     }));
     setPending((cur) => [...cur, ...items]);
+    upload(items);
+  };
+  const upload = (items: Pending[]) => {
     for (const item of items) {
       api.upload(item.file)
-        .then((info) => setPending((cur) => cur.map((p) => (p.key === item.key ? { ...p, info } : p))))
+        .then((info) => {
+          if (here.current) setPending((cur) => cur.map((p) => (p.key === item.key ? { ...p, info } : p)));
+          else if (thread) fileDrafts?.set(thread, [...(fileDrafts.get(thread) ?? []), info]);
+        })
         .catch((e: Error) => {
           const why = e.message ? localDetail(e.message) : t("Upload failed");
           setPending((cur) => cur.map((p) => (p.key === item.key ? { ...p, error: why } : p)));
@@ -862,9 +1012,15 @@ export function Composer({
         });
     }
   };
+  const again = (item: Pending) => {
+    setPending((cur) => cur.map((p) => (p.key === item.key ? { ...p, error: null } : p)));
+    upload([item]);
+    ref.current?.focus();
+  };
   const remove = (key: string) => {
     revoke(pending.filter((p) => p.key === key));
     setPending((cur) => cur.filter((p) => p.key !== key));
+    ref.current?.focus();
   };
   const uploading = pending.some((p) => !p.info && !p.error);
   const attached = pending.flatMap((p) => (p.info ? [p.info.path] : []));
@@ -921,6 +1077,16 @@ export function Composer({
     setText(`@${d.name} `);
     ref.current?.focus();
   };
+  const offered: Suggestion[] = matches.length
+    ? matches.map((sk) => ({ id: sk.name, name: `/${sk.name}`, detail: sk.description, icon: <Wand2 size={16} />, pick: () => pick(sk) }))
+    : mentions.map((d) => ({
+        id: d.id,
+        name: `@${d.name}`,
+        detail: d.online ? t("Runs this there and reports back") : t("Offline"),
+        icon: d.kind === "computer" ? <Monitor size={16} /> : <Smartphone size={16} />,
+        pick: () => pickDevice(d),
+      }));
+  const suggestions = useSuggestions(offered);
 
   // while the agent works with an empty box, the send disc becomes a stop disc: the same
   // stop the activity sheet offers, one tap closer. Text in the box keeps send — what is
@@ -935,7 +1101,17 @@ export function Composer({
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     const trimmed = text.trim();
-    if ((!trimmed && attached.length === 0) || uploading || sending) return;
+    if (uploading) {
+      toast(t("A file is still being uploaded."));
+      return;
+    }
+    // without this the message would go out and leave the file behind, unsaid
+    const broken = pending.find((p) => p.error);
+    if (broken) {
+      toast(t("“{name}” was not uploaded. Try it again or remove it, then send.", { name: broken.file.name }));
+      return;
+    }
+    if ((!trimmed && attached.length === 0) || sending) return;
     if (dictation.listening) dictation.stop();
     // the draft leaves the box at once (it feels sent) and comes back if sending failed
     const files = pending;
@@ -957,36 +1133,7 @@ export function Composer({
       {busy && !waiting && (
         <div className="px-2 pb-1 text-[12px] text-muted">{t("{name} is working; anything you send now is picked up right away.", { name })}</div>
       )}
-      {matches.length > 0 && (
-        <ul className="mb-2 max-h-72 overflow-y-auto rounded-3xl border border-border/70 bg-surface shadow-lg divide-y divide-border/70" role="listbox" aria-label={t("Skills")}>
-          {matches.map((sk) => (
-            <li key={sk.name}>
-              <button type="button" onClick={() => pick(sk)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2/70 active:bg-surface-2">
-                <Wand2 size={16} className="shrink-0 text-accent" />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[14px] font-medium">/{sk.name}</span>
-                  <span className="block truncate text-[12.5px] text-muted">{sk.description}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {mentions.length > 0 && (
-        <ul className="mb-2 max-h-72 overflow-y-auto rounded-3xl border border-border/70 bg-surface shadow-lg divide-y divide-border/70" role="listbox" aria-label={t("Devices")}>
-          {mentions.map((d) => (
-            <li key={d.id}>
-              <button type="button" onClick={() => pickDevice(d)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2/70 active:bg-surface-2">
-                <span className="shrink-0 text-accent">{d.kind === "computer" ? <Monitor size={16} /> : <Smartphone size={16} />}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[14px] font-medium">@{d.name}</span>
-                  <span className="block truncate text-[12.5px] text-muted">{d.online ? t("Runs this there and reports back") : t("Offline")}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Suggestions label={matches.length ? t("Skills") : t("Devices")} list={suggestions} />
       {target && (
         <div className="flex items-center gap-1.5 px-2 pb-1 text-[12px] text-muted">
           <MonitorSmartphone size={12} /> {t("This goes to {device}.", { device: target.name })}
@@ -1003,9 +1150,19 @@ export function Composer({
                   <span className="rounded-xl bg-accent/12 p-1.5 text-accent">{chipKind(p.file.name) === "data" ? <Table2 size={16} /> : <FileText size={16} />}</span>
                   <span className="min-w-0">
                     <span className="block truncate text-[12.5px] font-medium">{p.file.name}</span>
-                    <span className="block text-[11px] text-muted">{p.error ? t("Upload failed") : fileSize(p.info?.size ?? p.file.size)}</span>
+                    <span className="block text-[11px] text-muted">{p.error ? t("Upload failed") : (p.info?.size ?? p.file.size) > 0 ? fileSize(p.info?.size ?? p.file.size) : ""}</span>
                   </span>
                 </div>
+              )}
+              {p.error && (
+                <button
+                  type="button"
+                  onClick={() => again(p)}
+                  aria-label={t("Upload “{name}” again", { name: p.file.name })}
+                  className="block w-full px-2 pb-1 text-center text-[11.5px] font-medium text-accent"
+                >
+                  {t("Try again")}
+                </button>
               )}
               {!p.info && !p.error && (
                 <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-bg/50">
@@ -1015,7 +1172,7 @@ export function Composer({
               <button
                 type="button"
                 onClick={() => remove(p.key)}
-                aria-label={t("Remove")}
+                aria-label={t("Remove “{name}”", { name: p.file.name })}
                 className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-border bg-surface text-muted shadow-sm"
               >
                 <X size={13} />
@@ -1024,6 +1181,7 @@ export function Composer({
           ))}
         </div>
       )}
+      {thread && <KeptRecordings thread={thread} field={ref} />}
       <div className="flex items-end gap-2 rounded-[26px] border border-border bg-surface px-1.5 py-1.5 shadow-[0_2px_12px_-6px_rgba(0,0,0,0.12)] focus-within:border-fg/20">
         <input
           ref={fileRef}
@@ -1040,10 +1198,11 @@ export function Composer({
           type="button"
           onClick={() => fileRef.current?.click()}
           aria-label={t("Attach a file")}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg/70 transition hover:bg-surface-2 active:scale-95"
+          className={cx(recording && "invisible", "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg/70 transition hover:bg-surface-2 active:scale-95")}
         >
           <Plus size={22} />
         </button>
+        {recording && <RecordingBar />}
         <textarea
           ref={ref}
           value={text}
@@ -1056,16 +1215,7 @@ export function Composer({
             }
           }}
           onKeyDown={(e) => {
-            if (e.key === "Tab" && matches.length > 0 && matches[0]) {
-              e.preventDefault();
-              pick(matches[0]);
-              return;
-            }
-            if (e.key === "Tab" && mentions.length > 0 && mentions[0]) {
-              e.preventDefault();
-              pickDevice(mentions[0]);
-              return;
-            }
+            if (suggestions.onKeyDown(e)) return;
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               submit();
@@ -1074,9 +1224,12 @@ export function Composer({
           rows={1}
           placeholder={waiting ? t("Answer {name}…", { name }) : pending.length > 0 ? t("Say what to do with it…") : t("Message")}
           aria-label={t("Message")}
-          className="flex-1 resize-none bg-transparent px-1 py-2 text-[15px] leading-[1.4] outline-none placeholder:text-muted"
+          {...suggestions.field}
+          className={cx(recording && "hidden", "flex-1 resize-none bg-transparent px-1 py-2 text-[15px] leading-[1.4] outline-none placeholder:text-muted")}
         />
-        {dictation.supported && <MicButton listening={dictation.listening} onClick={toggleDictation} />}
+        {voice ? <VoiceButton thread={thread} /> : dictation.supported && <MicButton listening={dictation.listening} onClick={toggleDictation} />}
+        {/* keeps its room while recording, so the button beside it stays where the finger is */}
+        <span className={cx("shrink-0", recording && "invisible")}>
         {canStop ? (
           <button
             type="button"
@@ -1102,6 +1255,7 @@ export function Composer({
             <ArrowUp size={19} strokeWidth={2.5} />
           </button>
         )}
+        </span>
       </div>
     </form>
   );
@@ -1129,6 +1283,16 @@ export function ThreadList({
   const [title, setTitle] = useState("");
   const [creating, setCreating] = useState(false);
   const newInput = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // the chat that was deleted here: the focus went with its row and goes on to a neighbour
+  const gone = useRef<{ id: string; next: string } | null>(null);
+  useEffect(() => {
+    if (!gone.current || threads.some((th) => th.id === gone.current?.id)) return;
+    const { next } = gone.current;
+    gone.current = null;
+    const rows = Array.from(list.current?.querySelectorAll<HTMLElement>("[data-chat]") ?? []);
+    if (focusLost()) (rows.find((el) => el.dataset.chat === next) ?? rows[0])?.focus();
+  }, [threads]);
   // devices of yours on the hub that a chat can be addressed to
   const devices: HubDevice[] = (state.hub?.devices ?? []).filter((d) => !d.this && d.kind !== "web" && d.online);
   const kindOf = (id: string) => state.hub?.devices.find((d) => d.id === id)?.kind ?? "phone";
@@ -1157,10 +1321,17 @@ export function ThreadList({
     }
   };
 
+  const nameOf = (id: string) => {
+    const th = threads.find((x) => x.id === id);
+    return !th || id === "main" ? t("Main chat") : chatTitle(th.title);
+  };
+
   const remove = async (id: string) => {
-    if (!window.confirm(t("Delete this side chat and its history?"))) return;
+    if (!window.confirm(t("Delete “{title}” and its history?", { title: nameOf(id) }))) return;
     try {
       await api.deleteThread(id);
+      const at = threads.findIndex((th) => th.id === id);
+      gone.current = { id, next: (threads[at + 1] ?? threads[at - 1])?.id ?? "main" };
       dispatch({ type: "ws", msg: { kind: "thread_deleted", thread: id } });
     } catch (e) {
       toast((e as Error).message);
@@ -1168,10 +1339,11 @@ export function ThreadList({
   };
 
   const clear = async (id: string) => {
-    if (!window.confirm(t("Clear this conversation? Memory and goals are kept."))) return;
+    if (!window.confirm(t("Clear “{title}”? Memory and goals are kept.", { title: nameOf(id) }))) return;
     try {
       await api.clearThread(id);
       dispatch({ type: "ws", msg: { kind: "thread_cleared", thread: id } });
+      toast("Cleared");
       onCleared?.();
     } catch (e) {
       toast((e as Error).message);
@@ -1180,7 +1352,7 @@ export function ThreadList({
 
   const row = (th: ThreadMeta) => (
           <li key={th.id} className={cx("group flex items-center gap-2 px-3", compact ? "py-2 rounded-xl hover:bg-surface-2/60" : "py-2.5", th.id === active && "bg-surface-2/60")}>
-            <button type="button" onClick={() => onPick(th.id)} className="flex-1 text-left min-w-0">
+            <button type="button" data-chat={th.id} aria-current={th.id === active ? "true" : undefined} onClick={() => onPick(th.id)} className="flex-1 text-left min-w-0">
               <div className={cx("font-medium truncate flex items-center gap-2", compact ? "text-[13.5px]" : "text-[15px]")}>
                 {th.device ? (
                   <span className="text-accent">{kindOf(th.device) === "computer" ? <Monitor size={14} /> : <Smartphone size={14} />}</span>
@@ -1188,19 +1360,20 @@ export function ThreadList({
                   <MonitorSmartphone size={14} className="text-muted" />
                 ) : null}
                 <span className="truncate">{th.id === "main" ? t(th.title) : chatTitle(th.title)}</span>
-                {th.busy && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 animate-pulse" />}
+                <UnsentNote thread={th.id} />
+                {th.busy && <BusyDot />}
               </div>
               <div className={cx("text-muted", compact ? "text-[11.5px]" : "text-[12px]")}>
                 {t("{n} events", { n: th.events })}{th.queued ? ` · ${t("{n} queued", { n: th.queued })}` : ""} · {timeShort(th.updated_at)}
               </div>
             </button>
-            <button type="button" aria-label={t("Clear")} onClick={() => void clear(th.id)} className={cx("p-2 text-muted hover:text-fg", compact && "opacity-0 group-hover:opacity-100 focus:opacity-100")}>
+            <button type="button" aria-label={t("Clear “{title}”", { title: nameOf(th.id) })} onClick={() => void clear(th.id)} className={cx("p-2 text-muted hover:text-fg", compact && "opacity-0 group-hover:opacity-100 focus:opacity-100")}>
               <X size={16} />
             </button>
             {th.id !== "main" && (
               <button
                 type="button"
-                aria-label={t("Delete")}
+                aria-label={t("Delete “{title}”", { title: nameOf(th.id) })}
                 onClick={() => void remove(th.id)}
                 className={cx("p-2 text-muted hover:text-rose-500", compact && "opacity-0 group-hover:opacity-100 focus:opacity-100")}
               >
@@ -1213,7 +1386,7 @@ export function ThreadList({
   const heading = "px-3 pb-1 pt-3 text-[11.5px] font-semibold uppercase tracking-wide text-muted";
 
   return (
-    <div>
+    <div ref={list}>
       {grouped ? (
         <>
           <div className={heading}>{t("Main chat")}</div>
@@ -1289,25 +1462,4 @@ function requestBrief(events: TimelineEvent[]): string {
   const cut = folded.slice(0, 36);
   const at = cut.lastIndexOf(" ");
   return (at > 16 ? cut.slice(0, at) : cut).trimEnd() + "…";
-}
-
-/**
- * The turn that just ended was the person's: walking back from the end, a reply with words,
- * then the bubble that started it — `user` (typed, dictated, an idea tapped) counts; a
- * background notice (a routine, the feed, a goal check-in) or an ask from another device
- * does not.
- */
-export function personStartedTurn(events: TimelineEvent[]): boolean {
-  let replied = false;
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i];
-    if (e.type === "assistant") {
-      if (!e.text || e.quiet) return false;
-      replied = true;
-      continue;
-    }
-    if (e.type === "user") return replied && !e.via;
-    if (e.type === "notice") return false;
-  }
-  return false;
 }

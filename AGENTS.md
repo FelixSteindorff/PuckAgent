@@ -1,15 +1,17 @@
 # AGENTS.md
 
-nanoMuse is an open-source personal agent for every device a person owns: a phone app (Android and iOS, built on OpenMinis), a desktop app (a DeepSeek Harness plugin in an Electron shell), a Python runtime for the hands, a web console, and the relay that signs people in and lets their devices talk. Everything is GPL-3.0-or-later; read [CONTRIBUTING.md](CONTRIBUTING.md) first and [docs/architecture.md](docs/architecture.md) before touching the runtime.
+Puck is an open-source personal agent on a server of one's own, shown on every device a person owns: a phone app (Android and iOS, built on OpenMinis), a desktop app (a DeepSeek Harness plugin in an Electron shell), a Python runtime for the hands, a web console, and the relay that signs people in and lets their devices talk. It is built on [nanoMuse](https://github.com/nano-muse/nanoMuse), which is merged regularly; the Python package, the commands and the folders keep its name. Contributions go to [FelixSteindorff/PuckAgent](https://github.com/FelixSteindorff/PuckAgent); an improvement that is not about Puck alone can be reported to nanoMuse as well. Everything is GPL-3.0-or-later; read [CONTRIBUTING.md](CONTRIBUTING.md) first and [docs/architecture.md](docs/architecture.md) before touching the runtime.
 
 ## Repository layout
 
 ```
 nanomuse/               Python runtime: agent loop, Sentinel, tools, hands (phone/computer operators), server for the web app
-cloud/                  nanoMuse Cloud, the relay: FastAPI + SQLite; sign-in, models, hub, conversation sync, console at /app
+cloud/                  Puck Server, the relay: FastAPI + SQLite; sign-in, models, hub, conversation sync, console at /app
+tresor/                 the guard in front of a password manager, an optional container beside the server; see its README
+voice/                  the sound of a call (WebRTC, speech detection), an optional container beside the server: docs/voice.md
 web/                    the web console (Vite + React); `npm run build` writes nanomuse/server/static/, which is committed
 harness/dsh-nanomuse/   the desktop app proper: a DeepSeek Harness plugin (TypeScript, React client, i18n in src/client/locales.ts)
-harness/desktop/        the Electron shell around dsh + the plugin; ships the Python runtime for the hands
+harness/desktop/        the Electron shell around dsh + the plugin; ships the Python runtime for the hands; src/thin/ is the thin app (docs/desktop-thin.md)
 android/                OpenMinis 1.13 subtree (GPL-3.0); do not restructure
 android/src/android     the Android app; ours lives in io.github.nanomuse.* and res/values*/nm_strings.xml
 android/src/ios         the iOS app; ours lives in NanoMuse/ (Swift), strings in Localizable.xcstrings
@@ -35,6 +37,12 @@ python -m pytest -q -m "not live"
 cd cloud && pip install -e ".[dev]" && ruff check . && ruff format --check . && pytest
 cd cloud/console && npm ci && npm run check && npm run build
 
+# Tresor (tresor/); TRESOR_LIVE=1 pytest tests/live runs it against a throwaway Vaultwarden (Docker)
+cd tresor && pip install -e ".[dev]" && ruff check . && ruff format --check . && mypy && pytest
+
+# Voice service (voice/); after a change of its dependencies: bash lock.sh. tests/image_call_check.py calls the container (Docker)
+cd voice && pip install -e ".[dev]" && ruff check . && ruff format --check . && mypy && pytest
+
 # Web console (web/); the built app under nanomuse/server/static/ is committed; rebuild and commit it
 cd web && npm ci && npm run check && npm run build
 
@@ -43,6 +51,7 @@ cd harness/dsh-nanomuse && pnpm install --frozen-lockfile && pnpm build && pnpm 
 # from the repository root (the scripts live in scripts/, not in the plugin)
 node scripts/connectors-json.mjs --check        # the phones' copies of the connectors catalogue are current
 node scripts/providers-json.mjs --check         # the clients' copies of the provider catalogue are current
+python scripts/reasons_json.py --check          # the iPhone's copy of the web app's words for Puck's questions (a test too)
 
 # Desktop shell (harness/desktop/)
 cd harness/desktop && npm ci && npm run typecheck && npm test
@@ -64,12 +73,12 @@ cd website && npm ci && npm run docs:build       # also the dead-link check; `np
 - **Our Android strings** live in `res/values*/nm_strings.xml` with `nm_` keys; upstream's `strings.xml` stays theirs.
 - **Generated files are regenerated, not edited.** The connectors catalogue is `harness/dsh-nanomuse/src/connectors-catalogue.ts`; `node scripts/connectors-json.mjs` writes the phones' `connectors.json` and CI runs `--check`. The own-key provider catalogue is `nanomuse/llm/providers.json` (ids, base URLs, key pages, capabilities, defaults, verified against the vendors' docs); `node scripts/providers-json.mjs` writes the desktop's and the phones' `providers.json` and CI runs `--check`. Keep `ideas.{en,zh,ja}.json` identical in `harness/dsh-nanomuse/assets/`, `web/src/ideas/`, Android's `app/src/main/assets/nanomuse/` and iPhone's `NanoMuse/Resources/` (`tests/fences.test.mjs` and `ideas.test.ts` check); `ideas.de.json` is the same in all but Android. The web build writes `nanomuse/server/static/`; commit it with the change.
 - **Lock files resolve against the public registry only.** After any `npm install`, every `resolved` URL in the lock file must point at `https://registry.npmjs.org/`; CI greps for anything else. A private mirror's host never lands in the repository.
-- **Every string in every locale.** A user-visible string is added in English first, then 简体中文, then every other locale the file already has: `nm_strings.xml` per `values-*`, `Localizable.xcstrings`, `locales.ts` (`en`, `zh`, `ja`, `de`), `web/src/i18n/` (`zh-CN.ts`, `ja.ts`, `de.ts`), the relay's console and e-mail templates. Never assume a +86 number, a Chinese app or Beijing time; SMS codes reach mainland-China numbers only, so a sign-in screen says so and points to e-mail.
-- **Voice.** Plain, specific, human sentences; say what a thing does. No marketing words, no exclamation marks, no superlatives. No em or en dashes in new text: commas, colons and full stops instead (a dash stays where it is data: a number range in a table, code). Chinese copy is written as Chinese, not word for word from the English, follows the same rule, avoids 颠覆, 王炸, 保姆级, 一键 and 赋能, and uses the terms of the [glossary in CONTRIBUTING.md](CONTRIBUTING.md#translating-the-docs) (非营利, never 非盈利; `nanoMuse Cloud` is never translated). Never copy Meta's UI text verbatim; describe the same behaviour in our words.
+- **Every string in every locale.** A user-visible string is added in English first, then 简体中文, then every other locale the file already has: `nm_strings.xml` per `values-*`, `Localizable.xcstrings`, `locales.ts` (`en`, `zh`, `ja`, `de`), `web/src/i18n/` (`zh-CN.ts`, `ja.ts`, `de.ts`), the relay's console and e-mail templates. Never assume a +86 number, a Chinese app or Beijing time; a sign-in screen asks for an e-mail address and offers a phone number only where the relay sends SMS (`sign_in` in `/v1/config`), saying then that codes reach mainland-China numbers only.
+- **Voice.** Plain, specific, human sentences; say what a thing does. No marketing words, no exclamation marks, no superlatives. No em or en dashes in new text: commas, colons and full stops instead (a dash stays where it is data: a number range in a table, code). Chinese copy is written as Chinese, not word for word from the English, follows the same rule, avoids 颠覆, 王炸, 保姆级, 一键 and 赋能, and uses the terms of the [glossary in CONTRIBUTING.md](CONTRIBUTING.md#translating-the-docs) (非营利, never 非盈利; `Puck Server` is never translated). Never copy Meta's UI text verbatim; describe the same behaviour in our words.
 - **Facts come from the repository.** Every feature, number and provider count in a README, a page or a release note must be verifiable in the code or a catalogue; a shipped feature is never called a demo or coming soon; copy about the avatar does not say how many pictures or poses it has.
-- **The ten READMEs move together.** `README.md` and the nine under `docs/readme/` share one structure and change in the same commit; the badge row is two lines, the longer first; a *News* line is one short sentence with the date in inline code and at most one emoji, newest first, and only a milestone release gets one ([CONTRIBUTING.md](CONTRIBUTING.md#the-ten-readmes)).
-- **Docs accompany code.** A change that alters what a person sees or does updates the page under `docs/` in the same change, and adds a line under *Unreleased* in `CHANGELOG.md` (past tense, concrete, user-facing).
-- **No version bumps outside release commits.** `pyproject.toml`, `cloud/pyproject.toml`, the two `harness/*/package.json`, the Android `versionName`/`versionCode` and the iOS `MARKETING_VERSION` move together in the release commit only.
+- **Two READMEs move together:** `README.md` and the short German `docs/readme/PUCK_de.md`. nanoMuse's own pages (its README in nine languages, its site and film, its groups) are not kept here; `scripts/puck_brand.py` removes them again after a merge.
+- **Docs accompany code.** A change that alters what a person sees or does updates the page under `docs/` in the same change, and adds a line to the topmost version, *in progress*, in `CHANGELOG.md` (past tense, concrete, user-facing).
+- **One source for version and build:** `nanomuse/version.json`. `scripts/version.py` writes every other place that names them, and CI runs its `--check`; never edit one by hand. `build` goes up with every delivery and is never set back; the relay's own number (`cloud/`) is its protocol's version and moves only with it. How a delivery and a release go: [release/README.md](release/README.md).
 - **Commits** follow Conventional Commits (`feat(android): …`, `fix(relay): …`), carry a DCO sign-off (`git commit -s`), and are merged by rebase or merge commit, never squash.
 - **No secrets, ever.** No keys, tokens, phone numbers, e-mail addresses or private hosts in code, docs, tests or fixtures; the one address allowed is the maintainer's contact in the READMEs' *Maintainers* table, there at his request. `config/config.toml` and `cloud/.env` are git-ignored; secrets reach the model as `{{vault:NAME}}` and nothing else.
 - **Some material stays out of the repository.** Muse's system prompt, Meta's brand screenshots, anything decompiled or intercepted from the Muse app, and internal planning (budgets, capacity estimates, promotion drafts). A screenshot we publish has order numbers, names, addresses, hostnames and keys masked.
@@ -93,7 +102,7 @@ The three protocols are documented and versioned; change the doc in the same cha
 
 ## Writing a release
 
-One branch and one pull request per version; `scripts/release-bump.sh` moves the version files, `scripts/rebrand.py` writes the phones' versions, `scripts/release-docs.py` opens the `CHANGELOG.md` block and moves the READMEs' download links (the *News* lists are milestones and stay as written; a major version gets a hand-written line), and `scripts/release-apk.sh <version>` builds and publishes (the tag `v*` starts the desktop, harness and Docker workflows). The notes are `docs/releases/v<version>.md` in the shape of [docs/release-notes-template.md](docs/release-notes-template.md): a short story, *Highlights*, *Upgrade Notes*, *Community*, English first and the same in Chinese in a collapsed block. Move the *Unreleased* bullets of `CHANGELOG.md` under the new version in the same commit as the version bump. The codename is one capitalised English word never used before (`CHANGELOG.md` lists the used ones); every release is published as *Latest*, never as a pre-release, and ships installers, the APK, the TestFlight build and the Docker image, no terminal builds; a release goes out as soon as a fix people are waiting for is on `main` (a crash, a security issue, an app that will not install), otherwise every few days, and a maintainer taps through the main flows on a phone before tagging. The maintainers' recipe is in [CONTRIBUTING.md](CONTRIBUTING.md#releasing-maintainers).
+[release/README.md](release/README.md) has the way from a commit to the devices: `scripts/version.py build` for a test delivery, `scripts/version.py version x.y.z` for a new version, a tag `v<version>` and a GitHub release only for an official one, which the maintainer decides. nanoMuse's own recipe (`scripts/release-docs.py`, `scripts/release-apk.sh`, codenames, News lines) stays in the tree for merges and is not used for Puck. Never push nanoMuse's tags: push one tag by name, never `--tags`.
 
 ## Editing these instructions
 

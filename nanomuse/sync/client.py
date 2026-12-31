@@ -63,6 +63,20 @@ class SyncClient:
             {"device": device, "conversations": conversations, "messages": messages},
         )
 
+    async def push_feedback(self, device: str, votes: list[dict[str, Any]]) -> dict[str, Any]:
+        """The person's thumbs on replies, ``{mid, vote, reason, at}`` each; at most 100
+        (relay 0.36). They come back to every device in ``changes`` as ``feedback[]``."""
+        return await self.cloud._request(
+            "POST", "/v1/sync/feedback", {"device": device, "feedback": votes}
+        )
+
+    async def push_recordings(self, device: str, recordings: list[dict[str, str]]) -> None:
+        """The recordings of voice messages that are deleted, ``{mid, sha256}`` each; at most
+        200 (relay 0.39). The other devices read them in ``changes`` as ``recordings[]``."""
+        await self.cloud._request(
+            "POST", "/v1/sync/recordings", {"device": device, "recordings": recordings}
+        )
+
     async def delete_conversation(self, cid: str) -> dict[str, Any]:
         """Tombstone one chat for every device; the relay drops its texts at once."""
         return await self.cloud._request("DELETE", f"/v1/sync/conversations/{cid}")

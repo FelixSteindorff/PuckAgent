@@ -2,9 +2,9 @@
 //  NanoMuseDataControls.swift
 //  nanoMuse
 //
-//  Data controls for a nanoMuse Cloud account: what the relay holds of the account's chats
-//  (the record, relay 0.29), whether their text also joins the training set for the
-//  community's model, how many turns are kept, and one delete for all of it.
+//  Data controls for a Puck Server account: what goes between the person's devices, and one
+//  delete for what the relay keeps of the account beside that (the record, relay 0.29).
+//  Nothing is collected to train models, so there is no switch for it.
 //  Android: ui/cloud/DataControlsScreen.kt.
 //
 
@@ -12,11 +12,9 @@ import SwiftUI
 
 struct NanoMuseDataControlsView: View {
     @State private var info: NanoMuseRelayMedia.Contribute?
-    @State private var on = false
     @State private var loading = false
     @State private var busy = false
     @State private var message: String?
-    @State private var confirmTurnOff = false
     @State private var confirmDelete = false
     @Environment(\.openURL) private var openURL
 
@@ -24,8 +22,6 @@ struct NanoMuseDataControlsView: View {
         Form {
             // C7: the conversations shared between the account's devices (NanoMuseSyncSettings.swift).
             NanoMuseSyncSection()
-            // Own-key API providers synced across devices (NanoMuseProviderSyncSettings.swift).
-            NanoMuseProviderSyncSection()
             if !NanoMuseCloud.isSignedIn {
                 Section {
                     Text(AppLocalized("Sign in to Puck Server to use it."))
@@ -33,31 +29,15 @@ struct NanoMuseDataControlsView: View {
                 }
             } else {
                 Section {
-                    Toggle(isOn: $on) {
-                        Text(AppLocalized("Help improve Puck"))
-                    }
-                    .disabled(busy || loading || info == nil)
-                    .nmOnChange(of: on) { value in
-                        guard let info, value != info.on, !busy else { return }
-                        if !value {
-                            on = true
-                            confirmTurnOff = true
-                        } else {
-                            set(true)
-                        }
-                    }
-                } footer: {
-                    Text(AppLocalized("When on, your activity may be used to help improve Puck's product experience and service quality. You can turn this off or delete saved records at any time."))
-                }
-
-                if let info, !info.privacyURL.isEmpty, let url = URL(string: info.privacyURL) {
-                    Section {
+                    if let info, !info.privacyURL.isEmpty, let url = URL(string: info.privacyURL) {
                         Button {
                             openURL(url)
                         } label: {
                             Label(AppLocalized("Privacy policy"), systemImage: "doc.text")
                         }
                     }
+                    Text(AppLocalized("Puck does not collect your chats to train models."))
+                        .foregroundStyle(.secondary)
                 }
 
                 Section {
@@ -85,12 +65,6 @@ struct NanoMuseDataControlsView: View {
                 ProgressView()
             }
         }
-        .alert(AppLocalized("Turn off \"Help improve Puck\"?"), isPresented: $confirmTurnOff) {
-            Button(AppLocalized("Turn off"), role: .destructive) { set(false) }
-            Button(AppLocalized("Keep on"), role: .cancel) {}
-        } message: {
-            Text(AppLocalized("Turning this off switches your account from unlimited allowance to the standard limited free allowance. You can turn it back on at any time. Turn it off anyway?"))
-        }
         .confirmationDialog(AppLocalized("Delete saved records"), isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(AppLocalized("Delete"), role: .destructive) { deleteSamples() }
             Button(AppLocalized("Cancel"), role: .cancel) {}
@@ -107,26 +81,8 @@ struct NanoMuseDataControlsView: View {
         do {
             let c = try await NanoMuseRelayMedia.contribute()
             info = c
-            on = c.on
         } catch {
             message = NanoMuseCloud.describe(error)
-        }
-    }
-
-    private func set(_ value: Bool) {
-        busy = true
-        Task { @MainActor in
-            defer { busy = false }
-            do {
-                let c = try await NanoMuseRelayMedia.setContribute(value)
-                info = c
-                on = c.on
-                _ = try? await NanoMuseCloud.refresh()
-                message = c.on ? AppLocalized("On. Turn it off here at any time.") : AppLocalized("Off.")
-            } catch {
-                on = info?.on ?? false
-                message = NanoMuseCloud.describe(error)
-            }
         }
     }
 
@@ -135,9 +91,14 @@ struct NanoMuseDataControlsView: View {
         Task { @MainActor in
             defer { busy = false }
             do {
+                if info?.on == true {
+                    // a relay from before 0.38 would go on keeping them
+                    try await NanoMuseRelayMedia.stopContributing()
+                }
                 _ = try await NanoMuseRelayMedia.deleteSamples()
                 message = AppLocalized("Saved records deleted.")
                 if var c = info {
+                    c.on = false
                     c.samples = 0
                     if var r = c.record {
                         r.turns = 0

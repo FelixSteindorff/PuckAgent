@@ -1,6 +1,6 @@
 # Configuration
 
-nanoMuse reads one TOML file. `nanomuse config init` writes a commented copy of [`config/config.example.toml`](../config/config.example.toml) to `config/config.toml`; `nanomuse config show` prints the effective settings with secrets masked.
+Puck reads one TOML file. `nanomuse config init` writes a commented copy of [`config/config.example.toml`](../config/config.example.toml) to `config/config.toml`; `nanomuse config show` prints the effective settings with secrets masked.
 
 Search order:
 
@@ -18,7 +18,7 @@ Calendar drafts with the same day and title receive numbered filenames such as `
 
 On Windows, private runtime files such as saved configuration, credentials and calendar
 caches receive access permissions for the current process user's SID, avoiding ambiguous
-account names. If the process token cannot be read, nanoMuse uses `USERDOMAIN\USERNAME`,
+account names. If the process token cannot be read, Puck uses `USERDOMAIN\USERNAME`,
 or `USERNAME` when no domain is available. POSIX systems continue to use mode `0600`.
 
 ## Environment overrides
@@ -36,12 +36,15 @@ These win over the file. They cover the settings people change most often and wh
 | `NANOMUSE_SERVER_HOST`, `NANOMUSE_SERVER_PORT`, `NANOMUSE_SERVER_TOKEN` | `[server]` |
 | `NANOMUSE_BROWSER_ENABLED=1` | `browser.enabled = true` (only ever turns it on; the browser Docker image sets it; the phone sets it through `NANOMUSE_DEVICE`) |
 | `NANOMUSE_BROWSER_BACKEND` | `browser.backend`: `auto`, `playwright` or `device` |
+| `NANOMUSE_BROWSER_HEADLESS` | `browser.headless`: `1` or `0`; the Docker image sets `0`, a window on a virtual screen ([browser.md](browser.md#headless-or-with-a-window)) |
 | `NANOMUSE_GUI_ENABLED=1`, `NANOMUSE_GUI_PROVIDER`, `NANOMUSE_GUI_MODEL`, `NANOMUSE_GUI_BASE_URL`, `NANOMUSE_GUI_API_KEY` | `[gui]`: operating the phone, and the model that does it |
 | `NANOMUSE_IMAGE_PROVIDER`, `NANOMUSE_IMAGE_MODEL`, `NANOMUSE_IMAGE_BASE_URL`, `NANOMUSE_IMAGE_API_KEY`; the same with `VIDEO` | the [`[image]` and `[video]` slots](#image-and-video): where pictures and clips come from |
+| `NANOMUSE_LISTEN_MODEL`, `NANOMUSE_LISTEN_BASE_URL`, `NANOMUSE_LISTEN_API_KEY`; the same with `SPEAK` | the [`[listen]` and `[speak]` slots](#listen-and-speak): recognising speech and reading aloud |
 | `NANOMUSE_VAULT_KEY` | Fernet key for the vault (default: `<data_dir>/vault.key`) |
-| `NANOMUSE_CLOUD_BASE_URL`, `NANOMUSE_CLOUD_REQUIRED`, `NANOMUSE_CLOUD_SYNC` | `[cloud]`: the relay a hosted runtime signs in against, whether a nanoMuse Cloud account is required, and the default for *Sync conversations between my devices* (`sync`, on unless set to `0`; the person's switch in *Settings → Data controls*, once touched, is what counts; [every-device.md](every-device.md#the-same-conversations-everywhere)) ([cloud.md](cloud.md); the relay's own variables are in [cloud/README.md](../cloud/README.md)) |
+| `NANOMUSE_CLOUD_BASE_URL`, `NANOMUSE_CLOUD_REQUIRED`, `NANOMUSE_CLOUD_SYNC` | `[cloud]`: the relay a hosted runtime signs in against, whether a Puck Server account is required, and the default for *Sync conversations between my devices* (`sync`, on unless set to `0`; the person's switch in *Settings → Data controls*, once touched, is what counts; [every-device.md](every-device.md#the-same-conversations-everywhere)) ([cloud.md](cloud.md); the relay's own variables are in [cloud/README.md](../cloud/README.md)) |
 | `NANOMUSE_HUB_NAME` | `hub.name`, what this device is called on the other devices |
-| `NANOMUSE_CLOUD_KEY`, `NANOMUSE_CLOUD_HINT`, `NANOMUSE_CLOUD_CHANNEL`, `NANOMUSE_ONBOARDED` | a hosted runtime (nanoMuse Web) starts signed in: the gateway that made the container hands over the account key (it goes into the vault like one typed in), the masked identifier and channel for the account page, and whether the first run is already done; nothing happens when the vault already holds a key |
+| `NANOMUSE_CLOUD_KEY`, `NANOMUSE_CLOUD_HINT`, `NANOMUSE_CLOUD_CHANNEL`, `NANOMUSE_ONBOARDED` | a hosted runtime (Puck Web) starts signed in: the gateway that made the container hands over the account key (it goes into the vault like one typed in), the masked identifier and channel for the account page, and whether the first run is already done; nothing happens when the vault already holds a key |
+| `NANOMUSE_RUN_AS`, `NANOMUSE_COMMANDS_AS` | in a container that starts as root: the user Puck runs as (`muse`), and the one the agent's commands run as (`agent` when not set; empty: Puck's own), see [sentinel.md](sentinel.md#commands-of-their-own-user) |
 | `NANOMUSE_IN_CONTAINER=1` | says the runtime is inside a container (the image sets it; `/.dockerenv` is read too), so `sandbox.mode = auto` treats the container as the box instead of reporting bubblewrap missing |
 | `NANOMUSE_CODING_HOME` | where the coding CLIs' own homes (`~/.codex`, `~/.claude`, …) are looked for, default the user's home ([coding-agents.md](coding-agents.md)) |
 | `NANOMUSE_LOG_LEVEL` | `log_level` |
@@ -73,16 +76,16 @@ video_model   = ""                 # the same for clips
 video_base_url = ""                # the asynchronous video API when it is not on this host (a relaying gateway)
 ```
 
-`proxy` sends this slot's requests (and, for a `chatgpt` slot, the sign-in's token refresh) through that proxy and ignores the environment's `HTTPS_PROXY` for them; empty, the environment decides. It never applies to nanoMuse Cloud or the hub. (The phones have the same switch under *Settings → Network*; [own-key.md](own-key.md#when-the-provider-cannot-be-reached).)
+`proxy` sends this slot's requests (and, for a `chatgpt` slot, the sign-in's token refresh) through that proxy and ignores the environment's `HTTPS_PROXY` for them; empty, the environment decides. It never applies to Puck Server or the hub. (The phones have the same switch under *Settings → Network*; [own-key.md](own-key.md#when-the-provider-cannot-be-reached).)
 
 Provider recipes:
 
-For Chat Completions and Responses requests to `api.openai.com`, the Python runtime sends a stable `prompt_cache_key` per conversation, or per client instance for calls outside a conversation. An explicit `extra_body.prompt_cache_key` takes precedence. Other API hosts receive no automatically generated cache key. This groups related requests for [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching); cache hits and savings depend on the model, matching prompt prefixes and the provider's cache state.
+For Chat Completions and Responses requests to `api.openai.com`, the Python runtime sends a stable `prompt_cache_key` per conversation, or per client instance for calls outside a conversation. An explicit `extra_body.prompt_cache_key` takes precedence. With `[server] share_url` set, calls go through the runtime's own `/models/v1`; it hands an opaque key of the conversation on to `api.openai.com` and to the ChatGPT sign-in. A chat that comes from a device without a key, through Puck Server, gets one from the account and its first message. Other API hosts receive no automatically generated cache key. For `openai_responses` at `api.openai.com` and for the ChatGPT sign-in, the system text is sent as the first item of the conversation, a `developer` message, and not as `instructions`; every other host gets `instructions` as before. This groups related requests for [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching); cache hits and savings depend on the model, matching prompt prefixes and the provider's cache state.
 
 | Provider | `model` | `base_url` | Notes |
 |---|---|---|---|
 | DeepSeek | `deepseek-flash` | `https://api.deepseek.com` | default |
-| Kimi (Moonshot) | `kimi-k2.6` | `https://api.moonshot.cn/v1` | |
+| Kimi (Moonshot) | `kimi-k3` | `https://api.moonshot.cn/v1` | |
 | 阿里云百炼 (Alibaba Cloud Bailian) | `deepseek-v4.1-flash` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | mainland China; the hands model `qwen3.8-27b` is on the same endpoint |
 | GLM (智谱) | `glm-5.3` | `https://open.bigmodel.cn/api/paas/v4` | |
 | 豆包 (火山方舟) | your endpoint id | `https://ark.cn-beijing.volces.com/api/v3` | models are versioned deployments; the app lists yours |
@@ -93,7 +96,7 @@ For Chat Completions and Responses requests to `api.openai.com`, the Python runt
 | vLLM / LM Studio | your served name | `http://localhost:8000/v1` | set `tool_mode = "prompt"` if the server ignores `tools` |
 | Company gateway | as required | as required | use `extra_headers` / `extra_body`; pick the provider by the API shape the gateway speaks |
 
-The same presets are offered in the web console (*Connections → Chat model*, and on first run), each with a link to where its key comes from; the exact hostnames live in `PROVIDERS` in `nanomuse/server/connections.py`. A `base_url` saved from the app that has no path gains `/v1` (`http://host:8000` → `http://host:8000/v1`); the presets' own hosts are kept as they are. Ollama and custom endpoints may have no key. Custom endpoints added from the web console are a list (`endpoints` in `app-settings.json`, each `{id, label, base_url, api_key, models}` with the key in the vault as `ENDPOINT_<ID>_API_KEY`); a slot set on one of them carries its address and that vault reference, so this file never needs to know about the list ([web.md](web.md#where-it-shows)). A `[llm]` chat model set here on an unlisted host stays as it is; only one set from the app is moved into the list.
+The same presets are offered in the web console (the page [*Models*](models.md), and on first run), each with a link to where its key comes from; the exact hostnames live in `PROVIDERS` in `nanomuse/server/connections.py`. A `base_url` saved from the app that has no path gains `/v1` (`http://host:8000` → `http://host:8000/v1`); the presets' own hosts are kept as they are. Ollama and custom endpoints may have no key. Custom endpoints added from the web console are a list (`endpoints` in `app-settings.json`, each `{id, label, base_url, api_key, models}` with the key in the vault as `ENDPOINT_<ID>_API_KEY`); a slot set on one of them carries its address and that vault reference, so this file never needs to know about the list ([web.md](web.md#where-it-shows)). A `[llm]` chat model set here on an unlisted host stays as it is; only one set from the app is moved into the list.
 
 `provider` may also be an id from the provider catalogue, [`nanomuse/llm/providers.json`](../nanomuse/llm/providers.json) (`bailian`, `deepseek`, `moonshot`, `zhipu`, `openrouter`, `openai`, `gemini`, …), in which case `base_url` and, when empty, `model` fill in from the catalogue and only `api_key` is yours. The catalogue also says what each provider's key covers (chat, the hands, pictures, clips); `GET /api/providers` on the server reports which slots use which provider and what that leaves uncovered, and the app shows one sentence for a feature nothing covers ([own-key.md](own-key.md)).
 
@@ -105,7 +108,7 @@ provider = "chatgpt"     # the sign-in from `nanomuse chatgpt login`; no base_ur
 model    = ""            # empty → gpt-5.6-sol (also gpt-6.1-sol, gpt-6-sol, gpt-6-luna, gpt-6-astra, gpt-5.4, gpt-5.4-mini)
 ```
 
-A person with a ChatGPT plan (Plus, Pro, Team) can let nanoMuse use it for chat and for the hands, the way OpenAI's own Codex CLI does: `nanomuse chatgpt login` opens OpenAI's sign-in page in the browser (PKCE, the same client id, scopes and redirect as Codex), waits for the callback on port 1455 of the machine the runtime runs on, and stores the tokens in `<data_dir>/chatgpt.json` (mode 0600), refreshed before they expire. `nanomuse chatgpt status` says who is signed in and until when (never the tokens); `nanomuse chatgpt logout` deletes the store. The same three steps are on the web console's *Connections* screen (*Or sign in with a ChatGPT plan*), which calls `POST /api/chatgpt/login`, `GET /api/chatgpt/status` and `POST /api/chatgpt/logout` on the runtime ([web.md](web.md)). After a sign-in nothing switches by itself: set `provider = "chatgpt"` here, pick *Use it for the chat* on the web, or `PUT /api/connections/llm {"provider": "chatgpt"}`. `[gui] provider = "chatgpt"` works the same way for the hands.
+A person with a ChatGPT plan (Plus, Pro, Team) can let Puck use it for chat and for the hands, the way OpenAI's own Codex CLI does: `nanomuse chatgpt login` opens OpenAI's sign-in page in the browser (PKCE, the same client id, scopes and redirect as Codex), waits for the callback on port 1455 of the machine the runtime runs on, and stores the tokens in `<data_dir>/chatgpt.json` (mode 0600), refreshed before they expire. `nanomuse chatgpt status` says who is signed in and until when (never the tokens); `nanomuse chatgpt logout` deletes the store. The same three steps are on the web console's *Connections* screen (*Or sign in with a ChatGPT plan*), which calls `POST /api/chatgpt/login`, `GET /api/chatgpt/status` and `POST /api/chatgpt/logout` on the runtime ([web.md](web.md)). After a sign-in nothing switches by itself: set `provider = "chatgpt"` here, pick *Use it for the chat* on the web, or `PUT /api/connections/llm {"provider": "chatgpt"}`. `[gui] provider = "chatgpt"` works the same way for the hands.
 
 What it covers: chat and vision (the hands read screenshots). The Codex backend has no image or video endpoints, so pictures and clips still want a key: an `[image]` or `[video]` slot below, or a chat provider whose host draws. `base_url` and `api_key` in a `chatgpt` slot are ignored, with a warning in the log.
 
@@ -123,7 +126,7 @@ On desktop, completing browser authorization saves the sign-in; the ChatGPT mode
 
 | `tool_mode` | What happens |
 |---|---|
-| `auto` (default) | The API's function calling. If the endpoint *rejects* the `tools` field (Ollama for a model without a tool template ("does not support tools"), vLLM started without a tool parser), nanoMuse logs one warning and describes the tools in the prompt for the rest of the run. |
+| `auto` (default) | The API's function calling. If the endpoint *rejects* the `tools` field (Ollama for a model without a tool template ("does not support tools"), vLLM started without a tool parser), Puck logs one warning and describes the tools in the prompt for the rest of the run. |
 | `native` | Always the function-calling API; a rejection is an error. |
 | `prompt` | Tools are described in the system prompt and calls are parsed from `<tool_call>` blocks. The only mode that works with endpoints that silently *ignore* `tools` (no error, the model just never calls anything); some "agent app" gateways do this. |
 
@@ -144,7 +147,7 @@ Ollama serves an OpenAI-compatible API at `http://localhost:11434/v1`; models wi
 | `gemma3:4b` | prompt, via the `auto` fallback | 5/5 | Ollama rejects `tools` for it; emits ```` ```tool_call ```` fences, which the prompt parser accepts |
 | DeepSeek V4.1 Flash (hosted) | native | 5/5 | 1–4 s per task |
 
-Small models bend the protocol in predictable ways, and nanoMuse meets them halfway rather than failing the task: a reply that is a bare or fenced JSON object naming one of the tools (with an arguments object) counts as a tool call in every mode; JSON strings may contain real newlines; `files.write` turns a one-line text with two or more spelled-out `\n` into lines (code, which has real newlines, is never touched). A quoted JSON object with other keys stays text.
+Small models bend the protocol in predictable ways, and Puck meets them halfway rather than failing the task: a reply that is a bare or fenced JSON object naming one of the tools (with an arguments object) counts as a tool call in every mode; JSON strings may contain real newlines; `files.write` turns a one-line text with two or more spelled-out `\n` into lines (code, which has real newlines, is never touched). A quoted JSON object with other keys stays text.
 
 Set `max_tokens` to what the model can produce in one turn (4096 is fine for these) and keep `agent.max_context_messages` modest: a local 8B model with an 8k context window fills up fast once tool results start coming back.
 
@@ -172,11 +175,28 @@ api_key  = "{{vault:VIDEO_API_KEY}}"
 
 The app layer sets the same slots: `PUT /api/connections/image` and `PUT /api/connections/video` take `provider` (a catalogue id, or `openai` / `openai_responses` with a `base_url`), `model` (empty: the catalogue's default), `base_url` and `api_key` (into the vault as `IMAGE_API_KEY` / `VIDEO_API_KEY`, or a `{{vault:NAME}}` reference kept as written; `""` removes it), write the `image` / `video` objects of `app-settings.json` with the same four keys, layered over this file like the rest, and answer the slot as set plus what it resolves to (`effective_provider`, `effective_model`, `effective_source`: `app`, `config`, `chat` or `cloud`); `GET /api/connections/image` and `/video` answer the same, and `GET /api/connections` carries both. All four empty clears the slot. A provider the catalogue lists without the capability is refused with 400 and the one sentence (`DeepSeek has no image models; Pictures need …`), as is the ChatGPT sign-in; a local server or a host the catalogue does not know passes, since it has what you installed. The web console's *Making pictures* and *Making clips* rows are these routes ([web.md](web.md)).
 
+## `[listen]` and `[speak]`
+
+What recognises speech and what reads aloud; both are off without a model. They are chosen on the page [Models](models.md#speech), and the file takes them too:
+
+```toml
+[listen]
+model    = "whisper-small"                # any service with /v1/audio/transcriptions
+base_url = "http://127.0.0.1:8000/v1"
+api_key  = ""                             # or "{{vault:NAME}}"
+
+[speak]
+model    = "piper"                        # any service with /v1/audio/speech that answers with WAV
+base_url = "http://127.0.0.1:8000/v1"
+voice    = ""                             # empty: the service's own choice
+speed    = 1.0
+```
+
 ## `[agent]`
 
 ```toml
 [agent]
-name                 = "nanoMuse"      # what the agent calls itself (the app's profile overrides this)
+name                 = "Puck"      # what the agent calls itself (the app's profile overrides this)
 max_steps            = 30              # tool calls per turn before it must wrap up
 # workspace          = "./workspace"   # the only directory the files tool can touch; default ./workspace if present here, else <data_dir>/workspace
 extra_roots          = []              # directories outside the workspace the files tool may read and write, e.g. ["~/Documents/notes"]; writable inside the sandbox too
@@ -192,11 +212,11 @@ On Windows, the runtime's `files` tool and hub file actions reject reserved devi
 (including `NUL.txt`) and path components ending in a dot or space. Choose another name
 instead of relying on Windows to rename it. Other platforms retain their own filename rules.
 
-With `language = "auto"` the system prompt names the reply language and tells the model to answer in it: the language of the client's screens when the client sends one with the message (the web console does, as `language` on `POST /api/threads/{id}/send`; a `task` over the hub may), else the language of the latest user message, detected by script. A generic "reply in the user's language" instruction turned out to be unreliable with some models; naming it works. A fixed `language` wins over both.
+With `language = "auto"` the system prompt names the reply language and tells the model to answer in it: the language of the client's screens when the client sends one with the message (the web console does, as `language` on `POST /api/threads/{id}/send`; a `task` over the hub may), else the language of the latest user message, detected by script and named in the note that goes along with it. A generic "reply in the user's language" instruction turned out to be unreliable with some models; naming it works. A fixed `language` wins over both.
 
 `max_context_images` is for the hands. A run on a screen appends a screenshot per step and the whole conversation goes up again on every step, so a dozen full-size pictures had passed the relay's body limit (413 `too_large`, 0.1.37). Only the newest four travel now, each downscaled to at most two megapixels; the older ones are replaced by a one-line note so the model still knows a screenshot was there. The desktop app's harness counts bytes rather than pictures (its adapter takes no count): the base64 of a request's pictures is held to 2 MiB, about the newest four to eight screenshots, the older ones replaced by a line the same way.
 
-`max_context_messages` trims older history at a user-message boundary when possible. If a single turn fills the window, or the only boundary left is the newest message, as in the turn after a long one, the runtime keeps the newest messages plus the complete tool exchange at the cutoff. This can exceed the configured message count by the messages needed to retain that exchange. The person's requests for the current turn and the one before it stay in view even when they fall outside the window, so a long turn does not forget what it was asked and "carry on" after one still means something, and the wrap-up at `max_steps` still sees the turn's work. Stored conversation history is unchanged.
+`max_context_messages` is the most of the history that goes along with a request. Up to it nothing is left out. Beyond it the beginning moves on by a quarter, from 80 messages to about 60, and stays there until 80 are full again, so that a provider can keep using what it has read. It begins with a message of the person's if one is near; otherwise, as in a long turn, with a complete tool exchange, which can take the count a little over the limit. `max_context_tokens` takes precedence when it is set: tool results are shortened first, then the beginning moves on in large steps as well. The person's requests for the current turn and the one before it stay in view even when they fall outside the window, so a long turn does not forget what it was asked and "carry on" after one still means something, and the wrap-up at `max_steps` still sees the turn's work. Stored conversation history is unchanged.
 
 At `max_steps`, the agent asks for a summary without tools. It saves the prompt and reply together only after the request succeeds. If you stop the summary or the request fails, the next turn still has the completed work without the instruction to stop using tools. The agent ignores any tool calls in the summary. If the model runs out of output tokens before it writes anything, it is asked once more with a larger output limit, within the task budget. A reply without text is saved as "(step limit reached)". The summary's usage is kept with the message and in the audit log, where the entry is marked `wrap_up`.
 
@@ -213,10 +233,10 @@ The account-wide sync switch is in *Data controls → Sync*. With sync on, this 
 
 ```toml
 [cloud]
-base_url = "https://cloud.nanomuse.cn"   # a relay you run yourself goes here
+base_url = "https://puck-server.invalid"   # a relay you run yourself goes here
 required = true
 sync = true
-models = true        # the account's models as a source; the console's "Use nanoMuse Cloud models"
+models = true        # the account's models as a source; the console's "Use Puck Server models"
 
 [hub]
 enabled = true
@@ -224,11 +244,13 @@ remote_control = true
 name = ""            # empty: the host name
 ```
 
+`[server] voice_url` (`NANOMUSE_VOICE_URL`) is where the [service for calls](self-hosting.md#calls) answers inside your own network, such as `http://voice:8791`. Empty (the default): no calls, and no app shows the button.
+
 `[server] share_url` (`NANOMUSE_SHARE_URL`) is the address your other devices reach this runtime at, for example `http://192.168.1.20:8787`. With it, a ChatGPT sign-in made on the runtime appears on them as the provider *ChatGPT (subscription)*. The runtime alone holds and refreshes the sign-in; the devices get a key that opens `/chatgpt/v1` and nothing else. Empty (the default) keeps the sign-in on the runtime.
 
-The same setting opens `/models/v1`, an OpenAI-compatible address with two models: `chat`, the chat model chosen in the app, and `background`, the one for goals, routines and the Feed (`PUT /api/models/roles`). When the chosen model does not answer, the one under `[llm]` in the config file does. Give a self-hosted relay this address as `UPSTREAM_BASE` and the vault's `MODEL_GATEWAY_KEY` as `UPSTREAM_KEY`, with `chat` as a menu model's `upstream`, and every device on the account's model follows the choice.
+The same setting opens `/models/v1`, an OpenAI-compatible address with two models: `chat`, the chat model chosen in the app, and `background`, the one for goals, routines and the Feed; both are chosen on the page [*Models*](models.md). When the chosen model does not answer, the one under `[llm]` in the config file does. Give a self-hosted relay this address as `UPSTREAM_BASE` and the vault's `MODEL_GATEWAY_KEY` as `UPSTREAM_KEY`, with `chat` as a menu model's `upstream`, and every device on the account's model follows the choice.
 
-`[cloud]` is the relay this runtime signs in to ([cloud.md](cloud.md)): `base_url` is its public address (your own relay's, after [self-hosting.md](self-hosting.md)); `required = false` lets the first run finish without an account, for a runtime that uses no relay at all; `sync` is the default of the account-wide *Data controls → Sync* switch, and the person's choice, once made, is what counts; `models = false` (the console's *Use nanoMuse Cloud models* switch, kept in app-settings) takes every model advertised by that relay out of the automatic order and the providers' listing while sign-in stays, so nothing spends the allowance but an explicit *Use nanoMuse Cloud this time*. The public relay offers distinct chat, GUI, picture and clip models. A self-hosted relay may advertise different capabilities. The account key itself is `NANOMUSE_CLOUD_KEY` in the vault.
+`[cloud]` is the relay this runtime signs in to ([cloud.md](cloud.md)): `base_url` is its public address (your own relay's, after [self-hosting.md](self-hosting.md)); `required = false` lets the first run finish without an account, for a runtime that uses no relay at all; `sync` is the default of the account-wide *Data controls → Sync* switch, and the person's choice, once made, is what counts; `models = false` (the console's *Use Puck Server models* switch, kept in app-settings) takes every model advertised by that relay out of the automatic order and the providers' listing while sign-in stays, so nothing spends the allowance but an explicit *Use Puck Server this time*. The public relay offers distinct chat, GUI, picture and clip models. A self-hosted relay may advertise different capabilities. The account key itself is `NANOMUSE_CLOUD_KEY` in the vault.
 
 `[hub]` is this computer as one of the account's devices ([hub.md](hub.md)): `enabled` joins the hub whenever the account is signed in; `remote_control = false` answers other devices with `info` and nothing else; `name` is what the other devices call this one (empty: the host name). `device_id` is per installation and written by the app.
 
@@ -236,8 +258,8 @@ The same setting opens `/models/v1`, an OpenAI-compatible address with two model
 
 ```toml
 [sentinel]
-mode               = "ask"           # ask | strict | auto
-always_ask_tools   = ["send_email", "shell"]
+mode               = "ask"           # strict: Cautious | ask: Balanced | auto: Independent
+always_ask_tools   = []              # sending, buying, deleting for good ask anyway
 always_allow_tools = []
 deny_tools         = []
 taint_tracking     = true
@@ -263,23 +285,33 @@ mode = "auto"                        # auto | bwrap | off
 
 On Linux with [bubblewrap](https://github.com/containers/bubblewrap) installed (`apt install bubblewrap`, `dnf install bubblewrap`), every `shell` and `python_execute` call runs in its own namespace: the workspace and `agent.extra_roots` are the only writable places, your home directory is not there, `/tmp` is private, and there is no network unless the call was assessed as needing it. `auto` uses it when it works here and says so in the log when it does not; `bwrap` insists (`nanomuse doctor` fails otherwise); `off` runs commands unboxed, with the scrubbed environment only. `share_read_only` lists directories the box may read (a CLI you want the agent to use: `["~/.nvm"]` for node and lark-cli), `share` those a tool must also write (its login: `["~/.lark-cli", "~/.local/share/lark-cli"]`); a shared directory under your home is visible at the same place under the box's home too, so a tool that looks in `$HOME` finds it. Details and what changes for the Sentinel in [sentinel.md → The sandbox](sentinel.md#the-sandbox).
 
+## `[network]`
+
+```toml
+[network]
+guard_commands = true                # keep commands out of the home network; not set: they reach it
+commands_may_reach = ["192.168.1.20:8123", "192.168.1.0/28", "[fd00::5]:443"]
+```
+
+Works in the container of `server/docker-compose.yml` only, and is read when it starts. With `guard_commands` the agent's commands, coding CLIs and connector programs reach the internet, but no private address, not the container's networks and not the machine it runs on. IPv6 is closed as a whole. `commands_may_reach` releases single addresses or networks, for all ports or for one or a range (`:8000-8100`), over TCP and UDP. Names are not taken, because what a name leads to can change: `nanomuse doctor` and *Settings → Safety* list such entries. The machine's own public address is found by `server/install.sh` and stands in `app.env` as `NANOMUSE_HOST_ADDRESSES`. What it covers and what it does not: [sentinel.md](sentinel.md#commands-and-the-home-network).
+
 ## `[memory]`
 
 ```toml
 [memory]
 enabled            = true
-max_inject         = 20        # memories injected into the system prompt per turn
+max_inject         = 20        # memories that go along with a message
 embeddings         = "auto"    # recall by meaning: auto | on | off
 embedding_model    = ""        # empty → the endpoint's default (see below)
-embedding_base_url = ""        # empty → the model's endpoint and key (llm.base_url / llm.api_key)
-embedding_api_key  = ""        # a key of its own, "{{vault:EMBEDDINGS_API_KEY}}" from the app
+embedding_base_url = ""        # empty → the model's endpoint and key; none when the model is a sign-in
+embedding_api_key  = ""        # the key for embedding_base_url, "{{vault:EMBEDDINGS_API_KEY}}" from the app
 ```
 
 Recall is by keyword (rare words weigh more, Chinese is matched by character pairs) and, with an embedding endpoint, by meaning too: every memory is embedded once (the vector is kept in `memory.db` next to a hash of the text, so a changed line is embedded again and a switch back to a model is free), the message is embedded per turn, and the memories closest in meaning are fused with the keyword ranking, so "写邮件给房东" recalls "the landlord is Bob Li" though they share no word. Any OpenAI-compatible `/embeddings` works: OpenAI (`text-embedding-3-small` is the default there and on most gateways), [Ollama](https://ollama.com) with an embedding model pulled (`ollama pull qwen3-embedding:0.6b`, the default on `:11434`, small, reads Chinese and English), OpenRouter (`openai/text-embedding-3-small`). DeepSeek has none, so with it point `embedding_base_url` somewhere that has (Ollama next to DeepSeek is the usual pairing) or leave recall by keyword.
 
 Editing the text of a memory or forgetting it removes its old vectors for all models. Searches in progress skip the old text. The next recall by meaning builds a new vector for an edited or restored memory. Approval notes stay out of this index.
 
-`auto` tries the endpoint once per start and falls back to keyword recall when the call fails, saying why in the log: one failed call, not one per turn; an endpoint that was unreachable is tried again after five minutes. `on` insists: recall still falls back, but the failure is a warning and `nanomuse doctor` fails on it. `off` never embeds. `embedding_api_key` empty means the model's own key on its own endpoint; set from the app it is a `{{vault:EMBEDDINGS_API_KEY}}` reference. The gateway headers in `llm.extra_headers` go to the model's endpoint only, not to another one named here. *Connections → Recall by meaning* in the app sets all of this and tests it; `nanomuse memory recall "…"` shows what would be recalled, with each memory's closeness.
+`auto` tries the endpoint once per start and falls back to keyword recall when the call fails, saying why in the log: one failed call, not one per turn; an endpoint that was unreachable is tried again after five minutes. `on` insists: recall still falls back, but the failure is a warning and `nanomuse doctor` fails on it. `off` never embeds. A key and an address go together: without `embedding_base_url` the model's address gets the model's key; with one, that server gets `embedding_api_key`, and the model's key only when it is the model's own server. A key in this file without an address is for the server of this file's `[llm]`. When the chat model is a sign-in (`chatgpt`, `gemini_oauth`), nothing is asked and recall stays by keyword until an address is set. The same holds for `[gui]`, `[image]` and `[video]`: a key is never sent to a server it was not given for. Set from the app, `embedding_api_key` is a `{{vault:EMBEDDINGS_API_KEY}}` reference. The gateway headers in `llm.extra_headers` go to the model's endpoint only, not to another one named here. *Connections → Recall by meaning* in the app sets all of this and tests it; `nanomuse memory recall "…"` shows what would be recalled, with each memory's closeness.
 
 ## `[skills]`
 
@@ -288,9 +320,10 @@ Editing the text of a memory or forgetting it removes its old vectors for all mo
 enabled  = true
 dir      = ""                        # your skills; empty → <data_dir>/skills
 disabled = ["inbox-triage"]          # built-in ones to leave out of the model's list
+on       = ["train-tickets"]         # built-in ones that are off until you want them
 ```
 
-A skill is a folder with a `SKILL.md` (YAML front matter with `name` and `description`, then the steps in Markdown) in the [Agent Skills](https://agentskills.io) format, so skills written for other agents work here. nanoMuse reads one more key, `channel`: which rung of the [ladder](gui.md#the-ladder) the skill works on: `api` (an MCP server or connector), `cli`, `web` (a fetch), `browser`, `gui` (the phone's screen; `app-only` is accepted) or `mixed`. A `gui` skill is marked *on the phone's screen* in the agent's index, so it knows the job needs the phone before it starts; `metadata.channel` works too for skills that must stay strictly in the shared format. Twelve are built in (`skill-creator`, `weekly-review`, `trip-plan`, `inbox-triage`, `compare-options`, `meeting-prep`; `phone-messages` for the phone's screen; five for Chinese services that need no screen: `feishu` through lark-cli, `tencent-meeting` through tmeet, `amap` through the 高德 MCP server, `kuaidi100` through the 快递100 server, and `train-tickets`, which searches through the 12306 server and books on the phone only when told to; [services.md](services.md) says which have been run where); a folder in `dir` with the same name as a built-in replaces it. The model gets the index (name and description of every enabled skill) in its system prompt and reads a skill's steps with the `skills` tool when a request fits; `/name` at the start of a chat message runs one directly. Saving or removing a skill from chat is a sensitive call: it asks first, whatever the Sentinel mode. Skills switched off in the app are remembered in `app-settings.json`; the list here and that one are merged. Inside the [sandbox](sentinel.md#the-sandbox) a skill's folder (its scripts and reference files) is visible read-only. See [the app → Skills](app.md#skills) and `nanomuse skills` in the [CLI](cli.md#skills).
+A skill is a folder with a `SKILL.md` (YAML front matter with `name` and `description`, then the steps in Markdown) in the [Agent Skills](https://agentskills.io) format, so skills written for other agents work here. Puck reads one more key, `channel`: which rung of the [ladder](gui.md#the-ladder) the skill works on: `api` (an MCP server or connector), `cli`, `web` (a fetch), `browser`, `gui` (the phone's screen; `app-only` is accepted) or `mixed`. A `gui` skill is marked *on the phone's screen* in the agent's index, so it knows the job needs the phone before it starts; `metadata.channel` works too for skills that must stay strictly in the shared format. Twelve are built in (`skill-creator`, `weekly-review`, `trip-plan`, `inbox-triage`, `compare-options`, `meeting-prep`; `phone-messages` for the phone's screen; five for Chinese services that need no screen, off until you switch them on: `feishu` through lark-cli, `tencent-meeting` through tmeet, `amap` through the 高德 MCP server, `kuaidi100` through the 快递100 server, and `train-tickets`, which searches through the 12306 server and books on the phone only when told to; [services.md](services.md) says which have been run where); a folder in `dir` with the same name as a built-in replaces it. The model gets the index (name and description of every enabled skill) in its system prompt and reads a skill's steps with the `skills` tool when a request fits; `/name` at the start of a chat message runs one directly. Saving or removing a skill from chat is a sensitive call: it asks first, whatever the Sentinel mode. Skills switched on or off in the app are remembered in `app-settings.json`; the lists here and those are merged. An installation from before 1.1.0 keeps on what it has used: the first start looks once at the audit log, the kept chats and the servers set up under `[[mcp.servers]]`. Inside the [sandbox](sentinel.md#the-sandbox) a skill's folder (its scripts and reference files) is visible read-only. See [the app → Skills](app.md#skills) and `nanomuse skills` in the [CLI](cli.md#skills).
 
 ## Connectors
 
@@ -316,7 +349,7 @@ address   = "{{vault:WORK_ADDRESS}}"
 password  = "{{vault:WORK_PASSWORD}}"
 ```
 
-Store the values with `nanomuse vault set EMAIL_ADDRESS` and `nanomuse vault set EMAIL_PASSWORD`. The web app stores further mailboxes under *Connections → Email → More mailboxes*. `read_emails` goes through all of them unless one is named, and `send_email` uses the first unless another is named; the approval card shows which. `read_emails` marks the conversation as tainted; `send_email` is in `always_ask_tools` by default.
+Store the values with `nanomuse vault set EMAIL_ADDRESS` and `nanomuse vault set EMAIL_PASSWORD`. The web app stores further mailboxes under *Connections → Email → More mailboxes*. `read_emails` goes through all of them unless one is named, and `send_email` uses the first unless another is named; the approval card shows which. `read_emails` marks the conversation as tainted; `send_email` asks each time, at every level.
 
 ### Calendar
 
@@ -348,7 +381,7 @@ password = "{{vault:CALENDAR_ICLOUD}}"   # an app-specific password
 
 With a `user`, `url` is the server of a calendar account. The tool then also has `add`, `change`, `delete` and `undo`; deleting asks first, and the state before each of the last changes is kept in the data directory so it can be brought back. An event changed elsewhere in the meantime is never overwritten. The start of a repeating event cannot be moved. The password goes to the configured host only, or to a sibling of it (`p42-caldav.icloud.com`), over the same scheme.
 
-The `calendar` tool reads (agenda, search, free time) and *drafts*: an event it proposes is written as `calendar/<date>-<title>.ics` in the workspace, and the app shows it as a card with an *Add to calendar* button. To a calendar given by link it never writes. Today's and tomorrow's events are in the system prompt; the Feed shows them under *Today*. `nanomuse calendar add NAME URL` does the same as the Connections screen.
+The `calendar` tool reads (agenda, search, free time) and *drafts*: an event it proposes is written as `calendar/<date>-<title>.ics` in the workspace, and the app shows it as a card with an *Add to calendar* button. To a calendar given by link it never writes. Today's and tomorrow's events go along with your message; the Feed shows them under *Today*. `nanomuse calendar add NAME URL` does the same as the Connections screen.
 
 ### Contacts
 
@@ -381,11 +414,11 @@ base_url = ""                    # searxng: your instance, e.g. "http://127.0.0.
 fallback = true                  # false: a failed search fails instead of going to DuckDuckGo
 ```
 
-You.com without a key goes to `api.you.com` and allows 100 searches a day per address, with no account; past that the search says so and DuckDuckGo answers once. With a key it goes to `ydc-index.io`, the keyed Search API with higher limits; the Sentinel shows whichever host the search really uses. Requests to You.com carry the user agent `youdotcom-integration/nano-muse-nanomuse`, at the vendor's request, so they can tell nanoMuse's traffic apart; nothing else is sent, and no other provider gets it.
+You.com without a key goes to `api.you.com` and allows 100 searches a day per address, with no account; past that the search says so and DuckDuckGo answers once. With a key it goes to `ydc-index.io`, the keyed Search API with higher limits; the Sentinel shows whichever host the search really uses. Requests to You.com carry the user agent `youdotcom-integration/nano-muse-nanomuse`, at the vendor's request, so they can tell Puck's traffic apart; nothing else is sent, and no other provider gets it.
 
 Parallel is reached through the `web_search` tool of its [Search MCP](https://docs.parallel.ai/integrations/mcp/search-mcp) at `search.parallel.ai`, one call per search with the query as both the objective and the one keyword query. Without a key it is free, in Parallel's Fast mode, at lower rate limits, with no account; a random session id, the same for every search until the runtime restarts, lets Parallel count that free use. A key from [platform.parallel.ai](https://platform.parallel.ai/) is sent as a Bearer token for higher limits. Each result's snippet is its excerpts joined on one line. When Parallel answers with an error (a tool error, a rate limit, a refused key, a reply with no results), the error is what the note or the failed search says.
 
-Keenable without a key goes to `api.keenable.ai/v1/search/public` and allows 1,000 searches an hour per address, with no account; past that the search says so and DuckDuckGo answers once. A key from [keenable.ai/console](https://keenable.ai/console) is sent as `X-API-Key` to `/v1/search` on the same host and lifts the hourly cap, so the Sentinel shows `api.keenable.ai` either way. Every request carries the header `X-Keenable-Title: nanoMuse`, which the keyless endpoint requires to name the calling app; besides it, only the query and the number of results are sent. Each result's snippet is the start of its page text on one line.
+Keenable without a key goes to `api.keenable.ai/v1/search/public` and allows 1,000 searches an hour per address, with no account; past that the search says so and DuckDuckGo answers once. A key from [keenable.ai/console](https://keenable.ai/console) is sent as `X-API-Key` to `/v1/search` on the same host and lifts the hourly cap, so the Sentinel shows `api.keenable.ai` either way. Every request carries the header `X-Keenable-Title: Puck`, which the keyless endpoint requires to name the calling app; besides it, only the query and the number of results are sent. Each result's snippet is the start of its page text on one line.
 
 Install WebRouter with `pip install 'nanomuse[webrouter]'`. It needs no key and reads none from the environment. Each search tries these services in order until one answers: Nimble (`sdk.nimbleway.com`), Tavily (`api.tavily.com`), You.com (`api.you.com`), Exa (`mcp.exa.ai`), Parallel (`search.parallel.ai`) and Keenable (`api.keenable.ai`). Each receives the query and the requested number of results. A note above the results names the service that answered.
 
@@ -404,6 +437,34 @@ The approval card lists every host that may receive the query. If another provid
 DuckDuckGo searches, including fallback searches, use only `html.duckduckgo.com`. If the DuckDuckGo engine is unavailable, the search stops. The `region` argument (`cn-zh`, `us-en`) goes to providers that support it. Tavily, Parallel, Keenable and WebRouter take none.
 
 The Sentinel treats a configured search service as a destination you chose. If the provider is not configured, [taint tracking](sentinel.md#taint-tracking) checks the fallback host against your allowlist. Opening a result with `web_fetch` is a separate action, which works as long as the address is the one the search gave.
+
+### Weather
+
+The `weather` tool gives the forecast for a town anywhere in the world and the official warnings where a free source has them. It needs no key and works without the iPhone, so also in a routine in the morning. It only looks something up and never asks.
+
+```toml
+[connectors.weather]
+enabled = true
+units = "auto"                   # auto | metric | imperial; auto is imperial where your screens are in American English
+forecast_url = "https://api.open-meteo.com"
+geocoding_url = "https://geocoding-api.open-meteo.com"
+warnings_de_url = "https://api.brightsky.dev"      # "" leaves the warnings for Germany out
+warnings_us_url = "https://api.weather.gov"        # "" leaves the warnings for the USA out
+```
+
+| Source | What for | Terms |
+| --- | --- | --- |
+| [Open-Meteo](https://open-meteo.com/en/terms) | Forecast, and the position of a town (names from [GeoNames](https://www.geonames.org/)) | Data under CC BY 4.0. The public service is for non-commercial use, below 10,000 calls a day. For commercial use enter a server of your own; Open-Meteo is open source |
+| [Bright Sky](https://brightsky.dev/) | Warnings of the [German Weather Service](https://www.dwd.de/EN/service/legal_notice/legal_notice.html) (DWD) | Free for every purpose, the DWD has to be named as the source; open source too |
+| [US National Weather Service](https://www.weather.gov/documentation/services-web-api) | Warnings for the USA, in English | Open data, free for every purpose |
+
+Each answer names its sources. For any other country it says that no warnings were looked up, and a warning service that does not answer is reported as such, not as "no warnings".
+
+**What goes out.** The name of the town and its middle, rounded to about a kilometre. Streets, house numbers and post codes are taken off first. A street whose name does not show that it is one, such as *Unter den Linden*, can go out when it is written before the town. A bare position is rounded to about ten kilometres. The services see the address of your server, as with any request; Open-Meteo says it keeps its logs for 90 days.
+
+**Without a town** the tool takes the one your iPhone was last in, and says from which day that is. Puck learns it only when it asks the iPhone where you are. It keeps the town, region and country in `weather-place.json` in the data directory, readable by Puck alone, never the address; where the iPhone names no town, the rounded position. Delete the file and it is forgotten.
+
+The language is the reply language, or else that of your screens: the lines come in English, German and Chinese, for other languages Puck translates them.
 
 ## `[triggers]`
 
@@ -428,13 +489,13 @@ Mail triggers need the [email connector](#email); event triggers need a [calenda
 ```toml
 [browser]
 enabled    = true      # pip install "nanomuse[browser]" && playwright install chromium
-backend    = "auto"    # auto | playwright | device; device: the phone's own WebView when a nanoMuse app is connected, Chromium otherwise
+backend    = "auto"    # auto | playwright | device; device: the phone's own WebView when a Puck app is connected, Chromium otherwise
 profile    = ""        # mobile | desktop | "" (mobile on the phone, desktop on a computer)
-headless   = true      # Playwright only
+headless   = true      # Playwright only; false: with a window, on a virtual screen where there is no desktop
 timeout_ms = 30000
 ```
 
-Logins made in Chromium live in `<workspace>/browser-profile/` and survive a restart; on the phone they live in the app's WebView. The two backends, the take-over, the logged-in `fetch` and what cannot log in inside a WebView: [browser.md](browser.md).
+Logins made in Chromium live in `<workspace>/browser-profile/` (on the server from `server/install.sh` in the data directory) and survive a restart; on the phone they live in the app's WebView. The two backends, the take-over, the logged-in `fetch` and what cannot log in inside a WebView: [browser.md](browser.md).
 
 ### Hands on this computer (`[hands]`)
 
@@ -502,9 +563,23 @@ public_source      = true         # only public content: its links may be opened
 [mcp.servers.tools.delete_event]
 risk               = "sensitive"
 reads_private_data = false
+[mcp.servers.tools.read_diary]
+only_when_asked    = true         # only in a run you started yourself in the chat
 ```
 
-`public_source = true` says that what a tool returns is public: news, a search, a catalogue. After private data was read, an address from its result can then be opened with `web_fetch` ([seen addresses](sentinel.md#seen-addresses)). Set it only for tools that do nothing but read public content, never for one that stores what the agent gives it. It is off unless set, for the server or for one tool, and `reads_private_data` wins over it.
+`public_source = true` says that what a tool returns is public: news, a search, a catalogue. After private data was read, an address from its result can then be opened with `web_fetch` ([seen addresses](sentinel.md#seen-addresses)). Set it only for tools that do nothing but read public content, never for one that stores what the agent gives it. The Feed [begins its look for new finds](app.md#feed-discovery) with these tools; every other tool that only reads counts as private there and closes the web for the rest of the round. Tools with `risk = "sensitive"` are not used. It is off unless set, for the server or for one tool, and `reads_private_data` wins over it.
+
+<a id="only-when-asked"></a>
+
+`only_when_asked = true` is for what is so personal that Puck should not look at it by itself. It can be set for a server or for one tool (a tool's own value wins), in `config.toml` or with *Only when I ask for it in the chat* when you add a server in the app. Then:
+
+- The tool exists only in a run you started with a message in the chat. Goals, routines, reminders, triggers, Feed rounds and tasks from another device do not see it, and a direct call there is refused.
+- From the question that led to its first use on, the conversation stays where it is. Nothing of it goes by itself into the memory, your interests, ideas, the Feed or check-ins, and a routine that runs in the same chat does not see that part. This part ends by itself: after 60 minutes without a message of yours or a reply to you, your next message begins an ordinary part, and Puck learns from the chat again. A routine in between does not end it, and a restart does not either.
+- Once the part is over, Puck no longer has it: the model gets a note in its place and not a word of what it said. You still see it in the chat. When you ask about it again, Puck uses the tool again, and a new such part begins.
+- When the agent wants to remember something from that conversation, to save a skill, a goal, a routine, a contact or a post, to write to a connected service, or to hand work to another device or a coding agent, you are asked each time a task does so, at every level.
+- It includes `reads_private_data` and switches `public_source` off. The server is not shared with your other devices, and with the setting on the whole server its resources are not offered for the Feed's reviews.
+
+The chat itself is kept and synced like any other. Files the agent writes into the workspace and commands it runs are not covered by the question above; the rules for private data hold for them ([taint tracking](sentinel.md#taint-tracking)). A phone or desktop app that works without your server does not know the mark. In `nanomuse chat` in the terminal there is no pause: the part lasts until `/reset`.
 
 `egress` left out is read from the address: a `url` on another host sends every argument of a call there, so it counts as egress to that host (taint tracking asks before a call that follows private data, unless the host is on `egress_allowlist`); a `command` or a loopback address does not. Set `egress` to say otherwise. The approval card and the audit log name the tool and the shape of its arguments (a string's length, a list's length, an object's keys), never their values.
 
@@ -512,7 +587,7 @@ reads_private_data = false
 
 A `url` server can take fixed request headers through `headers`. Streamable HTTP and the SSE fallback send them only to the configured scheme, host and port. Leave `Accept`, `Content-Type`, `Last-Event-ID`, `MCP-Protocol-Version` and `MCP-Session-Id` to the transport. A command takes its keys through `env`, for example `env = { AMAP_MAPS_API_KEY = "{{vault:AMAP_KEY}}" }`. Both resolve vault references when connecting. Changing the headers can switch accounts, so select the resources to follow again in Feed.
 
-If the installed Python `mcp` package cannot restrict where headers go, nanoMuse skips that server and asks you to upgrade `mcp`. Servers without headers still work. `nanomuse config show` lists the header names and masks each value unless it is just a vault reference. Removing or replacing a saved server closes its old session, including one restored at startup.
+If the installed Python `mcp` package cannot restrict where headers go, Puck skips that server and asks you to upgrade `mcp`. Servers without headers still work. `nanomuse config show` lists the header names and masks each value unless it is just a vault reference. Removing or replacing a saved server closes its old session, including one restored at startup.
 
 On the Connections page, enter the URL and choose *Add request header*. Enter a value or a single vault reference, optionally preceded by `Bearer`, `Basic` or `Token` and a space. The app stores typed values in the vault under `MCP_<SERVER>_HEADER_<KEY>` for headers and `MCP_<SERVER>_<KEY>` for environment variables (for example `MCP_AMAP_AMAP_MAPS_API_KEY`). A number is appended if a name is already taken. `app-settings.json` keeps references. Removing the server deletes only the entries it created. A reference you enter yourself stays as typed. A plain value in `config.toml` still works, and the Connections page marks it so you can move it.
 
@@ -535,7 +610,7 @@ update_check     = true          # Settings → About says when a newer release 
 start_grace      = 4             # seconds the services may take before the app answers anyway
 ```
 
-`update_check` asks the download mirror's index (`nanomuse.cn/dl/index.json`) and, when that does
+`update_check` asks the download mirror's index (`releases/latest/download/index.json`) and, when that does
 not answer, `api.github.com`, for the latest release once a day (sooner on *Check now*; a check
 that failed, as when the runtime came up before its network, is tried again after an hour) and shows
 the version under *Settings → About* with a link to the release page; nothing is downloaded and
@@ -554,6 +629,7 @@ but metered or unknown networks wait for a manual download. See [desktop.md](des
 | `memory.db`, `goals.db` | SQLite |
 | `vault.enc`, `vault.key` | encrypted secrets and the key (or `NANOMUSE_VAULT_KEY`) |
 | `audit.jsonl` | append-only audit log |
+| `usage.jsonl` | tokens and times of each model call, numbers only, at most 4 MB (`nanomuse usage`) |
 | `approvals.json` | permissions you granted for 24 hours or always (tool + target, scope, expiry) |
 | `app-settings.json` | what was changed in the app's Connections screen, layered over `config.toml` (no secrets, only `{{vault:NAME}}` references) |
 | `chatgpt.json` | the ChatGPT sign-in's tokens (mode 0600; `nanomuse chatgpt logout` removes it) |

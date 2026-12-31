@@ -7,10 +7,8 @@ nanoMuse iOS includes an optional, clean-room **iPhone Hands (Experimental)** pr
 ## Safety Boundaries
 
 - **Opt-in only**: Disabled by default (`Settings -> Hands -> iPhone Hands (Experimental)`). When disabled, the `iphone_hands` tool is not exposed to the model.
-- **Protected actions** require explicit confirmation in interactive modes.
-  In Unattended mode a payment, order, deletion or uncertain WeChat control
-  stops without a prompt. Verified navigation, search and ordinary text input
-  in a local turn can proceed. A lost response never triggers an automatic
+- **Protected actions** ask first, each time: a payment, an order, a deletion, an uncertain WeChat
+  control. A lost response never triggers an automatic
   repeat of a potentially completed tap.
 
 ## Quick Setup for Internal Testing

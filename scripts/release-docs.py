@@ -33,6 +33,7 @@ in between; CONTRIBUTING.md has the whole recipe.
 from __future__ import annotations
 
 import glob
+import json
 import re
 import sys
 from pathlib import Path
@@ -125,7 +126,11 @@ def add_roadmap_row(text: str, version: str, codename: str, line: str) -> str:
 
 
 def version_code() -> str:
-    """The Android ``VERSION_CODE`` as ``scripts/rebrand.py`` carries it after the bump."""
+    """The Android ``VERSION_CODE`` as ``scripts/rebrand.py`` carries it after the bump: a
+    number in nanoMuse, made from the build number in Puck."""
+    source = Path("nanomuse/version.json")
+    if source.is_file():
+        return str(1000 + json.loads(source.read_text("utf-8"))["build"])
     m = re.search(r"^VERSION_CODE = (\d+)$", Path("scripts/rebrand.py").read_text("utf-8"), re.M)
     if not m:
         raise SystemExit("scripts/rebrand.py: no VERSION_CODE line")

@@ -26,6 +26,11 @@ test('a connector tool that sends is asked about, a draft is not', () => {
   assert.equal(outgoingText({ an: 'a@b.c', cc: '', text: 'Hallo' }), 'an: a@b.c\ntext: Hallo')
 })
 
+test('at a service signed in to, all but reading is asked about', () => {
+  for (const name of ['mcp__github__create_issue', 'mcp__github__get_or_create_page', 'mcp__github-2__add_comment', 'mcp__github__mystery']) assert.ok(sendsInTheirName(name), name)
+  for (const name of ['mcp__github__list_issues', 'mcp__notion__notion-get-comments', 'mcp__opentodo__create_task']) assert.ok(!sendsInTheirName(name), name)
+})
+
 test('plain http only inside the home network', () => {
   for (const url of ['http://192.168.1.20:8791/mcp', 'http://10.0.0.1/', 'http://172.20.1.1/']) assert.ok(privateHttp(url), url)
   for (const url of ['http://example.com/', 'http://8.8.8.8/', 'http://172.32.0.1/', 'http://192.168.1.1.evil.com/', 'https://10.0.0.1/', 'x']) assert.ok(!privateHttp(url), url)
@@ -111,4 +116,10 @@ test('the rooms are read when the stamp moves, and forgotten with the account', 
   await plan('')
   assert.equal(rooms.serverRooms, undefined)
   assert.ok(shown > 2)
+})
+
+test('the plan names how often Puck asks, for every device', () => {
+  assert.equal(parseServerPlan('{"goals":[],"safety_level":"independent"}').safetyLevel, 'independent')
+  assert.equal(parseServerPlan('{"goals":[],"safety_level":"unattended"}').safetyLevel, undefined)
+  assert.equal(parseServerPlan('{"goals":[]}').safetyLevel, undefined)
 })

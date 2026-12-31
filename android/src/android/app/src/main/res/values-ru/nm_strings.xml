@@ -1583,4 +1583,14 @@
     <string name="nm_storage_clear_chats">Удаление файлов выбранных чатов нельзя отменить. Сообщения и вставленный текст сохранятся, как и медиафайлы, которые используются в других чатах или чью принадлежность не удалось определить.</string>
     <string name="nm_storage_delete_failed">Не удалось удалить некоторые объекты. Проверьте список и повторите попытку.</string>
     <string name="nm_storage_read_failed">Не удалось прочитать эту папку.</string>
+    <string name="nm_open_address_title">Открыть этот адрес?</string>
+    <string name="nm_open_address_open">Открыть</string>
+    <string name="nm_open_address_no_app">На этом телефоне нет приложения, которое открывает этот адрес.</string>
+    <string name="nm_own_page_old_webview">Эта страница работает без своих скриптов: нет уверенности, что они останутся на этом телефоне. Нужен Android System WebView 152 или новее.</string>
+    <string name="nm_picture">Изображение</string>
+    <string name="nm_picture_load">Загрузить изображение с %1$s</string>
+    <string name="nm_picture_load_named">Загрузить изображение: %1$s, с %2$s</string>
+    <string name="nm_picture_loading">Изображение загружается: %1$s</string>
+    <string name="nm_picture_loaded">Изображение загружено: %1$s</string>
+    <string name="nm_picture_failed">Не удалось загрузить изображение.</string>
 </resources>

@@ -1,0 +1,57 @@
+# On top of server/docker-compose.yml: a throwaway Vaultwarden, and a stand-in for the app.
+services:
+  app:
+    image: puck-tresor
+    pull_policy: never
+    entrypoint: ["sleep", "infinity"]
+    command: !reset null
+    ports: !reset []
+    volumes: !reset []
+    init: true
+  tresor:
+    pull_policy: never
+    volumes: ["./tresor/guard:/run/tresor:ro,z"]
+  vaultwarden:
+    image: vaultwarden/server:1.38.0
+    profiles: [tresor]
+    environment:
+      ROCKET_PORT: "443"
+      ROCKET_TLS: '{certs="/tls/cert.pem",key="/tls/key.pem"}'
+    tmpfs: [/data]
+    volumes: ["./tls:/tls:ro,z"]
+    ports: ["127.0.0.1::443"]
+    networks: [tresor-outside]
+  # only for the test that signs in: Puck in its real image, and a shop. The addresses look
+  # public, as Puck's browser opens no others; the network leads nowhere
+  shop:
+    image: puck-tresor
+    pull_policy: never
+    profiles: [fill]
+    user: "0:0"
+    entrypoint: ["python", "/live/shop.py"]
+    command: !reset null
+    init: true
+    volumes: ["./tls:/tls:ro,z", "./live:/live:ro,z"]
+    networks:
+      shops:
+        aliases: [www.shop.com, www.sh0p.com, www.thief.net]
+  puck:
+    image: "${PUCK_IMAGE:-puck-app}"
+    pull_policy: never
+    profiles: [fill]
+    user: "0:0"
+    entrypoint: ["tini", "--", "python", "-I", "-u", "-B", "/live/fill.py"]
+    command: !reset null
+    environment:
+      NANOMUSE_RUN_AS: muse
+      NANOMUSE_LLM_BASE_URL: http://127.0.0.1:9/v1
+      NANOMUSE_LLM_API_KEY: none
+    volumes: ["./tresor/guard:/run/tresor:ro,z", "./live:/live:ro,z"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, KILL]
+    networks: [tresor-inside, shops]
+networks:
+  shops:
+    internal: true
+    ipam: {config: [{subnet: 11.77.13.0/24}]}

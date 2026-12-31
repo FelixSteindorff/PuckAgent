@@ -44,39 +44,3 @@ struct NanoMuseApprovalGrantTarget: Hashable, Sendable {
         }
     }
 }
-
-struct NanoMuseApprovalSessionGrants {
-    struct Key: Hashable {
-        let sessionId: String
-        let deviceId: String
-        let risk: String
-        let target: String
-    }
-
-    private var values: Set<Key> = []
-
-    func allows(_ key: Key) -> Bool {
-        values.contains(key)
-    }
-
-    mutating func insert(_ key: Key) {
-        values.insert(key)
-    }
-
-    mutating func reset(for sessionId: String) {
-        values = values.filter { $0.sessionId != sessionId }
-    }
-
-    mutating func resetAll() {
-        values.removeAll()
-    }
-}
-
-func nanoMuseCanRememberApproval(
-    target: NanoMuseApprovalGrantTarget?,
-    wireRisk: String,
-    scheduled: Bool
-) -> Bool {
-    guard target != nil, !scheduled else { return false }
-    return !["money", "payment", "pay"].contains(wireRisk.lowercased())
-}

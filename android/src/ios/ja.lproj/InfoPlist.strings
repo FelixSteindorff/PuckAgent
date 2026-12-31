@@ -13,14 +13,14 @@
 "NSHealthUpdateUsageDescription" = "Puck はAIエージェントが歩数、体重、水分摂取量などの健康データを記録できるようにヘルスケアの書き込みアクセスを使用します。";
 "NSContactsUsageDescription" = "Puck はAIエージェントが連絡先を検索、閲覧、管理できるように連絡先へのアクセスを使用します。";
 "NSAppleMusicUsageDescription" = "Puck はAIエージェントがミュージックライブラリを検索し、再生を操作できるようにメディアライブラリへのアクセスを使用します。";
-"NSMicrophoneUsageDescription" = "Puck はチャットでの音声テキスト入力のためにマイクへのアクセスが必要です。";
+"NSMicrophoneUsageDescription" = "Puck は、話している間のボイスメッセージの録音、Puck との通話、チャットでの音声テキスト入力にマイクを使います。";
 "NSSpeechRecognitionUsageDescription" = "Puck は音声をテキストメッセージに変換するために音声認識を使用します。";
 "NSHomeKitUsageDescription" = "Puck はAIエージェントがスマートホームアクセサリを操作・制御できるようにHomeKitへのアクセスを使用します。";
 "NSAlarmKitUsageDescription" = "Puck はAIエージェントがアラームやタイマーを設定できるようにAlarmKitを使用します。";
-"NSLocalNetworkUsageDescription" = "Puck はデバッグサーバーのため、また AI エージェントがあなたのネットワーク上のサービスにアクセスできるようにローカルネットワークを使用します。"; /* Puck: the app has no VM; the sentence matches Info.plist */
+"NSLocalNetworkUsageDescription" = "Puck は Puck との通話、デバッグサーバーのため、また AI エージェントがあなたのネットワーク上のサービスにアクセスできるようにローカルネットワークを使用します。"; /* Puck: the app has no VM; the sentence matches Info.plist */
 
 /* Puck: the keys Info.plist declares but this file lacked, so the prompt is in the person's language */
 "NFCReaderUsageDescription" = "Puck は NFC を使用し、AI エージェントがあなたに代わって NFC タグを読み書きできるようにします。";
 "NSBluetoothAlwaysUsageDescription" = "Puck は Bluetooth を使用し、AI エージェントがあなたに代わって近くの BLE デバイスを検索・接続・通信できるようにします。";
 "NSBluetoothPeripheralUsageDescription" = "Puck は Bluetooth を使用し、AI エージェントがあなたに代わって近くの BLE デバイスを検索・接続・通信できるようにします。";
-"NSFaceIDUsageDescription" = "Puck は Face ID を使用してロックされたチャットセッションを保護し、あなただけが内容を見られるようにします。";
+"NSFaceIDUsageDescription" = "Puck は Face ID を使用して、保存済みのログイン情報の承認とロックされたチャットセッションの閲覧をあなただけが行えるようにします。";

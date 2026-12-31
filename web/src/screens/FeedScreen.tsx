@@ -4,6 +4,7 @@ import {
   CalendarClock,
   CalendarDays,
   FileText,
+  Heart,
   Info,
   Loader2,
   Mail,
@@ -17,6 +18,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { ConnectedContextSettings } from "../components/ConnectedContextSettings";
+import { FeedDiscovery, feedPace, useReadingPlace } from "../components/FeedDiscovery";
 import { PublicWatchSettings } from "../components/PublicWatchSettings";
 import { LoadError } from "../components/LoadError";
 import { Markdown } from "../components/Markdown";
@@ -55,7 +57,7 @@ function useFeedRequest<T>(request: () => Promise<T>, version: string) {
 
 function FeedRequestError({ label, request }: { label: string; request: { error: string | null; retry: () => void } }) {
   if (!request.error) return null;
-  return <div role="alert" aria-label={label}><LoadError message={request.error} onRetry={request.retry} /></div>;
+  return <div role="group" aria-label={label}><LoadError message={request.error} onRetry={request.retry} /></div>;
 }
 
 /**
@@ -193,18 +195,47 @@ function AccountFeed() {
     } catch (e) { toast((e as Error).message); }
   };
   // known by its words: the id of a post differs between the devices
+  const sameWords = (saved: Pick<FeedPost, "title" | "body">, post: Pick<FeedPost, "title" | "body">) =>
+    saved.title === post.title.trim().slice(0, 200) && saved.body === post.body.trim().slice(0, 8000);
   const savedAs = (post: Pick<FeedPost, "title" | "body">) =>
-    state.rooms?.posts.find((p) => p.title === post.title.trim().slice(0, 200) && p.body === post.body.trim().slice(0, 8000))?.id;
+    state.rooms?.posts.find((p) => sameWords(p, post))?.id;
+  /** The button changes at once and goes back when the server did not take it. */
+  const like = async (post: FeedPost) => {
+    const on = !post.liked;
+    const show = (from: boolean, to: boolean) =>
+      setPosts((old) => old && { ...old, posts: old.posts.map((p) => (p.id === post.id && !!p.liked === from ? { ...p, liked: to } : p)) });
+    show(!on, on);
+    try {
+      await api.likeFeedPost(post.id, on);
+    } catch (e) {
+      show(on, !on);
+      toast((e as Error).message);
+    }
+  };
+  // what the person removed had the focus: it goes to the next post, not to the top of the page
+  const page = useRef<HTMLDivElement>(null);
+  const savedList = useRef<HTMLDivElement>(null);
+  const [focusNext, setFocusNext] = useState<{ list: "page" | "saved"; at: number } | null>(null);
+  useEffect(() => {
+    if (!focusNext) return;
+    const root = focusNext.list === "page" ? page.current : savedList.current;
+    const cards = root?.querySelectorAll<HTMLElement>("[data-post]");
+    (cards?.[Math.min(focusNext.at, cards.length - 1)] ?? root)?.focus();
+    setFocusNext(null);
+  }, [focusNext]);
   const save = async (post: Pick<FeedPost, "title" | "body" | "area" | "ts">) => {
     const id = savedAs(post);
     const on = id === undefined;
     try {
       await changeRooms(on ? { op: "post_save", title: post.title, body: post.body, area: post.area, ts: post.ts, on } : { op: "post_save", id, on });
       toast(on ? "Saved" : "Removed from the saved posts");
+      return true;
     } catch (e) {
       toast((e as Error).message);
+      return false;
     }
   };
+  const { scroller, onScroll } = useReadingPlace(posts);
   const noPosts = posts !== null && posts.posts.length === 0;
 
   return (
@@ -223,8 +254,11 @@ function AccountFeed() {
         }
       />
 
-      <div className="flex-1 overflow-y-auto px-3.5 pb-7">
+      <div ref={scroller} onScroll={onScroll} className="flex-1 overflow-y-auto px-3.5 pb-7 [overflow-anchor:none]">
+        <div ref={page} tabIndex={-1} className="outline-none">
         <FeedRequestError label={t("Feed")} request={postsRequest} />
+        {posts?.discovery && <FeedDiscovery view={posts.discovery} posts={posts.posts}
+          onChange={(discovery) => setPosts((old) => old && { ...old, discovery })} />}
         {followups.map((item) => <FollowupCard key={item.id} item={item} onReview={() => review(item)} onHide={(choice) => hide(item.id, choice)} />)}
         {waiting && <FollowupCard key={waiting.id} item={waiting} onReview={() => review(waiting)} onHide={(choice) => hide(waiting.id, choice)} />}
         {/* Muse's feed: a day heading, white cards; the first card explains what drives it */}
@@ -277,7 +311,7 @@ function AccountFeed() {
             )}
             {list.map((p) => (
               <PostCard key={p.id} post={p} onDiscuss={() => discuss(p)} onInfo={() => setInfoPost(p)} onHandled={() => void handlePreparation(p)}
-                saved={savedAs(p) !== undefined} onSave={() => void save(p)} />
+                saved={savedAs(p) !== undefined} onSave={() => void save(p)} onLike={() => void like(p)} />
             ))}
           </section>
         ))}
@@ -319,6 +353,7 @@ function AccountFeed() {
           </section>
         ))}
         </div>
+        </div>
       </div>
 
       <FeedSettingsSheet
@@ -330,18 +365,24 @@ function AccountFeed() {
         onWriteNow={(saved) => void writeNow(saved)}
       />
       <Sheet open={savedOpen} onClose={() => setSavedOpen(false)} title={t("Saved posts")}>
-        <div className="space-y-3 px-1 pb-2">
+        <div ref={savedList} tabIndex={-1} className="space-y-3 px-1 pb-2 outline-none">
           {!state.rooms?.posts.length && <p className="text-[14px] text-muted">{t("Save a post and it stays here, on every device.")}</p>}
-          {(state.rooms?.posts ?? []).map((p) => (
-            <article key={p.id} aria-label={p.title} className="rounded-[18px] bg-surface-2/60 px-3.5 py-3">
+          {(state.rooms?.posts ?? []).map((p, at) => {
+            // the like belongs to the post in the Feed; a copy whose post is gone has none
+            const original = posts?.posts.find((x) => sameWords(p, x));
+            return (
+            <article key={p.id} data-post tabIndex={-1} aria-label={p.title} className="rounded-[18px] bg-surface-2/60 px-3.5 py-3">
               <h3 className="text-[16px] font-semibold leading-[22px]">{p.title}</h3>
-              <div className="md mt-1 text-[15px] leading-[22px]"><Markdown text={p.body} /></div>
-              <div className="mt-2 flex flex-wrap gap-2 text-[13.5px] font-medium">
+              <div className="md mt-1 text-[15px] leading-[22px]"><Markdown text={p.body} pictures={p.pictures ?? original?.pictures} /></div>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-[13.5px] font-medium">
                 <button type="button" onClick={() => { setSavedOpen(false); discuss({ ...p, prompt: "" }); }} className="rounded-full bg-surface px-3.5 py-1.5">{t("Discuss")}</button>
-                <button type="button" onClick={() => void save(p)} className="rounded-full px-3.5 py-1.5 text-muted">{t("Remove")}</button>
+                {original && <LikeButton title={p.title} liked={!!original.liked} onLike={() => void like(original)} />}
+                <button type="button" aria-label={t("Remove: {name}", { name: p.title })} className="rounded-full px-3.5 py-1.5 text-muted"
+                  onClick={() => void save(p).then((ok) => { if (ok) setFocusNext({ list: "saved", at }); })}>{t("Remove")}</button>
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       </Sheet>
       {/* a result from another device whose chat is not here: the text itself */}
@@ -349,7 +390,7 @@ function AccountFeed() {
         {readItem && (
           <div className="space-y-3 px-1 pb-2">
             {readItem.device_name && <div className="text-[13px] text-muted">{t("From {device}", { device: readItem.device_name })}</div>}
-            <div className="md text-[15px] leading-[22px]"><Markdown text={readItem.text} /></div>
+            <div className="md text-[15px] leading-[22px]"><Markdown text={readItem.text} pictures={readItem.pictures} /></div>
           </div>
         )}
       </Sheet>
@@ -362,10 +403,12 @@ function AccountFeed() {
               type="button"
               onClick={async () => {
                 const id = infoPost.id;
+                const at = postDays.flatMap(([, list]) => list).findIndex((x) => x.id === id);
                 setInfoPost(null);
                 try {
                   await api.deleteFeedPost(id);
                   setPosts((d) => (d ? { ...d, posts: d.posts.filter((x) => x.id !== id) } : d));
+                  setFocusNext({ list: "page", at });
                 } catch (e) {
                   toast((e as Error).message);
                 }
@@ -427,6 +470,7 @@ function FeedCard({ children, className }: { children: ReactNode; className?: st
 }
 
 const AREA_EMOJI: Record<string, string> = {
+  day: "☀️",
   planning: "🗓️",
   research: "🔍",
   goals: "🎯",
@@ -441,6 +485,8 @@ const AREA_EMOJI: Record<string, string> = {
 
 function areaLabel(area: string): string {
   switch (area) {
+    case "day":
+      return t("Your day");
     case "planning":
       return t("Planning");
     case "research":
@@ -466,22 +512,34 @@ function areaLabel(area: string): string {
   }
 }
 
-/** Muse's post: an emoji tile, the title, the body, a footer of discuss · info. */
-function PostCard({ post, saved, onSave, onDiscuss, onInfo, onHandled }: {
-  post: FeedPost; saved: boolean; onSave: () => void; onDiscuss: () => void; onInfo: () => void; onHandled: () => void;
+/** The heart: its name stays, its state is the pressed one. */
+function LikeButton({ title, liked, onLike }: { title: string; liked: boolean; onLike: () => void }) {
+  const t = useT();
+  return (
+    <button type="button" onClick={onLike} aria-pressed={liked} aria-label={t("Like: {title}", { title })}
+      className={cx("rounded-full p-2 hover:bg-surface-2", liked && "text-rose-600 dark:text-rose-300")}>
+      <Heart size={22} strokeWidth={1.8} fill={liked ? "currentColor" : "none"} />
+    </button>
+  );
+}
+
+/** Muse's post: an emoji tile, the title, the body, a footer of discuss · like · save · info. */
+function PostCard({ post, saved, onSave, onLike, onDiscuss, onInfo, onHandled }: {
+  post: FeedPost; saved: boolean; onSave: () => void; onLike: () => void; onDiscuss: () => void; onInfo: () => void; onHandled: () => void;
 }) {
   const t = useT();
   return (
     <FeedCard>
-      <article aria-label={post.title} className="pl-3.5 pr-2.5 pt-3.5 pb-1.5">
+      <article data-post tabIndex={-1} aria-label={post.area === "day" ? `${areaLabel("day")}: ${post.title}` : post.title} className="pl-3.5 pr-2.5 pt-3.5 pb-1.5">
         <div className="flex items-start gap-3">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-[22px] leading-none">{AREA_EMOJI[post.area] ?? "📝"}</div>
           <div className="min-w-0 flex-1">
+            {post.area === "day" && <p className="text-[12.5px] font-semibold text-accent">{areaLabel("day")}</p>}
             <h3 className="text-[16px] font-semibold leading-[22px]">{post.title}</h3>
             {post.device_name && <p className="mt-0.5 text-[12.5px] text-muted">{t("From {device}", { device: post.device_name })}</p>}
             {post.why_now && <p className="mt-1 text-sm text-muted">{post.why_now}</p>}
             <div className="md mt-1 text-[15px] leading-[22px] text-fg/85">
-              <Markdown text={post.body} />
+              <Markdown text={post.body} pictures={post.pictures} />
             </div>
             {post.sources && post.sources.length > 0 && (
               <details className="mt-2 text-sm text-muted">
@@ -501,10 +559,12 @@ function PostCard({ post, saved, onSave, onDiscuss, onInfo, onHandled }: {
             <MessageCircle size={22} strokeWidth={1.8} /> {post.form === "draft" ? t("Edit draft") : post.form ? t("Prepare a follow-up") : t("Discuss")}
           </button>
           {post.form && <button type="button" onClick={onHandled} className="rounded-full px-2 py-2 text-sm text-muted hover:bg-surface-2">{t("Already handled")}</button>}
-          <button type="button" onClick={onSave} aria-pressed={saved} aria-label={t("Save: {title}", { title: post.title })} className={cx("ml-auto rounded-full p-2 hover:bg-surface-2", saved && "text-waiting-ink")}>
+          <span className="ml-auto" />
+          <LikeButton title={post.title} liked={!!post.liked} onLike={onLike} />
+          <button type="button" onClick={onSave} aria-pressed={saved} aria-label={t("Save: {title}", { title: post.title })} className={cx("rounded-full p-2 hover:bg-surface-2", saved && "text-waiting-ink")}>
             <Bookmark size={22} strokeWidth={1.8} fill={saved ? "currentColor" : "none"} />
           </button>
-          <button type="button" onClick={onInfo} aria-label={t("About this post")} className="rounded-full p-2 hover:bg-surface-2">
+          <button type="button" onClick={onInfo} aria-label={t("About this post: {title}", { title: post.title })} className="rounded-full p-2 hover:bg-surface-2">
             <Info size={22} strokeWidth={1.8} />
           </button>
         </div>
@@ -600,7 +660,7 @@ function FeedSettingsSheet({
     }
   };
   // the daily routine is saved as it is switched or moved — a setting, not part of the sentence
-  const routine = async (body: { daily?: boolean; time?: string; followups?: boolean; followup_push?: boolean; chat_followups?: boolean; on_change?: boolean }) => {
+  const routine = async (body: { daily?: boolean; time?: string; followups?: boolean; followup_push?: boolean; chat_followups?: boolean; on_change?: boolean; discover?: boolean }) => {
     try {
       onChange(await api.setFeedInstructions({ ...body, revision: data?.revision }));
     } catch (e) {
@@ -635,9 +695,14 @@ function FeedSettingsSheet({
               hint={t("On devices with notifications enabled, once a day at most between 09:00 and 20:00 server time.")}
               checked={data?.followup_push === true} disabled={!data}
               onChange={(v) => void routine({ followup_push: v })} />}
+          {data?.discover !== undefined &&
+            <Toggle label={t("Look for new finds by itself")}
+              hint={`${t("On the web and in the sources you connected, about what interests you.")} ${feedPace(state.profile?.proactivity ?? "default")}`}
+              checked={data.discover} onChange={(v) => void routine({ discover: v })} />}
           <Toggle
-            label={t("Write it every day")}
-            hint={data?.daily === false ? undefined : t("Daily at {time}", { time: data?.time ?? "08:00" })}
+            label={t("A post about my day")}
+            hint={state.profile?.proactivity === "off" ? t("Not while proactivity is off.")
+              : data?.daily === false ? undefined : t("Daily at {time}, when there is something to say.", { time: data?.time ?? "08:00" })}
             checked={data?.daily !== false}
             onChange={(v) => void routine({ daily: v })}
             disabled={!data}

@@ -1,51 +1,65 @@
-import { ChevronDown, ChevronUp, Copy, ExternalLink, KeyRound, LogIn, Share2, Sparkles, Star, Users, X } from "lucide-react";
+import { ChevronDown, ChevronUp, ExternalLink, KeyRound, LogIn, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
-import { getLocale, num, useT } from "../i18n";
+import { getLocale, useT } from "../i18n";
 import { useStore } from "../store";
 import { coversLine, OWN_KEY_DOCS_URL, plans, presetFor, providerName, providersFor, regionOf } from "../providers";
 import { ownKeyLine, ownKeyWay } from "../region";
-import type { Guidance } from "../types";
+import type { CloudMe, Guidance } from "../types";
 import { cx } from "../util";
 import { ChatGptSignIn } from "./ChatGptSignIn";
 import { primaryBtn, secondaryBtn } from "./Form";
-import { markStarred, openStar, starText, useCloudConfig, useStarAsk, useStarSentence } from "./StarNudge";
 
 /**
  * What the relay says beside a `429 allowance_exhausted` (and what `/v1/me.spend` carries):
- * the numbers and where the ways on lead. Every field is optional so a card can be
+ * what is left of the limit and where the ways on lead. Every field is optional so a card can be
  * drawn from an older relay's reply too; `guidance` (relay 0.21) carries the relay's own
  * list of providers for the region, used when present, else the bundled catalogue.
  */
 export interface AllowanceInfo {
   left?: number | null;
   grant?: number;
-  invite_url?: string;
-  /** what an invitation adds to the inviter's pool — and (relay 0.9) to the friend's */
-  invite_bonus_cny?: number;
-  invitee_bonus_cny?: number;
   own_key_docs?: string;
   guidance?: Guidance;
 }
 
+/**
+ * How much of the operator's limit the account has used, in percent; null when the operator
+ * set none. The relay counts in money because its prices are; a person is only shown the share.
+ */
+export function limitUsed(spend: CloudMe["spend"]): number | null {
+  const grant = spend.grant ?? spend.daily_cap ?? 0;
+  if (spend.unlimited || grant <= 0) return null;
+  const spent = spend.grant !== undefined ? spend.total : spend.today;
+  return Math.max(0, Math.min(100, Math.round((spent / grant) * 100)));
+}
+
+/** A refusal in today's words. Chats from before build 26 keep the sentences of that time. */
+export function limitText(text: string): string {
+  if (!/free allowance/i.test(text)) return text;
+  if (/^Today/.test(text)) return "Today's share of this account's usage limit is used up; it comes back tomorrow. Your own model key under Connections keeps you going now.";
+  if (/paused/.test(text)) return "The operator of this server has paused its models for now; your limit is not used up. Your own model key under Connections keeps you going; your sign-in and your devices stay as they are.";
+  return "The usage limit the operator of this server set for your account is reached. They can raise it, or you add your own model key under Connections; your sign-in and your devices keep working either way.";
+}
+
 export const OWN_KEY_DOCS = OWN_KEY_DOCS_URL;
-/** The preset the Connections page opens with when someone comes here for their own key. */
+/** The preset the page Models opens with when someone comes here for their own key. */
 const PRESET_HINT = "nm.connections.preset";
 
 /**
- * Send the person to Connections with the region's own-key provider preselected (contract
+ * Send the person to Models with the region's own-key provider preselected (contract
  * C5): Alibaba Cloud Bailian on the mainland, OpenRouter elsewhere.
  */
-export function openOwnKeySetup(setTab: (tab: "connections") => void, preset: string = ownKeyWay().preset): void {
+export function openOwnKeySetup(setTab: (tab: "models") => void, preset: string = ownKeyWay().preset): void {
   try {
     sessionStorage.setItem(PRESET_HINT, preset);
   } catch {
     /* private mode: the page still opens, on the current preset */
   }
-  setTab("connections");
+  setTab("models");
 }
 
-/** The preset a card asked Connections to open with, once. */
+/** The preset a card asked Models (or the first setup) to open with, once. */
 export function takePresetHint(): string | null {
   try {
     const v = sessionStorage.getItem(PRESET_HINT);
@@ -57,37 +71,37 @@ export function takePresetHint(): string | null {
 }
 
 /**
- * The ways on when the free allowance is (nearly) spent (contracts C5 and C11): one's own
+ * The ways on when the operator's limit is (nearly) reached (contracts C5 and C11): one's own
  * model key (Alibaba Cloud Bailian first on the mainland — free quota for new accounts,
  * one key for chat, the hands, pictures and clips; OpenRouter first elsewhere, since
  * Bailian only signs up mainland accounts; the rest of the catalogue folded under "more",
- * each with what its key covers), a plan one already pays for (ChatGPT here, through the
- * runtime; Claude and Kimi on the phones), and inviting a friend (the bonus goes to
- * both). Sign-in and the devices keep working whichever is chosen: the allowance only
- * gates the model.
+ * each with what its key covers), or a plan one already pays for (ChatGPT here, through the
+ * runtime; Claude and Kimi on the phones). Sign-in and the devices keep working whichever is
+ * chosen: the limit only gates the model.
  */
 export function AllowanceWays({
   info,
   exhausted,
+  used,
   compact,
 }: {
   info: AllowanceInfo;
-  /** true = the pool is spent (the card leads with that); false = the 80 % heads-up */
+  /** true = the limit is reached (the card leads with that); false = the 80 % heads-up */
   exhausted: boolean;
-  /** inside the chat: tighter spacing, no big title */
+  /** how much of the limit is used, in percent, for the heads-up */
+  used?: number;
+  /** inside the chat, under the line that says what happened: the ways alone */
   compact?: boolean;
   /** kept for the callers of 0.5 (nothing on the card changes the account any more) */
   onChanged?: () => void;
 }) {
   const t = useT();
-  const { toast, setTab, state } = useStore();
+  const { setTab, state } = useStore();
   const account = state.hub?.account;
   const way = ownKeyWay(account);
   const region = regionOf(account);
   const locale = getLocale();
-  const inviteBonus = info.invite_bonus_cny ?? 5;
   const docs = info.own_key_docs || info.guidance?.docs || OWN_KEY_DOCS;
-  const link = info.invite_url || "";
   const [more, setMore] = useState(false);
   const [signIn, setSignIn] = useState(false);
   // the other providers with a key: the relay's list for the region when it sent one, else the catalogue's
@@ -99,41 +113,17 @@ export function AllowanceWays({
   }));
   const planNames = plans().map((p) => p.name);
 
-  const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(t("Copied"));
-    } catch {
-      toast(text);
-    }
-  };
-  const share = async () => {
-    const text = t("Try Puck with me, a fully open-source personal agent, free to use. Sign up with my link: {link}", { link });
-    const nav = navigator as Navigator & { share?: (data: { text: string }) => Promise<void> };
-    if (nav.share) {
-      try {
-        await nav.share({ text });
-        return;
-      } catch {
-        /* cancelled — fall through to the clipboard */
-      }
-    }
-    await copy(text);
-  };
-  const cfg = useCloudConfig();
-  // the ask for a star among the ways on — when the policy allows it (contract C1)
-  const [starAsk, setStarAsk] = useStarAsk("exhausted", exhausted);
-  const starLine = useStarSentence(starText(t, "exhausted"));
   const lead = exhausted
-    ? t("The free allowance is used up.")
-    : t("Nearly used up: ¥{left} of ¥{grant} left.", { left: num(info.left ?? 0, 2), grant: num(info.grant ?? 0) });
+    ? t("The usage limit of your account is reached.")
+    : t("{n}% of your usage limit is used.", { n: used ?? 80 });
 
   return (
     <div className={cx("space-y-2.5", !compact && "pt-1")}>
-      <div>
-        <div className={cx("font-semibold", compact ? "text-[13.5px]" : "text-[15px]")}>{lead}</div>
-        <div className="mt-0.5 text-[12.5px] text-muted">{t("Three ways on; your sign-in and your devices keep working whichever you pick.")}</div>
-      </div>
+      {/* in the chat the line above the card has said it */}
+      {!compact && <div>
+        <div className="text-[15px] font-semibold">{lead}</div>
+        <div className="mt-0.5 text-[12.5px] text-muted">{t("The operator of this server can raise it. You can also use your own model access. Sign-in and your devices keep working either way.")}</div>
+      </div>}
 
       <Way icon={<KeyRound size={16} />} tone="bg-accent/12 text-accent" title={t("Use your own model key")}>
         <p className="text-[12.5px] text-muted">{ownKeyLine(t, account)}</p>
@@ -189,40 +179,6 @@ export function AllowanceWays({
         )}
       </Way>
 
-      <Way icon={<Users size={16} />} tone="bg-violet-500/12 text-violet-600 dark:text-violet-300" title={t("Invite a friend: +¥{bonus} for you and +¥{bonus} for them, once a new person who signed up with your link makes their first request.", { bonus: num(inviteBonus) })}>
-        {link ? (
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void share()} className={cx(secondaryBtn, "inline-flex items-center gap-1.5")}>
-              <Share2 size={14} /> {t("Share the link")}
-            </button>
-            <button type="button" onClick={() => void copy(link)} className={cx(secondaryBtn, "inline-flex items-center gap-1.5")}>
-              <Copy size={14} /> {t("Copy the link")}
-            </button>
-          </div>
-        ) : (
-          <button type="button" onClick={() => setTab("account")} className={cx(secondaryBtn, "inline-flex items-center gap-1.5")}>
-            <Share2 size={14} /> {t("Your invite link is under Account")}
-          </button>
-        )}
-      </Way>
-
-      {exhausted && starAsk && (
-        <Way icon={<Star size={16} />} tone="bg-amber-400/15 text-amber-600 dark:text-amber-300" title={starLine}>
-          <button type="button" onClick={() => openStar(cfg.repo_url)} className={cx(secondaryBtn, "inline-flex items-center gap-1.5")}>
-            <Star size={14} /> {t("Star on GitHub")}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              markStarred();
-              setStarAsk(false);
-            }}
-            className={cx(secondaryBtn, "inline-flex items-center gap-1.5")}
-          >
-            {t("I already starred")}
-          </button>
-        </Way>
-      )}
     </div>
   );
 }
@@ -239,20 +195,20 @@ function Way({ icon, tone, title, children }: { icon: ReactNode; tone: string; t
   );
 }
 
-/** The pool size the heads-up was last shown for: the strip comes back only once the pool has grown. */
+/** The limit the heads-up was last shown for: the strip comes back only once it was raised. */
 const WARNED_KEY = "nm.cloud.warned_grant";
 
 /**
  * The 80 % heads-up, once: after a turn finishes on the account's model, ask the runtime for
- * the account and, when the relay says `warn` (under ¥2 of the pool left) and the strip has
- * not been shown for this pool size yet, show one dismissible line above the composer that
- * leads to the account page. Never a modal; nothing while the pool is spent (the card in the
+ * the account and, when the relay says `warn` (from 80 %) and the strip has
+ * not been shown for this limit yet, show one dismissible line above the composer that
+ * leads to the account page. Never a modal; nothing while the limit is reached (the card in the
  * chat says that) or without limit.
  */
 export function AllowanceHeadsUp() {
   const t = useT();
   const { state, setTab } = useStore();
-  const [info, setInfo] = useState<AllowanceInfo | null>(null);
+  const [info, setInfo] = useState<{ grant: number; used: number } | null>(null);
   const lastCheck = useRef(0);
   const account = state.hub?.account;
   const eligible = !!account?.signed_in && !!account.is_model;
@@ -278,15 +234,7 @@ export function AllowanceHeadsUp() {
           /* private mode: show it; it will show again next load */
         }
         if (warnedFor === String(grant)) return;
-        setInfo({
-          left,
-          grant,
-          invite_url: me.invite?.url,
-          invite_bonus_cny: s.invite_bonus_cny,
-          invitee_bonus_cny: s.invitee_bonus_cny,
-          own_key_docs: s.own_key_docs,
-          guidance: s.guidance,
-        });
+        setInfo({ grant, used: limitUsed(s) ?? 80 });
       })
       .catch(() => {
         /* offline or signed out meanwhile: no strip */
@@ -299,7 +247,7 @@ export function AllowanceHeadsUp() {
   if (!info) return null;
   const dismiss = () => {
     try {
-      localStorage.setItem(WARNED_KEY, String(info.grant ?? 0));
+      localStorage.setItem(WARNED_KEY, String(info.grant));
     } catch {
       /* ignore */
     }
@@ -309,10 +257,8 @@ export function AllowanceHeadsUp() {
     <div className="rise mx-3 mb-1.5 flex items-start gap-2 rounded-2xl bg-amber-500/12 px-3 py-2 text-[12.5px] leading-snug text-amber-800 dark:text-amber-200">
       <Sparkles size={14} className="mt-0.5 shrink-0" />
       <div className="min-w-0 flex-1">
-        {t("Nearly used up: ¥{left} of ¥{grant} left.", { left: num(info.left ?? 0, 2), grant: num(info.grant ?? 0) })}{" "}
-        {t("Invite a friend (+¥{invite} for each of you) or bring your own key; your sign-in keeps working either way.", {
-          invite: num(info.invite_bonus_cny ?? 5),
-        })}{" "}
+        {t("{n}% of your usage limit is used.", { n: info.used })}{" "}
+        {t("The operator of this server can raise it, or you bring your own key.")}{" "}
         <button
           type="button"
           onClick={() => {

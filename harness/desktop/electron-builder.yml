@@ -21,6 +21,9 @@ files:
   - resources/**
   - package.json
   - "!**/*.map"
+  # the thin app is a program of its own (electron-builder.thin.yml)
+  - "!out/thin/**"
+  - "!resources/thin/**"
 extraResources:
   # the harness and the bundle, real files (the Loader reads them, native addons included).
   # electron-builder drops a node_modules folder at the root of what it copies, so the
@@ -32,6 +35,10 @@ extraResources:
     to: dsh/package.json
   - from: dsh/dsh.json
     to: dsh/dsh.json
+  # which version and build this is; read again while the app runs, so that it notices when a
+  # newer one was installed over it (src/installed.ts)
+  - from: ../../nanomuse/version.json
+    to: version.json
   # the runtime for the hands; an empty folder when it was not built
   - from: runtime
     to: runtime
@@ -91,7 +98,7 @@ nsis:
   include: scripts/windows-install.nsh
   perMachine: false
   allowToChangeInstallationDirectory: true
-  shortcutName: nanoMuse
+  shortcutName: Puck
   # electron-builder keeps files with these extensions out of the installer's 7z archive and
   # writes them into the installer one by one instead, and when it does it skips every
   # node_modules folder. The default list has .mp4, so the face's clips under
@@ -102,6 +109,8 @@ nsis:
   # workflow checks the installer for the clips.
   preCompressedFileExtensions: []
 mac:
+  # Puck's build number (scripts/version.py)
+  bundleVersion: "32"
   # the zip and dmg come from scripts/desktop-app/package-mac.sh; `npm run dist` alone leaves
   # the unpacked .app (the workflow passes --dir)
   target:

@@ -71,6 +71,10 @@ private struct PuckStripKey: EnvironmentKey {
     static let defaultValue: PuckStrip? = nil
 }
 
+private struct PuckCallChatKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
 private struct PuckMenuBesideKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -80,6 +84,12 @@ extension EnvironmentValues {
     var puckStrip: PuckStrip? {
         get { self[PuckStripKey.self] }
         set { self[PuckStripKey.self] = newValue }
+    }
+
+    /// The chat a header's button calls in; nil where there is none, as in an empty draft.
+    var puckCallChat: String? {
+        get { self[PuckCallChatKey.self] }
+        set { self[PuckCallChatKey.self] = newValue }
     }
 
     /// The side menu stands beside the content and has the button that closes it; the header's own
@@ -139,15 +149,22 @@ struct PuckStripProbe: UIViewRepresentable {
 }
 
 /// A header's two buttons: in the top corners, or one under the other in the strip. On a wide
-/// window with a strip the menu's button keeps its corner.
+/// window with a strip the menu's button keeps its corner. In a chat the button for a call stands
+/// before *More*; the strip has no room for a third one, there it stands beside the strip.
 struct PuckHeaderTools<Leading: View, Trailing: View>: View {
     @ViewBuilder var leading: () -> Leading
     @ViewBuilder var trailing: () -> Trailing
     @Environment(\.puckStrip) private var strip
     @Environment(\.puckMenuBeside) private var menuBeside
+    @Environment(\.puckCallChat) private var callChat
 
     var body: some View {
         if let strip {
+            PuckCallButton(session: callChat)
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .frame(maxWidth: .infinity, alignment: strip.edge == .trailing ? .trailing : .leading)
+                .accessibilitySortPriority(PuckReading.callButton)
             if strip.wide, !menuBeside {
                 leading()
                     .padding(.leading, 14)
@@ -164,9 +181,10 @@ struct PuckHeaderTools<Leading: View, Trailing: View>: View {
             .frame(maxWidth: .infinity, alignment: strip.edge == .trailing ? .trailing : .leading)
             .frame(height: 0, alignment: .top)
         } else {
-            HStack(alignment: .top) {
+            HStack(alignment: .top, spacing: 0) {
                 if !menuBeside { leading().accessibilitySortPriority(PuckReading.menuButton) }
                 Spacer(minLength: 0)
+                PuckCallButton(session: callChat).accessibilitySortPriority(PuckReading.callButton)
                 trailing().accessibilitySortPriority(PuckReading.moreButton)
             }
             .padding(.horizontal, 14)
@@ -178,17 +196,24 @@ struct PuckHeaderTools<Leading: View, Trailing: View>: View {
 // MARK: - The order VoiceOver reads in
 
 /// What comes first for VoiceOver, wherever it stands on the screen: the menu's button, the other
-/// header button, the agent, the page or the conversation, the message field, the tabs.
+/// header button, the agent, the page or the conversation, the message field, the tabs, the player.
 enum PuckReading {
+    /// A running call stands before everything else, so that *Hang up* is found at once.
+    static let call: Double = 50
     /// The side menu where it stands beside the content.
     static let menu: Double = 40
     static let menuButton: Double = 30
+    static let callButton: Double = 25
     static let moreButton: Double = 20
     static let header: Double = 10
     static let content: Double = 5
     static let composer: Double = 0
     static let tabs: Double = -10
     static let floating: Double = -20
+
+    // Among themselves, in the message field's group: the field, what is attached, then the buttons.
+    static let field: Double = 2
+    static let attached: Double = 1
 }
 
 /// One group for VoiceOver with its place in the order; one link in a view's type, not two.
@@ -294,7 +319,8 @@ final class PuckFront {
         guard let method = class_getInstanceMethod(type, selector) else { return }
         let before = unsafeBitCast(method_getImplementation(method), to: Ask.self)
         let block: @convention(block) (UIView, CGPoint, UIEvent?) -> Any? = { view, point, event in
-            PuckFront.shared.element(at: view.convert(point, to: nil), in: view) ?? before(view, selector, point, event)
+            let place = view.convert(point, to: nil)
+            return PuckFront.shared.element(at: place, in: view) ?? PuckReaderView.found(at: place, under: view) ?? before(view, selector, point, event)
         }
         // added to this class alone; only one of its own is replaced
         let new = imp_implementationWithBlock(block)

@@ -23,6 +23,8 @@ class RemoteChatBridge(
         val blocks: List<AssistantBlock>
         val failed: Boolean
         val stopped: Boolean get() = false
+        /** The addresses in the answer whose pictures may load by themselves. */
+        val pictures: Collection<String> get() = emptyList()
         suspend fun run(sessionId: String, update: () -> Unit)
         fun stop()
     }

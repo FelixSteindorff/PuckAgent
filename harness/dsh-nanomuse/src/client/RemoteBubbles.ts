@@ -16,9 +16,11 @@
  * alone (a long transcript streaming a reply mutates many times a second), mutations made
  * by the bubbles themselves are ignored, and the rest are coalesced over 100 ms.
  */
-import { createElement as h } from 'react'
+import { createElement as h, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { call, type Translate } from './api.ts'
+import { makeThumbs } from './Feedback.tsx'
+import { HEADING, rowText } from './row-text.ts'
 import { subscribeLive } from './live.ts'
 import { nav, peekRooms, roomsCall, subscribeRooms } from './rooms.ts'
 import { Markdown } from './ui.tsx'
@@ -98,11 +100,14 @@ function isDeviceLocalImageUrl(rawUrl: string): boolean {
     (lower.startsWith('/') && /\.(png|jpe?g|webp|gif|bmp)(\?|$)/i.test(lower))
 }
 
-function bubble(t: Translate, row: RemoteRow, markdownRoots: Map<HTMLElement, Root>): HTMLElement {
+function bubble(t: Translate, row: RemoteRow, markdownRoots: Map<HTMLElement, Root>, thumbs?: ReactNode): HTMLElement {
   const root = el('div', `nm-remote nm-remote-${row.role}`)
   if (row.localCheckIn) root.setAttribute('data-nm-checkin', '')
   root.setAttribute(KEY, nodeKey(row.id))
   root.setAttribute('data-nm-remote-mid', row.mid)
+  // who and when, for the heading over the bubble (ChatHeadings.ts), which says them to a screen reader
+  root.setAttribute('data-nm-remote-at', String(row.at))
+  if (!row.localCheckIn) root.setAttribute('data-nm-remote-from', row.deviceName || row.device)
   const body = el('div', 'nm-remote-bubble')
   const attachments = row.attachments ?? []
   const consumed = new Set<number>()
@@ -182,8 +187,16 @@ function bubble(t: Translate, row: RemoteRow, markdownRoots: Map<HTMLElement, Ro
   }
   root.append(body)
   const from = el('div', 'nm-remote-from', row.localCheckIn ? t('chatCheckIn') : t('chFrom', { device: row.deviceName || row.device || '?' }))
+  from.setAttribute('aria-hidden', 'true')
   if (row.at > 0) from.title = new Date(row.at).toLocaleString()
   root.append(from)
+  if (thumbs) {
+    const seat = el('div', 'nm-remote-acts')
+    const acts = createRoot(seat)
+    markdownRoots.set(seat, acts)
+    acts.render(thumbs)
+    root.append(seat)
+  }
   return root
 }
 
@@ -221,7 +234,7 @@ function parseAskedFrom(text: string): { from?: string; text: string } {
 /** Strip the internal `[Asked from <device>...]` routing preamble from desktop user bubbles and render a clean origin badge. */
 function dressAskedFromRows(content: HTMLElement, t: Translate): void {
   for (const row of content.querySelectorAll<HTMLElement>(`[data-chat-flow-kind="user"]:not([${ASKED_DONE}])`)) {
-    const raw = row.textContent ?? ''
+    const raw = rowText(row)
     if (!raw.startsWith('[Asked from ')) continue
     const parsed = parseAskedFrom(raw)
     if (!parsed.from) continue
@@ -241,6 +254,7 @@ function dressAskedFromRows(content: HTMLElement, t: Translate): void {
     row.setAttribute(ASKED_DONE, stripped.from)
     if (!row.querySelector('.nm-remote-asked')) {
       const badge = el('div', 'nm-remote-from nm-remote nm-remote-asked', t('chFrom', { device: stripped.from }))
+      badge.setAttribute('aria-hidden', 'true')
       row.append(badge)
     }
   }
@@ -250,6 +264,7 @@ function dressAskedFromRows(content: HTMLElement, t: Translate): void {
 export function renderRemoteBubbles(t: Translate): () => void {
   const cache = new Map<string, Remote>()
   const markdownRoots = new Map<HTMLElement, Root>()
+  const Thumbs = makeThumbs(t)
   const dressed = new WeakSet<HTMLElement>()
   const inflight = new Set<string>()
   const refreshNeeded = new Set<string>()
@@ -328,7 +343,10 @@ export function renderRemoteBubbles(t: Translate): () => void {
         row.style.display = 'none'
       }
       let shown = bubbles.get(key)
-      if (!shown) shown = bubble(t, line, markdownRoots)
+      if (!shown) {
+        const rated = line.role === 'assistant' && !line.localCheckIn
+        shown = bubble(t, line, markdownRoots, rated ? h(Thumbs, { session: sessionId, mid: line.mid }) : undefined)
+      }
       let anchor = line.before ? rows.get(line.before) : undefined
       if (!anchor && line.before && remote.prompts) {
         const idx = remote.prompts.indexOf(line.before)
@@ -445,9 +463,9 @@ export function renderRemoteBubbles(t: Translate): () => void {
   /** Whether a mutation is one the bubbles made themselves: no sweep for those. */
   const ours = (m: MutationRecord): boolean => {
     const target = m.target instanceof Element ? m.target : m.target.parentElement
-    if (target?.closest('.nm-remote')) return true
+    if (target?.closest(`.nm-remote, .${HEADING}`)) return true
     const nodes = [...m.addedNodes, ...m.removedNodes]
-    return nodes.length > 0 && nodes.every((n) => n instanceof Element && n.classList.contains('nm-remote'))
+    return nodes.length > 0 && nodes.every((n) => n instanceof Element && (n.classList.contains('nm-remote') || n.classList.contains(HEADING)))
   }
   const observer = new MutationObserver((records) => {
     if (records.some((m) => !ours(m))) schedule()

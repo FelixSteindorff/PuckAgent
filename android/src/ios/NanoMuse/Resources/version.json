@@ -1,0 +1,10 @@
+{
+  "version": "1.1.0",
+  "build": 32,
+  "base": "nanoMuse 1.0.12",
+  "builds": {
+    "server": 32,
+    "linux": 32,
+    "ios": 32
+  }
+}
