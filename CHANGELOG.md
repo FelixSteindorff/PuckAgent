@@ -4,7 +4,7 @@ All notable changes to Puck, then those of nanoMuse, which Puck is built on.
 
 **How we count.** A version is x.y.z: x for a rebuild, y for new functions, z for fixes only. Next to it runs a build number that goes up by one with every delivery and is never set back. It is the same on every device for the same state of the code; a device that is left out of a delivery skips the number. Test builds raise only the build. Puck starts at 1.1.0, build 18, because it was 1.0.12 before, like the nanoMuse it rests on; the builds up to 17 were the iPhone's.
 
-## [1.1.0] - in progress
+## [1.1.0] - 2026-12-31
 
 ### Puck
 
