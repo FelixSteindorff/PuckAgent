@@ -186521,120 +186521,120 @@
         }
       }
     },
-    "Beginning of a mail's text in the notification" : {
+    "Beginning of a mail's or message's text in the notification" : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Anfang des Mailtextes in der Mitteilung"
+            "value" : "Anfang des Textes einer Mail oder Nachricht in der Mitteilung"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Beginning of a mail's text in the notification"
+            "value" : "Beginning of a mail's or message's text in the notification"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Comienzo del texto del correo en la notificación"
+            "value" : "Comienzo del texto de un correo o mensaje en la notificación"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Début du texte de l’e-mail dans la notification"
+            "value" : "Début du texte d’un e-mail ou d’un message dans la notification"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "メール本文の冒頭を通知に表示"
+            "value" : "メールやメッセージの本文の冒頭を通知に表示"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "알림에 메일 본문의 첫 부분 표시"
+            "value" : "알림에 메일이나 메시지 본문의 첫 부분 표시"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Начало текста письма в уведомлении"
+            "value" : "Начало текста письма или сообщения в уведомлении"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在通知中显示邮件正文开头"
+            "value" : "在通知中显示邮件或消息正文开头"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在通知中顯示郵件內文開頭"
+            "value" : "在通知中顯示郵件或訊息內文開頭"
           }
         }
       }
     },
-    "When Puck asks whether to send a mail, you hear how it begins, and that part passes through Apple in readable form." : {
+    "When Puck asks whether to send a mail or a message, you hear how it begins, and that part passes through Apple in readable form." : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fragt Puck, ob eine Mail gesendet werden soll, hörst du ihren Anfang, und dieser Teil läuft lesbar über Apple."
+            "value" : "Fragt Puck, ob eine Mail oder Nachricht gesendet werden soll, hörst du ihren Anfang, und dieser Teil läuft lesbar über Apple."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "When Puck asks whether to send a mail, you hear how it begins, and that part passes through Apple in readable form."
+            "value" : "When Puck asks whether to send a mail or a message, you hear how it begins, and that part passes through Apple in readable form."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cuando Puck pregunta si enviar un correo, oyes cómo empieza, y esa parte pasa por Apple de forma legible."
+            "value" : "Cuando Puck pregunta si enviar un correo o un mensaje, oyes cómo empieza, y esa parte pasa por Apple de forma legible."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quand Puck demande s’il faut envoyer un e-mail, vous en entendez le début, et cette partie passe par Apple sous forme lisible."
+            "value" : "Quand Puck demande s’il faut envoyer un e-mail ou un message, vous en entendez le début, et cette partie passe par Apple sous forme lisible."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "メールを送信してよいか Puck が尋ねるときに冒頭を確認できます。その部分は読める形で Apple を経由します。"
+            "value" : "メールやメッセージを送信してよいか Puck が尋ねるときに冒頭を確認できます。その部分は読める形で Apple を経由します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "메일을 보내도 되는지 Puck이 물을 때 첫 부분을 들을 수 있으며, 그 부분은 읽을 수 있는 형태로 Apple을 거칩니다."
+            "value" : "메일이나 메시지를 보내도 되는지 Puck이 물을 때 첫 부분을 들을 수 있으며, 그 부분은 읽을 수 있는 형태로 Apple을 거칩니다."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Когда Puck спрашивает, отправить ли письмо, вы слышите его начало, и эта часть проходит через Apple в читаемом виде."
+            "value" : "Когда Puck спрашивает, отправить ли письмо или сообщение, вы слышите начало текста, и эта часть проходит через Apple в читаемом виде."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puck 询问是否发送邮件时，你能听到正文开头，这部分会以可读形式经过 Apple。"
+            "value" : "Puck 询问是否发送邮件或消息时，你能听到正文开头，这部分会以可读形式经过 Apple。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puck 詢問是否傳送郵件時，你能聽到內文開頭，這部分會以可讀形式經過 Apple。"
+            "value" : "Puck 詢問是否傳送郵件或訊息時，你能聽到內文開頭，這部分會以可讀形式經過 Apple。"
           }
         }
       }

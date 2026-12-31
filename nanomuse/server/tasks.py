@@ -13,6 +13,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from nanomuse.clock import local_time
 from nanomuse.reminders.store import name_of
 from nanomuse.schema import MAIN_THREAD
 from nanomuse.server import ask_note
@@ -44,7 +45,7 @@ def _time(value: Any) -> datetime | None:
         when = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
     except ValueError:
         return None
-    return when if when.tzinfo else when.astimezone()
+    return when if when.tzinfo else local_time(when)
 
 
 def _line(text: Any, limit: int = 160) -> str:

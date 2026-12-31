@@ -684,7 +684,7 @@ class WebUI:
                 "grant_target": wire_grant_target(request.tool, request.target, args),
                 "grant_options": ["once"],  # for a screen of an earlier version
                 "args": _preview_args(args),
-                # a mail whole: the other values are cut, and a yes needs all of its words
+                # a mail or a message whole: the other values are cut, and a yes needs all of its words
                 **_mail_of(request, self.german()),
                 "status": "pending",
             }
@@ -849,12 +849,16 @@ class WebUI:
 
 def _mail_of(request: ApprovalRequest, german: bool) -> dict[str, Any]:
     whole = request.whole
-    if whole is None or whole.what != "mail":
+    if whole is None or whole.what not in ask_note.LETTERS:
         return {}
+    rest = {k: ask_note.cut(v, german) for k, v in whole.rest.items()}
+    if whole.what == "message":
+        said = whole.model_dump(include={"to", "via", "service", "text", "again", "adds"})
+        return {"message": {**said, "rest": rest}}
     keys = {"to", "cc", "bcc", "sender", "account", "subject", "text", "answers", "before", "adds"}
     said = whole.model_dump(include=keys)
     said["attached"] = [ask_note.cut(one, german) for one in whole.attached]
-    said["rest"] = {k: ask_note.cut(v, german) for k, v in whole.rest.items()}
+    said["rest"] = rest
     return {"mail": said}
 
 

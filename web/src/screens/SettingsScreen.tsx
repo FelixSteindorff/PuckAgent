@@ -412,8 +412,8 @@ export function SettingsScreen() {
           {androidApp() ? <PhoneAppSettings name={state.profile?.name ?? "Puck"} /> : isDesktopApp() ? <DesktopNotifications name={state.profile?.name ?? "Puck"} /> : <PushSettings name={state.profile?.name ?? "Puck"} />}
           {s?.notify_mail_text !== undefined && (
             <Toggle
-              label={t("Beginning of a mail's text in the notification")}
-              hint={t("When Puck asks whether to send a mail, an iPhone or Apple Watch reads how it begins, and that part passes through Apple in readable form.")}
+              label={t("Beginning of a mail's or message's text in the notification")}
+              hint={t("When Puck asks whether to send a mail or a message, an iPhone or Apple Watch reads how it begins, and that part passes through Apple in readable form.")}
               checked={s.notify_mail_text}
               onChange={(v) => void update({ notify_mail_text: v })}
             />

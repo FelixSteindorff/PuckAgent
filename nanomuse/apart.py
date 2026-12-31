@@ -76,87 +76,44 @@ def _python() -> list[str]:
 def start(agent: str, puck: str, refused: str = "") -> None:
     """Start the helper. Call as root; from here on :func:`wrap` is active. ``refused``: why
     it is to start no command at all (nanomuse/fence.py)."""
-    if sys.platform == "win32":
-        return
-    import pwd
-
     global _on
-    them, us = pwd.getpwnam(agent), pwd.getpwnam(puck)
-    if 0 in (them.pw_uid, them.pw_gid) or them.pw_uid == us.pw_uid:
-        raise SystemExit("nanomuse: the commands need an ordinary user other than Puck's")
-    # the helper ends when this process does: it holds the other end of `alive`
-    alive_r, alive_w = os.pipe()
-    ready_r, ready_w = os.pipe()
-    request = {
-        "socket": SOCKET,
-        "puck_uid": us.pw_uid,
-        "puck_home": us.pw_dir,
-        "uid": them.pw_uid,
-        "gid": them.pw_gid,
-        "home": them.pw_dir,
-        "name": agent,
-        "refused": refused,
-        "alive": alive_r,
-        "ready": ready_w,
-    }
-    subprocess.Popen(
-        [*_python(), "serve", json.dumps(request)],
-        env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
-        cwd="/",
-        stdin=subprocess.DEVNULL,
-        pass_fds=(alive_r, ready_w),
-        start_new_session=True,
-    )
-    os.close(alive_r)
-    os.close(ready_w)
-    if os.read(ready_r, 1) != b"1":
-        raise SystemExit("nanomuse: the helper that runs commands did not start")
-    os.close(ready_r)
-    _on = True
+    if sys.platform == "linux":
+        import pwd
 
-
-# ------------------------------------------------------------------ the helper (root)
-def _serve(cfg: dict[str, Any]) -> None:
-    if sys.platform == "win32":
-        return
-    try:
-        os.unlink(cfg["socket"])
-    except FileNotFoundError:
-        pass
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    os.umask(0o111)  # anyone may knock; who it is, the kernel says
-    server.bind(cfg["socket"])
-    os.umask(0o077)
-    server.listen(64)
-    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
-    os.write(cfg["ready"], b"1")
-    os.close(cfg["ready"])
-    poll = select.poll()
-    poll.register(server, select.POLLIN)
-    poll.register(cfg["alive"], select.POLLIN)
-    while True:
-        for fd, _ in poll.poll():
-            if fd == cfg["alive"]:
-                return
-            try:
-                conn, _ = server.accept()
-            except OSError:
-                continue
-            if peer(conn) == cfg["puck_uid"]:
-                try:
-                    child = os.fork() == 0
-                except OSError:
-                    child = False  # out of processes: the stand-in sees the line closed
-                if child:
-                    code = 1
-                    try:
-                        server.close()
-                        os.close(cfg["alive"])
-                        _handle(conn, cfg)
-                        code = 0
-                    finally:
-                        os._exit(code)
-            conn.close()
+        them, us = pwd.getpwnam(agent), pwd.getpwnam(puck)
+        if 0 in (them.pw_uid, them.pw_gid) or them.pw_uid == us.pw_uid:
+            raise SystemExit("nanomuse: the commands need an ordinary user other than Puck's")
+        # the helper ends when this process does: it holds the other end of `alive`
+        alive_r, alive_w = os.pipe()
+        ready_r, ready_w = os.pipe()
+        request = {
+            "socket": SOCKET,
+            "puck_uid": us.pw_uid,
+            "puck_home": us.pw_dir,
+            "uid": them.pw_uid,
+            "gid": them.pw_gid,
+            "home": them.pw_dir,
+            "name": agent,
+            "refused": refused,
+            "alive": alive_r,
+            "ready": ready_w,
+        }
+        subprocess.Popen(
+            [*_python(), "serve", json.dumps(request)],
+            env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+            cwd="/",
+            stdin=subprocess.DEVNULL,
+            pass_fds=(alive_r, ready_w),
+            start_new_session=True,
+        )
+        os.close(alive_r)
+        os.close(ready_w)
+        if os.read(ready_r, 1) != b"1":
+            raise SystemExit("nanomuse: the helper that runs commands did not start")
+        os.close(ready_r)
+        _on = True
+    else:
+        raise SystemExit("nanomuse: commands get a user of their own on Linux only")
 
 
 def peer(conn: socket.socket) -> int:
@@ -166,218 +123,250 @@ def peer(conn: socket.socket) -> int:
     return int(struct.unpack("3i", raw)[1])
 
 
-def _read_exactly(conn: socket.socket, size: int) -> bytes:
-    data = b""
-    while len(data) < size:
-        piece = conn.recv(min(size - len(data), 1 << 20))
-        if not piece:
-            raise EOFError
-        data += piece
-    return data
+if sys.platform == "linux":  # users, signals and descriptors as only Linux has them
+    # ------------------------------------------------------------------ the helper (root)
+    def _serve(cfg: dict[str, Any]) -> None:
+        try:
+            os.unlink(cfg["socket"])
+        except FileNotFoundError:
+            pass
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        os.umask(0o111)  # anyone may knock; who it is, the kernel says
+        server.bind(cfg["socket"])
+        os.umask(0o077)
+        server.listen(64)
+        signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        os.write(cfg["ready"], b"1")
+        os.close(cfg["ready"])
+        poll = select.poll()
+        poll.register(server, select.POLLIN)
+        poll.register(cfg["alive"], select.POLLIN)
+        while True:
+            for fd, _ in poll.poll():
+                if fd == cfg["alive"]:
+                    return
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    continue
+                if peer(conn) == cfg["puck_uid"]:
+                    try:
+                        child = os.fork() == 0
+                    except OSError:
+                        child = False  # out of processes: the stand-in sees the line closed
+                    if child:
+                        code = 1
+                        try:
+                            server.close()
+                            os.close(cfg["alive"])
+                            _handle(conn, cfg)
+                            code = 0
+                        finally:
+                            os._exit(code)
+                conn.close()
 
+    def _read_exactly(conn: socket.socket, size: int) -> bytes:
+        data = b""
+        while len(data) < size:
+            piece = conn.recv(min(size - len(data), 1 << 20))
+            if not piece:
+                raise EOFError
+            data += piece
+        return data
 
-def _handle(conn: socket.socket, cfg: dict[str, Any]) -> None:
-    """One command: start it, wait for it or for its stand-in to go, say how it ended."""
-    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-    head, fds, _, _ = socket.recv_fds(conn, 4, 3)
-    size = struct.unpack("!I", head + _read_exactly(conn, 4 - len(head)))[0]
-    if len(fds) != 3 or size > MAX_REQUEST:
-        return
-    request = json.loads(_read_exactly(conn, size))
-    if cfg.get("refused"):
+    def _handle(conn: socket.socket, cfg: dict[str, Any]) -> None:
+        """One command: start it, wait for it or for its stand-in to go, say how it ended."""
+        signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+        head, fds, _, _ = socket.recv_fds(conn, 4, 3)
+        size = struct.unpack("!I", head + _read_exactly(conn, 4 - len(head)))[0]
+        if len(fds) != 3 or size > MAX_REQUEST:
+            return
+        request = json.loads(_read_exactly(conn, size))
+        if cfg.get("refused"):
+            for fd in fds:
+                os.close(fd)
+            conn.sendall(json.dumps({"code": 126, "problem": cfg["refused"]}).encode() + b"\n")
+            return
+        said_r, said_w = os.pipe()
+        pid = _fork_as_agent(cfg)
+        if pid == 0:
+            code = 127
+            try:
+                _become_command(request, fds, cfg)
+            except OSError as exc:
+                code = 127 if isinstance(exc, FileNotFoundError) else 126
+                os.write(said_w, f"{exc.strerror}: {request['argv'][0]}".encode("utf-8", "replace"))
+            finally:
+                os._exit(code)
+        os.close(said_w)
         for fd in fds:
             os.close(fd)
-        conn.sendall(json.dumps({"code": 126, "problem": cfg["refused"]}).encode() + b"\n")
-        return
-    said_r, said_w = os.pipe()
-    pid = _fork_as_agent(cfg)
-    if pid == 0:
-        code = 127
-        try:
-            _become_command(request, fds, cfg)
-        except OSError as exc:
-            code = 127 if isinstance(exc, FileNotFoundError) else 126
-            os.write(said_w, f"{exc.strerror}: {request['argv'][0]}".encode("utf-8", "replace"))
-        finally:
-            os._exit(code)
-    os.close(said_w)
-    for fd in fds:
-        os.close(fd)
-    ended = _watch(conn, pid)
-    if ended is None:
-        return
-    with os.fdopen(said_r, "rb") as pipe:
-        problem = pipe.read(4000).decode("utf-8", "replace")
-    if request.get("share"):
-        _share(str(request["share"]), cfg)
-    conn.sendall(json.dumps({"code": ended, "problem": problem}).encode() + b"\n")
+        ended = _watch(conn, pid)
+        if ended is None:
+            return
+        with os.fdopen(said_r, "rb") as pipe:
+            problem = pipe.read(4000).decode("utf-8", "replace")
+        if request.get("share"):
+            _share(str(request["share"]), cfg)
+        conn.sendall(json.dumps({"code": ended, "problem": problem}).encode() + b"\n")
 
-
-def _fork_as_agent(cfg: dict[str, Any]) -> int:
-    """Fork; the child has given root up for good and leads a session of its own."""
-    pid = os.fork()
-    if pid == 0:
-        try:
-            os.setsid()
-            os.setgroups([])
-            os.setresgid(cfg["gid"], cfg["gid"], cfg["gid"])
-            os.setresuid(cfg["uid"], cfg["uid"], cfg["uid"])
-            if set(os.getresuid()) != {cfg["uid"]} or set(os.getresgid()) != {cfg["gid"]}:
+    def _fork_as_agent(cfg: dict[str, Any]) -> int:
+        """Fork; the child has given root up for good and leads a session of its own."""
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.setsid()
+                os.setgroups([])
+                os.setresgid(cfg["gid"], cfg["gid"], cfg["gid"])
+                os.setresuid(cfg["uid"], cfg["uid"], cfg["uid"])
+                if set(os.getresuid()) != {cfg["uid"]} or set(os.getresgid()) != {cfg["gid"]}:
+                    os._exit(126)
+            except BaseException:
                 os._exit(126)
-        except BaseException:
-            os._exit(126)
-    return pid
+        return pid
 
+    def _become_command(request: dict[str, Any], fds: list[int], cfg: dict[str, Any]) -> None:
+        os.umask(0o002)  # what it makes in the workspace, Puck can change too
+        env = dict(request["env"])
+        if env.get("HOME") in (None, "", cfg["puck_home"]):
+            env["HOME"] = cfg["home"]
+        env["USER"] = env["LOGNAME"] = cfg["name"]
+        os.chdir(request["cwd"])
+        # first out of the way of 0, 1 and 2, then into place
+        high = [os.dup(fd) for fd in fds]
+        while min(high) < 3:
+            high = [os.dup(fd) for fd in high]
+        for target, fd in enumerate(high):
+            os.dup2(fd, target)
+        for sig in (signal.SIGPIPE, signal.SIGXFSZ):
+            signal.signal(sig, signal.SIG_DFL)
+        argv = [os.fsencode(a) for a in request["argv"]]
+        os.execvpe(argv[0], argv, {os.fsencode(k): os.fsencode(v) for k, v in env.items()})
 
-def _become_command(request: dict[str, Any], fds: list[int], cfg: dict[str, Any]) -> None:
-    os.umask(0o002)  # what it makes in the workspace, Puck can change too
-    env = dict(request["env"])
-    if env.get("HOME") in (None, "", cfg["puck_home"]):
-        env["HOME"] = cfg["home"]
-    env["USER"] = env["LOGNAME"] = cfg["name"]
-    os.chdir(request["cwd"])
-    # first out of the way of 0, 1 and 2, then into place
-    high = [os.dup(fd) for fd in fds]
-    while min(high) < 3:
-        high = [os.dup(fd) for fd in high]
-    for target, fd in enumerate(high):
-        os.dup2(fd, target)
-    for sig in (signal.SIGPIPE, signal.SIGXFSZ):
-        signal.signal(sig, signal.SIG_DFL)
-    argv = [os.fsencode(a) for a in request["argv"]]
-    os.execvpe(argv[0], argv, {os.fsencode(k): os.fsencode(v) for k, v in env.items()})
+    def _watch(conn: socket.socket, pid: int) -> int | None:
+        """Wait for the command. ``None``: the stand-in went first, and the command with it."""
+        ended = os.pidfd_open(pid)
+        poll = select.poll()
+        poll.register(ended, select.POLLIN)
+        poll.register(conn, select.POLLIN)
+        while True:
+            ready = [fd for fd, _ in poll.poll()]
+            if ended in ready:
+                return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+            try:
+                wanted = conn.recv(1)
+            except OSError:
+                wanted = b""
+            if wanted and wanted[0] in _FORWARD:
+                _signal_group(pid, wanted[0])
+            elif not wanted:
+                _signal_group(pid, signal.SIGTERM)
+                only = select.poll()
+                only.register(ended, select.POLLIN)
+                only.poll(GRACE_S * 1000)
+                # not reaped yet, so the number still names this group and no other
+                _signal_group(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                return None
 
-
-def _watch(conn: socket.socket, pid: int) -> int | None:
-    """Wait for the command. ``None``: the stand-in went first, and the command with it."""
-    ended = os.pidfd_open(pid)
-    poll = select.poll()
-    poll.register(ended, select.POLLIN)
-    poll.register(conn, select.POLLIN)
-    while True:
-        ready = [fd for fd, _ in poll.poll()]
-        if ended in ready:
-            return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    def _signal_group(pid: int, number: int) -> None:
         try:
-            wanted = conn.recv(1)
-        except OSError:
-            wanted = b""
-        if wanted and wanted[0] in _FORWARD:
-            _signal_group(pid, wanted[0])
-        elif not wanted:
-            _signal_group(pid, signal.SIGTERM)
-            only = select.poll()
-            only.register(ended, select.POLLIN)
-            only.poll(GRACE_S * 1000)
-            # not reaped yet, so the number still names this group and no other
-            _signal_group(pid, signal.SIGKILL)
-            os.waitpid(pid, 0)
-            return None
+            os.killpg(pid, number)
+        except (ProcessLookupError, PermissionError):
+            # no group: still on its way to a session of its own
+            try:
+                os.kill(pid, number)
+            except ProcessLookupError:
+                pass
 
+    def _open_up(folder: str) -> list[list[str]]:
+        """The two ``find`` calls that give the group what the owner has below ``folder``."""
+        find = ["find", folder, "-xdev", "-user", str(os.getuid())]
+        return [
+            [*find, "-type", "d", "!", "-perm", "-2070", "-exec", "chmod", "g+rwxs", "{}", "+"],
+            [*find, "-type", "f", "!", "-perm", "-060", "-exec", "chmod", "g+rwX", "{}", "+"],
+        ]
 
-def _signal_group(pid: int, number: int) -> None:
-    try:
-        os.killpg(pid, number)
-    except (ProcessLookupError, PermissionError):
-        # no group: still on its way to a session of its own
+    def _share(folder: str, cfg: dict[str, Any]) -> None:
+        """As the agent's user: let Puck change what a command left in the workspace, also where
+        the command chose narrower permissions."""
+        pid = _fork_as_agent(cfg)
+        if pid == 0:
+            try:
+                for call in _open_up(folder):
+                    subprocess.run(
+                        call,
+                        env={"PATH": "/usr/bin:/bin"},
+                        cwd="/",
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=SHARE_TIMEOUT_S,
+                    )
+            finally:
+                os._exit(0)
+        os.waitpid(pid, 0)
+
+    # ------------------------------------------------------------------ the stand-in (Puck's user)
+    def _run(args: list[str]) -> int:
+        share = ""
+        if args[:1] == ["--share"]:
+            share, args = args[1], args[2:]
+        argv = args[1:]
+        for fd in (0, 1, 2):
+            try:
+                # a program that opens /dev/stdout opens this pipe anew, as another user
+                if stat.S_ISFIFO(os.fstat(fd).st_mode):
+                    os.fchmod(fd, 0o666)
+            except OSError:
+                pass
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            os.kill(pid, number)
-        except ProcessLookupError:
-            pass
-
-
-def _open_up(folder: str) -> list[list[str]]:
-    """The two ``find`` calls that give the group what the owner has below ``folder``."""
-    find = ["find", folder, "-xdev", "-user", str(os.getuid())]
-    return [
-        [*find, "-type", "d", "!", "-perm", "-2070", "-exec", "chmod", "g+rwxs", "{}", "+"],
-        [*find, "-type", "f", "!", "-perm", "-060", "-exec", "chmod", "g+rwX", "{}", "+"],
-    ]
-
-
-def _share(folder: str, cfg: dict[str, Any]) -> None:
-    """As the agent's user: let Puck change what a command left in the workspace, also where
-    the command chose narrower permissions."""
-    pid = _fork_as_agent(cfg)
-    if pid == 0:
-        try:
-            for call in _open_up(folder):
-                subprocess.run(
-                    call,
-                    env={"PATH": "/usr/bin:/bin"},
-                    cwd="/",
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=SHARE_TIMEOUT_S,
-                )
-        finally:
-            os._exit(0)
-    os.waitpid(pid, 0)
-
-
-# ------------------------------------------------------------------ the stand-in (Puck's user)
-def _run(args: list[str]) -> int:
-    if sys.platform == "win32":
-        return 126
-    share = ""
-    if args[:1] == ["--share"]:
-        share, args = args[1], args[2:]
-    argv = args[1:]
-    for fd in (0, 1, 2):
-        try:
-            # a program that opens /dev/stdout opens this pipe anew, as another user
-            if stat.S_ISFIFO(os.fstat(fd).st_mode):
-                os.fchmod(fd, 0o666)
-        except OSError:
-            pass
-    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        conn.connect(SOCKET)
-        if peer(conn) != 0:
-            raise ConnectionError("another program answers in the helper's place")
-        body = json.dumps(
-            {"argv": argv, "env": dict(os.environ), "cwd": os.getcwd(), "share": share}
-        ).encode()
-        socket.send_fds(conn, [struct.pack("!I", len(body))], [0, 1, 2])
-        conn.sendall(body)
-    except OSError as exc:
-        print(f"the command could not be started: {exc}", file=sys.stderr)
-        return 126
-    # the command holds them now; the reader at the other end waits for its end, not for ours
-    null = os.open(os.devnull, os.O_RDWR)
-    errors = os.dup(2)
-    for fd in (0, 1):
-        os.dup2(null, fd)
-    os.dup2(null, 2)
-
-    def forward(number: int, _: Any) -> None:
-        try:
-            conn.send(bytes([number]))
-        except OSError:
-            pass
-
-    for number in _FORWARD:
-        signal.signal(number, forward)
-    answer = b""
-    while not answer.endswith(b"\n"):
-        try:
-            piece = conn.recv(8192)
-        except OSError:
-            piece = b""
-        if not piece:
-            os.write(errors, b"the helper that runs commands is gone\n")
+            conn.connect(SOCKET)
+            if peer(conn) != 0:
+                raise ConnectionError("another program answers in the helper's place")
+            body = json.dumps(
+                {"argv": argv, "env": dict(os.environ), "cwd": os.getcwd(), "share": share}
+            ).encode()
+            socket.send_fds(conn, [struct.pack("!I", len(body))], [0, 1, 2])
+            conn.sendall(body)
+        except OSError as exc:
+            print(f"the command could not be started: {exc}", file=sys.stderr)
             return 126
-        answer += piece
-    end = json.loads(answer)
-    if end["problem"]:
-        os.write(errors, (end["problem"] + "\n").encode("utf-8", "replace"))
-    code = int(end["code"])
-    if code < 0:
-        signal.signal(-code, signal.SIG_DFL) if -code not in (9, 19) else None
-        os.kill(os.getpid(), -code)
-        signal.pause()
-    return code
+        # the command holds them now; the reader at the other end waits for its end, not for ours
+        null = os.open(os.devnull, os.O_RDWR)
+        errors = os.dup(2)
+        for fd in (0, 1):
+            os.dup2(null, fd)
+        os.dup2(null, 2)
+
+        def forward(number: int, _: Any) -> None:
+            try:
+                conn.send(bytes([number]))
+            except OSError:
+                pass
+
+        for number in _FORWARD:
+            signal.signal(number, forward)
+        answer = b""
+        while not answer.endswith(b"\n"):
+            try:
+                piece = conn.recv(8192)
+            except OSError:
+                piece = b""
+            if not piece:
+                os.write(errors, b"the helper that runs commands is gone\n")
+                return 126
+            answer += piece
+        end = json.loads(answer)
+        if end["problem"]:
+            os.write(errors, (end["problem"] + "\n").encode("utf-8", "replace"))
+        code = int(end["code"])
+        if code < 0:
+            signal.signal(-code, signal.SIG_DFL) if -code not in (9, 19) else None
+            os.kill(os.getpid(), -code)
+            signal.pause()
+        return code
 
 
 # ------------------------------------------------------------------ inside Puck
@@ -386,50 +375,53 @@ def prepare(data_dir: Path, workspace: Path, skills: Path) -> list[str]:
     run any number of times and brings an installation from before along. Returns what could
     not be done, for the log."""
     global _profile, _open
-    if not _on or sys.platform == "win32":
-        return []
-    import grp
-
     trouble: list[str] = []
-    group = grp.getgrnam(GROUP).gr_gid
-    data_dir, workspace = data_dir.resolve(), workspace.resolve()
-    _open = (workspace, Path("/home/agent"), Path("/tmp"))
-    for folder in (data_dir, workspace, data_dir / PROGRAMS):
-        folder.mkdir(parents=True, exist_ok=True)
-    try:
-        _profile = _own_profile(data_dir, workspace)
-    except OSError as exc:
-        _profile = data_dir / "browser-profile"
-        trouble.append(f"the browser's sign-ins stayed in the workspace: {exc}")
-    # In the data directory a command may pass through to the two folders it needs, and not
-    # look around. Everything else there is closed to it, whatever it was before.
-    shared = {data_dir / PROGRAMS, skills.resolve()}
-    try:
-        for entry in data_dir.iterdir():
-            if not entry.is_symlink() and entry not in shared and entry.stat().st_mode & 0o007:
-                entry.chmod(stat.S_IMODE(entry.stat().st_mode) & ~0o007)
-        os.chown(data_dir, -1, group)
-        data_dir.chmod(0o710)
-    except OSError as exc:
-        # never go on with the vault open to the agent
-        raise SystemExit(
-            f"nanomuse: cannot close {data_dir} to the agent's commands: {exc}"
-        ) from exc
-    Path.home().chmod(0o700)
-    for folder in (workspace, data_dir / PROGRAMS):
-        find = ["find", str(folder), "-xdev", "-user", str(os.getuid())]
-        calls = [
-            [*find, "!", "-type", "l", "!", "-group", str(group), "-exec", "chgrp", GROUP]
-            + ["{}", "+"],
-            *_open_up(str(folder)),
-        ]
-        for call in calls:
-            done = subprocess.run(call, stdin=subprocess.DEVNULL, capture_output=True, text=True)
-            if done.returncode:
-                trouble.append(done.stderr.strip()[-300:])
-        if not os.access(folder, os.W_OK) or folder.stat().st_gid != group:
-            trouble.append(f"{folder} belongs to another user: commands may not write there")
-    readable(skills)
+    if not _on:
+        return trouble
+    if sys.platform == "linux":
+        import grp
+
+        group = grp.getgrnam(GROUP).gr_gid
+        data_dir, workspace = data_dir.resolve(), workspace.resolve()
+        _open = (workspace, Path("/home/agent"), Path("/tmp"))
+        for folder in (data_dir, workspace, data_dir / PROGRAMS):
+            folder.mkdir(parents=True, exist_ok=True)
+        try:
+            _profile = _own_profile(data_dir, workspace)
+        except OSError as exc:
+            _profile = data_dir / "browser-profile"
+            trouble.append(f"the browser's sign-ins stayed in the workspace: {exc}")
+        # In the data directory a command may pass through to the two folders it needs, and not
+        # look around. Everything else there is closed to it, whatever it was before.
+        shared = {data_dir / PROGRAMS, skills.resolve()}
+        try:
+            for entry in data_dir.iterdir():
+                if not entry.is_symlink() and entry not in shared and entry.stat().st_mode & 0o007:
+                    entry.chmod(stat.S_IMODE(entry.stat().st_mode) & ~0o007)
+            os.chown(data_dir, -1, group)
+            data_dir.chmod(0o710)
+        except OSError as exc:
+            # never go on with the vault open to the agent
+            raise SystemExit(
+                f"nanomuse: cannot close {data_dir} to the agent's commands: {exc}"
+            ) from exc
+        Path.home().chmod(0o700)
+        for folder in (workspace, data_dir / PROGRAMS):
+            find = ["find", str(folder), "-xdev", "-user", str(os.getuid())]
+            calls = [
+                [*find, "!", "-type", "l", "!", "-group", str(group), "-exec", "chgrp", GROUP]
+                + ["{}", "+"],
+                *_open_up(str(folder)),
+            ]
+            for call in calls:
+                done = subprocess.run(
+                    call, stdin=subprocess.DEVNULL, capture_output=True, text=True
+                )
+                if done.returncode:
+                    trouble.append(done.stderr.strip()[-300:])
+            if not os.access(folder, os.W_OK) or folder.stat().st_gid != group:
+                trouble.append(f"{folder} belongs to another user: commands may not write there")
+        readable(skills)
     return trouble
 
 
@@ -472,36 +464,37 @@ def _own_profile(data_dir: Path, workspace: Path) -> Path:
 
 def readable(folder: Path) -> None:
     """Let commands read a folder of Puck's, and not write to it."""
-    if not _on or sys.platform == "win32" or not folder.is_dir():
+    if not _on or not folder.is_dir():
         return
-    import grp
+    if sys.platform == "linux":
+        import grp
 
-    group = grp.getgrnam(GROUP).gr_gid
-    for root, dirs, files in os.walk(folder):
-        for path in (Path(root), *(Path(root, name) for name in (*files, *dirs))):
-            try:
-                info = path.lstat()
-                if stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid():
+        group = grp.getgrnam(GROUP).gr_gid
+        for root, dirs, files in os.walk(folder):
+            for path in (Path(root), *(Path(root, name) for name in (*files, *dirs))):
+                try:
+                    info = path.lstat()
+                    if stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid():
+                        continue
+                    mode = stat.S_IMODE(info.st_mode)
+                    wanted = mode & ~0o027 | (0o050 if stat.S_ISDIR(info.st_mode) else 0o040)
+                    if stat.S_ISREG(info.st_mode) and mode & 0o100:
+                        wanted |= 0o010
+                    if info.st_gid != group:
+                        os.chown(path, -1, group)
+                    if wanted != mode:
+                        path.chmod(wanted)
+                except OSError:
                     continue
-                mode = stat.S_IMODE(info.st_mode)
-                wanted = mode & ~0o027 | (0o050 if stat.S_ISDIR(info.st_mode) else 0o040)
-                if stat.S_ISREG(info.st_mode) and mode & 0o100:
-                    wanted |= 0o010
-                if info.st_gid != group:
-                    os.chown(path, -1, group)
-                if wanted != mode:
-                    path.chmod(wanted)
-            except OSError:
-                continue
 
 
 def let_read(path: Path) -> None:
     """Let commands read one file that was made for Puck alone."""
-    if _on and sys.platform != "win32":
+    if _on:
         path.chmod(0o640)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.platform == "linux":
     if sys.argv[1] == "serve":
         _serve(json.loads(sys.argv[2]))
     else:

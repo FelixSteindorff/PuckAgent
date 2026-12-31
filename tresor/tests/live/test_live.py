@@ -51,7 +51,7 @@ except urllib.error.HTTPError as exc:
 """
 
 
-LOCKED = {"missing": "", "waiting": False, "open": False}
+LOCKED = {"missing": "", "waiting": False, "open": False, "confirm": True}
 
 
 class Stack:

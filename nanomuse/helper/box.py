@@ -338,17 +338,18 @@ class Life:
             said += more
             if not more or b"}" in said:
                 break
-        try:
-            pid = int(json.loads(said)["child-pid"])
-            with self._lock:
-                self._process = os.pidfd_open(pid)
-                if self._kill:
-                    self._end()
-        except (OSError, ValueError, KeyError, TypeError):
-            return  # it did not start, or is over already
+        if sys.platform == "linux":
+            try:
+                pid = int(json.loads(said)["child-pid"])
+                with self._lock:
+                    self._process = os.pidfd_open(pid)
+                    if self._kill:
+                        self._end()
+            except (OSError, ValueError, KeyError, TypeError):
+                return  # it did not start, or is over already
 
     def _end(self) -> None:
-        if self._process >= 0:
+        if sys.platform == "linux" and self._process >= 0:
             with contextlib.suppress(OSError):
                 signal.pidfd_send_signal(self._process, signal.SIGKILL)
 
@@ -364,10 +365,11 @@ class Life:
         if self._process < 0:
             return
         self._end()
-        ready = select.poll()
-        ready.register(self._process, select.POLLIN)
-        if not ready.poll(10_000):
-            logger.error("a command could not be ended within ten seconds")
+        if sys.platform == "linux":
+            ready = select.poll()
+            ready.register(self._process, select.POLLIN)
+            if not ready.poll(10_000):
+                logger.error("a command could not be ended within ten seconds")
         os.close(self._process)
         self._process = -1
 

@@ -26,18 +26,21 @@ KEY_FILE = "/run/tresor/token"
 
 
 def _give_up_root(user: str, group: str = "") -> None:
-    import grp
-    import pwd
+    if sys.platform == "linux":
+        import grp
+        import pwd
 
-    account = pwd.getpwnam(user)
-    if account.pw_uid == 0:
-        raise SystemExit("nanomuse: NANOMUSE_RUN_AS has to name an ordinary user")
-    os.setgroups([grp.getgrnam(group).gr_gid] if group else [])
-    os.setresgid(account.pw_gid, account.pw_gid, account.pw_gid)
-    os.setresuid(account.pw_uid, account.pw_uid, account.pw_uid)
-    if os.geteuid() != account.pw_uid or 0 in os.getresuid() or 0 in os.getresgid():
-        raise SystemExit("nanomuse: could not give up root")
-    os.environ.update(HOME=account.pw_dir, USER=user, LOGNAME=user)
+        account = pwd.getpwnam(user)
+        if account.pw_uid == 0:
+            raise SystemExit("nanomuse: NANOMUSE_RUN_AS has to name an ordinary user")
+        os.setgroups([grp.getgrnam(group).gr_gid] if group else [])
+        os.setresgid(account.pw_gid, account.pw_gid, account.pw_gid)
+        os.setresuid(account.pw_uid, account.pw_uid, account.pw_uid)
+        if os.geteuid() != account.pw_uid or 0 in os.getresuid() or 0 in os.getresgid():
+            raise SystemExit("nanomuse: could not give up root")
+        os.environ.update(HOME=account.pw_dir, USER=user, LOGNAME=user)
+    else:
+        raise SystemExit("nanomuse: NANOMUSE_RUN_AS is for the container")
 
 
 def main() -> None:

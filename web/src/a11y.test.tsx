@@ -154,6 +154,14 @@ describe("an approval", () => {
     expect(text).not.toContain("chars]");
   });
 
+  it("shows a message with who gets it, by what and every word", async () => {
+    const message = { to: ["Anna Berg"], via: "Signal", service: "messenger", text: "word ".repeat(200) + "end", again: true, adds: false, rest: { expires: "3600" } };
+    await show(<ApprovalCard event={approval({ tool: "messenger__send_message", args: { recipient_id: "0f3a", text: "word… [+600 chars]" }, message })} onDecide={() => undefined} />);
+    const text = document.body.textContent ?? "";
+    for (const words of ["Anna Berg", "Signal", "word end", "expires", "3600", "arrive twice"]) expect(text).toContain(words);
+    expect(text).not.toContain("0f3a");
+  });
+
   it("gives the focus to the outcome once it is answered", async () => {
     await show(<ApprovalCard event={approval()} onDecide={() => undefined} />);
     button("Yes").focus();

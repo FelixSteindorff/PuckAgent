@@ -256,10 +256,10 @@ def secret(text: str) -> bool:
 
 
 def withhold(whole: Whole | None, redact: Callable[[str], str] | None) -> Whole | None:
-    """Mark a mail with a password, a code or a value from the vault in it, and take the vault's
+    """Mark a mail or a message with a password, a code or a value from the vault in it, and take the vault's
     values out. ``redact`` is the vault's: it changes a text that holds one of them. An address
     kept there, such as the person's own, is no secret in a mail."""
-    if whole is None or whole.what != "mail":
+    if whole is None or whole.what not in ("mail", "message"):
         return whole
     hide = redact or (lambda text: text)
 

@@ -13,6 +13,7 @@ from nanomuse.config import Settings
 from nanomuse.goals.store import next_check_in, put_right
 from nanomuse.llm import MockLLM
 from nanomuse.reminders import ReminderStore
+from nanomuse.reminders.store import parse_when
 from nanomuse.server.service import MuseService, Profile
 
 Clock = Callable[[str], None]
@@ -51,6 +52,12 @@ def test_the_hour_that_is_skipped_and_the_one_that_comes_twice(clock: Clock) -> 
     assert next_check_in("daily 02:30", autumn) == berlin("2026-10-26 02:30")
     again = berlin("2026-10-25 02:10", fold=1)
     assert next_check_in("daily 02:30", again) == berlin("2026-10-26 02:30")
+
+
+def test_a_date_for_the_hour_that_is_skipped(clock: Clock) -> None:
+    clock("Europe/Berlin")
+    assert parse_when("2026-03-29 02:30") == berlin("2026-03-29 03:30")
+    assert parse_when("2026-10-25 02:30") == berlin("2026-10-25 02:30")
 
 
 def test_a_reminder_fires_once_a_day_over_the_change(clock: Clock, tmp_path: Path) -> None:

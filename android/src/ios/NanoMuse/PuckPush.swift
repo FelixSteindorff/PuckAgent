@@ -301,7 +301,7 @@ struct PuckPushCard: View {
     }
 }
 
-/// *Beginning of a mail's text in the notification*: one setting on the server for every phone, off at first.
+/// *Beginning of a mail's or message's text in the notification*: one setting on the server for every phone, off at first.
 struct PuckMailText: View {
     @ObservedObject private var server = NanoMuseServerPlan.shared
     /// The choice on its way to the server.
@@ -311,8 +311,8 @@ struct PuckMailText: View {
     var body: some View {
         if let on = server.plan.notify_mail_text {
             NanoMuseToggleRow(
-                title: AppLocalized("Beginning of a mail's text in the notification"),
-                subtitle: problem.isEmpty ? AppLocalized("When Puck asks whether to send a mail, you hear how it begins, and that part passes through Apple in readable form.") : problem,
+                title: AppLocalized("Beginning of a mail's or message's text in the notification"),
+                subtitle: problem.isEmpty ? AppLocalized("When Puck asks whether to send a mail or a message, you hear how it begins, and that part passes through Apple in readable form.") : problem,
                 isOn: Binding(get: { sending ?? on }, set: { choose($0) }))
             NanoMuseRowDivider()
         }

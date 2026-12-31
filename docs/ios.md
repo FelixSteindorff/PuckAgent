@@ -54,7 +54,7 @@ lends the server its own data. There is no switch and no local answer in its pla
   unlock first. It is there for a mail and for the use of an app on a computer, when nothing but a mail's
   text is left out; otherwise there is *No*, and a tap opens the question. The text is a sentence in
   everyday words. For a mail it names recipients, subject and attachments. How the text begins is
-  there too when you turn on *Beginning of a mail's text in the notification*; that part passes
+  there too when you turn on *Beginning of a mail's or message's text in the notification*; that part passes
   through Apple in readable form. A mail with a password or a code in it is allowed in Puck. Buying and deleting for good
   are allowed only in the app, and with Puck's app lock on or previews off in iOS nothing is
   allowed from outside. When an answer did not arrive, the question comes back with a sound.

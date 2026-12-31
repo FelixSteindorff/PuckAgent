@@ -221,6 +221,10 @@ jobs:
         if: env.RUN == 'true'
         run: uv run mypy
 
+      - name: Mypy with the names Windows and macOS have
+        if: env.RUN == 'true' && (matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12')
+        run: uv run mypy --platform win32 && uv run mypy --platform darwin
+
       - name: Tests (no live LLM calls)
         if: env.RUN == 'true'
         run: uv run python -m pytest -q -m "not live"

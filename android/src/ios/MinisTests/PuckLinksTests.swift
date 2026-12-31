@@ -36,7 +36,7 @@ final class PuckLinksTests: XCTestCase {
         XCTAssertEqual(AttachmentMeta(path: "/var/minis/attachments/uploads/plan.pdf", size: 1, modified: Date()).nmSpoken, PuckLink.spoken(.file, "plan.pdf"))
     }
 
-    func testTheAppsOwnLinksGoToTheChatAndNotToTheSystem() throws {
+    func testTheAppsOwnLinksGoToTheChatAndNotToTheSystem() async throws {
         var offered: [URL] = []
         let watch = MinisOpenURLBroker.shared.$pendingURL.dropFirst().compactMap { $0 }.sink { offered.append($0) }
         defer { watch.cancel(); MinisOpenURLBroker.shared.consume() }
@@ -45,6 +45,26 @@ final class PuckLinksTests: XCTestCase {
         XCTAssertTrue(PuckLinks.openOwn(try XCTUnwrap(URL(string: "nanomuse://attachments/other.pdf"))))
         XCTAssertFalse(PuckLinks.openOwn(try XCTUnwrap(URL(string: "https://a.example"))))
         XCTAssertEqual(offered.map(\.absoluteString), ["minis://attachments/no-such-file.pdf", "minis://attachments/other.pdf"])
+        // the app these tests run in has a chat open, and it answers a moment later that the file is
+        // missing; left standing, that alert would be in the way of the tests that follow
+        for _ in 0..<60 {
+            if let alert = alert() {
+                await withCheckedContinuation { done in (alert.presentingViewController ?? alert).dismiss(animated: false) { done.resume() } }
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertNil(alert())
+    }
+
+    private func alert() -> UIAlertController? {
+        for window in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows) {
+            var top = window.rootViewController
+            while let next = top?.presentedViewController { top = next }
+            if let alert = top as? UIAlertController { return alert }
+        }
+        return nil
     }
 
     func testManyLinksAreOneListAtTheEnd() {

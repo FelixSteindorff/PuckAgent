@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from nanomuse.clock import local_time
 from nanomuse.goals.store import next_check_in, parse_check_in, put_right
 
 KINDS = ("remind", "task")
@@ -56,13 +57,13 @@ def parse_when(value: str) -> datetime | None:
         except ValueError:
             continue
         if parsed.tzinfo is None:
-            parsed = parsed.astimezone()  # local
+            parsed = local_time(parsed)
         return parsed
     try:
         parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.astimezone()
+    return parsed if parsed.tzinfo else local_time(parsed)
 
 
 NAME_MAX = 60

@@ -30,8 +30,8 @@ Run the checks for the area you changed. CI runs the same lines on Node 22; the 
 # Python runtime (nanomuse/, tests/, scripts/)
 uv venv && uv pip install -e ".[dev]"
 ruff check nanomuse tests scripts && ruff format --check nanomuse tests scripts
-mypy
-python -m pytest -q -m "not live"
+mypy && mypy --platform win32 && mypy --platform darwin
+python -m pytest -q -m "not live"   # before a release also with Python 3.11, the oldest supported
 
 # Relay (cloud/); its admin console under cloud/console/ builds into nanomuse_cloud/console/admin/, which is committed
 cd cloud && pip install -e ".[dev]" && ruff check . && ruff format --check . && pytest

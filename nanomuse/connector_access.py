@@ -116,6 +116,59 @@ def step(tool: Any, does: Kind) -> Step:
     return Step.CHANGE
 
 
+#: with these in its name a tool writes to somebody, whoever runs the service
+_TO_PEOPLE = frozenset(
+    "mail mails email emails sms message messages nachricht nachrichten dm reply antworten forward "
+    "weiterleiten invite invitation einladen share teilen".split()
+)
+#: what speaks to one's own rooms and devices
+_OWN_DEVICES = frozenset(
+    "notify notification notifications broadcast announce announcement toast device devices geraet "
+    "speaker speakers lautsprecher tv display".split()
+)
+#: fields that say who gets it, as :func:`_field` writes them
+_WHO = frozenset(
+    "to an recipient recipients recipientid recipientids empfaenger empfänger toemail phone "
+    "phonenumber chat chatid user userid username contact contactid attendees guests "
+    "invitees".split()
+)
+#: verbs that cost money whatever the service is about, and those that also mean something else:
+#: to order a list, to book as a noun, to transfer a song, to charge a car, to subscribe to a feed
+_PAYS = frozenset("buy purchase pay checkout donate kaufen bestellen bezahlen".split())
+_ORDERS = frozenset(("order", "book"))
+_PLACES = _NEW | {"place", "submit"}
+_MONEY = frozenset("money funds geld payment".split())
+_LISTS = frozenset("list lists liste listen einkaufsliste wishlist sort position".split())
+
+
+def _field(name: str) -> str:
+    return re.sub(r"[\W_]+", "", name).lower()
+
+
+def _at_home(tool: Any, by_name: Step) -> Step:
+    """What a service of one's own does besides changing something there. Most of what its tools
+    are called after stays in the house: a broadcast goes to the speakers, posting a document
+    files it. What reaches a person or costs money is that at home as well."""
+    words = [w.lower() for w in _WORD.findall(tool.name.rsplit("__", 1)[-1])]
+    said = set(words)
+    if by_name == Step.SEND:
+        schema = getattr(tool, "input_schema", None) or getattr(tool, "inputSchema", None) or {}
+        if any(_field(str(name)) in _WHO for name in schema.get("properties") or {}):
+            return Step.SEND
+        if said & _TO_PEOPLE and not said & _OWN_DEVICES:
+            return Step.SEND
+    if by_name == Step.BUY and not said & _LISTS:
+        first, last = words[0], words[-1]
+        if (
+            said & _PAYS
+            or said & _MONEY
+            or first in _ORDERS
+            or (last in _ORDERS | {"booking", "reservation"} and said & _PLACES)
+        ):
+            return Step.BUY
+    return Step.CHANGE
+
+
 def service_of(cfg: MCPServerSettings) -> dict[str, Any] | None:
     """The catalogue entry this server was connected from, or None for one added by hand."""
     # here, not above: the helper on a person's computer (nanomuse/helper) uses this file and has
@@ -168,7 +221,9 @@ def assumptions(cfg: MCPServerSettings, tool: Any, row: dict[str, Any] | None) -
         return {"risk": "safe", "settled": True, "kind": Step.READ}
     if at_home:
         # one's own server: switching a lamp or filing a letter sends nothing to anyone
-        at = Step.DESTROY if does == "delete" else Step.CHANGE
+        at = Step.DESTROY if does == "delete" else _at_home(tool, by_name)
+        if at in (Step.SEND, Step.BUY):
+            return {"risk": "sensitive", "kind": at}
         return {
             "risk": "sensitive" if does == "delete" else "moderate",
             "settled": True,

@@ -204,7 +204,7 @@ class Whole(BaseModel):
     that has one, with nothing ``unshown``, can be allowed on a notification
     (nanomuse/server/ask_note.py). A tool that cannot say all of it leaves it away."""
 
-    what: Literal["mail", "app"]
+    what: Literal["mail", "message", "app"]
     to: list[str] = Field(default_factory=list)
     cc: list[str] = Field(default_factory=list)
     bcc: list[str] = Field(default_factory=list)
@@ -221,6 +221,10 @@ class Whole(BaseModel):
     before: bool = False
     #: the connected service it goes out through; "" for Puck's own mailbox
     service: str = ""
+    #: the messenger a message goes by, when the service speaks for several
+    via: str = ""
+    #: a message that may have gone out before, which the person wants sent all the same
+    again: bool = False
     app: str = ""
     #: what the call has beside the fields above, by the name it has there; the app shows it
     rest: dict[str, str] = Field(default_factory=dict)
@@ -243,6 +247,9 @@ class ToolResult(BaseModel):
     stop: bool = False
     # Set by Sentinel when a call is denied or refused before execution.
     blocked: bool = False
+    # The call failed, but it may have taken effect: nobody saw how it ended. The Sentinel then
+    # says so before the same call is made again.
+    outcome_unknown: bool = False
     # Pictures that go with the output (absolute paths in the workspace): a phone screenshot.
     # The agent shows them to the model when it takes images; the text stands alone otherwise.
     images: list[str] | None = None

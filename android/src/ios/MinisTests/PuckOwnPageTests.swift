@@ -11,11 +11,6 @@ final class PuckOwnPageTests: XCTestCase {
     private var window: UIWindow?
 
     override func setUp() async throws {
-        // an alert another test left open would be taken for the question, and nothing opens over it
-        for _ in 0..<5 {
-            guard let left = question() else { break }
-            await withCheckedContinuation { done in (left.presentingViewController ?? left).dismiss(animated: false) { done.resume() } }
-        }
         site = try await Site.open()
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("own page (1)+ä." + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

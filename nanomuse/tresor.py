@@ -32,12 +32,12 @@ _key: TresorKey | None = None
 def _close_process() -> bool:
     """Close this process's memory to others of the same user. The programs it starts are not
     affected."""
-    if sys.platform != "linux":
-        return False
-    try:
-        return bool(ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0) == 0)
-    except (OSError, AttributeError):
-        return False
+    if sys.platform == "linux":
+        try:
+            return bool(ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0) == 0)
+        except (OSError, AttributeError):
+            pass
+    return False
 
 
 def keep_key(token: str) -> None:

@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import threading
 import time
 import uuid
@@ -547,7 +548,8 @@ class Programs:
                     with os.fdopen(fd, "wb") as file:
                         file.write(raw)
                         file.flush()
-                        os.fchmod(file.fileno(), was.mode & 0o777)
+                        if sys.platform != "win32":
+                            os.fchmod(file.fileno(), was.mode & 0o777)
                     os.utime(here, ns=(was.sign[2], was.sign[2]))
             undone.back.append(path)
         except OSError:

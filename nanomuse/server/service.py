@@ -35,7 +35,7 @@ from nanomuse.app import NanoMuseApp
 from nanomuse.avatar import AvatarStudio
 from nanomuse.background import spawn
 from nanomuse.bridge.server import Bridge
-from nanomuse.clock import at_local
+from nanomuse.clock import at_local, local_time
 from nanomuse.cloud import CLOUD_KEY, DEFAULT_CHAT_MODEL, CloudError, model_url
 from nanomuse.coding.service import CodingService
 from nanomuse.config import (
@@ -466,7 +466,7 @@ def _parse_when(value: str | None) -> datetime | None:
         when = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return when.astimezone()  # a naive stamp is local time
+    return local_time(when)
 
 
 _ACTIVE_DELIVERY_HOSTS: dict[str, str] = {}

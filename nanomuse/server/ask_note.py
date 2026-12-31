@@ -48,6 +48,10 @@ _HIDDEN = re.compile(
 )
 
 
+#: what has recipients and a text of its own
+LETTERS = ("mail", "message")
+
+
 @dataclass(frozen=True)
 class Note:
     title: str
@@ -87,6 +91,16 @@ def _warnings(warnings: list[Any], german: bool) -> tuple[list[str], bool]:
         unknown = re.fullmatch(r"(\S+) is not in the address book", text) or re.fullmatch(
             r"not in the address book: (.+)", text
         )
+        if ran := re.match(r"the same call (already ran|may already have run) in this", text):
+            sure = ran[1] == "already ran"
+            said.append(
+                f"Genau das hat Puck in diesem Gespräch {'' if sure else 'vielleicht '}schon "
+                "einmal getan."
+                if german
+                else f"Puck {'did' if sure else 'may have done'} exactly this before in this "
+                "conversation."
+            )
+            continue
         if unknown is None:
             return [
                 "Achtung, Puck sieht dabei ein Risiko."
@@ -176,6 +190,61 @@ def _mail(whole: Whole, german: bool) -> tuple[str, list[str]]:
     return title, lines
 
 
+def _name(who: str) -> str:
+    """The recipient of a message as the messenger has it. People choose that name themselves
+    there, so one that is more than a name stands in quotation marks."""
+    plain = len(who) <= 40 and re.fullmatch(r"\+?[\w(][\w '’()/-]*(?:\. ?[\w][\w '’()-]*)?", who)
+    return who if plain else ""
+
+
+def _message(whole: Whole, german: bool) -> tuple[str, list[str]]:
+    """The title, and everything but the text."""
+
+    def say(en: str, de: str) -> str:
+        return de if german else en
+
+    via = readable_name(whole.via)
+    first = _name(whole.to[0]) if whole.to else ""
+    more = len(whole.to) - 1
+    title = say(f"Send {via + ' ' if via else 'a '}message", f"{via + '-' if via else ''}Nachricht")
+    if not first:
+        title = say(f"{title}?", f"{title} senden?")
+    elif not more:
+        title = say(f"{title} to {first}?", f"{title} an {first} senden?")
+    else:
+        title = say(
+            f"{title} to {first} and {more} more?", f"{title} an {first} und {more} weitere senden?"
+        )
+    lines = []
+    if not whole.to:
+        lines.append(
+            say("Puck cannot tell who gets it.", "Puck kann nicht sagen, wer sie bekommt.")
+        )
+    elif more or not first:
+        names = ", ".join(_name(one) or quoted(one, german) for one in whole.to)
+        lines.append(say("To ", "An ") + names + ".")
+    if whole.service and readable_name(whole.service) != via:
+        lines.append(say("Service ", "Dienst ") + readable_name(whole.service) + ".")
+    if whole.again:
+        lines.append(
+            say(
+                "It may have gone out before, and would then arrive twice.",
+                "Sie ging vielleicht schon einmal hinaus und käme dann doppelt an.",
+            )
+        )
+    return title, lines
+
+
+def _letter(whole: Whole, german: bool) -> tuple[str, list[str]]:
+    return (_mail if whole.what == "mail" else _message)(whole, german)
+
+
+def _no_text(whole: Whole, german: bool) -> str:
+    if whole.what == "mail":
+        return "Die Mail hat keinen Text." if german else "The mail has no text."
+    return "Die Nachricht hat keinen Text." if german else "The message has no text."
+
+
 def _length(text: str) -> int:
     """As iOS counts."""
     return len(text.encode("utf-16-le", "surrogatepass")) // 2
@@ -189,15 +258,16 @@ def _words(text: str, room: int) -> str:
     return (cut if len(cut) > room // 2 else text[:room]).rstrip()
 
 
-def _with_text(title: str, lines: list[str], text: str, beginning: bool, german: bool) -> str:
-    """The whole notification of a mail: its text comes last and in quotation marks, so nothing in
+def _with_text(title: str, lines: list[str], whole: Whole, beginning: bool, german: bool) -> str:
+    """The whole notification of a mail or a message: its text comes last and in quotation marks, so nothing in
     it can pass for a line of Puck's."""
 
     def say(en: str, de: str) -> str:
         return de if german else en
 
+    text = whole.text
     if not text.strip():
-        return "\n".join([*lines, say("The mail has no text.", "Die Mail hat keinen Text.")])
+        return "\n".join([*lines, _no_text(whole, german)])
     size = len(text.strip())
     left_out = say(
         f"The text of {size} characters is not shown here, only in Puck.",
@@ -209,9 +279,9 @@ def _with_text(title: str, lines: list[str], text: str, beginning: bool, german:
             shown.append(
                 say("Only Puck shows links and pictures.", "Links und Bilder zeigt nur Puck.")
             )
-        whole = "\n".join([*shown, "Text: " + quoted(plain, german)])
-        if _fits(title, whole):
-            return whole
+        body = "\n".join([*shown, "Text: " + quoted(plain, german)])
+        if _fits(title, body):
+            return body
         for room in range(min(MOST_TEXT, len(plain) - 1), LEAST_TEXT - 1, -1):
             start = _words(plain, room)
             missing = len(plain) - len(start)
@@ -277,8 +347,8 @@ def note(
             or tool.startswith(("phone_", "device_")),
         )
         lines = [sentence]
-    elif whole.what == "mail":
-        title, lines = _mail(whole, german)
+    elif whole.what in LETTERS:
+        title, lines = _letter(whole, german)
     else:
         title, lines = _app(whole, str(card.get("covers") or "once"), german)
     lines, title = [*lines, *warnings], _line(title)
@@ -290,8 +360,8 @@ def note(
     )
     if whole is not None:
         full = body
-        if whole.what == "mail":
-            full = _with_text(title, lines, whole.text, beginning, german)
+        if whole.what in LETTERS:
+            full = _with_text(title, lines, whole, beginning, german)
         if (
             not whole.unshown
             and not whole.secret
@@ -318,7 +388,7 @@ def note(
                 else "The service adds something, such as the mail it forwards. "
                 "You can allow it only in Puck."
             )
-        elif whole.what == "mail" and whole.unshown and whole.to:
+        elif whole.what in LETTERS and whole.unshown and whole.to:
             more = (
                 "Der Dienst bekommt noch weitere Angaben. Erlauben kannst du es nur in Puck."
                 if german
@@ -342,7 +412,7 @@ def aloud(card: dict[str, Any], request: ApprovalRequest, german: bool) -> tuple
     warnings, all_said = _warnings(card.get("warnings") or [], german)
     if (
         whole is not None
-        and whole.what == "mail"
+        and whole.what in LETTERS
         and request.kind == Kind.SEND
         and all_said
         and not whole.unshown
@@ -350,7 +420,7 @@ def aloud(card: dict[str, Any], request: ApprovalRequest, german: bool) -> tuple
         and STAYS_HERE not in request.reasons
         and not _HIDDEN.search(_line(whole.subject + whole.text))
     ):
-        title, lines = _mail(whole, german)
+        title, lines = _letter(whole, german)
         text = readable(whole.text).strip()
         if formatted(whole.text) or "://" in text:
             lines.append("Links und Bilder zeigt nur Puck." if german else "Only Puck shows links.")
@@ -381,7 +451,7 @@ def asked_aloud(
             if german
             else "Something very personal goes out with it."
         )
-    if whole_text and whole is not None and whole.what == "mail" and not whole.secret:
+    if whole_text and whole is not None and whole.what in LETTERS and not whole.secret:
         lines.append(_HIDDEN.sub("", readable(whole.text)).strip())
     may = request.kind not in APP_ONLY and not (whole is not None and whole.secret)
     return "\n".join([*(line for line in lines if line), said.title]), may
@@ -404,16 +474,16 @@ def check(card: dict[str, Any], request: ApprovalRequest | None, given: str) -> 
 
 
 def full(request: ApprovalRequest, german: bool) -> str:
-    """A mail with every word of it, for the question in the app; "" for any other step."""
+    """A mail or a message with every word of it, for the question in the app; "" for any other step."""
     whole = request.whole
-    if whole is None or whole.what != "mail":
+    if whole is None or whole.what not in LETTERS:
         return ""
 
     def say(en: str, de: str) -> str:
         return de if german else en
 
     bare = whole.model_copy(update={"files": []})
-    title, lines = _mail(bare, german)
+    title, lines = _letter(bare, german)
     if len(whole.to) == 1 and whole.to[0] in title:
         lines.insert(0, say("To ", "An ") + whole.to[0] + ".")
     for one in whole.attached:
@@ -428,7 +498,7 @@ def full(request: ApprovalRequest, german: bool) -> str:
     for name, value in whole.rest.items():
         field, said = quoted(name, german), quoted(cut(value, german), german)
         lines.append(say("Further detail ", "Weitere Angabe ") + f"{field}: {said}.")
-    text = whole.text or say("The mail has no text.", "Die Mail hat keinen Text.")
+    text = whole.text or _no_text(whole, german)
     return "\n".join([*lines, "", text]).strip()
 
 

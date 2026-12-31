@@ -22,6 +22,7 @@ from nanomuse.helper.rules import Step
 from nanomuse.hub import actions
 from nanomuse.hub.actions import FILE_LIMIT, SHELL_TIMEOUT_MAX, ActionError, number_arg
 from nanomuse.private import keep_private
+from nanomuse.workspace import FOLDER, NO_LINK
 
 #: how long a copy of a replaced file is kept
 COPIES_DAYS = 30
@@ -167,7 +168,7 @@ def _replace(path: Path, raw: bytes, mode: int | None) -> None:
         finally:
             part.unlink(missing_ok=True)
         return
-    folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    folder = os.open(path.parent, os.O_RDONLY | FOLDER | NO_LINK)
     try:
         if _where(folder) not in (None, str(path.parent)):
             raise ActionError("changed", _MOVED)
@@ -176,7 +177,7 @@ def _replace(path: Path, raw: bytes, mode: int | None) -> None:
             with os.fdopen(fd, "wb") as file:
                 file.write(raw)
                 file.flush()
-                if mode is not None:
+                if mode is not None and sys.platform != "win32":
                     os.fchmod(file.fileno(), mode & 0o777)
             os.replace(name, path.name, src_dir_fd=folder, dst_dir_fd=folder)
         except BaseException:
@@ -242,24 +243,25 @@ def open_it(step: Step) -> dict[str, Any]:
         if os.path.realpath(step.path) != str(step.path):
             raise ActionError("changed", _MOVED)
         target = step.path.as_uri()
-    if not sys.platform.startswith("linux"):
+    if sys.platform.startswith("linux"):
+        program = shutil.which("xdg-open", path=SYSTEM_PATH)
+        if program is None:
+            raise ActionError("failed", "this computer has no xdg-open to open things with")
+        # The program it starts stays open, so its end is not waited for.
+        proc = subprocess.Popen(
+            [program, target],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            ok = proc.wait(timeout=5) == 0
+        except subprocess.TimeoutExpired:
+            ok = True
+        return {"ok": ok, "url": target}
+    else:
         return actions.open_target(target)
-    program = shutil.which("xdg-open", path=SYSTEM_PATH)
-    if program is None:
-        raise ActionError("failed", "this computer has no xdg-open to open things with")
-    # The program it starts stays open, so its end is not waited for.
-    proc = subprocess.Popen(
-        [program, target],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    try:
-        ok = proc.wait(timeout=5) == 0
-    except subprocess.TimeoutExpired:
-        ok = True
-    return {"ok": ok, "url": target}
 
 
 __all__ = ["COPIES_DAYS", "Copies", "get", "open_it", "payload", "put", "shell"]

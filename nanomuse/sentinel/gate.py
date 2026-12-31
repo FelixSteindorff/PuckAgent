@@ -1142,6 +1142,8 @@ class Sentinel:
         if call_hash is not None and result.ok:
             self._sensitive_calls.setdefault(conversation_key, set()).add(call_hash)
             self._sensitive_unknown_calls.get(conversation_key, set()).discard(call_hash)
+        elif call_hash is not None and result.outcome_unknown:
+            self._sensitive_unknown_calls.setdefault(conversation_key, set()).add(call_hash)
 
         if self.vault is not None:
             result.output = self.vault.redact(result.output)

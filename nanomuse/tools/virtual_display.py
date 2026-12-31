@@ -26,6 +26,7 @@ from nanomuse import apart
 
 START_TIMEOUT_S = 15.0
 _AUTH = b"MIT-MAGIC-COOKIE-1"
+_UNIX = getattr(socket, "AF_UNIX", 1)  # there is no Xvfb on Windows, and no such name
 
 
 def has_screen(env: Mapping[str, str] | None = None) -> bool:
@@ -50,7 +51,7 @@ def _authority(cookie: bytes) -> bytes:
 def _connect(number: int, cookie: bytes) -> socket.socket:
     """Sign in to the display. The connection is held for as long as the display is needed:
     Xvfb ends with its last client, so it goes too when this process is killed."""
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock = socket.socket(_UNIX, socket.SOCK_STREAM)
     sock.settimeout(START_TIMEOUT_S)
     path = f"/tmp/.X11-unix/X{number}"
     try:
@@ -78,14 +79,14 @@ def _only_ours(number: int) -> None:
     them before: it would get the key, and see and type along from the middle."""
     path = f"/tmp/.X11-unix/X{number}"
     for address in (path, "\0" + path):
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        with socket.socket(_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(START_TIMEOUT_S)
             try:
                 sock.connect(address)
                 owner = apart.peer(sock)
             except OSError as exc:
                 raise RuntimeError(f"the virtual screen lacks an address: {exc}") from exc
-            if owner != os.getuid():
+            if owner != getattr(os, "getuid")():  # noqa: B009 - Linux only
                 raise RuntimeError("another user answers at the virtual screen's address")
 
 

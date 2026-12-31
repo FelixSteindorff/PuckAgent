@@ -82,6 +82,54 @@ def test_a_service_at_home() -> None:
     assert decide(tools, "delete_scene") == Decision.ASK
 
 
+@pytest.mark.parametrize(
+    ("name", "fields", "kind"),
+    [
+        # to a person, or for money
+        ("send_message", ["text"], Kind.SEND),
+        ("signal__send_message", ["recipient_id", "text"], Kind.SEND),
+        ("message_send", ["text"], Kind.SEND),
+        ("mail_senden", [], Kind.SEND),
+        ("reply_to_message", [], Kind.SEND),
+        ("invite_member", [], Kind.SEND),
+        ("send_notification", ["chatId", "text"], Kind.SEND),
+        ("broadcast", ["recipients", "text"], Kind.SEND),
+        ("place_order", [], Kind.BUY),
+        ("order_groceries", [], Kind.BUY),
+        ("buy_ticket", [], Kind.BUY),
+        ("book_table", [], Kind.BUY),
+        ("create_booking", [], Kind.BUY),
+        ("transfer_money", [], Kind.BUY),
+        # stays in the house
+        ("HassBroadcast", ["message"], Kind.CHANGE),
+        ("send_notification", ["message", "device"], Kind.CHANGE),
+        ("send_message_to_device", ["device_id", "message"], Kind.CHANGE),
+        ("announce", ["message"], Kind.CHANGE),
+        ("send_command", ["entity_id"], Kind.CHANGE),
+        ("post_document", ["file", "correspondent"], Kind.CHANGE),
+        ("add_comment", ["task_id", "text"], Kind.CHANGE),
+        ("add_to_shopping_list", ["item"], Kind.CHANGE),
+        ("add_to_purchase_list", ["item"], Kind.CHANGE),
+        ("order_list", [], Kind.CHANGE),
+        ("update_book", [], Kind.CHANGE),
+        ("transfer_playback", [], Kind.CHANGE),
+        ("charge_car", [], Kind.CHANGE),
+        ("subscribe_feed", ["url"], Kind.CHANGE),
+        # a draft is not sent
+        ("create_message_draft", ["to", "text"], Kind.CHANGE),
+    ],
+)
+def test_what_leaves_the_house_asks(name: str, fields: list[str], kind: Kind) -> None:
+    listed = tool(name)
+    listed.input_schema = {"type": "object", "properties": {f: {} for f in fields}}
+    tools = offered(server("home-assistant"), listed)
+    assert tools[name].assess({}).kind == kind
+    asks = kind != Kind.CHANGE
+    assert decide(tools, name) == (Decision.ASK if asks else Decision.ALLOW)
+    # Independent does not send or buy unasked either
+    assert decide(tools, name, "auto") == (Decision.ASK if asks else Decision.ALLOW)
+
+
 def test_home_assistant_whole() -> None:
     whole = MCPServerSettings(name="home-assistant", url="http://home:8123/api/mcp")
     tools = offered(whole, tool("homeassistant__call_action"), tool("system_log__get_logs", True))

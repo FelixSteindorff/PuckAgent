@@ -309,7 +309,7 @@ For a connected service the kind of step comes from what the tool says of itself
 - sending, posting, replying, inviting, sharing, following and voting asks each time, and so does a change that names guests or recipients;
 - buying, ordering and booking asks each time, deleting for good too;
 - any other change in a service you signed in to changes what is kept there: Balanced asks once in a task, Independent does it;
-- a service running at home is operated without a question (a lamp, a tag on a letter), except in Cautious. A tool that can do anything at all, such as *Call action* of Home Assistant, asks each time.
+- a service running at home is operated without a question (a lamp, a tag on a letter, an announcement on your own speakers, a shopping list), except in Cautious. What reaches a person or costs money there asks each time all the same: a message, a mail, an invitation, an order. Puck tells by the tool's name and by its fields, such as a recipient. A tool that can do anything at all, such as *Call action* of Home Assistant, asks each time.
 
 Through HomeKit on the iPhone, lamps and scenes are switched the same way; door locks, gates and alarms ask each time.
 

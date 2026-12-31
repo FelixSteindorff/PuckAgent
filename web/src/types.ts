@@ -113,6 +113,8 @@ export interface ApprovalEvent extends BaseEvent {
   args: Record<string, unknown>;
   /** A mail with every word: `args` are cut for the card. */
   mail?: { to: string[]; cc: string[]; bcc: string[]; sender: string; account: string; subject: string; answers: string; text: string; attached: string[]; before: boolean; adds: boolean; rest: Record<string, string> };
+  /** A message by a messenger, with every word too. */
+  message?: { to: string[]; via: string; service: string; text: string; again: boolean; adds: boolean; rest: Record<string, string> };
   status: "pending" | "approved" | "denied" | "expired";
   scope?: string | null;
   decline_reason?: string | null;

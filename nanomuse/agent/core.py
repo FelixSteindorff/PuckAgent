@@ -1099,6 +1099,8 @@ class MuseAgent:
                         batch_failed = True
                     tool_message = Message.tool(result.for_model(), tool_call.id, tool_call.name)
                     tool_message.meta["tool_ok"] = result.ok  # read by the task ledger
+                    if result.outcome_unknown:
+                        tool_message.meta["outcome_unknown"] = True
                     if tool is not None and tool.only_when_asked and not result.blocked:
                         tool_message.meta["stays_here"] = True
                     self.messages.append(tool_message)

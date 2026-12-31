@@ -425,7 +425,6 @@ def test_where_answers_go_is_said():
 @pytest.mark.parametrize(
     ("tool", "args"),
     [
-        ("send_message", {"to": "anna@example.com", "text": "Hi"}),
         ("mail_senden", {"an": "anna@example.com"}),
         ("mail_verschieben", {"to": "anna@example.com", "subject": "x"}),
     ],

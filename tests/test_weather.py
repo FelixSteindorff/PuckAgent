@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -430,7 +431,7 @@ async def test_without_a_place_the_town_of_the_iphone(tmp_path: Path) -> None:
         "country_code": "DE",
         "day": date.today().isoformat(),
     }
-    assert t.last.path.stat().st_mode & 0o077 == 0
+    assert os.name == "nt" or t.last.path.stat().st_mode & 0o077 == 0
     r = await t.execute()
     assert "where the iPhone last was" in r.output and date.today().isoformat() in r.output
 

@@ -19,6 +19,12 @@ from nanomuse import apart
 #: folders of installed packages; not secret, and nobody's work
 PACKAGES = frozenset(("node_modules", "__pycache__", "venv", "site-packages"))
 
+#: how a path is opened without following a link; Windows does not know them and gets no further
+#: than ``apart.on()``
+FOLDER: int = getattr(os, "O_DIRECTORY", 0)
+NO_LINK: int = getattr(os, "O_NOFOLLOW", 0)
+NO_WAIT: int = getattr(os, "O_NONBLOCK", 0)
+
 
 def browser_profile(workspace: Path) -> Path:
     """Where the browser tool keeps its persistent profile: cookies, sign-ins, caches. In the
@@ -84,7 +90,7 @@ def open_inside(root: Path, path: Path, mode: str = "rb", **options: Any) -> IO[
         "a": os.O_WRONLY | os.O_CREAT | os.O_APPEND,
         "x": os.O_WRONLY | os.O_CREAT | os.O_EXCL,
     }[kind]
-    folder = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    folder = os.open(root, os.O_RDONLY | FOLDER)
     try:
         for part in parts[:-1]:
             if kind != "r":
@@ -92,11 +98,11 @@ def open_inside(root: Path, path: Path, mode: str = "rb", **options: Any) -> IO[
                     os.mkdir(part, dir_fd=folder)
                 except FileExistsError:
                     pass
-            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            inner = os.open(part, os.O_RDONLY | FOLDER | NO_LINK, dir_fd=folder)
             os.close(folder)
             folder = inner
         # without waiting: a pipe left there would hold Puck up
-        fd = os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666, dir_fd=folder)
+        fd = os.open(parts[-1], flags | NO_LINK | NO_WAIT, 0o666, dir_fd=folder)
     finally:
         os.close(folder)
     try:

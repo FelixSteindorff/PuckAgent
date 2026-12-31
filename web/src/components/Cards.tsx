@@ -155,6 +155,21 @@ function MailDetails({ mail }: { mail: NonNullable<ApprovalEvent["mail"]> }) {
   return <Details rows={rows.filter(([, value]) => value)} />;
 }
 
+/** The same for a message by a messenger. */
+function MessageDetails({ message }: { message: NonNullable<ApprovalEvent["message"]> }) {
+  const t = useT();
+  const rows: [string, string][] = [
+    [t("Recipients"), message.to.join(", ") || t("Puck cannot tell who gets it.")],
+    [t("Messenger"), message.via],
+    [t("Service"), message.service],
+    [t("Before this"), message.again ? t("It may have gone out before, and would then arrive twice.") : ""],
+    [t("Added by the service"), message.adds ? t("Something of its own, such as the message it forwards.") : ""],
+    ...Object.entries(message.rest).map(([name, value]): [string, string] => [t("Further detail: {name}", { name }), value]),
+    [t("Text of the message"), message.text],
+  ];
+  return <Details rows={rows.filter(([, value]) => value)} />;
+}
+
 function ArgsList({ args }: { args: Record<string, unknown> }) {
   const entries = Object.entries(args ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== "");
   return <Details rows={entries.map(([k, v]) => [k, String(v)])} />;
@@ -269,12 +284,12 @@ export function ApprovalCard({
   // "at example.com" for the web, "to alice@…" for mail; a program name (shell) is in the summary already
   const host = event.egress_target || (["web_fetch", "browser", "web_search"].includes(event.tool) ? event.target : null);
   const recipient = event.tool === "send_email" ? event.target : null;
-  const hasArgs = !!event.mail || Object.values(event.args ?? {}).some((v) => v !== undefined && v !== null && v !== "");
+  const hasArgs = !!event.mail || !!event.message || Object.values(event.args ?? {}).some((v) => v !== undefined && v !== null && v !== "");
   // The preview shows the first lines, as on the phone; the rest unfolds on request.
   useEffect(() => {
     const el = previewRef.current;
     if (el && !showArgs) setOverflows(el.scrollHeight > el.clientHeight + 2);
-  }, [event.args, event.mail, showArgs]);
+  }, [event.args, event.mail, event.message, showArgs]);
   // Expanding the card near the bottom of the chat must not hide the new buttons under the tab bar.
   useEffect(() => {
     if (showArgs || reasonOpen) cardRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
@@ -329,7 +344,7 @@ export function ApprovalCard({
             <div className="rounded-xl bg-surface-2 px-3 py-2.5">
               <div className="text-[11px] font-medium text-muted">{t("Exactly what will run")}</div>
               <div ref={previewRef} className={cx("-mt-1", !showArgs && "max-h-40 overflow-hidden")}>
-                {event.mail ? <MailDetails mail={event.mail} /> : <ArgsList args={event.args} />}
+                {event.mail ? <MailDetails mail={event.mail} /> : event.message ? <MessageDetails message={event.message} /> : <ArgsList args={event.args} />}
                 {event.reasons?.length > 0 && (
                   <div className="mt-1.5 text-[12px] text-muted">{t("Why it asks: {reasons}", { reasons: event.reasons.map(localReason).join(" · ") })}</div>
                 )}

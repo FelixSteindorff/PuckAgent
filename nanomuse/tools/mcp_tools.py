@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import uuid
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 from functools import partial
@@ -36,11 +37,12 @@ from nanomuse import (
     connectors,
     fence,
     mail_step,
+    message_step,
 )
 from nanomuse.config import MCPServerSettings
 from nanomuse.links import find_links
 from nanomuse.logger import logger
-from nanomuse.permissions import Kind
+from nanomuse.permissions import EACH_TIME, Kind
 from nanomuse.plain_step import Service, name_words
 from nanomuse.schema import ToolResult
 from nanomuse.tools import mcp_forms
@@ -122,6 +124,18 @@ WHEN_ASKED = (
 _GUESTS = ("attendees", "guests", "invitees", "recipients")
 
 
+def _refused(exc: Exception) -> bool:
+    """The server answered that it does not take this call, so nothing was done."""
+    return _attr(getattr(exc, "error", None), "code") in (-32600, -32601, -32602)
+
+
+def _without(schema: dict[str, Any], name: str) -> dict[str, Any]:
+    """A tool's schema with one field less."""
+    fields = {k: v for k, v in schema["properties"].items() if k != name}
+    needed = [k for k in schema.get("required") or [] if k != name]
+    return {**schema, "properties": fields, "required": needed}
+
+
 class MCPTool(BaseTool):
     session: Any
     server: str
@@ -142,6 +156,10 @@ class MCPTool(BaseTool):
     loses: bool = False
     #: a program started here: it runs where commands do, and reaches what they reach
     program: bool = False
+    #: the recipients this service has named, for the question about a message
+    people: message_step.People | None = None
+    #: the service tells one order to send from another by a number, which each call gets here
+    ordered: bool = False
     #: puts the server's own questions to the person; None where the session cannot carry them
     ask: mcp_forms.Ask | None = None
     #: told the server's name when only the person can renew its sign-in
@@ -163,36 +181,60 @@ class MCPTool(BaseTool):
         if self.kind in (Kind.CHANGE, Kind.REPLACE) and any(args.get(k) for k in _GUESTS):
             base.kind = Kind.SEND  # an appointment with guests writes to them
         if base.kind == Kind.SEND:
+            known = self.parameters.get("properties") or {}
+            words, name = name_words(self.original_name), base.service.name
             base.whole = mail_step.from_service(
-                args,
-                self.parameters.get("properties") or {},
-                name_words(self.original_name),
-                base.service.name,
-            )
+                args, known, words, name
+            ) or message_step.from_service(args, known, words, name, self.people)
         return base
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         # Always send an object, even an empty one: servers built on zod (12306-mcp's
         # `get-current-date`, for one) reject a call with no `arguments` at all.
+        args, order = dict(kwargs), ""
+        if self.ordered:
+            args[message_step.ORDER] = order = uuid.uuid4().hex
         try:
-            result = await self._call(dict(kwargs))
+            result = await self._call(args)
         except mcp_forms.NotAForm as exc:
             return ToolResult.fail(
                 f"'{self.server}' asks something Puck cannot show ({exc}); nothing was done there"
             )
         except TimeoutError:
-            return ToolResult.fail(
-                f"the MCP server '{self.server}' did not answer within {self.call_timeout_s:g} s"
+            return self._unclear(
+                f"the MCP server '{self.server}' did not answer within {self.call_timeout_s:g} s",
+                order,
             )
         except Exception as exc:
             reason = connector_renewal.why(exc)
             if not reason:
-                raise
+                if self.kind not in EACH_TIME or _refused(exc):
+                    raise
+                logger.warning("MCP server '{}' broke off: {}", self.server, exc)
+                return self._unclear(f"'{self.server}' broke off: {type(exc).__name__}", order)
             logger.warning("MCP server '{}': sign-in {}: {}", self.server, reason, exc)
             if reason == "ended" and self.ended is not None:
                 self.ended(self.server)
             return ToolResult.fail(connector_renewal.sentence(reason, self.server))
-        return self.with_hint(self._read(result))
+        if self.people is not None:
+            self.people.note(result)
+        read = self.with_hint(self._read(result))
+        said = _attr(result, "structured_content", "structuredContent")
+        if self.ordered and isinstance(said, dict) and said.get("status") == "unknown":
+            return self._unclear(read.error or read.output, order)
+        return read
+
+    def _unclear(self, why: str, order: str) -> ToolResult:
+        """A call nobody saw the end of. What sends, buys or deletes may have done so."""
+        if self.kind not in EACH_TIME:
+            return ToolResult.fail(why)
+        more = f" Its {message_step.ORDER} is {order}, for looking up its state." if order else ""
+        failed = ToolResult.fail(
+            f"{why}\nIt is not certain whether this was done.{more} Tell the person so, and do not "
+            "do it again unless they ask for that."
+        )
+        failed.outcome_unknown = True
+        return failed
 
     def with_hint(self, result: ToolResult) -> ToolResult:
         """Add why a program started here did not get into the home network, if that was it."""
@@ -435,6 +477,7 @@ class MCPManager:
                 )
                 return False
             names[safe] = original
+        people = message_step.People()
         for t in offered:
             schema = _attr(t, "input_schema", "inputSchema") or {
                 "type": "object",
@@ -447,10 +490,15 @@ class MCPManager:
                 else cfg.only_when_asked
             )
             assumed = connector_access.assumptions(cfg, t, service)
+            writes = assumed.get("kind") == Kind.SEND and message_step.is_one(name_words(t.name))
+            ordered = writes and message_step.ORDER in (schema.get("properties") or {})
+            if ordered:
+                schema = _without(schema, message_step.ORDER)
             tool = MCPTool(
                 name=_safe_name(cfg.name, t.name),
                 description=(t.description or f"{t.name} (from MCP server {cfg.name})")[:1000]
-                + (WHEN_ASKED if when_asked else ""),
+                + (WHEN_ASKED if when_asked else "")
+                + (message_step.HINT if ordered else ""),
                 only_when_asked=when_asked,
                 parameters=schema,
                 risk=(
@@ -482,6 +530,8 @@ class MCPManager:
                 remote_host=cfg.remote_host,
                 serves=connectors.serves(service, cfg.env) if service else None,
                 program=bool(cfg.command),
+                people=people,
+                ordered=ordered,
                 call_timeout_s=cfg.call_timeout_s,
             )
             self.tools.append(tool)

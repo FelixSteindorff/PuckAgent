@@ -1,3 +1,4 @@
 *
+!puck_proof/*.py
 !puck_tresor/*.py
 !requirements.txt

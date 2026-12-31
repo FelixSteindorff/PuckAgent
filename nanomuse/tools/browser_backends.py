@@ -551,11 +551,12 @@ class _ProfileLock:
             import fcntl
         except ImportError:  # Windows: Chromium's lock there ends with the process
             return
+        lock: Any = fcntl  # its names are unknown where the types are those of Windows
         file = (self.profile_dir / self.NAME).open("ab")
         deadline = asyncio.get_running_loop().time() + wait_s
         while True:
             try:
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lock.flock(file, lock.LOCK_EX | lock.LOCK_NB)
                 break
             except BlockingIOError:
                 if asyncio.get_running_loop().time() >= deadline:

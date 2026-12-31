@@ -248,6 +248,8 @@ All notable changes to Puck, then those of nanoMuse, which Puck is built on.
 - iPhone: why a call ended or never began stays above the page until *Close* or the next call, and VoiceOver is brought to it once the sound has changed or the phone is unlocked. It used to be announced once and gone after ten seconds. Calling while a voice message is recorded says so instead of doing nothing.
 - The server's log says why it refused a call: which step failed, without anything of the call itself.
 - Reminders, routines and check-ins that repeat keep their time of day when the clocks change. “Every day at 08:00” came at 07:00 and again at 08:00 on the day in autumn, and at 09:00 on the one in spring. Times that were worked out wrong before, or before the server moved to another time zone, are put right when it starts, without anything running a second time. The end of the quiet hours and the time of the Feed follow the same clock.
+- With Python 3.11 a time in the hour that is skipped in spring came an hour too early. It comes at 03:30 for 02:30 there too, also for a reminder on one date.
+- The image of the password vault can be built again. A folder it needs was kept out of the build.
 - A reminder no longer waits for what else Puck does in the background. A calendar that did not answer, or a model that took its time over the Feed, the ideas or the memory, held every reminder and routine back until it was through. These now run beside the clock, each at most once at a time, and one that fails or gets stuck does not keep the others from their turn.
 - A reminder comes within about a minute also while Puck works on something else in the same chat or waits there for a yes. It then says your own words, in the chat and as a notification, instead of standing in line. The same happens when the model is down or takes too long: before, a single reminder was gone with nothing but an error in the chat.
 - Stop no longer swallows reminders, routines and check-ins that were waiting behind the run you stopped. They came only after a restart of the server. A reminder whose chat is deleted while it waits comes in the main chat.
@@ -256,6 +258,10 @@ All notable changes to Puck, then those of nanoMuse, which Puck is built on.
 - Changing the model no longer breaks off the Feed, the ideas, memory work or an import that is still using the old one.
 - When the server ends in the middle of its work, by a crash or a restart, it still knows afterwards what it had been asked and which steps were done. A step that was under way is noted as one that may have taken effect, and the question before something is sent or bought again says so.
 - A chat that is deleted while Puck works in it leaves nothing on the server's disk.
+- A connected service of your own that writes to a person or spends money asks each time, like any other service. One taken from the list of connectors used to do both without a question. Switching something at home, an announcement on your own speakers and a shopping list still do not ask.
+- The question before a message through a connected messenger names the messenger and the recipient and has the whole text, in the app, in the notification and in a call. Before, it only said that Puck wants to send a message. The name counts only when the service itself gave it for that recipient; otherwise you answer in the app, which shows the identifier too.
+- When a connected service breaks off or does not answer while it sends, buys or deletes, Puck says that it is not certain whether it was done, and does not simply do it again. Asked for the same once more, it does it, and the question says that it may have happened before.
+- *Beginning of a mail's text in the notification* also holds for messages, and is named so.
 
 ### Runtime
 

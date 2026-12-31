@@ -98,11 +98,14 @@ def _config(path: Path, reader: int | None) -> str:
     except PermissionError:
         if not reader:
             raise
-    os.seteuid(reader)
-    try:
-        return path.read_text("utf-8")
-    finally:
-        os.seteuid(0)
+    if sys.platform != "win32":
+        os.seteuid(reader)
+        try:
+            return path.read_text("utf-8")
+        finally:
+            os.seteuid(0)
+    else:
+        raise PermissionError(path)
 
 
 def read(config: Path, reader: int | None = None) -> tuple[bool | None, list[Place], list[str]]:
@@ -270,22 +273,23 @@ def _say(fence: Fence) -> None:
 def give_up() -> None:
     """Give up the right to change the network, for this process and all it starts: also for a
     program that would get root's rights back, where the container may say so (SETPCAP)."""
-    if sys.platform != "linux":
-        return
-    libc = ctypes.CDLL(None, use_errno=True)
-    for right in (NET_ADMIN, SETPCAP):  # the second is what the call itself needs
-        libc.prctl(24, right, 0, 0, 0)  # PR_CAPBSET_DROP; refused without SETPCAP
-    head = (ctypes.c_uint32 * 2)(0x20080522, 0)
-    sets = (ctypes.c_uint32 * 6)()
-    if libc.capget(head, sets) == 0:
-        for i in range(3):  # effective, permitted, inheritable
-            sets[i] &= ~(1 << NET_ADMIN | 1 << SETPCAP)
-        libc.capset(head, sets)
-    with open("/proc/self/status", encoding="ascii") as file:
-        for line in file:
-            if line.startswith(("CapEff", "CapPrm", "CapInh")):
-                if int(line.split()[1], 16) & (1 << NET_ADMIN):
-                    raise SystemExit("nanomuse: could not give up the right to change the network")
+    if sys.platform == "linux":
+        libc = ctypes.CDLL(None, use_errno=True)
+        for right in (NET_ADMIN, SETPCAP):  # the second is what the call itself needs
+            libc.prctl(24, right, 0, 0, 0)  # PR_CAPBSET_DROP; refused without SETPCAP
+        head = (ctypes.c_uint32 * 2)(0x20080522, 0)
+        sets = (ctypes.c_uint32 * 6)()
+        if libc.capget(head, sets) == 0:
+            for i in range(3):  # effective, permitted, inheritable
+                sets[i] &= ~(1 << NET_ADMIN | 1 << SETPCAP)
+            libc.capset(head, sets)
+        with open("/proc/self/status", encoding="ascii") as file:
+            for line in file:
+                if line.startswith(("CapEff", "CapPrm", "CapInh")):
+                    if int(line.split()[1], 16) & (1 << NET_ADMIN):
+                        raise SystemExit(
+                            "nanomuse: could not give up the right to change the network"
+                        )
 
 
 # ------------------------------------------------------------------ inside Puck
