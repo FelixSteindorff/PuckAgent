@@ -1,8 +1,9 @@
 New:
-- Calls: the first call after opening the app should work now. The iPhone used to refuse it, and only the second one went through.
-- When a call ends by itself or does not come about, the reason stays at the top until you press "Close" or call again. VoiceOver should move there by itself.
-- Reading aloud: a saved speed no longer silences a voice that has only one. "Listen to this voice" says why when it does not work.
-- From the server: reminders come on time even while Puck is working. After a restart Puck still knows what was already done.
-- From the server: Puck answers faster in conversations with a model at home.
+- When a model at home does not answer, Puck no longer asks one on the internet by itself. The chat then says which one did not answer, with "Allow this time", "Always allow" and "Retry". The switch for it is under "Models" and is off at first.
+- When another model answered, one line under the answer says so.
+- After hanging up, VoiceOver is back where you were before the call, and after the side menu it is in the chat you chose. After sending it stays on the button.
+- VoiceOver says the level of a list entry, "done" or "open" for a task, and for long code only how many lines it has. "Read in parts" has all of it.
+- Calls: a lost connection is noticed sooner, and during a call VoiceOver no longer reads answers over Puck's voice.
+- From the server: routines wait when their model at home cannot be reached, and run later.
 
-Please try: close the app completely, open it again and call Puck right away, without trying before. Then call once in a way that cannot work, for example away from home without the VPN: does VoiceOver read the reason, and does it stay? Last, write several messages in a row in the same chat. About should say build 32 on all devices.
+Please try: call Puck from a chat and hang up. Is VoiceOver back where you were? During a call, turn airplane mode on for a moment and off again: does the call come back, and does Puck say so only once? Ask for a list with sub-items and a long piece of code, and read both with VoiceOver. About should say build 33 on all devices.

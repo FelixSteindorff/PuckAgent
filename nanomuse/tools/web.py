@@ -37,16 +37,6 @@ def host_of(url: str) -> str | None:
     return host.lower() if host else None
 
 
-def at_home(host: str) -> bool:
-    """Whether every address of ``host`` lies in a network of one's own. A name nobody can
-    resolve is somewhere else."""
-    try:
-        found = {info[4][0] for info in socket.getaddrinfo(host, None)}
-    except (OSError, UnicodeError):
-        return False
-    return bool(found) and all(_is_private_host(str(address)) for address in found)
-
-
 def _is_private_host(host: str) -> bool:
     """SSRF guard: refuse every address that is not globally routable: loopback, link-local
     (the cloud metadata address among them), the private ranges, the carrier-grade NAT

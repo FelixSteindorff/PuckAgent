@@ -72,6 +72,8 @@ struct NanoMuseModelsPage: Decodable, Equatable {
         let fit: String
         let standin: Named?
         let standin_answers: Bool
+        /// It is on the internet and may not step in for this model at home.
+        var standin_held: Named?
         /// The chat: how long its model can think.
         var effort: Effort?
         /// Reading aloud: the voice, its speed, and the voices the service named when it was checked.
@@ -173,6 +175,8 @@ struct NanoMuseModelsPage: Decodable, Equatable {
     let error: Refusal?
     /// The answer to `op: thread`.
     var thread: Own?
+    /// A model on the internet may step in for one at home; nil on a server from before.
+    var standin_internet: Bool?
 
     static let chatGPT = "chatgpt"
     static let off = "off"
@@ -337,7 +341,7 @@ extension NanoMuseModelsPage {
         } else if works, let other = task.standin {
             out.append(say(task.standin_answers ? "standinNow" : "standin", ["model": other.model, "provider": other.provider]))
         } else if works, !task.isSpeech { // that nothing steps in is no news there
-            out.append(say("standinNone"))
+            out.append(task.standin_held.map { say("standinHeld", ["model": $0.model, "provider": $0.provider]) } ?? say("standinNone"))
         }
         return out.joined(separator: " ")
     }

@@ -404,7 +404,7 @@ This decides whether a stage is finished, not how it looks.
 
 ## Calls on the iPhone: the plan for 2.3
 
-**State:** the plan is accepted (2026-12-31): CallKit from the start, the loudspeaker first, a trial on a real iPhone before the rest. Built so far: the hub actions, and the app's side for that trial. What was only read and not tried on a phone is marked.
+**State:** the plan is accepted (2026-12-31): CallKit from the start, the loudspeaker first, a trial on a real iPhone before the rest. Built: the hub actions and the app's side. On a real iPhone a call has come about and Puck answered, also with its tools; the rest of the [list](#to-try-on-real-devices) has not been tried there. What was only read and not tried on a phone is marked.
 
 ### With the system's call screen, or without
 
@@ -434,11 +434,11 @@ CallKit is what makes a call of an app a call for the iPhone. Section 7 left it 
 | **Side button** | locks the screen. Held to the ear it can end a telephone call; what it does here is to be tried |
 | **AirPods come or go** | the sound follows. The phone tells the server at once whether headphones are connected (`output`), because "Aloud?" depends on it. Taken out, the call goes on over the loudspeaker |
 | **Loudspeaker or ear** | loudspeaker at first, because the phone lies on the table or in the hand. The choice stands on the system's call screen |
-| **A phone call, taken** | the call with Puck is held: microphone off, voice stopped. Work goes on. After half a minute the server ends its side as for a lost connection, and the answer is in the chat. When the phone call is over, Puck's comes back by itself, in the same chat, unless another device calls meanwhile. If the system ends it instead, it ends in the usual way |
+| **A phone call, taken** | the call with Puck is held: microphone off, voice stopped. If the system does not give the sound back within five seconds after that, the call ends and says so. Work goes on. After half a minute the server ends its side as for a lost connection, and the answer is in the chat. When the phone call is over, Puck's comes back by itself, in the same chat, unless another device calls meanwhile. If the system ends it instead, it ends in the usual way |
 | **Face ID, a purchase** | the app is inactive for a moment. That is no reason to end or hold a call |
 | **A phone call, declined** | nothing changes |
 | **Siri, an alarm** | the same as held |
-| **Wi-Fi to mobile, VPN on or off** | a sound, then a new offer, as in the web app, for 30 seconds |
+| **Wi-Fi to mobile, VPN on or off** | nothing, if the connection still stands. If for four seconds nothing at all came from there, a sound, then a new offer, as in the web app, for 30 seconds |
 | **Puck is closed by swiping** | the call ends within 30 seconds, as when a browser is closed |
 | **Without the VPN away from home** | the call does not come about. After ten seconds: "Your server cannot be reached from here. Is the VPN on?" TURN (2.4) changes that |
 
@@ -447,8 +447,8 @@ CallKit is what makes a call of an app a call for the iPhone. Section 7 left it 
 ### Without sight
 
 - **The running call is the first thing on every page,** before the menu button: *Hang up*, then *Mute*, then one line with the state. It lies in the app's root, so it is there in the chat, the Feed and the settings alike, and it needs a value above `menu` in `PuckReading`.
-- **When the call begins** VoiceOver stands on *Hang up*. The cursor is moved this once and stays where the person puts it while the call lasts.
-- **When a call ends by itself or never begins** the reason stands above the page until *Close* or the next call. VoiceOver is brought to it a second later, when the sound has changed, or when the phone is unlocked; behind a sheet it is announced instead. The server writes to its log at which step it refused a call.
+- **When the call begins** VoiceOver stands on *Hang up*. The cursor is moved this once and stays where the person puts it while the call lasts. When it ends and the cursor is still in the bar, it goes back to where it was before.
+- **When a call ends by itself or never begins** the reason stands above the page until *Close* or the next call. Whoever was at the bar is brought to it a second later, when the sound has changed, or when the phone is unlocked. Whoever was elsewhere, or behind a sheet, stays there and hears it. The server writes to its log at which step it refused a call.
 - **The two-finger double tap hangs up,** always. During a call it never starts a voice message; that button is not available then.
 - **A sheet that lies over the page** hides the bar. The gesture and the system's call screen still reach the call. The sheets that ask for a yes, a confirmation or a saved login have *Hang up* above them.
 - **While a step is confirmed, and while a password is typed** anywhere in the app, the microphone sends nothing, until a second after. VoiceOver reads the sheet and speaks the keys, and that the echo filter takes it out is not certain. On a locked iPhone it is open again. The call does not count as muted, and the server is told that somebody is there (`confirming`), so silence does not end it.

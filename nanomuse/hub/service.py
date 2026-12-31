@@ -52,6 +52,7 @@ from nanomuse.permissions import EACH_TIME, Kind, command_kind, confirmed_by_han
 from nanomuse.schema import RiskLevel
 from nanomuse.sentinel.grants import grant_key, normalize_wire_grant_target
 from nanomuse.server.events import MAIN_THREAD, STOPPED_NOTICE, now_iso
+from nanomuse.server.failures import spelled_out
 from nanomuse.server.webui import current_thread
 from nanomuse.telemetry import telemetry
 from nanomuse.triggers.store import arrivals
@@ -1210,7 +1211,7 @@ class HubService:
                 if ev.get("type") == "notice" and ev.get("level") == "error":
                     raise HubError(
                         str(ev.get("code") or "failed"),
-                        str(ev.get("text") or "The model turn failed"),
+                        spelled_out(ev) or "The model turn failed",
                     )
                 if ev.get("type") == "assistant" and ev.get("text") and not ev.get("quiet"):
                     final = str(ev["text"])

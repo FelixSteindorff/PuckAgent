@@ -54,13 +54,7 @@ enum PuckSteps {
         }
     }
 
-    /// With the last words of a finished reply, since nothing else would say it: "1 step failed".
-    static func failures(in message: ChatMessage, endingWith block: AssistantBlock) -> String {
-        let reply = reply(in: message.blocks, around: block)
-        guard reply.last(where: { $0.kind == .text }) === block else { return "" }
-        return failed(reply)
-    }
-
+    /// Said once, with the reply: "1 step failed".
     static func failed(_ steps: [AssistantBlock]) -> String {
         let count = steps.filter { if case .failed = $0.toolStatus { return true } else { return false } }.count
         switch count {
@@ -258,29 +252,6 @@ private struct PuckStepDetail: View {
 struct PuckStepsBarSilence: ViewModifier {
     @ObservedObject private var voiceOver = NanoMuseVoiceOver.shared
     func body(content: Content) -> some View { content.accessibilityHidden(voiceOver.running) }
-}
-
-/// A step in the chat. With VoiceOver it is no stop: the reply has the steps among its actions,
-/// and while the agent works one line says so.
-struct PuckStepSilence: ViewModifier {
-    @ObservedObject var message: ChatMessage
-    let block: AssistantBlock
-    let active: Bool
-    let snapshots: @MainActor () -> [ToolSnapshotItem]
-    @ObservedObject private var voiceOver = NanoMuseVoiceOver.shared
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if voiceOver.running, PuckSteps.standsIn(block, in: message, active: active) {
-            content
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: NanoMuseSpeaker.from(message.nmFromDevice, NanoMuseSpeaker.agent) + ": " + AppLocalized("No answer in words, only steps")))
-                .accessibilityValue(Text(verbatim: PuckSteps.failed(PuckSteps.of(message, around: block))))
-                .nanoMuseRotorActions([PuckSteps.action(for: message, around: block, snapshots: snapshots)].compactMap { $0 })
-        } else {
-            content.accessibilityHidden(voiceOver.running)
-        }
-    }
 }
 
 extension ChatMessage {

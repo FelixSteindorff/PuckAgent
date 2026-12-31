@@ -123,6 +123,10 @@ jobs:
       - name: The guard's key is out of reach in it
         working-directory: .
         run: tests/image_key_check.sh puck-app
+      # Ubuntu lets nobody but a parent look into a process. Then the check cannot tell whether
+      # it is Puck that keeps commands out of the browser's memory; without it, it can.
+      - name: Let the next check see whose protection it is
+        run: sudo sysctl -w kernel.yama.ptrace_scope=0
       - name: A command of the agent cannot reach Puck's data or its browser
         working-directory: .
         run: tests/image_apart_check.sh puck-app
@@ -146,7 +150,7 @@ jobs:
         run: uv run python tests/image_call_check.py
 
   test:
-    name: ${{ matrix.os }} · py${{ matrix.python-version }}
+    name: ${{ matrix.os }} · py${{ matrix.python-version }}${{ matrix.part && format(' · part {0}', matrix.part) || '' }}
     needs: changes
     # No `if:` on this job. A matrix job skipped as a whole reports one check named with the raw
     # template, never `ubuntu-latest · py3.12`, and a required check that never appears blocks
@@ -165,8 +169,8 @@ jobs:
         python-version: ["3.11", "3.12", "3.13"]
         # The Mac joins on a tag, when started by hand, or with the repository variable MACOS_CI=1:
         # GitHub had no Mac free for this repository in run after run, and a job nobody picks up
-        # fails the whole run.
-        include: ${{ fromJSON((github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || vars.MACOS_CI == '1') && '[{"os":"macos-15-intel","python-version":"3.12"},{"os":"windows-latest","python-version":"3.12","experimental":true}]' || '[{"os":"windows-latest","python-version":"3.12","experimental":true}]') }}
+        # fails the whole run. Windows is much slower than Linux: three jobs share its tests.
+        include: ${{ fromJSON((github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || vars.MACOS_CI == '1') && '[{"os":"macos-15-intel","python-version":"3.12"},{"os":"windows-latest","python-version":"3.12","experimental":true,"part":"1/3"},{"os":"windows-latest","python-version":"3.12","experimental":true,"part":"2/3"},{"os":"windows-latest","python-version":"3.12","experimental":true,"part":"3/3"}]' || '[{"os":"windows-latest","python-version":"3.12","experimental":true,"part":"1/3"},{"os":"windows-latest","python-version":"3.12","experimental":true,"part":"2/3"},{"os":"windows-latest","python-version":"3.12","experimental":true,"part":"3/3"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.RUN == 'true' || (runner.os == 'macOS' && needs.changes.outputs.mac_helper == 'true')
@@ -227,7 +231,8 @@ jobs:
 
       - name: Tests (no live LLM calls)
         if: env.RUN == 'true'
-        run: uv run python -m pytest -q -m "not live"
+        # each failure is printed when it happens: a job cut off by its time limit prints no summary
+        run: uv run python -m pytest -q -m "not live" --at-once ${{ matrix.part && format('--part {0}', matrix.part) || '' }}
 
       - name: Package builds and installs
         if: env.RUN == 'true' && (matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12')

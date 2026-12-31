@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 
 from nanomuse.background import spawn
+from nanomuse.place import PRIVATE, is_private
 from nanomuse.sandbox import in_container
 from nanomuse.server.connections import _model_ids
 
@@ -32,10 +33,6 @@ PORTS: dict[int, str] = {
 }
 #: what a server calls itself in ``owned_by``
 _OWNERS = {"library": "Ollama", "vllm": "vLLM", "llamacpp": "llama.cpp", "omlx": "oMLX"}
-PRIVATE = tuple(
-    ipaddress.IPv4Network(n)
-    for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")
-)
 SMALLEST_PREFIX = 24
 AT_ONCE = 32
 CONNECT_S = 0.6
@@ -50,10 +47,6 @@ class BadRange(ValueError):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
-
-
-def is_private(address: ipaddress.IPv4Address) -> bool:
-    return any(address in net for net in PRIVATE)
 
 
 def read_range(text: str) -> ipaddress.IPv4Network:
@@ -254,4 +247,4 @@ class LocalModels:
             self.alive.add(host)
 
 
-__all__ = ["PORTS", "BadRange", "LocalModels", "is_private", "own_addresses", "read_range"]
+__all__ = ["PORTS", "BadRange", "LocalModels", "own_addresses", "read_range"]

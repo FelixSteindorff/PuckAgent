@@ -22,6 +22,10 @@ final class PuckCallSound: NSObject {
     private static let ping: TimeInterval = 1
     /// So long a gap may be, before the way counts as lost.
     private static let gap: TimeInterval = 2
+    /// The service answers every ping. So many without anything at all from there, and the way is lost,
+    /// which WebRTC itself says only after about ten seconds.
+    private static let unanswered = 4
+    private let patient: @MainActor () -> Bool
 
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
@@ -62,8 +66,10 @@ final class PuckCallSound: NSObject {
         session.isAudioEnabled = on
     }
 
-    init(muted: Bool, onLost: @escaping @MainActor () -> Void) {
+    /// While `patient`, a gap is left to WebRTC, which finds back by itself when it is short.
+    init(muted: Bool, patient: @escaping @MainActor () -> Bool = { false }, onLost: @escaping @MainActor () -> Void) {
         self.onLost = onLost
+        self.patient = patient
         super.init()
         let plain = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         let how = RTCConfiguration()
@@ -99,12 +105,29 @@ final class PuckCallSound: NSObject {
         guard await until(Self.patience, { connection.connectionState == .connected }) else { throw Failure.unreachable }
         stood = true
         pinging = Task { @MainActor [weak self] in
+            var (heard, quiet) = (0, 0)
             while !Task.isCancelled {
-                guard let pings = self?.pings else { return }
+                guard let self, let connection = self.connection, let pings = self.pings else { return }
                 if pings.readyState == .open { pings.sendData(RTCDataBuffer(data: Data("ping".utf8), isBinary: false)) }
                 try? await Task.sleep(nanoseconds: UInt64(Self.ping * 1_000_000_000))
+                let now = Self.received(await connection.statistics())
+                guard self.stood, !Task.isCancelled else { return }
+                (heard, quiet) = (now, now == heard ? quiet + 1 : 0)
+                if quiet >= Self.unanswered, !self.patient() { return self.gone() }
             }
         }
+    }
+
+    /// All that came from the other side: sound, answers to pings, signs of life.
+    private static func received(_ report: RTCStatisticsReport) -> Int {
+        report.statistics.values.filter { $0.type == "candidate-pair" }.reduce(0) { sum, pair in
+            ["bytesReceived", "requestsReceived", "responsesReceived"].reduce(sum) { $0 + ((pair.values[$1] as? NSNumber)?.intValue ?? 0) }
+        }
+    }
+
+    private func gone() {
+        close()
+        onLost()
     }
 
     func close() {
@@ -132,8 +155,7 @@ final class PuckCallSound: NSObject {
             return
         }
         guard stood else { return }
-        close()
-        onLost()
+        gone()
     }
 }
 

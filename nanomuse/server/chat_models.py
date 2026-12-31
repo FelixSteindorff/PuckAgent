@@ -5,6 +5,8 @@ page *Models* takes the change (``op: thread``), which the relay passes on for t
 a person writes in the chat runs on it; routines, goals and the Feed keep the background model. When
 it does not answer, the one chosen under *Models* does for that message, and Puck says so once; the
 chat keeps its choice. When the provider is gone, the chat goes back to the choice under *Models*.
+Neither happens by itself when that leads from a model at home to one on the internet
+(``ModelRoles.keeps_home``): the message is not answered then, and the notice asks (``HeldBack``).
 A model for calls (``ModelRoles.on_calls``) goes before all that while the person is on the phone.
 """
 
@@ -16,6 +18,8 @@ from nanomuse.config import CHATGPT_PROVIDER, LLMSettings
 from nanomuse.llm import BaseLLM
 from nanomuse.llm.gemini_oauth import BUILTIN_MODELS as GEMINI_MODELS
 from nanomuse.logger import logger
+from nanomuse.place import INTERNET
+from nanomuse.server.failures import HeldBack
 
 if TYPE_CHECKING:
     from nanomuse.server.service import MuseService, Thread
@@ -77,16 +81,27 @@ class ChatModels:
         self.settle([thread])
         if not self.svc._own_llm:
             return None
-        roles = self.svc.roles
-        for who, slot in self.first(thread.id, on_call).items():
+        roles, once = self.svc.roles, thread.id in self.svc.roles.once
+        general = roles.chosen("chat") or roles.standin()
+        name = (CALL_PREFIX if on_call else PREFIX) + thread.id
+        for who in (CALLS, thread.id) if on_call else (thread.id,):
             row = self._row(who)
-            if not roles.on and row and self._unlisted(row):
-                # nobody could step in while it is asked: the next choice takes this one
-                self.missed(who, (roles.chosen("chat") or roles.standin()).model)
+            if row is None:
                 continue
-            name = (CALL_PREFIX if on_call else PREFIX) + thread.id
+            slot = roles.on_calls() if who == CALLS else self.slot(who)
+            if slot is None:  # gone, and kept by `settle`
+                if once or not self._stays(row):
+                    continue
+                raise HeldBack(row["model"], general.model, "gone")
+            if not roles.on and self._unlisted(row):
+                # nobody could step in while it is asked: the next choice takes this one
+                if not once and roles.keeps_home(slot, general):
+                    raise HeldBack(slot.model, general.model, "away")
+                self.missed(who, general.model)
+                continue
             return self.svc.app.make_llm(roles.routed(slot, name))
-        return None
+        # by its own name, so that the gateway knows whose message may go out this once
+        return self.svc.app.make_llm(roles.routed(general, name)) if once and roles.on else None
 
     def view(self, thread: Thread) -> dict[str, str]:
         """``source`` and ``model`` as the page *Models* names them; empty for its choice."""
@@ -106,16 +121,34 @@ class ChatModels:
         self.svc.bus.publish({"kind": "thread", "thread": thread.meta()})
 
     # ------------------------------------------------------------------ gone
+    def leaving(self, endpoint_id: str) -> None:
+        """Before an endpoint is removed: what used it remembers where it was."""
+        for who in (CALLS, *self.svc.threads):
+            row = self._row(who)
+            if row and row["source"] == endpoint_id and (slot := self.svc.roles._row_slot(row)):
+                row["place"] = self.svc.roles.where(slot)
+        self.svc._save_index()  # the connections are saved with the removal
+
+    def _stays(self, row: dict[str, str]) -> bool:
+        """A model at home that is gone keeps its place while the next one is on the internet
+        and the person has not allowed that. "" counts as home, as for any that was chosen."""
+        roles = self.svc.roles
+        general = roles.chosen("chat") or roles.standin()
+        was = row.get("place", INTERNET)
+        return was != INTERNET and not roles.internet_ok and not roles.at_home(general)
+
     def settle(self, threads: list[Thread] | None = None) -> None:
         """Chats whose model is gone go back to the choice under *Models*, and say so; calls
         whose model is gone go as in the chat again."""
         row = self._row(CALLS)
-        if row and self._gone(row):
+        if row and self._gone(row) and not self._stays(row):
             logger.info("the model for calls is gone: {}", row["model"])
             self.svc.roles.choose_for_calls("", "")
             self.untold_call = row["model"]
         for thread in threads if threads is not None else list(self.svc.threads.values()):
             if thread.model is None or not self._gone(thread.model):
+                continue
+            if self._stays(thread.model):
                 continue
             model = thread.model["model"]
             logger.info("the model of chat {} is gone: {}", thread.id, model)

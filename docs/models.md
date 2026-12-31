@@ -111,6 +111,61 @@ and no longer offers it to accounts made since November 2026
 it is asked as long as it is your choice, and when it stops answering, the stand-in answers and the
 page says so.
 
+### When a model at home does not answer {#from-home-to-the-internet}
+
+What you write to a model at home stays at home. When that model does not answer, Puck does not turn
+to one on the internet by itself. Under *Models*, below the chat and the background, one switch
+allows it for every device: *When a model at home does not answer, one on the internet may step in.*
+It is off at first, also where a stand-in on the internet was chosen before.
+
+The model that is asked first decides. Is it at home, only models at home step in for it, whoever
+chose them: the chat's own model, the one for calls, the one for all chats or the stand-in. Is it on
+the internet, everything is as before: another one on the internet steps in, or one at home. The same
+counts when the provider of a chat's own model at home was removed. Where nobody may step in, the
+page says so under the task.
+
+**In the chat** the message then gets no answer but a notice. It says which model at home failed and
+why: it does not answer, the request was too long for it, or it refused. It names the one on the
+internet that could answer, with two buttons: *Allow this time* sends the message once more, for this
+one answer, and *Always allow* turns the switch on and sends it as well. On a call Puck says it in one
+sentence; the buttons stand in the chat. The buttons are in the web app, in
+the Linux app and on the iPhone; an app without them shows the sentence.
+
+When another model did answer in place of the one that was asked, one line under the answer says so,
+whatever way it went: *Answered by A, because B did not answer*. The iPhone shows it for answers to
+what was written there, and VoiceOver reads it at the end of the answer.
+
+**In the background** work whose model at home is away waits. Nothing is sent to the internet, and
+nothing is lost: a routine, a step of a goal or what a trigger started stands under *Tasks* with
+*Waits for its model*, and one notice in the chat says so, not one for every attempt. Puck looks whether
+the model answers again, after a minute at first and every half hour later on, also after a restart,
+and starts at once when you turn the switch on. A single piece of work waits without a
+limit. Of a routine that comes again only the latest time is done, not every one that was missed.
+Work that starts more than 15 minutes late is told when it was planned for, so that it does not
+report as if it were on time. What had begun goes on where it stopped, and Puck does not repeat by
+itself what it had already sent or changed. A question for your yes that it left open stays the only
+one for that step: say yes and it is done once, also while the model is away; say no and it is not
+asked again. After a restart of the server it is asked anew. Cancel, pause or move a routine, or delete the chat it had
+begun in, and the waiting work goes too, with its open questions. A request that the model at home refuses for good, because
+it is too long or the model is not there any more, does not wait: it is reported and closed.
+Reminders come on time without any model.
+
+**What counts as home:** this machine, the private networks (`10.x`, `172.16` to `172.31`,
+`192.168.x`, IPv6 `fc00::/7`), a VPN such as Tailscale (`100.64.0.0/10`), and a name whose addresses
+all lie there. Puck looks names up in the background and remembers the answer, so a home server does
+not move to the internet because the name server is away for a while. When it is not sure, the
+model asked first counts as home and the one that would step in as the internet. Models that Ollama
+only passes on (`:cloud`, `-cloud`) count as the internet.
+
+**What it cannot see:** a gateway at home that passes requests on to the internet by its own rules
+looks like a model at home. Choose there which models it forwards to.
+
+**Two neighbours of this rule** go their own ways and are not changed by the switch. A memory search
+left on automatic goes with the chat's provider; the page asks before that leads to the internet
+(above). And the hands that operate a screen use the account's model when the chat's model cannot see
+pictures and the account's models are on. Give *Memory search* and *Using screens* a model at home when
+they are to stay there.
+
 ### A model for one chat
 
 A single chat can have a model of its own: in the chat's menu, *Model for this chat*, on the web, in
@@ -215,6 +270,7 @@ in and the search run on the server; an app asks again while one does.
 | `scan` | `range`, or `stop` |
 | `chat` | `proxy`, `tool_mode` |
 | `voice` | `voice` (`""` for the service's own), `speed` |
+| `standin_internet` | `allow`: whether a model on the internet may step in for one at home |
 
 `choose`, `change` and `remove` are refused with the code `consent` when the texts of the
 memories, or what is said, would go to another server on the internet; `detail` names it. The app asks, and
@@ -223,7 +279,8 @@ the memory search off (not for the task `recall` itself).
 
 An app that has words for the two tasks for speech says so, with `?speech=1` and `speech: true`; one
 that knows the stand-in model with `standin=1` and `standin: true`. The others do not get them.
-`reading` is true while the lists are read, a provider's `list` says when that last worked and
+`standin_internet` says whether that is allowed, and a task's `standin_held` names the model that would
+step in and may not. `reading` is true while the lists are read, a provider's `list` says when that last worked and
 why it did not, and a task's `unlisted` that its model is missing there. The interfaces themselves are in `nanomuse/speech/`.
 
 The runtime's part is `nanomuse/server/models_page.py`, `local_models.py` and

@@ -29,6 +29,9 @@ class Delivery:
     thread: str
     text: str
     label: str
+    created_at: str = ""
+    #: no model answered: ``waits`` for one, or ``begun`` when the run had done something by then
+    held: str = ""
 
 
 class DeliveryOutbox:
@@ -55,10 +58,16 @@ class DeliveryOutbox:
                 status TEXT NOT NULL DEFAULT 'pending',
                 finalized INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
-                completed_at TEXT NOT NULL DEFAULT ''
+                completed_at TEXT NOT NULL DEFAULT '',
+                held TEXT NOT NULL DEFAULT ''
             )
             """
         )
+        columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(scheduled_deliveries)")}
+        if "held" not in columns:
+            self._conn.execute(
+                "ALTER TABLE scheduled_deliveries ADD COLUMN held TEXT NOT NULL DEFAULT ''"
+            )
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS pending_shadow_notices (
@@ -140,6 +149,18 @@ class DeliveryOutbox:
 
     def waits(self, delivery_id: str) -> bool:
         return any(d.id == delivery_id for d in self.pending())
+
+    def hold(self, delivery_id: str, begun: bool) -> None:
+        """Its run found no model that answers. What was begun stays begun."""
+        self._conn.execute(
+            "UPDATE scheduled_deliveries SET held=CASE WHEN held='begun' OR ? THEN 'begun' "
+            "ELSE 'waits' END WHERE id=?",
+            (begun, delivery_id),
+        )
+        self._conn.commit()
+
+    def held(self) -> list[Delivery]:
+        return [d for d in self.pending() if d.held]
 
     def _mark_done(self, delivery_id: str) -> bool:
         cur = self._conn.execute(
@@ -252,6 +273,8 @@ class DeliveryOutbox:
             thread=row["thread"],
             text=row["text"],
             label=row["label"],
+            created_at=row["created_at"],
+            held=row["held"],
         )
 
 

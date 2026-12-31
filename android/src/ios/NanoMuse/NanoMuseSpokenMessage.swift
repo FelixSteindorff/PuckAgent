@@ -35,26 +35,60 @@ struct NanoMuseMessagePart: Identifiable, Equatable {
     enum Kind: Equatable { case text, heading, item, code }
     let id: Int
     let kind: Kind
+    /// As it is shown and copied.
     let text: String
+    /// Without the marks that mean nothing to the ear: a line break written as `<br>`, a footnote's number.
+    let said: String
+    /// What the eye sees around it, where it makes a difference: "Level 2", "done", "Quote".
+    var lead = ""
+
+    /// So many lines of code are not read in the middle of an answer.
+    private static let longCode = 5
+
+    /// The part by itself, as VoiceOver reads it.
+    var spoken: String {
+        kind == .code ? AppLocalized("Code") + ": " + text : lead.isEmpty ? said : lead + ": " + said
+    }
+
+    /// The part among the others.
+    private var brief: String {
+        let lines = text.components(separatedBy: "\n").count
+        return kind == .code && lines >= Self.longCode ? String(format: AppLocalized("Code, %lld lines"), lines) : spoken
+    }
 
     /// A message as it is read: headings, paragraphs, list entries and table rows one by one,
     /// a fenced block of code as one.
     static func split(_ markdown: String) -> [NanoMuseMessagePart] {
         var parts: [NanoMuseMessagePart] = []
         var lines: [String] = []
+        var quoted = false, quoting = false
         var code: [String]?
         var fence = ""
-
-        func add(_ kind: Kind, _ text: String) {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { parts.append(NanoMuseMessagePart(id: parts.count, kind: kind, text: trimmed)) }
-        }
-        func flush() {
-            add(.text, NanoMuseSpoken.plain(lines.joined(separator: " ")))
-            lines = []
-        }
+        // How far the lists that are open are set in, and the level said last.
+        var levels: [Int] = [], level = 1
 
         let all = markdown.components(separatedBy: "\n")
+        let notes = Set(all.compactMap { line in
+            line.range(of: #"^\s*\[\^[^\]]+\]:"#, options: .regularExpression).map { String(line[$0].dropLast()).trimmingCharacters(in: .whitespaces) }
+        })
+
+        func add(_ kind: Kind, _ text: String, said: String? = nil, lead: [String] = []) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let said = (said ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !said.isEmpty else { return }
+            parts.append(NanoMuseMessagePart(id: parts.count, kind: kind, text: trimmed, said: said, lead: lead.joined(separator: ", ")))
+        }
+        func addPlain(_ kind: Kind, _ raw: String, before: String = "", lead: [String] = []) {
+            add(kind, before + NanoMuseSpoken.plain(raw), said: before + NanoMuseSpoken.plain(forTheEar(raw, notes)), lead: lead)
+        }
+        func flush() {
+            guard !lines.isEmpty else { return }
+            addPlain(.text, lines.joined(separator: " "), lead: quoted && !quoting ? [AppLocalized("Quote")] : [])
+            quoting = quoted
+            lines = []
+        }
+        func listEnds() { (levels, level) = ([], 1) }
+
         var table = 0
         for (index, raw) in all.enumerated() {
             if index < table { continue }
@@ -68,21 +102,33 @@ struct NanoMuseMessagePart: Identifiable, Equatable {
             }
             if let found = PuckTable.at(index, in: all) {
                 flush()
-                add(.item, found.table.names)
-                found.table.rows.forEach { add(.item, found.table.spoken($0)) }
+                listEnds()
+                add(.item, found.table.names, said: forTheEar(found.table.names, notes))
+                found.table.rows.forEach { row in
+                    let words = found.table.spoken(row)
+                    add(.item, words, said: forTheEar(words, notes))
+                }
                 table = index + found.lines
                 continue
             }
             line = PuckLinks.naming(line)
+            let quote = after(#"^(>\s?)+"#, in: line)
+            if (quote != nil) != quoted {
+                flush()
+                quoted = quote != nil
+                quoting = false
+            }
             if line.hasPrefix("```") || line.hasPrefix("~~~") {
                 flush()
+                listEnds()
                 fence = String(line.prefix(3))
                 code = []
-            } else if line.isEmpty || isRule(line) {
+            } else if line.isEmpty || isRule(line) || quote?.isEmpty == true {
                 flush()
             } else if let heading = after(#"^#{1,6}\s+"#, in: line) {
                 flush()
-                add(.heading, NanoMuseSpoken.plain(heading.replacingOccurrences(of: #"\s+#+$"#, with: "", options: .regularExpression)))
+                listEnds()
+                addPlain(.heading, heading.replacingOccurrences(of: #"\s+#+$"#, with: "", options: .regularExpression))
             } else if line.hasPrefix("|") {
                 flush()
                 if !line.allSatisfy({ "|-: ".contains($0) }) {
@@ -92,9 +138,20 @@ struct NanoMuseMessagePart: Identifiable, Equatable {
             } else if let item = after(#"^([-*+]|\d+[.)])\s+"#, in: line) {
                 flush()
                 let number = line.first?.isNumber == true ? line.prefix { $0.isNumber } + ". " : ""
-                add(.item, number + NanoMuseSpoken.plain(item))
+                let inset = raw.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+                while let last = levels.last, inset < last { levels.removeLast() }
+                if levels.last.map({ inset > $0 + 1 }) ?? true { levels.append(inset) }
+                var lead = levels.count == level ? [] : [String(format: AppLocalized("Level %lld"), levels.count)]
+                level = levels.count
+                if let task = after(#"^\[[ xX]\]\s+"#, in: item) {
+                    lead.append(item.hasPrefix("[ ]") ? AppLocalized("task.open") : AppLocalized("task.done"))
+                    add(.item, number + NanoMuseSpoken.plain(item), said: number + NanoMuseSpoken.plain(forTheEar(task, notes)), lead: lead)
+                } else {
+                    addPlain(.item, item, before: number, lead: lead)
+                }
             } else {
-                lines.append(after(#"^>\s?"#, in: line) ?? line)
+                if raw.first?.isWhitespace != true { listEnds() }
+                lines.append(quote ?? line)
             }
         }
         if let code { add(.code, code.joined(separator: "\n")) }
@@ -102,12 +159,19 @@ struct NanoMuseMessagePart: Identifiable, Equatable {
         return parts
     }
 
-    /// The whole message as one text for the ear, the pauses where the parts end.
-    static func spoken(_ markdown: String) -> String {
-        split(markdown).map { part in
-            part.kind == .code ? AppLocalized("Code") + ": " + part.text : part.text
-        }.joined(separator: "\n")
+    /// Without `<br>` and the numbers of footnotes; what stands in code is left alone.
+    private static func forTheEar(_ raw: String, _ notes: Set<String>) -> String {
+        guard raw.contains("<") || !notes.isEmpty else { return raw }
+        return raw.components(separatedBy: "`").enumerated().map { index, piece in
+            guard index.isMultiple(of: 2) else { return piece }
+            var piece = piece.replacingOccurrences(of: #"([.,:;!?])?\s*<br\s*/?>\s*"#, with: "$1 ", options: [.regularExpression, .caseInsensitive])
+            for note in notes { piece = piece.replacingOccurrences(of: note + ":", with: "").replacingOccurrences(of: note, with: "") }
+            return piece
+        }.joined(separator: "`")
     }
+
+    /// The whole message as one text for the ear, the pauses where the parts end.
+    static func spoken(_ markdown: String) -> String { split(markdown).map(\.brief).joined(separator: "\n") }
 
     /// The links in it, each once, in their order. What the message shows itself is not among them.
     static func links(_ markdown: String) -> [PuckLink] { PuckLinks.all(markdown).filter { $0.source == nil } }
@@ -122,51 +186,13 @@ struct NanoMuseMessagePart: Identifiable, Equatable {
     }
 }
 
-// MARK: - One element per cell
+// MARK: - Actions
 
 struct NanoMuseMessageAction {
     let title: String
     /// What removes something comes after everything else.
     var last = false
     let run: () -> Void
-}
-
-/// The cell's own way to be one element. The whole message, over all its cells, is PuckReader's.
-struct NanoMuseSpokenMessage: ViewModifier {
-    let speaker: String
-    /// As the message was written, Markdown and all.
-    let markdown: String
-    var note = ""
-    /// Besides copy, the links and the parts.
-    let actions: [NanoMuseMessageAction]
-    /// "Show steps", when the reply took any (PuckSteps.swift).
-    var steps: NanoMuseMessageAction?
-    /// Whose pictures the chat's viewer pages through.
-    var message: UUID?
-    @ObservedObject private var voiceOver = NanoMuseVoiceOver.shared
-
-    private var links: [PuckLink] { PuckLinks.all(markdown) }
-
-    private func read() { PuckMessageActions.read(markdown, links: links, speaker: speaker, message: message) }
-
-    private var all: [NanoMuseMessageAction] {
-        PuckMessageActions.arrange(actions, markdown: markdown, links: links, speaker: speaker, steps: steps, message: message)
-    }
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if voiceOver.running {
-            content
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: "\(speaker): \(NanoMuseMessagePart.spoken(markdown))"))
-                .accessibilityValue(Text(verbatim: note))
-                .accessibilityAction { read() }
-                .accessibilityRemoveTraits(.isButton)
-                .nanoMuseRotorActions(all)
-        } else {
-            content
-        }
-    }
 }
 
 extension View {
@@ -204,6 +230,8 @@ struct NanoMuseMessageReader: View {
     var links: [PuckLink] = []
     var message: UUID?
     @State private var turn = 0
+    /// The first part, not *Close*: that is what one came for.
+    @AccessibilityFocusState private var atFirst: Int?
     var open: (PuckLink) -> Void = { PuckLinks.open($0) }
     let close: () -> Void
 
@@ -269,6 +297,10 @@ struct NanoMuseMessageReader: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(AppLocalized("Close"), action: close) } }
         }
         .accessibilityAction(.escape, close)
+        .task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            atFirst = parts.first?.id
+        }
     }
 
     @ViewBuilder
@@ -278,7 +310,8 @@ struct NanoMuseMessageReader: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: part.kind == .code ? AppLocalized("Code") + ": " + part.text : part.text))
+            .accessibilityLabel(Text(verbatim: part.spoken))
+            .accessibilityFocused($atFirst, equals: part.id)
             .accessibilityAddTraits(part.kind == .heading ? .isHeader : .isStaticText)
             .accessibilityAction(named: Text(AppLocalized("Copy"))) {
                 UIPasteboard.general.string = part.text

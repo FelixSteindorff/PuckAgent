@@ -45,7 +45,7 @@ from nanomuse.config import (
     Settings,
 )
 from nanomuse.confirm import Confirm, Ticket, args_mark
-from nanomuse.goals import Goal
+from nanomuse.goals import Goal, next_check_in
 from nanomuse.goals.shadow import (
     is_host_alive as _is_shadow_host_alive,
 )
@@ -66,9 +66,10 @@ from nanomuse.memory.consolidate import TidyReport, tidy
 from nanomuse.memory.interests import Event as InterestEvent
 from nanomuse.memory.interests import interest_lines, learn, liked_note, recent_enough
 from nanomuse.phone import PhoneLink
+from nanomuse.place import INTERNET
 from nanomuse.private import keep_private
 from nanomuse.reminders import EXTRA_RUN, Reminder
-from nanomuse.schema import Attachment, Message, Role
+from nanomuse.schema import Attachment, Message, Role, ToolResult
 from nanomuse.sentinel.captcha import CaptchaRefused
 from nanomuse.sentinel.gate import Late
 from nanomuse.server import ask_note, feed_day, firstrun, ideas_context, preparations, stories
@@ -92,7 +93,7 @@ from nanomuse.server.events import (
     pause_over,
     stays_open,
 )
-from nanomuse.server.failures import failure_notice
+from nanomuse.server.failures import WAITS, WAITS_HELD, failure_notice, passes, spelled_out
 from nanomuse.server.followups import current_followups
 from nanomuse.server.model_roles import ModelRoles
 from nanomuse.server.models_page import ModelsPage
@@ -167,6 +168,10 @@ IDEAS_GAP_HOURS = 20
 FEED_DEFAULT_TIME = "08:00"  # the daily routine, local time (contract C5)
 FEED_MIN_GAP_HOURS = 4  # Minimum gap between routine or legacy batches.
 FEED_RETRY_S = 3600  # after a failed batch (the model down), the next try an hour later
+#: work whose model at home does not answer: the pause after a try that failed, and the longest
+HOLD_S, HOLD_MOST_S = 60.0, 1800.0
+#: what runs this long after its time is told so
+LATE = timedelta(minutes=15)
 FEED_KEEP = 500
 _FEED_TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
@@ -529,6 +534,10 @@ class MuseService:
         self.phone.on_change = self.publish_phone
         self.app = NanoMuseApp(settings, ui=self.ui, llm=llm, session_id="app", phone=self.phone)
         self.app.sentinel.on_late = self._late_step
+        self.app.sentinel.on_answer = self._step_answered
+        self.app.sentinel.wanted = self._still_wanted
+        # steps answered while their work was under way, in case it is put off after all
+        self._answered: dict[str, list[tuple[str, dict[str, Any], ToolResult | None]]] = {}
         self.confirm = Confirm(self.data_dir)
         self.confirm.step, self.confirm.agree = self._step_shown, self._agreed_by_hand
         self.confirm.changed = self._confirm_changed
@@ -623,6 +632,8 @@ class MuseService:
         self._next_context_check = 0.0
         self._feed_retry_after_change = 0.0
         self._feed_failed_at: float | None = None
+        self._ideas_failed_at: float | None = None
+        self._hold_pause = self._hold_until = 0.0  # see `_put_off`
         self._started = False
         self._closing = False
         self.started_at = now_iso()
@@ -1058,7 +1069,11 @@ class MuseService:
             if m.get("main_of"):
                 thread.main_of = str(m["main_of"])
             if isinstance(own := m.get("model"), dict) and own.get("source") and own.get("model"):
-                thread.model = {"source": str(own["source"]), "model": str(own["model"])}
+                thread.model = {
+                    k: str(own[k])
+                    for k in ("source", "model", "place")
+                    if isinstance(own.get(k), str)
+                }
         self._save_index()
 
     def _save_index(self) -> None:
@@ -1483,6 +1498,7 @@ class MuseService:
         self.voice.drop(thread.timeline.events)
         thread.timeline.clear()
         self.ui.kept.discard(thread_id)
+        self._drop_begun(thread_id)
         thread.agent.reset()
         thread.agent._save_session()
         self.app.holds.clear_thread(thread_id)
@@ -1573,6 +1589,8 @@ class MuseService:
         ``via="cloud"`` is *Use Puck Server this time*: this one turn runs on the
         account's recommended chat model (see :meth:`cloud_once`); the next is back on
         the configured model. A CloudError when that is not possible.
+        ``via="internet"``: a model on the internet may answer this one message in place of the
+        one at home that did not (``ModelRoles.keeps_home``).
         ``origin`` (``mid``, ``via_device``, ``via_device_name``) is a message the person wrote
         in this chat on another device: that device puts it on the relay, not this one, and
         the sync may have brought it here before. ``mid`` alone is the id the web app gave a
@@ -1704,6 +1722,9 @@ class MuseService:
             incoming = Incoming(text, attachments, language, delivery=delivery, run=run, task=task)
         else:
             incoming = text
+        if via == "internet":
+            incoming = Incoming(incoming) if isinstance(incoming, str) else incoming
+            incoming.once = True
         if calling := self.calls.mode(thread_id):
             incoming = Incoming(incoming) if isinstance(incoming, str) else incoming
             if self.calls.goes_beside(incoming):
@@ -1719,7 +1740,14 @@ class MuseService:
         self._ensure_worker(thread)
         return event
 
-    def said_aloud(self, thread: Thread, event: dict[str, Any], words: str, language: str) -> None:
+    def said_aloud(
+        self,
+        thread: Thread,
+        event: dict[str, Any],
+        words: str,
+        language: str,
+        once: bool = False,
+    ) -> None:
         """The words of a voice message are there: from here on it goes the way of a written
         one (:meth:`send`). The recording stays outside: the model gets the words alone."""
         self.sync.message_sent(thread)
@@ -1734,7 +1762,9 @@ class MuseService:
             self.hub.chats.voice_over(mid, {"state": "completed", "text": ""})
             return
         call = self.calls.mode(thread.id)
-        thread.inbox.put_nowait(Incoming(words, [], language, mid=mid, spoken=True, call=call))
+        incoming = Incoming(words, [], language, mid=mid, spoken=True, call=call)
+        incoming.once = once
+        thread.inbox.put_nowait(incoming)
         self._ensure_worker(thread)
 
     def say_on_call(self, thread: Thread, text: str, language: str, call: Calling) -> bool:
@@ -2065,7 +2095,7 @@ class MuseService:
                 shadow_ctx: tuple[Goal, Any, str, int, str] | None = None
                 staged_shadow_notice: tuple[str, str, dict[str, Any]] | None = None
                 pending_shadow_notice: tuple[str, str, dict[str, Any]] | None = None
-                delivery_settled = False
+                delivery_settled = ran = False
                 purpose: str | None = None
                 try:
                     self.hub.turns.worker_started(thread)
@@ -2074,6 +2104,8 @@ class MuseService:
                         # two with the same words waited together: the first took the label
                         delivery = self.deliveries.get(incoming.delivery)
                         purpose = (delivery.label or None) if delivery is not None else None
+                    if incoming.once:
+                        self.roles.once.add(thread.id)
                     if (chosen := self._client_for(thread, incoming, purpose)) is not None:
                         thread.agent.llm = chosen
                     self._look_at_firstrun()
@@ -2085,6 +2117,7 @@ class MuseService:
                     shadow_ctx = self._begin_shadow_goal(incoming.delivery)
                     self._posted.discard(thread.id)
                     self.ui.begin_run(thread.id, background=purpose, model_used=incoming.model)
+                    ran = True
                     final = await thread.agent.run(
                         text,
                         purpose=purpose,
@@ -2203,9 +2236,17 @@ class MuseService:
                         notice["detail"] = self.app.vault.redact(str(notice["detail"]))
                     if incoming.model:
                         notice["model_used"] = incoming.model
-                    self.ui.emit(notice)
-                    if purpose is None:
-                        self._tell(thread, str(notice.get("text") or ""), failed=True)
+                    waits = None
+                    if ran and not was_user_stop and not cancelled_during_collect:
+                        waits = self._waits_for(thread, incoming, exc)
+                    if waits is not None:
+                        self._put_off(thread, incoming.delivery, waits)
+                    else:
+                        self.ui.emit(notice)
+                    if waits is not None:
+                        pass  # said once, and done later
+                    elif purpose is None:
+                        self._tell(thread, spelled_out(notice), failed=True)
                     elif (reminder := self._reminder(incoming.delivery)) is not None:
                         self._say_reminder(reminder, thread)
                     if thread.agent.state.value == "error":
@@ -2222,12 +2263,12 @@ class MuseService:
                         staged_shadow_notice = self._build_shadow_goal_notice(
                             thread, *notice_ctx, post_run_status, shadow_rec
                         )
-                    if incoming.delivery:
+                    if incoming.delivery and waits is None:
                         self._complete_delivery(
                             incoming.delivery, shadow_notice=staged_shadow_notice
                         )
                     delivery_settled = True
-                    pending_shadow_notice = staged_shadow_notice
+                    pending_shadow_notice = staged_shadow_notice if waits is None else None
                     if cancelled_during_collect:
                         if not was_user_stop:
                             raise asyncio.CancelledError from None
@@ -2235,6 +2276,7 @@ class MuseService:
                         if task is not None:
                             task.uncancel()
                 finally:
+                    self.roles.once.discard(thread.id)
                     self.hub.turns.worker_settled(thread)
                     self.hub.chats.run_settled(thread)
                     if incoming.delivery:
@@ -2402,6 +2444,10 @@ class MuseService:
         if event is not None and not purpose:
             self._note_made(thread, event)
             self._tell(thread, str(event.get("text") or ""))
+        if event is not None and (stood := self.ui.stood_in.get(thread.id)) is not None:
+            # once for the answer, not under each step: who gave it, and in whose place
+            names = {"model": stood[0], "instead": stood[1]}
+            self.ui.patch(thread.id, event["id"], stood_in=names)
         # the turn is done: its texts go to the account's other devices in a moment
         self.sync.turn_finished(thread)
         if not purpose and not (thread.running and thread.running.call):
@@ -3016,16 +3062,173 @@ class MuseService:
         if _ACTIVE_DELIVERY_HOSTS.get(delivery_id) == self._shadow_host_id:
             _ACTIVE_DELIVERY_HOSTS.pop(delivery_id, None)
 
+    # ---- work whose model at home does not answer
+    def _waits_for(
+        self, thread: Thread, incoming: Incoming, exc: BaseException
+    ) -> dict[str, Any] | None:
+        """The notice, when this work is not over but waits: something that comes at its time, no
+        reminder (Puck says that itself), and its model at home is away for the moment."""
+        delivery = self.deliveries.get(incoming.delivery) if incoming.delivery else None
+        if delivery is None or self._reminder(delivery.id) is not None or not passes(exc):
+            return None
+        first = self.roles.background_first()
+        if self.roles.where(first) == INTERNET:
+            return None
+        held = self.roles.held_back("background") if self.roles.on else None
+        return {
+            "type": "notice",
+            "level": "info",
+            "code": "waits_home" if held else "waits",
+            "text": WAITS_HELD if held else WAITS,
+            "vars": {"model": first.model, **({"other": held[1].model} if held else {})},
+            "thread": thread.id,
+        }
+
+    def _put_off(self, thread: Thread, delivery_id: str, notice: dict[str, Any]) -> None:
+        """It stays in the outbox. That is said once, however often it is tried."""
+        delivery = self.deliveries.get(delivery_id)
+        assert delivery is not None
+        self.deliveries.hold(delivery_id, thread.agent.put_off())
+        for name, args, result in self._answered.pop(delivery_id, []):
+            thread.agent.settle(name, args, result)
+        kept = [thread.inbox.get_nowait() for _ in range(thread.inbox.qsize())]
+        for item in kept:  # what was to tell the run of them is in its conversation now
+            if not isinstance(item, Incoming) or item.task != delivery_id or item.delivery:
+                thread.inbox.put_nowait(item)
+        self._hold_pause = min(max(self._hold_pause * 2, HOLD_S), HOLD_MOST_S)
+        self._hold_until = time.monotonic() + self._hold_pause
+        if not delivery.held:
+            self.ui.emit(notice)
+            return
+        for event in reversed(thread.timeline.tail(50)):
+            if event.get("source") == delivery.kind and event.get("text") == delivery.label:
+                thread.timeline.remove(event["id"])  # the line that says it begins
+                self.bus.publish({"kind": "event_removed", "thread": thread.id, "id": event["id"]})
+                return
+
+    def _step_answered(
+        self, task: str, name: str, args: dict[str, Any], result: ToolResult | None
+    ) -> bool:
+        """A step of work that comes at its time was answered. While that work waits for its
+        model, its conversation takes the outcome and no run is needed to hear of it."""
+        delivery = self.deliveries.get(task)
+        if delivery is None or not self.deliveries.waits(task):
+            return False
+        if task in self._active_deliveries:
+            if result is not None:
+                self._answered.setdefault(task, []).append((name, args, result))
+            return False
+        thread = self.threads.get(delivery.thread) or self.threads[MAIN_THREAD]
+        return thread.agent.settle(name, args, result)
+
+    def _still_wanted(self, task: str) -> bool:
+        return not any(d.id == task and self._called_off(d) for d in self._held())
+
+    def hurry_waiting(self) -> None:
+        """Another model, or another rule: what waits is tried at the next look."""
+        self._hold_pause = self._hold_until = 0.0
+        self._wake.set()
+
+    def _held(self) -> list[Delivery]:
+        """What waits and is not on its way already."""
+        return [d for d in self.deliveries.held() if d.id not in self._active_deliveries]
+
+    def _look_at_held(self) -> None:
+        for delivery in self._held():
+            if self._called_off(delivery):
+                self._call_off(delivery)
+        if time.monotonic() >= self._hold_until and self._held():
+            self.side.start("held", self._bring_held, LOOK_LIMIT_S)
+
+    async def _bring_held(self) -> None:
+        if not await self.roles.someone_answers():
+            return
+        for delivery in self._held():
+            if self._called_off(delivery):
+                self._call_off(delivery)
+            elif not (delivery.kind.startswith("goal") and self.profile.in_quiet_hours()):
+                if delivery.kind == "trigger":
+                    # as when it fired: what it is about may be private
+                    known = delivery.thread in self.threads
+                    self.app.sentinel.taint(delivery.thread if known else MAIN_THREAD)
+                self._queue_delivery(delivery)
+
+    def _call_off(self, delivery: Delivery) -> None:
+        """It is over, and so are the questions it left open: a yes must not do it any more."""
+        for card, request in list(self.ui.asked.items()):
+            if request.task == delivery.id:
+                for thread in self.threads.values():
+                    if thread.timeline.get(card) is not None:
+                        self.ui.patch(thread.id, card, status="expired")
+        self.app.sentinel.withdraw(delivery.id)
+        self._complete_delivery(delivery.id)
+
+    def _called_off(self, delivery: Delivery) -> bool:
+        """The person ended, paused or moved what this was for while it waited."""
+        source: Any
+        if delivery.kind == "reminder":
+            source = self.app.reminders.get(delivery.source_id)
+            by_hand = delivery.occurrence.startswith(EXTRA_RUN)
+            if source is not None and not by_hand and source.next_at != delivery.occurrence:
+                return True
+        elif delivery.kind == "trigger":
+            source = self.app.triggers.get(delivery.source_id)
+        else:
+            source = self.app.goals.get(delivery.source_id)
+        return source is None or source.status != "active"
+
+    def _drop_begun(self, thread_id: str) -> None:
+        """The person threw away the chat, and with it the steps of what was begun there."""
+        for delivery in self._held():
+            at = delivery.thread if delivery.thread in self.threads else MAIN_THREAD
+            if delivery.held == "begun" and thread_id in (delivery.thread, at):
+                self._call_off(delivery)
+
+    def _words_now(self, delivery: Delivery) -> str:
+        """What a run that waited is told: as it was asked, with the date, the routine and the
+        goal as they are now."""
+        text = delivery.text
+        if delivery.held and delivery.kind == "reminder":
+            text = self._routine_words(self.app.reminders.get(delivery.source_id)) or text
+        elif delivery.held and delivery.kind in ("goal", "goal_check"):
+            goal = self.app.goals.get(delivery.source_id)
+            words = self._goal_words if delivery.kind == "goal" else self._check_in_words
+            text = words(goal) if goal is not None else text
+        planned, now = self._planned_for(delivery), datetime.now().astimezone()
+        if planned is None or now - planned < LATE or self._reminder(delivery.id) is not None:
+            return text
+        form = "%A, %Y-%m-%d %H:%M"
+        note = prompts.LATE_NOTE.format(planned=planned.strftime(form), now=now.strftime(form))
+        return f"{text.rstrip()}\n{note}"
+
+    def _planned_for(self, delivery: Delivery) -> datetime | None:
+        """When it was to run. Of a routine that waited past its next time that one counts: only
+        the latest is done, and it moves on from there."""
+        planned = _parse_when(delivery.occurrence) or _parse_when(delivery.created_at)
+        repeat = ""
+        if delivery.kind == "reminder" and (item := self.app.reminders.get(delivery.source_id)):
+            repeat = "" if delivery.occurrence.startswith(EXTRA_RUN) else item.repeat
+        elif delivery.kind == "goal_check" and (goal := self.app.goals.get(delivery.source_id)):
+            repeat = goal.check_in
+        now = datetime.now().astimezone()
+        while planned is not None and repeat:
+            later = next_check_in(repeat, planned)
+            if later is None or later > now:
+                break
+            planned = later
+        return planned
+
     def _queue_delivery(self, delivery: Delivery) -> None:
         _register_live_host(self._shadow_host_id)
         self._active_deliveries.add(delivery.id)
         _ACTIVE_DELIVERY_HOSTS[delivery.id] = self._shadow_host_id
         self.send(
             delivery.thread if delivery.thread in self.threads else MAIN_THREAD,
-            delivery.text,
+            self._words_now(delivery),
             source=delivery.kind,
             label=delivery.label,
             delivery=delivery.id,
+            task=delivery.id,  # every attempt is the same work, with the same questions
         )
         self._expect_reminder(delivery.id, REMINDER_WAIT_S)
 
@@ -3054,6 +3257,8 @@ class MuseService:
             ):
                 self._complete_delivery(delivery.id)  # said, and then the process ended
                 continue
+            if delivery.held:
+                continue  # its model is looked for first (`_bring_held`)
             self._queue_delivery(delivery)
         self._recover_told()
 
@@ -3152,6 +3357,8 @@ class MuseService:
         """The chat goes away with what waits in it. That was for its time and not for this
         chat: it comes in the main one. Of a run under way only a reminder does; with the chat
         the person threw away what else was being done in it."""
+        if deleted:
+            self._drop_begun(thread.id)
         waiting = [i.delivery for i in list(thread.inbox._queue) if isinstance(i, Incoming)]  # type: ignore[attr-defined]
         running = thread.running.delivery if thread.running is not None else ""
         ids = [i for i in waiting if i]
@@ -3182,6 +3389,8 @@ class MuseService:
         *,
         shadow_notice: tuple[str, str, dict[str, Any]] | None = None,
     ) -> None:
+        self._hold_pause = 0.0
+        self._answered.pop(delivery_id, None)
         delivery = self.deliveries.complete(delivery_id, shadow_notice=shadow_notice)
         if delivery is not None:
             self._finalize_delivery(delivery)
@@ -3222,13 +3431,36 @@ class MuseService:
         return delivery
 
     # ------------------------------------------------------------------ goals
+    def _goal_words(self, goal: Goal) -> str:
+        surfacing = prompts.SURFACING.get(self.profile.proactivity, prompts.SURFACING["default"])
+        asked = prompts.ADVANCE_GOAL_PROMPT.format(goal=goal.render(), surfacing=surfacing)
+        return asked + self._liked_note()
+
+    @staticmethod
+    def _check_in_words(goal: Goal) -> str:
+        return prompts.CHECK_IN_PROMPT.format(
+            goal=goal.render(),
+            today=datetime.now().astimezone().strftime("%A, %Y-%m-%d"),
+            quiet=prompts.QUIET_MARKER,
+        )
+
+    @staticmethod
+    def _routine_words(item: Reminder | None) -> str:
+        if item is None:
+            return ""
+        now = datetime.now().astimezone().strftime("%A, %Y-%m-%d %H:%M")
+        template = prompts.REMINDER_PROMPT if item.kind == "remind" else prompts.ROUTINE_PROMPT
+        return template.format(now=now, text=item.text, quiet=prompts.QUIET_MARKER)
+
     def advance_goal(self, goal_id: str, occurrence: str = "") -> Goal:
         goal = self.app.goals.get(goal_id)
         if goal is None:
             raise KeyError(goal_id)
         if goal.status != "active":
             raise ValueError(f"goal is {goal.status}")
-        surfacing = prompts.SURFACING.get(self.profile.proactivity, prompts.SURFACING["default"])
+        if any(d.kind == "goal" and d.source_id == goal.id for d in self.deliveries.held()):
+            self.hurry_waiting()  # the step that waits is this one
+            return goal
         stamp = occurrence or new_id()
         self._claim_delivery(
             f"goal:{goal.id}:{stamp}",
@@ -3236,8 +3468,7 @@ class MuseService:
             source_id=goal.id,
             occurrence=stamp,
             thread=MAIN_THREAD,
-            text=prompts.ADVANCE_GOAL_PROMPT.format(goal=goal.render(), surfacing=surfacing)
-            + self._liked_note(),
+            text=self._goal_words(goal),
             label=f"Working on your goal: {goal.title}",
         )
         return goal
@@ -3264,13 +3495,14 @@ class MuseService:
         times: list[datetime] = []
         now = datetime.now().astimezone()
         quiet_until = self.profile.quiet_hours_end()
+        waits = {d.source_id for d in self.deliveries.held()}  # for a model, and not for a time
         for r in self.app.reminders.list("active"):
             when = _parse_when(r.next_at)
-            if when is not None:
+            if when is not None and r.id not in waits:
                 times.append(when)
         for g in self.app.goals.list("active"):
             when = _parse_when(g.next_check_in)
-            if when is not None:
+            if when is not None and g.id not in waits:
                 # a check-in waits for the quiet window to end; wake then
                 times.append(max(when, quiet_until) if quiet_until else when)
         if self.profile.proactive and self.next_goal_pass_at is not None:
@@ -3323,11 +3555,7 @@ class MuseService:
             source_id=goal.id,
             occurrence=occurrence,
             thread=MAIN_THREAD,
-            text=prompts.CHECK_IN_PROMPT.format(
-                goal=goal.render(),
-                today=datetime.now().astimezone().strftime("%A, %Y-%m-%d"),
-                quiet=prompts.QUIET_MARKER,
-            ),
+            text=self._check_in_words(goal),
             label=f"Check-in: {goal.title}",
         )
         return goal
@@ -3365,13 +3593,17 @@ class MuseService:
         tool = self.app.tools.get("reminders")
         if isinstance(tool, Reminders):
             tool.thread_of = current_thread.get
-            tool.on_change = lambda: self.bus.publish({"kind": "reminders"})
+            tool.on_change = self._reminders_changed
 
     def vouch(self, text: str | None, before: str = "", thread: str = MAIN_THREAD) -> None:
         """The person wrote these words for a routine or a goal: the addresses in them are
         theirs, except the ones that stood there ``before``."""
         if text:
             self.app.sentinel.vouch(thread or MAIN_THREAD, text, before)
+
+    def _reminders_changed(self) -> None:
+        self._wake.set()  # what waits may be called off
+        self.bus.publish({"kind": "reminders"})
 
     def create_reminder(
         self,
@@ -3391,7 +3623,7 @@ class MuseService:
     def cancel_reminder(self, reminder_id: str) -> Reminder | None:
         item = self.app.reminders.cancel(reminder_id)
         if item is not None:
-            self.bus.publish({"kind": "reminders"})
+            self._reminders_changed()
         return item
 
     def fire_reminder(self, reminder_id: str) -> Reminder:
@@ -3401,9 +3633,10 @@ class MuseService:
             raise KeyError(reminder_id)
         if item.status != "active":
             raise ValueError(f"reminder is {item.status}")
+        if any(d.kind == "reminder" and d.source_id == item.id for d in self._held()):
+            self.hurry_waiting()  # the run that waits is this one
+            return item
         thread = item.thread if item.thread in self.threads else MAIN_THREAD
-        now = datetime.now().astimezone().strftime("%A, %Y-%m-%d %H:%M")
-        template = prompts.REMINDER_PROMPT if item.kind == "remind" else prompts.ROUTINE_PROMPT
         label = ("Reminder: " if item.kind == "remind" else "Routine: ") + item.name
         occurrence = item.next_at
         if item.repeat and not self.app.reminders.is_due(item):
@@ -3418,7 +3651,7 @@ class MuseService:
             source_id=item.id,
             occurrence=occurrence.removesuffix("#late"),
             thread=thread,
-            text=template.format(now=now, text=item.text, quiet=prompts.QUIET_MARKER),
+            text=self._routine_words(item),
             label=label,
         )
         return item if delivery is not None else (self.app.reminders.get(item.id) or item)
@@ -3426,7 +3659,10 @@ class MuseService:
     def _run_due_reminders(self) -> None:
         """A time the user named is kept whatever the proactivity level or the quiet hours;
         the message queues behind a conversation in progress rather than skipping."""
+        waits = {d.source_id for d in self.deliveries.held()}
         for item in self.app.reminders.due():
+            if item.id in waits:
+                continue  # its run waits for the model, and is tried at its own pace
             try:
                 self.fire_reminder(item.id)
             except (KeyError, ValueError):  # pragma: no cover - raced with a cancel
@@ -3859,8 +4095,11 @@ class MuseService:
     async def _run_ideas(self) -> None:
         try:
             await self._unless_stuck(self.refresh_ideas(keep=True))
-        except Exception as exc:  # noqa: BLE001 - the model may be down; tomorrow is another day
+        except Exception as exc:  # noqa: BLE001 - the model may be down
             logger.info("ideas not written: {}", exc)
+            if passes(exc):
+                self._ideas_failed_at = time.monotonic()
+                return
             data = {**self.cached_ideas(), "generated_at": now_iso()}
             self._ideas_file().write_text(json.dumps(data, ensure_ascii=False), "utf-8")
 
@@ -3880,6 +4119,7 @@ class MuseService:
                 self._send_chat_followup,
                 self._notify_due_followup,
                 self.models_page.tick,
+                self._look_at_held,
                 self._run_goal_pass,
                 self._start_model_work,
             ):
@@ -3960,6 +4200,8 @@ class MuseService:
         if self.interests_due():
             self.side.start("model", self._learn_unasked)
             return
+        if any(d.kind == "goal" for d in self.deliveries.held()):
+            return  # one step waits for its model already; the others have it no better
         goal = self._pick_goal_for_pass()
         if goal is None:
             return
@@ -4268,6 +4510,8 @@ class MuseService:
             return False
         if not any(e.get("type") == "user" for e in main.timeline.events):
             return False  # nothing is known about the person yet
+        if self._ideas_failed_at and time.monotonic() - self._ideas_failed_at < FEED_RETRY_S:
+            return False
         data = self.cached_ideas()
         last = _parse_when(data.get("generated_at"))
         if last is not None and datetime.now(UTC) - last < timedelta(hours=IDEAS_GAP_HOURS):

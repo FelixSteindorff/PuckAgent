@@ -2708,6 +2708,19 @@ const zhCN: Record<string, string> = {
   "One PIN for both, not two. What is set up here is removed.": "两处共用一个 PIN，不用记两个。这里已有的设置会被移除。",
   "One PIN for both, not two.": "两处共用一个 PIN，不用记两个。",
   "This takes the PIN or a passkey of the vault.": "这需要保管库的 PIN 或通行密钥。",
+  "{model} at home does not answer right now. {other} on the internet could answer, but was not asked: you have not allowed that.": "家里的 {model} 目前没有响应。互联网上的 {other} 可以回答，但没有询问它：你还没有允许。",
+  "This is too long for {model} at home. {other} on the internet could answer, but was not asked: you have not allowed that.": "内容超出了家里 {model} 能处理的长度。互联网上的 {other} 可以回答，但没有询问它：你还没有允许。",
+  "{model} at home refused the request. {other} on the internet could answer, but was not asked: you have not allowed that.": "家里的 {model} 拒绝了请求。互联网上的 {other} 可以回答，但没有询问它：你还没有允许。",
+  "{model} at home is no longer set up. {other} on the internet could answer, but was not asked: you have not allowed that.": "家里的 {model} 已不再设置。互联网上的 {other} 可以回答，但没有询问它：你还没有允许。",
+  "{model} at home does not answer right now. This waits and runs as soon as it does.": "家里的 {model} 目前没有响应。这项工作会等待，等它恢复后再运行。",
+  "{model} at home does not answer right now. This waits and runs as soon as it does. {other} on the internet could do it at once, but you have not allowed that.": "家里的 {model} 目前没有响应。这项工作会等待，等它恢复后再运行。互联网上的 {other} 可以马上完成，但你还没有允许。",
+  "Allow this time": "这次允许",
+  "Always allow": "始终允许",
+  "Sent again.": "已重新发送。",
+  "Allowed. You can change it under Settings, Models.": "已允许。可以在「设置」的「模型」中更改。",
+  "That did not work: {why}": "没有成功：{why}",
+  "Answered by {model}, because {instead} did not answer": "由 {model} 回答，因为 {instead} 没有响应",
+  "Waits for its model": "等待模型恢复",
 };
 
 export default zhCN;

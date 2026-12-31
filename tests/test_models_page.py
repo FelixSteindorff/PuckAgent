@@ -19,8 +19,9 @@ from fastapi.testclient import TestClient
 
 from nanomuse.config import load_settings
 from nanomuse.llm.chatgpt import ChatGPTError, Token, TokenStore
+from nanomuse.place import place
 from nanomuse.server import create_app
-from nanomuse.server.models_page import ModelsPage, place
+from nanomuse.server.models_page import ModelsPage
 from nanomuse.server.service import MuseService
 from nanomuse.speech import client as speech_client
 
@@ -132,7 +133,7 @@ def moved(
     data.mkdir()
     config = tmp_path / "config.toml"
     config.write_text(
-        f'data_dir = "{data}"\n'
+        f'data_dir = "{data.as_posix()}"\n'  # a backslash is an escape in TOML
         f'[llm]\nprovider = "openai"\nmodel = "qwen3:8b"\nbase_url = "{local.url}"\n'
         'api_key = "k-local"\n'
         '[server]\nshare_url = "http://192.0.2.7:8787"\ntoken = "secret-token"\n'
@@ -707,6 +708,7 @@ async def test_another_model_can_step_in(moved: Any) -> None:
 async def test_it_steps_in_for_the_files_model_too_and_goes_with_its_provider(moved: Any) -> None:
     svc, local, _, config = moved
     page = svc.models_page
+    svc.roles.allow_internet(True)  # from the file's model at home to the gateway
     await page.act({"op": "choose", "task": "chat", "source": "", "model": ""})
     assert svc.roles.route("chat") is None
     await page.act({"op": "choose", "task": "standin", "source": "ep-1", "model": "b"})

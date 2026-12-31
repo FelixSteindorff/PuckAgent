@@ -49,6 +49,10 @@ struct NanoMuseServerOutbox: Codable, Equatable {
         /// The person pressed stop before the server could be told.
         var stop = false
         var reason: String?
+        /// It failed because only a model on the internet could answer, and that is not allowed.
+        var held: Bool?
+        /// *Allow this time*: a model on the internet may answer this attempt.
+        var internet: Bool?
 
         var open: Bool { stage != .failed }
     }

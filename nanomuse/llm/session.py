@@ -24,6 +24,7 @@ it (a thumb, why it was stopped), see :mod:`nanomuse.telemetry`.
 
 from __future__ import annotations
 
+import json
 import platform as _platform
 import re
 import uuid
@@ -32,7 +33,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from nanomuse import __version__
 
@@ -354,6 +355,25 @@ def note_response(response: Any) -> None:
         rid = None
     if rid:
         _last_turn.set((str(rid)[:96], "cloud"))
+    try:
+        said = json.loads(unquote(response.headers.get(STEPPED_IN) or "null"))
+        _stepped_in.set((str(said["model"]), str(said["instead"])) if said else None)
+    except Exception:  # noqa: BLE001 - a hook never fails a call
+        _stepped_in.set(None)
+
+
+#: the model gateway names the model that answered in another one's place
+STEPPED_IN = "X-Puck-Stepped-In"
+_stepped_in: ContextVar[tuple[str, str] | None] = ContextVar("nanomuse_stepped_in", default=None)
+
+
+def stepped_in_header(model: str, instead: str) -> dict[str, str]:
+    return {STEPPED_IN: quote(json.dumps({"model": model, "instead": instead}))}
+
+
+def stepped_in() -> tuple[str, str] | None:
+    """Of the last model call made in this context: who answered, and in whose place."""
+    return _stepped_in.get()
 
 
 def note_own_turn(turn_id: str) -> None:
@@ -363,6 +383,7 @@ def note_own_turn(turn_id: str) -> None:
 
 def clear_last_turn() -> None:
     _last_turn.set(("", ""))
+    _stepped_in.set(None)
 
 
 def last_turn() -> tuple[str, str]:
@@ -414,6 +435,8 @@ __all__ = [
     "set_device",
     "set_trajectory_step",
     "step",
+    "stepped_in",
+    "stepped_in_header",
     "takes_cache_key",
     "trajectory",
     "turn",

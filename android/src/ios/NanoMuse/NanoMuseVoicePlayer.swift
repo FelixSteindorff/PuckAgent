@@ -96,6 +96,7 @@ final class NanoMuseVoicePlayer: NSObject, ObservableObject {
             }
             return
         }
+        guard silent || !PuckCall.shared.keepsQuiet() else { return }
         stop()
         let mine = turn
         self.intent = intent

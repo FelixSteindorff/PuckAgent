@@ -300,7 +300,7 @@ final class PuckFront {
         return nil
     }
 
-    private static func children(of object: NSObject) -> [NSObject] {
+    static func children(of object: NSObject) -> [NSObject] {
         if let elements = object.accessibilityElements { return elements.compactMap { $0 as? NSObject } }
         let count = object.accessibilityElementCount()
         if count != NSNotFound, count > 0 { return (0..<count).compactMap { object.accessibilityElement(at: $0) as? NSObject } }

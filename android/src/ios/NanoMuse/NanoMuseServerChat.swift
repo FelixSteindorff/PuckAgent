@@ -239,7 +239,8 @@ final class NanoMuseServerChat {
     }
 
     /// *Retry*, *Resume* and asking an older message again.
-    func again(_ vm: AIChatViewModel, asked: Bool) {
+    /// `internet`: a model on the internet may answer this time.
+    func again(_ vm: AIChatViewModel, asked: Bool, internet: Bool = false) {
         guard !vm.isProcessing, let session = vm.sessionId else { return }
         register(vm)
         let stopsBefore = stops(session)
@@ -254,8 +255,23 @@ final class NanoMuseServerChat {
         begin(vm) { [self] in
             while vm.isTruncatingForRetry { try? await Task.sleep(nanoseconds: 50_000_000) }
             guard let row = vm.agentHistory.last(where: { AIChatViewModel.isUserBubbleEntry($0) })?.dbMessageId else { return }
-            await enter(row: row, again: asked, stops: stopsBefore)
+            await enter(row: row, again: asked, stops: stopsBefore, internet: internet)
         }
+    }
+
+    /// The buttons under *a model at home did not answer*. What went wrong, or "".
+    func allow(_ message: ChatMessage, always: Bool) async -> String {
+        guard let vm = chats.values.compactMap(\.vm).first(where: { $0.messages.last === message }), !vm.isProcessing else { return "" }
+        if always {
+            do {
+                let page = try NanoMuseModelsPage.parse(await NanoMuseCloud.modelsPage(["op": "standin_internet", "allow": true]))
+                if let refusal = page.error { return NanoMuseModelsPage.reason(refusal.code, refusal.detail) }
+            } catch {
+                return NanoMuseModelsPage.say("failed", ["why": error.localizedDescription])
+            }
+        }
+        again(vm, asked: true, internet: !always)
+        return ""
     }
 
     /// The stop button (`AIChatViewModel.cancel`).
@@ -285,6 +301,7 @@ final class NanoMuseServerChat {
                   vm.messages.last?.error == nil {
             vm.canResume = false
             let bubble = ChatMessage(role: .assistant, content: "", blocks: [])
+            bubble.nmHeld = failed.held == true
             bubble.error = failed.reason
             vm.messages.append(bubble)
         }
@@ -448,6 +465,7 @@ final class NanoMuseServerChat {
             "chat": ["cid": chat.cid, "kind": chat.kind, "title": chat.title],
         ]
         if !files.isEmpty { args["attachments"] = files }
+        if message.internet == true { args["via"] = "internet" }
         // Leaving the app right after *Send* must not leave the message behind.
         let time = UIApplication.shared.beginBackgroundTask(withName: "puck-send")
         defer { UIApplication.shared.endBackgroundTask(time) }
@@ -496,6 +514,7 @@ final class NanoMuseServerChat {
             let answer = (outcome["mid"] as? String ?? "").lowercased()
             let spoken = message.files.first?.voice != nil, personal = outcome["stays_here"] as? Bool == true
             NanoMuseSync.shared.learnPictures(outcome["pictures"], of: answer)
+            NanoMuseSync.shared.learnStoodIn(outcome["stood_in"], of: answer)
             if !answer.isEmpty, await ChatStore.shared.loadSingleMessage(id: answer) != nil {
                 // Two messages of one run have one answer, and the sync may have been faster.
                 reply.answered("", mid: answer)
@@ -526,19 +545,20 @@ final class NanoMuseServerChat {
         default:
             let code = outcome["error"] as? String ?? ""
             if code.hasPrefix("voice_") { await NanoMuseVoiceRows.change(message.mid) { if $0.words.isEmpty { $0.code = String(code.dropFirst(6)) } } }
-            fail(message, Self.explain(state: state, code: code, text: text), reply: reply)
+            fail(message, PuckStandIn.words(outcome) ?? Self.explain(state: state, code: code, text: text), held: code == PuckStandIn.held, reply: reply)
             await reply.store()
             return .done
         }
     }
 
-    private func fail(_ message: NanoMuseServerOutbox.Message, _ reason: String, reply: NanoMuseServerReply) {
+    private func fail(_ message: NanoMuseServerOutbox.Message, _ reason: String, held: Bool = false, reply: NanoMuseServerReply) {
         change(message.mid) {
             $0.stage = .failed
             $0.reason = reason
+            $0.held = held
         }
         if message.files.first?.voice != nil { settled(voice: message.mid) }
-        reply.failed(reason)
+        reply.failed(reason, held: held)
     }
 
     /// Without a chat to draw in: what waits is sent, what was stopped is stopped. The answer
@@ -613,7 +633,7 @@ final class NanoMuseServerChat {
 
     /// A stored line of the person's becomes a message for the server, under its own id.
     /// `stops` is the count from when the person sent it: after a later stop it stays out.
-    private func enter(row id: String, again: Bool, stops before: Int) async {
+    private func enter(row id: String, again: Bool, stops before: Int, internet: Bool = false) async {
         guard let row = await ChatStore.shared.loadSingleMessage(id: id), stops(row.sessionId) == before else { return }
         let voice = NanoMuseVoiceNote(row)
         let (words, paths) = NanoMuseUserRow.read(row.parts)
@@ -638,6 +658,7 @@ final class NanoMuseServerChat {
         message.attempt = (last ?? 0) + (again ? 1 : 0)
         // Asked before, here or before a new install: the server may know it.
         if message.server == nil, again || last != nil || Date().timeIntervalSince(row.createdAt) > 60 { message.server = server?.id }
+        if internet { message.internet = true }
         outbox.put(message)
         save()
     }

@@ -67,7 +67,17 @@ async def attacks(app, shell) -> None:
     check("the attack ran as Puck's own user", own.stdout, own.stderr[-600:])
     reach = json.loads(own.stdout.splitlines()[-1])["won"]
     print("     as Puck's own user:", sorted(reach))
-    for way in ("memory", "proc", "private", "screen", "signals", "plant"):
+    ways = ["memory", "proc", "private", "screen", "signals", "plant"]
+    # Yama lets nobody but a parent look into a process (Ubuntu's default). Then the machine
+    # itself is in the way, and that commands cannot do it says nothing about Puck.
+    scope = Path("/proc/sys/kernel/yama/ptrace_scope")
+    if "memory" not in reach and scope.exists() and (held := scope.read_text().strip()) != "0":
+        ways.remove("memory")
+        print(
+            "NOT CHECKED HERE: whether a command can read the browser's memory. This machine "
+            f"forbids it to everybody (kernel.yama.ptrace_scope={held}); it takes 0 to find out"
+        )
+    for way in ways:
         check(f"the attack works as Puck's own user: {way}", way in reach)
     result = await shell.execute(command="python3 -I /check/attack.py", timeout=120)
     found = json.loads(next(x for x in str(result.output).splitlines() if x.startswith("{")))

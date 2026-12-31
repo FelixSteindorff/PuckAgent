@@ -13,6 +13,7 @@ struct PuckCallBar: View {
     @ObservedObject private var call = PuckCall.shared
     @AccessibilityFocusState private var onHangUp: Bool
     @AccessibilityFocusState private var onReason: Bool
+    private let place = PuckPlace.shared
 
     private var on: Bool { call.phase != .idle }
     private var shown: Bool { on || call.said != nil || call.ending != nil }
@@ -31,15 +32,18 @@ struct PuckCallBar: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .accessibilityFocused($onReason)
+                    .puckPlace(.reason)
                 Button { call.putAway() } label: {
                     Text(AppLocalized("Close")).frame(maxWidth: .infinity, minHeight: 32)
                 }
                 .buttonStyle(.bordered)
+                .puckPlace(.close)
             } else if on || call.said != nil {
                 Text(call.said ?? Self.state(call))
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
+                    .puckPlace(.state)
             }
         }
         .padding(shown ? 10 : 0)
@@ -64,13 +68,15 @@ struct PuckCallBar: View {
         .task(id: call.endings) { await bringToTheReason() }
     }
 
-    /// Once the sound has changed and the app is in front, also after the phone was locked.
+    /// Once the sound has changed and the app is in front, also after the phone was locked. Whoever was
+    /// not at the bar when it ended hears it and stays where they are.
     private func bringToTheReason() async {
         guard let why = call.ending else { return }
+        let goes = place.toTheReason
         do {
             repeat { try await Task.sleep(nanoseconds: 1_000_000_000) } while UIApplication.shared.applicationState != .active || SessionLockStore.shared.appIsLocked
             guard call.ending == why else { return } // put away, or called again
-            onReason = true
+            onReason = goes
             try await Task.sleep(nanoseconds: 700_000_000)
         } catch { return }
         // a sheet lies over the page, or the cursor was held elsewhere
@@ -84,17 +90,20 @@ struct PuckCallBar: View {
         .buttonStyle(.borderedProminent)
         .tint(.red)
         .accessibilityFocused($onHangUp)
+        .puckPlace(.hangUp)
         Button { call.mute(!call.muted) } label: {
             Label(call.muted ? AppLocalized("Unmute") : AppLocalized("Mute"), systemImage: call.muted ? "mic.slash.fill" : "mic.fill")
                 .frame(maxWidth: .infinity, minHeight: 32)
         }
         .buttonStyle(.bordered)
+        .puckPlace(.mute)
         if let proof = call.proof {
             Button { PuckServerApprovals.shared.called(proof.card, again: true) } label: {
                 Label(AppLocalized("Look and confirm"), systemImage: "checkmark.shield").frame(maxWidth: .infinity, minHeight: 32)
             }
             .buttonStyle(.bordered)
             .accessibilityHint(proof.about)
+            .puckPlace(.proof)
         }
         if let question = call.question {
             Button { call.yes() } label: {
@@ -102,11 +111,13 @@ struct PuckCallBar: View {
             }
             .buttonStyle(.bordered)
             .accessibilityHint(question.about)
+            .puckPlace(.yes)
             Button { call.no() } label: {
                 Label(AppLocalized("No"), systemImage: "xmark").frame(maxWidth: .infinity, minHeight: 32)
             }
             .buttonStyle(.bordered)
             .accessibilityHint(question.about)
+            .puckPlace(.no)
         }
     }
 
@@ -114,7 +125,7 @@ struct PuckCallBar: View {
         switch call.phase {
         case .idle: return ""
         case .opening: return AppLocalized("Calling Puck…")
-        case .away: return AppLocalized("Connection lost, trying again…")
+        case .away: return call.returning ? AppLocalized("The call with Puck comes back") : AppLocalized("Connection lost, trying again…")
         case .held: return AppLocalized("The call with Puck is on hold")
         case .on:
             if call.typing, !call.muted { return AppLocalized("The call does not hear you while you type") }
@@ -148,7 +159,7 @@ struct PuckCallButton: View {
 
     var body: some View {
         if let session, call.phase == .idle, PuckCall.possible {
-            NanoMuseRoundButton(symbol: "phone", label: AppLocalized("Call Puck")) { call.start(session: session) }
+            NanoMuseRoundButton(symbol: "phone", label: AppLocalized("Call Puck")) { call.start(session: session) }.puckPlace(.call)
         }
     }
 }
@@ -184,6 +195,7 @@ struct PuckCallTool: ViewModifier {
         ToolbarItem(placement: .topBarTrailing) {
             Button { call.start(session: session) } label: { Image(systemName: "phone") }
                 .accessibilityLabel(Text(AppLocalized("Call Puck")))
+                .puckPlace(.call)
         }
     }
 }

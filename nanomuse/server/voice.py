@@ -264,14 +264,16 @@ class VoiceMessages:
         found = self.svc.sync.find(mid)
         return found is not None and found[1].get("voice") == "done"
 
-    def run_again(self, thread: Thread, mid: str, language: str) -> dict[str, Any]:
+    def run_again(
+        self, thread: Thread, mid: str, language: str, once: bool = False
+    ) -> dict[str, Any]:
         """A phone asks again for the run of a message whose words are there. They stay as they
         were recognised, and nothing needs the recording."""
         event = self.svc.sync.claim(thread, mid)
         if event is None or event.get("voice") != "done":
             raise ValueError("this message is in another chat")
         self.svc._end_what_stays(thread)
-        self.svc.said_aloud(thread, event, str(event.get("text") or ""), language)
+        self.svc.said_aloud(thread, event, str(event.get("text") or ""), language, once)
         return event
 
     def _begin(

@@ -21,6 +21,7 @@ from nanomuse.cloud import CloudClient, CloudError
 from nanomuse.hub import chat_turns
 from nanomuse.schema import LLMResponse
 from nanomuse.server.events import MAIN_THREAD
+from nanomuse.server.failures import HeldBack
 from nanomuse.sync import engine as engine_mod
 
 hub_server = hub_server_fixture
@@ -567,3 +568,34 @@ def test_the_server_does_not_believe_another_devices_list(server) -> None:
         lambda: next((b for b in bubbles(service, kind="assistant") if b.get("mid") == mid), None)
     )
     assert event["pictures"] == [CAT]  # what this conversation has seen itself
+
+
+def test_a_phone_can_allow_the_internet_for_one_message(
+    server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The model at home is away: the phone gets the sentence and its names, and asks again with
+    ``via``."""
+    _client, service, llm, relay = server
+    original = type(llm).ask
+    allowed: list[bool] = []
+
+    async def ask_(self: Any, *args: Any, **kwargs: Any) -> Any:
+        allowed.append(MAIN_THREAD in service.roles.once)
+        if not allowed[-1]:
+            raise HeldBack("small", "big", "away")
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(llm), "ask", ask_)
+    llm.script = [LLMResponse(content="from outside")]
+    args = message()
+    ask(relay, "chat.send", args)
+    end = done(relay, args)
+    assert (end["state"], end["error"]) == ("failed", "home_only")
+    assert end["say"].startswith("{model} at home") and end["names"]["other"] == "big"
+    assert end["text"].startswith("small at home") and "big on the internet" in end["text"]
+    again = {**args, "attempt": 1, "via": "internet"}
+    ask(relay, "chat.send", again)
+    end = done(relay, again)
+    assert (end["state"], end["text"]) == ("completed", "from outside")
+    assert allowed == [False, True] and not service.roles.once
+    assert len(bubbles(service)) == 1

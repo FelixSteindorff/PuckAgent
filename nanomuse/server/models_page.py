@@ -49,11 +49,12 @@ from nanomuse.llm.factory import llm_ready
 from nanomuse.llm.gemini_oauth import BUILTIN_MODELS as GEMINI_MODELS
 from nanomuse.llm.gemini_oauth import TokenStore as GeminiStore
 from nanomuse.memory.embeddings import KNOWN_WITHOUT, default_model, embedding_target
+from nanomuse.place import place
 from nanomuse.schema import Message
 from nanomuse.server.connections import LLM_KEY, _modality, _model_ids, fetch_models, mask_proxy
 from nanomuse.server.endpoints import host_label, key_name, typed_model_ids
 from nanomuse.server.failures import describe_failure
-from nanomuse.server.local_models import BadRange, LocalModels, is_private
+from nanomuse.server.local_models import BadRange, LocalModels
 from nanomuse.speech import client as speech
 from nanomuse.speech import vendors as speech_vendors
 from nanomuse.speech import wav
@@ -110,29 +111,12 @@ _CODES = {
 }
 #: one second of silence is enough to see whether a service recognises speech
 _PROBE = wav.write(wav.Sound(wav.RATE, 1, bytes(2 * wav.RATE)))
-_HOME_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa", ".localhost")
 
 
 class Refused(Exception):
     def __init__(self, code: str, detail: str = ""):
         super().__init__(detail or code)
         self.code, self.detail = code, detail
-
-
-def place(address: str) -> str:
-    """``here``, ``home`` or ``internet``. A name that does not tell counts as the internet:
-    the remark about it is then one too many, never one too few."""
-    host = (urlsplit(address).hostname or "").lower()
-    if host in ("localhost", "::1", "0.0.0.0", "host.docker.internal"):
-        return "here"
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return "home" if host and ("." not in host or host.endswith(_HOME_SUFFIXES)) else "internet"
-    if ip.is_loopback:
-        return "here"
-    private = is_private(ip) if isinstance(ip, ipaddress.IPv4Address) else ip.is_private
-    return "home" if private else "internet"
 
 
 class ModelsPage:
@@ -319,6 +303,7 @@ class ModelsPage:
             fixed = pid in (FILE, ACCOUNT) or (
                 pid.startswith(SLOT) and not all(self._from_app(t) for t in tasks)
             )
+            where = self.svc.roles.places.of(address) or place(address)
             rows.append(
                 {
                     "id": pid,
@@ -327,7 +312,7 @@ class ModelsPage:
                     "address": address,
                     # its name in the account's list of providers (/v1/me/providers)
                     "record": self._record(pid, address),
-                    "place": place(address) if address else "internet",
+                    "place": where,
                     "key": key,
                     "models": models,
                     "tasks": tasks,
@@ -519,6 +504,7 @@ class ModelsPage:
             view["goes_to"] = provider if address and place(address) == "internet" else ""
         if task == "chat":
             view["effort"] = self.svc.roles.effort()
+        view["standin_held"] = None  # on the internet, and not allowed to step in for this one
         if off:
             return view
         if slot is not None and source in rows:
@@ -536,6 +522,9 @@ class ModelsPage:
             if chat and not roles._resting(chat) and roles._mark(chat) != roles._mark(used):
                 other = chat  # as in the chat, before the stand-in
             if other is not None and roles._mark(other) == roles._mark(used):
+                other = None
+            if other is not None and roles.keeps_home(used, other):
+                view["standin_held"] = {"provider": self._label(other), "model": other.model}
                 other = None
             if other is not None:
                 view["standin"] = {"provider": self._label(other), "model": other.model}
@@ -618,6 +607,8 @@ class ModelsPage:
                 "memories": emb.get("total", 0),
             },
             "scan": self.scan.view(),
+            # a model on the internet may step in for one at home
+            "standin_internet": self.svc.roles.internet_ok,
             "chat": self._chat_view(),
         }
 
@@ -660,11 +651,13 @@ class ModelsPage:
             "voice": self._voice,
             "voices": self._voices_looked_at,
             "effort": self._effort,
+            "standin_internet": self._standin_internet,
             "thread": self._thread,
         }
         op = ops.get(str(body.get("op") or ""))
         if op is None:
             raise ValueError("no such change")
+        await self.svc.roles.look_around()  # what follows depends on where the models are
         self.svc.roles.forget_refused()  # before another model is chosen
         error = None
         try:
@@ -709,7 +702,7 @@ class ModelsPage:
                 source = ""  # it does that anyway, as the file has it
             told = task in SPEECH and source == before  # said when it was chosen
             asks = task == "recall" or (task in SPEECH and not told)
-            if asks and row["place"] == "internet" and not body.get("consent"):
+            if asks and place(address) == "internet" and not body.get("consent"):
                 raise Refused("consent", row["label"])
         elif source == OFF and task != "recall":
             raise Refused("no_provider")
@@ -747,6 +740,12 @@ class ModelsPage:
             self._set_voice(self.settings.speak.voice if source == before else "", None)
             await self._voices_of_choice(looked_at=False)
         self._checks.pop(task, None)
+
+    async def _standin_internet(self, body: dict[str, Any]) -> None:
+        """``allow``: whether a model on the internet may step in for one at home."""
+        if not isinstance(body.get("allow"), bool):
+            raise ValueError("allow is true or false")
+        self.svc.roles.allow_internet(body["allow"])
 
     async def _effort(self, body: dict[str, Any]) -> None:
         """``level``, how long the chat's model thinks before it answers; "" for automatic."""
@@ -1204,6 +1203,7 @@ class ModelsPage:
         )
         if time.monotonic() >= due:
             self.read_lists()
+        spawn(self.svc.roles.look_around(), "looking up where the models are")
         self._tell()
 
     def read_lists(self) -> None:
@@ -1666,4 +1666,4 @@ def _http_code(why: str) -> str:
     return "other"
 
 
-__all__ = ["NEEDS", "ModelsPage", "place"]
+__all__ = ["NEEDS", "ModelsPage"]

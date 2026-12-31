@@ -157,7 +157,7 @@ function Task({ row, actions, busy, onAction }: { row: TaskRow; actions: TaskAct
   const at = row.at ?? "";
   const when =
     row.state === "paused" ? t("Paused")
-    : row.state === "queued" ? t("Next in line")
+    : row.state === "queued" ? (row.held ? t("Waits for its model") : t("Next in line"))
     : row.state === "waiting_for" ? t("Waiting for this") + (at ? `, ${t("asks again {when}", { when: timeShort(at) })}` : "")
     : row.state === "failed" ? `${t("Did not work")}, ${relativeTime(at)}`
     : row.state === "stopped" ? `${t("Stopped")}, ${relativeTime(at)}`

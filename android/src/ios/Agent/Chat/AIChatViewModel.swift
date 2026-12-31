@@ -1377,6 +1377,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
             .joined(separator: "\n\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !fullText.isEmpty else { return }
+        if PuckCall.shared.keepsQuiet() { return } // nanoMuse: never over Puck's voice on a call
         if NanoMuseServerChat.thinks { NanoMuseReadAloud.shared.read(fullText, mid: message.id.uuidString, in: self); return } // nanoMuse: once, with the server's voice; no switch is turned
 
         // Clear whatever THIS session is playing/queuing so the replay starts
@@ -1650,7 +1651,7 @@ final class AIChatViewModel: ObservableObject, SpeechControlling {
     private var canSpeakNow: Bool {
         // Enabled AND not muted AND not capturing. `canPlay` folds in the temporary
         // mute (capsule speaker) on top of the full on/off `isEnabled`.
-        (VoiceOutputState.shared.canPlay || nmReadsOnce) && !VoiceModePreference.shared.isCapturing // nanoMuse: or this one answer
+        (VoiceOutputState.shared.canPlay || nmReadsOnce) && !VoiceModePreference.shared.isCapturing && PuckCall.shared.phase == .idle // nanoMuse: or this one answer; not during a call
     }
 
     /// True when a configured cloud TTS model is selected (not the offline System

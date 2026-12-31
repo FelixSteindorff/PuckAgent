@@ -2531,6 +2531,19 @@ const ja: Record<string, string> = {
   "One PIN for both, not two. What is set up here is removed.": "PIN は両方で 1 つになります。ここでの設定は削除されます。",
   "One PIN for both, not two.": "PIN は両方で 1 つで済みます。",
   "This takes the PIN or a passkey of the vault.": "保管庫の PIN かパスキーが必要です。",
+  "{model} at home does not answer right now. {other} on the internet could answer, but was not asked: you have not allowed that.": "自宅の {model} が現在応答しません。インターネット上の {other} なら答えられますが、許可されていないため聞いていません。",
+  "This is too long for {model} at home. {other} on the internet could answer, but was not asked: you have not allowed that.": "自宅の {model} には長すぎます。インターネット上の {other} なら答えられますが、許可されていないため聞いていません。",
+  "{model} at home refused the request. {other} on the internet could answer, but was not asked: you have not allowed that.": "自宅の {model} がリクエストを拒否しました。インターネット上の {other} なら答えられますが、許可されていないため聞いていません。",
+  "{model} at home is no longer set up. {other} on the internet could answer, but was not asked: you have not allowed that.": "自宅の {model} は設定から外れています。インターネット上の {other} なら答えられますが、許可されていないため聞いていません。",
+  "{model} at home does not answer right now. This waits and runs as soon as it does.": "自宅の {model} が現在応答しません。この作業は待機し、応答が戻りしだい実行します。",
+  "{model} at home does not answer right now. This waits and runs as soon as it does. {other} on the internet could do it at once, but you have not allowed that.": "自宅の {model} が現在応答しません。この作業は待機し、応答が戻りしだい実行します。インターネット上の {other} ならすぐに実行できますが、許可されていません。",
+  "Allow this time": "今回だけ許可",
+  "Always allow": "常に許可",
+  "Sent again.": "もう一度送信しました。",
+  "Allowed. You can change it under Settings, Models.": "許可しました。「設定」の「モデル」で変更できます。",
+  "That did not work: {why}": "うまくいきませんでした：{why}",
+  "Answered by {model}, because {instead} did not answer": "{instead} が応答しなかったため、{model} が答えました",
+  "Waits for its model": "モデルの応答待ち",
 };
 
 export default ja;

@@ -682,6 +682,8 @@ interface StoreValue {
   send: (thread: string, text: string, files?: string[]) => Promise<void>;
   /** *Use nanoMuse Cloud this time*: the words again, one turn on the account's model */
   sendViaCloud: (thread: string, text: string, files?: string[]) => Promise<void>;
+  /** the words again, and this once a model on the internet may answer them */
+  sendViaInternet: (thread: string, text: string, files?: string[]) => Promise<void>;
   /** *Try again* on a message that was refused, in this chat. */
   retryUnsent: (mid: string, thread: string) => void;
   dropUnsent: (mid: string) => void;
@@ -991,6 +993,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
   const send = useCallback(async (thread: string, text: string, files: string[] = []) => queueMessage(thread, text, files, ""), [queueMessage]);
   const sendViaCloud = useCallback(async (thread: string, text: string, files: string[] = []) => queueMessage(thread, text, files, "cloud"), [queueMessage]);
+  const sendViaInternet = useCallback(async (thread: string, text: string, files: string[] = []) => queueMessage(thread, text, files, "internet"), [queueMessage]);
   const retryUnsent = useCallback((mid: string, thread: string) => outbox.current?.retry(mid, thread), []);
   const dropUnsent = useCallback((mid: string) => outbox.current?.remove(mid), []);
   const decide = useCallback(async (id: string, approved: boolean, reason = "") => {
@@ -1025,6 +1028,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       dispatch,
       send,
       sendViaCloud,
+      sendViaInternet,
       retryUnsent,
       dropUnsent,
       decide,
@@ -1050,6 +1054,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       state,
       send,
       sendViaCloud,
+      sendViaInternet,
       retryUnsent,
       dropUnsent,
       decide,

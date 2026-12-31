@@ -43,6 +43,9 @@ struct NanoMuseComposerPill<Field: View>: View {
     @ViewBuilder var field: () -> Field
 
     @State private var showAttachMenu = false
+    /// When something was sent last; it does not stop by the same tap.
+    @State private var sentAt = Date.distantPast
+    private static var pause: TimeInterval { 1.2 }
     @ObservedObject private var server = NanoMuseServerPlan.shared
 
     private let glyph: CGFloat = 44
@@ -146,33 +149,36 @@ struct NanoMuseComposerPill<Field: View>: View {
         .frame(width: glyph, height: glyph)
     }
 
-    @ViewBuilder
-    private var trailingButton: some View {
-        if isProcessing && canEnqueue {
-            Button(action: onEnqueue) {
-                inkDisc("arrow.up", enabled: true)
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.return, modifiers: .command)
-            // With the server at work the words go to it right away, as an addition or as the answer to its question.
-            .accessibilityLabel(NanoMuseServerChat.thinks
-                ? Text("Send", comment: "VoiceOver label for the send button")
-                : Text("Add to queue", comment: "VoiceOver label for the send button while a reply is generating"))
-        } else if isProcessing {
-            Button(action: onStop) {
-                inkDisc("stop.fill", enabled: true)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Stop generating", comment: "VoiceOver label for the stop button"))
-        } else {
-            Button(action: onSend) {
-                inkDisc("arrow.up", enabled: canSend)
-            }
-            .buttonStyle(.plain)
-            .disabled(!canSend)
-            .keyboardShortcut(.return, modifiers: .command)
-            .accessibilityLabel(Text("Send", comment: "VoiceOver label for the send button"))
+    private enum Act { case send, queue, stop }
+    private var act: Act { !isProcessing ? .send : canEnqueue ? .queue : .stop }
+
+    private var actName: Text {
+        switch act {
+        case .send: return Text("Send", comment: "VoiceOver label for the send button")
+        // With the server at work the words go to it right away, as an addition or as the answer to its question.
+        case .queue: return NanoMuseServerChat.thinks
+            ? Text("Send", comment: "VoiceOver label for the send button")
+            : Text("Add to queue", comment: "VoiceOver label for the send button while a reply is generating")
+        case .stop: return Text("Stop generating", comment: "VoiceOver label for the stop button")
         }
+    }
+
+    /// One button that changes what it does, so that VoiceOver stays on it when a message is sent.
+    private var trailingButton: some View {
+        Button {
+            switch act {
+            case .send: sentAt = Date(); onSend()
+            case .queue: sentAt = Date(); onEnqueue()
+            // a second tap that was still meant for *Send*
+            case .stop: if Date().timeIntervalSince(sentAt) > Self.pause { onStop() }
+            }
+        } label: {
+            inkDisc(act == .stop ? "stop.fill" : "arrow.up", enabled: act != .send || canSend)
+        }
+        .buttonStyle(.plain)
+        .disabled(act == .send && !canSend)
+        .keyboardShortcut(act == .stop ? nil : KeyboardShortcut(.return, modifiers: .command))
+        .accessibilityLabel(actName)
     }
 
     private var micButton: some View {

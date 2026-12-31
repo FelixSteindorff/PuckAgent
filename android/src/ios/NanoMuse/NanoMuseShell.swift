@@ -443,7 +443,7 @@ struct NanoMuseHomeView: View {
         drawerOpen.toggle()
         guard menuDocked else { return }
         menuBeside = drawerOpen
-        if !drawerOpen { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+        if !drawerOpen { PuckPlace.shared.go([.menu]) }
     }
 
     private var strip: PuckStrip? {
@@ -615,6 +615,8 @@ struct NanoMuseHomeView: View {
                 .accessibilitySortPriority(PuckReading.content)
         }
         .environment(\.puckStrip, strip)
+        // Another chat, wherever it was chosen: VoiceOver is at its name. A sheet it was chosen in goes first.
+        .nmOnChange(of: chatPath) { _ in if tab == .chat { PuckPlace.shared.go([.title], waits: true) } }
         .nmOnChange(of: menuCovers || tab != .chat) { PuckHiddenChat.settle(hidden: $0) }
         .onAppear { PuckStripRoom.shared.set(stripRoom) }
         .nmOnChange(of: stripRoom) { PuckStripRoom.shared.set($0) }
@@ -1069,6 +1071,7 @@ struct NanoMuseHomeView: View {
         NanoMuseRoundButton(symbol: "equal", label: AppLocalized("Chats and settings")) {
             toggleMenu()
         }
+        .puckPlace(.menu)
     }
 
     /// Android: the Chat room's ••• menu — user-reorderable entries plus a customize action.
@@ -1514,6 +1517,7 @@ struct NanoMuseRoomHeader<Trailing: View>: View {
             onFace: { NotificationCenter.default.post(name: .nanoMuseOpenAgentPage, object: chrome.liveId) },
             leading: {
                 NanoMuseRoundButton(symbol: "equal", label: AppLocalized("Chats and settings"), action: chrome.onMenu)
+                    .puckPlace(.menu)
             },
             trailing: trailing
         )
@@ -1644,6 +1648,8 @@ struct NanoMuseDrawer: View {
     /// Reduce Motion on: the panel fades in instead of sliding in from the edge.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AccessibilityFocusState private var titleFocused: Bool
+    /// Where VoiceOver goes when the menu is closed: what was chosen, else the menu's button.
+    @State private var going = PuckPlace.Stop.menu
     /// The agent's name follows Dynamic Type, capped as the header's lines are (NanoMuseHeaderMetrics).
     @ScaledMetric(relativeTo: .title2) private var nameSize: CGFloat = 24
 
@@ -1692,13 +1698,14 @@ struct NanoMuseDrawer: View {
         .allowsHitTesting(isOpen)
         .animation(.easeInOut(duration: 0.22), value: isOpen)
         .nmOnChange(of: isOpen) { open in
-            if open { opened() } else { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+            if open { opened() } else { PuckPlace.shared.go([going, .menu]) }
         }
     }
 
     /// The list is fresh and VoiceOver starts at the menu's name.
     private func opened() {
         refresh()
+        going = .menu
         guard takesFocus else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { titleFocused = true }
     }
@@ -1754,7 +1761,7 @@ struct NanoMuseDrawer: View {
                     selected: item == tab && (item != .chat || mainSelected)) {
             NanoMuseTabGlyph(tab: item)
         } action: {
-            close()
+            close(to: item == .chat ? .title : .page)
             if item == .chat { onOpenMain() } else { tab = item }
         }
     }
@@ -1814,7 +1821,7 @@ struct NanoMuseDrawer: View {
                     deviceChatRows
                     ForEach(filtered) { session in
                         Button {
-                            close()
+                            close(to: .title)
                             onOpenSession(session.id)
                         } label: {
                             row(session)
@@ -1827,7 +1834,7 @@ struct NanoMuseDrawer: View {
                         )
                         .contextMenu {
                             Button {
-                                close()
+                                close(to: .title)
                                 onPinMain(session.id)
                             } label: {
                                 Label(AppLocalized("Make this the main chat"), systemImage: "house")
@@ -1905,7 +1912,7 @@ struct NanoMuseDrawer: View {
             let id = deviceChatPrefix + chat.id
             let name = deviceChats.device(for: chat.destination)?.name ?? chat.destination.name
             Button {
-                close()
+                close(to: .title)
                 onOpenSession(id)
             } label: {
                 Label {
@@ -1954,8 +1961,9 @@ struct NanoMuseDrawer: View {
         .contentShape(Rectangle())
     }
 
-    private func close() {
-        if !docked { isOpen = false }
+    private func close(to stop: PuckPlace.Stop = .menu) {
+        going = stop
+        if !docked { isOpen = false } else if stop != .menu { PuckPlace.shared.go([stop]) }
     }
 
     private func refresh() {

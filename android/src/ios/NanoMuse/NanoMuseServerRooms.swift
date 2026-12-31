@@ -62,6 +62,8 @@ struct NanoMuseServerTask: Decodable, Identifiable, Equatable {
     /// A yes takes Face ID or a PIN where one is set up (PuckConfirm).
     var by_hand: Bool?
     var routine_id: String?
+    /// Its model at home is away, and it runs when that answers again.
+    var held: Bool?
     var `repeat`: String?
 
     /// What a row offers beside opening its chat; the words are the same on every device.
@@ -490,7 +492,7 @@ struct NanoMuseNowView: View {
         let state: String
         switch task.state ?? "" {
         case "paused": state = AppLocalized("Paused")
-        case "queued": state = AppLocalized("Next in line")
+        case "queued": state = task.held == true ? AppLocalized("Waits for its model") : AppLocalized("Next in line")
         case "waiting_for": state = [AppLocalized("Waiting for this"), coming.isEmpty ? "" : String(format: AppLocalized("asks again %@"), coming)].filter { !$0.isEmpty }.joined(separator: ", ")
         case "failed": state = [AppLocalized("Did not work"), past].filter { !$0.isEmpty }.joined(separator: ", ")
         case "stopped": state = [AppLocalized("Stopped"), past].filter { !$0.isEmpty }.joined(separator: ", ")

@@ -356,7 +356,7 @@ private struct BridgedAssistantBlockV3: View {
         .frame(maxWidth: maxWidth > 0 ? maxWidth : nil, alignment: .leading)
         .frame(maxWidth: .infinity)
         .opacity(message.isCompactedHistory ? 0.5 : 1.0)
-        .modifier(NanoMuseSpokenReply(block: block, message: message, bridge: bridge)) // nanoMuse: one element per message with VoiceOver
+        .modifier(NanoMuseSpokenReply(block: block, message: message, bridge: bridge)) // nanoMuse: what a card offers VoiceOver
         .accessibilityIdentifier(blockAccessibilityId)
         // Context menu on zero-size overlay so it doesn't inflate self-sizing
         // (same pattern as BridgedAssistantFooterV3).
@@ -448,35 +448,18 @@ private struct BridgedAssistantBlockV3: View {
     }
 }
 
-// nanoMuse: a reply's text as one element, what the long-press menu offers as its actions.
-// A step is no stop of its own; a card and an empty block stay as they are.
+// nanoMuse: a card in a reply is a stop of its own and offers the steps; words and steps are the message's (PuckReader).
 private struct NanoMuseSpokenReply: ViewModifier {
     @ObservedObject var block: AssistantBlock
     @ObservedObject var message: ChatMessage
     @ObservedObject var bridge: CellStateBridgeV2
-    @ObservedObject private var feedback = NanoMuseFeedback.shared
-
-    private var isProse: Bool {
-        guard case .text = block.kind else { return false }
-        return NanoMuseSteps.hasVisibleText(block.content) && !NanoMuseFences.contains(block.content)
-    }
-
-    /// Failed steps are said once, with the reply's last words, when it is finished.
-    private var note: String {
-        guard !bridge.isActiveMessage else { return "" }
-        let rated = NanoMuseReplyRating.value(block.nmMid.flatMap { feedback.votes[$0] })
-        return [rated, PuckSteps.failures(in: message, endingWith: block)].filter { !$0.isEmpty }.joined(separator: ", ")
-    }
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if isProse {
-            content.modifier(NanoMuseSpokenMessage(speaker: NanoMuseSpeaker.from(message.nmFromDevice, NanoMuseSpeaker.agent), markdown: block.content, note: note, actions: PuckMessageActions.reply(block.nmMid, bridge: bridge),
-                                                   steps: PuckSteps.action(for: message, around: block) { bridge.toolSnapshots }, message: message.id))
-        } else if block.toolStatus != nil {
-            content.modifier(PuckStepSilence(message: message, block: block, active: bridge.isActiveMessage) { bridge.toolSnapshots })
-        } else {
+        if case .text = block.kind, NanoMuseFences.contains(block.content) {
             content.modifier(PuckStepsAction(message: message, block: block) { bridge.toolSnapshots })
+        } else {
+            content
         }
     }
 }
@@ -506,7 +489,7 @@ private struct BridgedAssistantFooterV3: View {
         let showError = message.error != nil
         let showResume = bridge.canResume && message.error == nil
         let showUsageRow = message.streamInterruptCount > 0 || bridge.showUsage
-        return showTyping || showError || showResume || showUsageRow
+        return showTyping || showError || showResume || showUsageRow || !PuckStandIn.line(under: message).isEmpty // nanoMuse: who answered instead
     }
 
     var body: some View {
@@ -523,8 +506,13 @@ private struct BridgedAssistantFooterV3: View {
 
             // Inline error
             if let error = message.error {
+                if message.nmHeld { PuckAllowInternet(error: error, message: message, onRetry: bridge.onRetry) } else { // nanoMuse: with the ways to allow it
                 inlineError(error)
+                } // nanoMuse:
             }
+
+            // nanoMuse: another model answered than the one that was asked
+            if case let line = PuckStandIn.line(under: message), !line.isEmpty { PuckStoodInLine(line: line) } // nanoMuse:
 
             // Resume banner
             if bridge.canResume && message.error == nil {
@@ -2674,6 +2662,7 @@ extension CollectionViewMessageListV3 {
                     let needsFooter = isLastAssistant
                         || message.error != nil
                         || message.streamInterruptCount > 0
+                        || !PuckStandIn.line(under: message).isEmpty // nanoMuse:
                         || (cellBridges[message.id]?.showUsage == true)
                     if needsFooter {
                         newItems.append(.assistantFooter(message.id))

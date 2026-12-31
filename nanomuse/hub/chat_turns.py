@@ -39,6 +39,7 @@ from nanomuse.llm.factory import llm_ready
 from nanomuse.logger import logger
 from nanomuse.sentinel.grants import normalize_wire_grant_target
 from nanomuse.server.events import STOPPED_NOTICE
+from nanomuse.server.failures import spelled_out
 from nanomuse.speech.client import SpeechError
 
 if TYPE_CHECKING:
@@ -249,6 +250,8 @@ class ChatEndpoint:
         last = thread.timeline.events[-1]["id"] if thread.timeline.events else ""
         known = self.hub.svc.sync.find(mid)
         language = str(call.args.get("language") or "")[:20]
+        # *Allow this time*: a model on the internet may answer this one
+        once = call.args.get("via") == "internet"
         with contextlib.closing(self._db()) as db, db:
             db.execute(
                 "INSERT OR REPLACE INTO chat_messages VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -259,13 +262,14 @@ class ChatEndpoint:
         self.live[mid] = live
         try:
             if seconds is not None and not files:
-                event = self.hub.svc.voice.run_again(thread, mid, language)
+                event = self.hub.svc.voice.run_again(thread, mid, language, once)
             else:
                 event = self.hub.svc.send(
                     thread.id,
                     text,
                     files=[a.path for a in files],
                     language=language,
+                    via="internet" if once else "",
                     origin={
                         "mid": mid,
                         "via_device": call.sender_id,
@@ -443,6 +447,8 @@ class ChatEndpoint:
                     **_pictures(ev),
                     # very personal: a phone does not read it aloud to a whole room
                     **({"stays_here": True} if ev.get("stays_here") else {}),
+                    # another model than the one that was asked: named under the answer
+                    **({"stood_in": ev["stood_in"]} if ev.get("stood_in") else {}),
                 }
             if kind == "notice" and ev.get("text") == STOPPED_NOTICE:
                 return {"state": "cancelled"}
@@ -450,7 +456,9 @@ class ChatEndpoint:
                 return {
                     "state": "failed",
                     "error": str(ev.get("code") or "failed"),
-                    "text": str(ev.get("text") or ""),
+                    "text": spelled_out(ev),
+                    # the sentence and the names in it, for a phone with words of its own
+                    **({"say": ev["text"], "names": ev["vars"]} if ev.get("vars") else {}),
                 }
         if self.hub.svc._closing:
             return None  # the server is stopping: `interrupted` after the restart

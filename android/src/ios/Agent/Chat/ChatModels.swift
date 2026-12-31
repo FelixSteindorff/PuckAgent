@@ -88,6 +88,7 @@ final class ChatMessage: Identifiable, ObservableObject {
     /// under this row while it is the last one and a remote user line (NanoMusePresence).
     @Published var nmWorkingDevice: String? // nanoMuse:
     @Published var nmVoice: NanoMuseVoiceNote? // nanoMuse: a voice message of the person's; its words are `content`
+    @Published var nmHeld = false // nanoMuse: `error` says that a model at home did not answer and nobody else was asked (PuckStandIn)
     let timestamp = Date()
 
     init(role: ChatMessageRole, content: String, blocks: [AssistantBlock] = [], isQueued: Bool = false) {

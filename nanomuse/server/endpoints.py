@@ -416,6 +416,7 @@ class Endpoints:
             raise ValueError(
                 "the chat model answers through this endpoint; pick another chat model first"
             )
+        self.conn.svc.chat_models.leaving(endpoint_id)
         for slot in used:
             if slot == "hands":
                 self.conn.set_gui({"provider": "", "model": "", "base_url": "", "api_key": ""})

@@ -38,6 +38,7 @@ from nanomuse.sentinel.gate import Late, current_task
 from nanomuse.sentinel.handover import bring_back, hand_over
 from nanomuse.server import ask_note
 from nanomuse.server.events import new_id
+from nanomuse.server.failures import HOME_ONLY
 from nanomuse.speech.text import Cutter, Piece, sentences
 
 if TYPE_CHECKING:
@@ -156,6 +157,12 @@ _LINES: dict[str, dict[str, str]] = {
         "de": "Das hat nicht geklappt. Warum, steht im Chat.",
         "zh": "没有成功，原因写在聊天里。",
         "ja": "うまくいきませんでした。理由はチャットにあります。",
+    },
+    HOME_ONLY: {
+        "en": "The model at home did not answer, and I may not ask one on the internet. You can allow that in the chat.",
+        "de": "Das Modell zu Hause hat nicht geantwortet, und eines im Internet darf ich nicht fragen. Erlauben kannst du das im Chat.",
+        "zh": "家里的模型没有回答，我也不能去问互联网上的模型。你可以在聊天里允许。",
+        "ja": "自宅のモデルが答えず、インターネット上のモデルには聞けません。チャットで許可できます。",
     },
     "done": {
         "en": "Done: {title}.",
@@ -507,7 +514,7 @@ class Call:
         elif kind == "question" and waits:
             self._line_of(str(event.get("text") or ""))
         elif kind == "notice" and event.get("level") == "error":
-            self._line("failed")
+            self._line(HOME_ONLY if event.get("code") == HOME_ONLY else "failed")
 
     def _replied(self, event: dict[str, Any]) -> None:
         """A reply is complete: the one that was streaming, or one that comes in one piece."""

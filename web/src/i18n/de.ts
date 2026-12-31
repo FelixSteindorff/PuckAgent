@@ -2531,6 +2531,19 @@ const de: Record<string, string> = {
   "One PIN for both, not two. What is set up here is removed.": "Eine PIN für beides statt zwei. Was hier eingerichtet ist, wird entfernt.",
   "One PIN for both, not two.": "Eine PIN für beides statt zwei.",
   "This takes the PIN or a passkey of the vault.": "Dafür brauchst du die PIN oder einen Passkey des Tresors.",
+  "{model} at home does not answer right now. {other} on the internet could answer, but was not asked: you have not allowed that.": "{model} zu Hause antwortet gerade nicht. {other} im Internet könnte antworten, wurde aber nicht gefragt: Das hast du nicht erlaubt.",
+  "This is too long for {model} at home. {other} on the internet could answer, but was not asked: you have not allowed that.": "Das ist zu lang für {model} zu Hause. {other} im Internet könnte antworten, wurde aber nicht gefragt: Das hast du nicht erlaubt.",
+  "{model} at home refused the request. {other} on the internet could answer, but was not asked: you have not allowed that.": "{model} zu Hause hat die Anfrage abgelehnt. {other} im Internet könnte antworten, wurde aber nicht gefragt: Das hast du nicht erlaubt.",
+  "{model} at home is no longer set up. {other} on the internet could answer, but was not asked: you have not allowed that.": "{model} zu Hause ist nicht mehr eingerichtet. {other} im Internet könnte antworten, wurde aber nicht gefragt: Das hast du nicht erlaubt.",
+  "{model} at home does not answer right now. This waits and runs as soon as it does.": "{model} zu Hause antwortet gerade nicht. Das hier wartet und läuft, sobald es wieder antwortet.",
+  "{model} at home does not answer right now. This waits and runs as soon as it does. {other} on the internet could do it at once, but you have not allowed that.": "{model} zu Hause antwortet gerade nicht. Das hier wartet und läuft, sobald es wieder antwortet. {other} im Internet könnte es sofort tun, das hast du aber nicht erlaubt.",
+  "Allow this time": "Diesmal erlauben",
+  "Always allow": "Immer erlauben",
+  "Sent again.": "Noch einmal gesendet.",
+  "Allowed. You can change it under Settings, Models.": "Erlaubt. Ändern kannst du es unter Einstellungen, Modelle.",
+  "That did not work: {why}": "Das hat nicht geklappt: {why}",
+  "Answered by {model}, because {instead} did not answer": "Beantwortet von {model}, weil {instead} nicht antwortete",
+  "Waits for its model": "Wartet auf sein Modell",
 };
 
 export default de;

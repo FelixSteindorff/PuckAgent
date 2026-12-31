@@ -1,8 +1,9 @@
 Neu:
-- Anrufen: Der erste Anruf nach dem Öffnen der App soll jetzt gelingen. Bisher lehnte ihn das iPhone ab, erst der zweite ging.
-- Endet ein Anruf von selbst oder kommt er nicht zustande, bleibt der Grund oben stehen, bis du „Schließen“ drückst oder neu anrufst. VoiceOver soll von selbst dorthin springen.
-- Vorlesen: Ein gespeichertes Tempo macht eine Stimme nicht mehr stumm, die nur ein Tempo kann. „Stimme anhören“ nennt den Grund, wenn es nicht klappt.
-- Vom Server: Erinnerungen kommen auch dann pünktlich, wenn Puck gerade arbeitet. Nach einem Neustart weiß Puck noch, was schon erledigt war.
-- Vom Server: Puck antwortet in Gesprächen mit einem Modell zu Hause schneller.
+- Antwortet ein Modell zu Hause nicht, fragt Puck nicht mehr von selbst eines im Internet. Im Chat steht dann, welches nicht geantwortet hat, mit „Diesmal erlauben“, „Immer erlauben“ und „Erneut versuchen“. Der Schalter dazu steht unter „Modelle“ und ist zu Anfang aus.
+- Hat ein anderes Modell geantwortet, steht das in einer Zeile unter der Antwort.
+- VoiceOver steht nach dem Auflegen wieder dort, wo du vor dem Anruf warst, und nach dem Seitenmenü im gewählten Chat. Nach dem Senden bleibt es auf der Taste.
+- VoiceOver sagt bei Listen die Ebene, bei Aufgaben „erledigt“ oder „offen“, und bei langem Code nur, wie viele Zeilen er hat. „Abschnittsweise lesen“ enthält alles.
+- Anrufe: Eine verlorene Verbindung wird schneller bemerkt, und während eines Anrufs liest VoiceOver keine Antworten mehr über Pucks Stimme.
+- Vom Server: Routinen warten, wenn ihr Modell zu Hause nicht erreichbar ist, und laufen später.
 
-Bitte ausprobieren: Schließe die App ganz, öffne sie wieder und rufe Puck gleich an, ohne es vorher zu versuchen. Rufe dann einmal so an, dass es nicht klappen kann, zum Beispiel unterwegs ohne VPN: Liest VoiceOver den Grund vor, und bleibt er stehen? Schreibe zuletzt mehrere Nachrichten hintereinander im selben Chat. Unter „Über“ soll auf allen Geräten Build 32 stehen.
+Bitte ausprobieren: Rufe Puck aus einem Chat an und lege auf. Steht VoiceOver wieder dort, wo du vorher warst? Schalte in einem Anruf kurz den Flugmodus ein und wieder aus: Kommt der Anruf zurück, und sagt Puck es nur einmal? Lass dir eine Liste mit Unterpunkten und ein langes Stück Code schreiben und lies beides mit VoiceOver. Unter „Über“ soll auf allen Geräten Build 33 stehen.

@@ -169,6 +169,7 @@ struct MinisApp: App {
             localizations: NanoMuseAppLanguage.availableLocalizations(),
             setLanguage: Bundle.setLanguage
         )
+        UserDefaults.standard.removeObject(forKey: "puck.voiceover.whole_messages") // nanoMuse: a switch up to build 32; nothing reads it any more
         // [T-ios-soul-name-sidebar-stale] Pre-load cachedMetadata synchronously so
         // ContentView's `@State soulName` gets the real SOUL.md name on its very
         // first render instead of the `.default` stub ("nanoMuse"). Without this the

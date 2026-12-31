@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from zlib import crc32
 
 import pytest
 
@@ -17,6 +18,38 @@ from nanomuse.config import Settings
 # ``2001:db8::/32``) under ``is_private``, so this is the address ``example.com`` answered for
 # years. Nothing is ever sent to it: every fetch in the tests goes through a mocked transport.
 EXAMPLE_HOST_ADDRESS = "93.184.216.34"
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    group = parser.getgroup("puck")
+    group.addoption("--part", metavar="K/N", help="run only the K-th of N parts of the tests")
+    group.addoption("--at-once", action="store_true", help="print each failure when it happens")
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """``--part 2/3``: a test belongs to the part its name says, so every test runs in exactly
+    one of them, and a long file is shared among them all."""
+    if not (asked := config.getoption("--part")):
+        return
+    k, _, n = asked.partition("/")
+    if not (k.isdigit() and n.isdigit() and 1 <= int(k) <= int(n)):
+        raise pytest.UsageError(f"--part takes K/N with K from 1 to N, not {asked!r}")
+    mine = [i for i in items if crc32(i.nodeid.encode()) % int(n) == int(k) - 1]
+    config.hook.pytest_deselected(items=[i for i in items if i not in set(mine)])
+    items[:] = mine
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item: pytest.Item) -> Iterator[None]:
+    """``--at-once``: a run that is cut off has said by then what failed."""
+    report = yield
+    if report.failed and item.config.getoption("--at-once"):
+        out = item.config.get_terminal_writer()
+        out.line()
+        out.sep("_", f"{report.when} of {report.nodeid}")
+        out.line(report.longreprtext)
+    return report
 
 
 def _is_example_host(host: bytes | str | None) -> bool:

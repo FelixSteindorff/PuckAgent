@@ -414,7 +414,6 @@ struct ChatMessageRow: View {
                             }
                         }
                     }
-                    .modifier(NanoMuseSpokenMessage(speaker: NanoMuseSpeaker.from(message.nmFromDevice, NanoMuseSpeaker.person), markdown: userDisplayText, note: message.isQueued ? AppLocalized("Queued") : message.nmWorkingDevice ?? "", actions: spokenActions)) // nanoMuse: one element per message with VoiceOver
                 }
                 NanoMuseFromDeviceCaption(message.nmFromDevice, working: message.nmWorkingDevice, spoken: message.nmRoutine == nil && (!userDisplayText.isEmpty || message.nmVoice != nil)) // nanoMuse: C8 "From Pixel 8" + C9 "{device} is working…"
             }

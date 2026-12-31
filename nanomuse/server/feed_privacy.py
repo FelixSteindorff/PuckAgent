@@ -19,9 +19,9 @@ from collections.abc import Callable
 from nanomuse import connectors
 from nanomuse.links import as_markdown, find_links
 from nanomuse.permissions import Kind
+from nanomuse.place import at_home
 from nanomuse.tools.base import BaseTool
 from nanomuse.tools.mcp_tools import MCPTool
-from nanomuse.tools.web import at_home
 
 CLOSED = (
     "not asked: a private source was asked in this round, so nothing goes out any more. Work with "

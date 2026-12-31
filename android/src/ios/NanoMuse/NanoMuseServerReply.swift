@@ -80,7 +80,7 @@ final class NanoMuseServerReply {
             // Now it is the person's turn: no "is on it" under the question.
             cards[id]?.message.isAwaitingModelResponse = !pending
             vm?.publishUnlessTransitioning()
-            if pending, spoken.insert(id).inserted, !PuckReaderView.followsTheWork { NanoMuseVoiceOver.say(text) }
+            if pending, spoken.insert(id).inserted, !PuckReaderView.followsTheWork, PuckCall.shared.phase != .on { NanoMuseVoiceOver.say(text) }
         case "approval":
             ask(body, server: server, connection: connection)
         case "approval_result":
@@ -258,15 +258,18 @@ final class NanoMuseServerReply {
     }
 
     /// No answer, or none yet. The bubble says why and offers *Retry*.
-    func failed(_ reason: String) {
+    func failed(_ reason: String, held: Bool = false) {
         clearNote()
         settleSteps(.failed(reason))
         open()
+        message?.nmHeld = held
         message?.error = reason
         close()
         // After the chat's own "Reply failed", which would cut this off.
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
+            // On a call the server says it; two voices at once are none.
+            guard PuckCall.shared.phase != .on else { return }
             NanoMuseVoiceOver.say(reason)
         }
     }

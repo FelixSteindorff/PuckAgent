@@ -12,6 +12,7 @@ import re
 import httpx
 
 from nanomuse.config import LLMSettings
+from nanomuse.place import place
 from nanomuse.speech import vendors, wav
 
 #: a long recording on a computer without a graphics card takes its time
@@ -88,8 +89,6 @@ async def _send(
     transport: httpx.AsyncBaseTransport | None,
     **request: object,
 ) -> httpx.Response:
-    from nanomuse.server.models_page import place  # that module uses this one
-
     try:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(timeout, connect=8.0),

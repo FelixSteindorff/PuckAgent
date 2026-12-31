@@ -265,7 +265,8 @@ final class PuckCallLiveTests: XCTestCase {
         let line = URLSession.shared.webSocketTask(with: url)
         line.resume()
         defer { line.cancel(with: .normalClosure, reason: nil) }
-        let sound = PuckCallSound(muted: false) {}
+        var lost = false
+        let sound = PuckCallSound(muted: false) { lost = true }
         defer { sound.close() }
         let offer = try JSONSerialization.data(withJSONObject: ["do": "offer", "sdp": try await sound.offer(), "host": ""])
         try await line.send(.string(String(decoding: offer, as: UTF8.self)))
@@ -279,7 +280,9 @@ final class PuckCallLiveTests: XCTestCase {
             }
             if answered, told["is"] as? String == "link", told["on"] as? Bool == true {
                 // The pings have to arrive: without them the service lets go after three seconds.
-                try await Task.sleep(nanoseconds: 5_000_000_000)
+                // And the service has to answer them, or this phone would take the way for lost after four.
+                try await Task.sleep(nanoseconds: 10_000_000_000)
+                XCTAssertFalse(lost)
                 try await line.send(.string(#"{"do": "go_on"}"#))
                 return
             }

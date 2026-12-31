@@ -775,7 +775,7 @@ async def test_a_service_on_the_internet_is_asked_only_while_it_is_the_only_one(
 
 
 def test_what_is_at_home(monkeypatch: Any) -> None:
-    from nanomuse.tools.web import at_home
+    from nanomuse.place import at_home
 
     names = {
         "nas": ["192.168.1.4"],
@@ -790,7 +790,7 @@ def test_what_is_at_home(monkeypatch: Any) -> None:
             raise OSError("no such name")
         return [(0, 0, 0, "", (ip, 0)) for ip in names[host]]
 
-    monkeypatch.setattr("nanomuse.tools.web.socket.getaddrinfo", look)
+    monkeypatch.setattr("nanomuse.place.socket.getaddrinfo", look)
     assert [at_home(h) for h in ("nas", "vpn", "away", "both", "gone")] == [
         True,
         True,

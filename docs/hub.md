@@ -244,7 +244,9 @@ written there runs in the same synced chat on the server, and the phone shows wh
   and answers at once: `{state, attempt}`. The files are on the relay already
   (`PUT /v1/blobs/{sha256}`). The same `mid` again never starts a second run; it answers what
   became of the first. Only a higher `attempt`, the person's own *Try again*, runs a message that
-  ended once more. The same `mid` with other words is a `conflict`.
+  ended once more. The same `mid` with other words is a `conflict`. `via: "internet"` is the
+  person's *Allow this time*: a model on the internet may answer this one message in place of the
+  one at home ([models.md](models.md#from-home-to-the-internet)).
 - `chat.watch {mid}` replays the run's steps and follows it, ten minutes per call; the phone
   calls again while the state is `accepted`. A run itself has no time limit of the hub's. The
   `event` frames carry an `id`, so a repeated one changes a card and adds none. Stages: `status`,
@@ -252,7 +254,10 @@ written there runs in the same synced chat on the server, and the phone shows wh
   away; [`pictures`](cloud.md#pictures) comes with the finished text), `question {text, pending}`, `approval`, `approval_result`.
 - `chat.status {mid}` answers `{state, attempt}`, where `state` is `unknown`, `accepted`,
   `completed` (with the answer's `mid`, `text`, `attachments` and `pictures`, and `stays_here: true` when it
-  holds something very personal), `failed`, `cancelled` or
+  holds something very personal; `stood_in {model, instead}` when another model answered than the one
+  that was asked), `failed` (with `error` and the sentence `text`; where that has names in it also
+  `say`, the sentence with `{name}` in their place, and `names`; `home_only` means that only a model on the
+  internet could answer and it was not asked), `cancelled` or
   `interrupted` (the server restarted). A phone that lost the connection asks this first.
 - `chat.stop {mid, attempt}` is the stop button. It also counts for a message whose files the
   server is still fetching (`accepted` meanwhile) and for one that has not arrived yet: that

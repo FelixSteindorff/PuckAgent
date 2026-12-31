@@ -185,6 +185,7 @@ struct NanoMuseServerModelsView: View {
                 if !page.trouble.isEmpty { trouble(page) }
                 Section { Text(say("tasksWhy")) } header: { NanoMuseModelsHeader(say("g_main")) }
                 ForEach(page.mainJobs) { task in job(task, page) }
+                if let allowed = page.standin_internet { fromHome(allowed) }
                 ForEach(NanoMuseModelsPage.folded, id: \.id) { group in
                     let jobs = page.jobs(in: group.id)
                     if !jobs.isEmpty {
@@ -206,6 +207,18 @@ struct NanoMuseServerModelsView: View {
             if let now = await sync.leftovers() { old = now }
         }
         .refreshable { await models.load() }
+    }
+
+    /// The one switch for a model at home that does not answer.
+    private func fromHome(_ allowed: Bool) -> some View {
+        Section {
+            Toggle(say("fromHome"), isOn: Binding(
+                get: { allowed },
+                set: { on in Task { await models.run(["op": "standin_internet", "allow": on], note: say("saved")) } }
+            ))
+        } footer: {
+            Text(say("fromHomeHint"))
+        }
     }
 
     /// What is wrong inside a folded group, with the way there.

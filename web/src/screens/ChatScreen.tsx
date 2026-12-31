@@ -4,6 +4,7 @@ import { api, fileUrl } from "../api";
 import { AllowanceHeadsUp } from "../components/AllowanceWays";
 import { chatHeadings, headingLabel, headingShift, newDay } from "../chat-headings";
 import { cloudRetryTarget } from "../cloud-retry";
+import { allowTarget, type AllowInternet } from "../allow-internet";
 import { ConfirmError, confirmByHand, whyNot } from "../confirm";
 import { AvatarOptionsCard } from "../components/AvatarOptionsCard";
 import { pagePreferred, preferPage } from "../browser-page";
@@ -38,7 +39,7 @@ import { player } from "../voice/player";
 import { useReadAnswers } from "../voice/reading";
 
 export function ChatScreen({ drafts, fileDrafts }: { drafts: Map<string, string>; fileDrafts?: Map<string, AttachmentInfo[]> }) {
-  const { state, send, sendViaCloud, decide, loadEvents, openFile, toast, setDrawer, setTab } = useStore();
+  const { state, send, sendViaCloud, sendViaInternet, decide, loadEvents, openFile, toast, setDrawer, setTab } = useStore();
   const t = useT();
   const { profile, status, activeThread, threads } = state;
   // undefined until the first fetch for this thread has returned — don't flash the empty state
@@ -281,6 +282,21 @@ export function ChatScreen({ drafts, fileDrafts }: { drafts: Map<string, string>
     const target = cloudRetryTarget(shown, i, cloudRetryCtx);
     return target ? () => sendViaCloud(activeThread, target.text, target.files) : undefined;
   };
+  // a model at home did not answer, and one on the internet may only when it is allowed
+  const allowFor = (i: number): AllowInternet | undefined => {
+    const target = allowTarget(shown, i, Boolean(thread?.device));
+    if (!target) return undefined;
+    const again = target.again;
+    const send = again ? () => sendViaInternet(activeThread, again.text, again.files) : undefined;
+    return {
+      once: send,
+      always: async () => {
+        const page = await api.changeModelsPage({ op: "standin_internet", allow: true });
+        if (page.error) throw new Error(page.error.detail || page.error.code);
+        await send?.();
+      },
+    };
+  };
   // files made in this chat: a reply that names one ("saved to `plan.md`") opens it on tap
   const files = useMemo(
     () => Array.from(new Set(events.flatMap((e) => (e.type === "artifact" ? [e.path] : [])))),
@@ -381,6 +397,7 @@ export function ChatScreen({ drafts, fileDrafts }: { drafts: Map<string, string>
               onOpenPage={() => setBrowserPage(true)}
               files={files}
               onCloudRetry={cloudRetryFor(i)}
+              allow={allowFor(i)}
               thread={activeThread}
               newestReplyId={newestReplyId}
               canSpeak={canSpeak}
@@ -480,6 +497,7 @@ function EventView({
   onOpenPage,
   files,
   onCloudRetry,
+  allow,
   thread,
   newestReplyId,
   canSpeak,
@@ -499,6 +517,8 @@ function EventView({
   files: readonly string[];
   /** a failed turn's *Use nanoMuse Cloud this time*, when it applies */
   onCloudRetry?: () => Promise<void>;
+  /** under the notice that a model at home did not answer: let one on the internet do it */
+  allow?: AllowInternet;
   /** the chat this list is of, and the reply the thumbs go under (none while a run is on) */
   thread?: string;
   newestReplyId?: string | null;
@@ -525,6 +545,7 @@ function EventView({
             pictures={event.pictures}
             spoken={event.via === "call"}
             modelUsed={event.model_used}
+            stoodIn={event.stood_in}
             aloud={canSpeak && !streaming ? { id: event.id, held } : undefined}
             thumbs={thread && !streaming ? { thread, eventId: event.id, vote: event.feedback ?? "", newest: event.id === newestReplyId } : undefined}
           />
@@ -536,7 +557,7 @@ function EventView({
       case "question":
         return <QuestionCard event={event} name={name} />;
       case "notice":
-        return <Notice event={event} onCloudRetry={onCloudRetry} />;
+        return <Notice event={event} onCloudRetry={onCloudRetry} allow={allow} />;
       case "artifact":
         return <ArtifactCard event={event} onOpen={onOpenFile} />;
       case "browser":
@@ -676,6 +697,7 @@ function AssistantBubble({
   pictures,
   spoken,
   modelUsed,
+  stoodIn,
   thumbs,
   aloud,
 }: {
@@ -690,6 +712,7 @@ function AssistantBubble({
   spoken?: boolean;
   /** *Use nanoMuse Cloud this time*: the account's model this reply came from */
   modelUsed?: string;
+  stoodIn?: { model: string; instead: string };
   /** the lightest feedback: two thumbs under the newest reply, the mark kept on one voted on */
   thumbs?: { thread: string; eventId: string; vote: "up" | "down" | ""; newest: boolean };
   /** the button that reads it aloud */
@@ -744,6 +767,7 @@ function AssistantBubble({
           </div>
         )}
         {modelUsed && !streaming && <div className="ml-1 text-[11px] text-muted">{t("Answered by Puck Server this time ({model})", { model: modelUsed })}</div>}
+        {stoodIn && !streaming && <div className="ml-1 text-[11px] text-muted">{t("Answered by {model}, because {instead} did not answer", stoodIn)}</div>}
         {aloud && !streaming && blocks.length > 0 && <ReadAloudButton {...aloud} text={stripNamingFence(text)} />}
         {thumbs && !streaming && blocks.length > 0 && <Thumbs {...thumbs} />}
       </div>

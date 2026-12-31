@@ -110,7 +110,7 @@ nsis:
   preCompressedFileExtensions: []
 mac:
   # Puck's build number (scripts/version.py)
-  bundleVersion: "32"
+  bundleVersion: "33"
   # the zip and dmg come from scripts/desktop-app/package-mac.sh; `npm run dist` alone leaves
   # the unpacked .app (the workflow passes --dir)
   target:

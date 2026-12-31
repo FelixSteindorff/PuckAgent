@@ -39,6 +39,8 @@ class ApprovalRequest(BaseModel):
     service: Service | None = None
     # How long the question waits, in seconds; None for the front-end's usual time.
     wait_s: float | None = None
+    # The work it belongs to (``TaskContext.id``).
+    task: str = ""
 
 
 class ApprovalDecision(BaseModel):

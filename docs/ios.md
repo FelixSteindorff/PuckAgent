@@ -97,11 +97,12 @@ lends the server its own data. There is no switch and no local answer in its pla
   element offers the reasons, which can be left out. A message written on another device says so
   itself, "You, from Linux computer". Approvals, errors, cards and the question after a stop are
   elements of their own, a card in a reply too. The look is the same with and without VoiceOver.
-  The view around the message list does this (`PuckReader.swift`, `PuckReaderRows.swift`);
-  `PuckReaderView.on = false` gives the reading back to the single cells. **Only while this is being
-  tested**, the first switch in the settings, *With VoiceOver a message is one element*, does the
-  same at once and without the chat. It goes before the official version; `PuckReaderSwitch.swift`
-  says what to take out.
+  The view around the message list does this (`PuckReader.swift`, `PuckReaderRows.swift`).
+- **What a message sounds like.** In a list inside a list the level is said where it changes, "Level 2: Train".
+  An entry of a task list says *done* or *open*, and a quote begins with *Quote*. `<br>` and the numbers of
+  footnotes are not read. Code of five lines and more is named in the message, "Code, 40 lines", and read in
+  full under *Read in parts*, which begins at the first part and not at *Close*. What you copy is always what
+  was written (`NanoMuseSpokenMessage.swift`).
 - **One line says what Puck does.** While it works, the element under the last message says "Puck is on
   it" and, as its value, what it is at: the name of the running step, *Thinking about it*, *Writing the
   reply* or *Waiting for you*. Only the words of this one element change, no step adds another. If
@@ -144,6 +145,11 @@ lends the server its own data. There is no switch and no local answer in its pla
   the message field. The two round buttons take VoiceOver to the message they scroll to. When something
   a message opened is closed, the steps, a file, a picture, VoiceOver is back at that message, not at
   the top (`PuckWayBack` in `PuckReader.swift`).
+- **Where VoiceOver goes when something is gone.** After the side menu it is at the menu's button when nothing
+  was chosen, at the name of the chat that was chosen, or at the first thing of a room. The name of the chat is
+  also where it goes when a chat is opened from anywhere else. *Send* and *Stop generating* are one button that
+  changes, so VoiceOver stays on it; for about a second after sending it does not stop, in case the
+  double tap came twice. (`PuckPlace.swift`)
 - **Tables with VoiceOver.** The first line of a table names its columns, then every row is read with
   the column before each cell, "Monday, Rain: none, Wind: weak"; an empty cell is left out. *View table
   full screen* is an action of the message, and in that view each cell says its column too (`PuckTable.swift`).
@@ -917,7 +923,7 @@ without them. Holding with VoiceOver, the vibrations and headphones can only be 
 
 *Call Puck* is a button in the head of the chat, before *More*, when your server takes calls ([self-hosting.md](self-hosting.md#calls)).
 An empty draft does not have it, and during a call *Hang up* takes its place at the top.
-**In work:** built, and not tried on a real iPhone yet. Before the first call the app opens nothing for it: no call
+On a real iPhone a call has come about and Puck answered, also with its tools. Before the first call the app opens nothing for it: no call
 of the system, no audio session, no question for the microphone or the local network. What is planned and why
 is in [voice.md](voice.md#calls-on-the-iphone-the-plan-for-2-3).
 
@@ -926,6 +932,18 @@ is in [voice.md](voice.md#calls-on-the-iphone-the-plan-for-2-3).
 - *Hang up*, *Mute* and how the call stands are above every page and the first thing VoiceOver reads.
   When Puck has read a question that takes a yes, *Yes, do it* and *No* stand behind them, and say as their hint what it is about.
 - The two-finger double tap hangs up. During a call it does not begin a voice message.
+- When the connection is gone, a sound and VoiceOver say so once, within about four seconds, and Puck tries
+  again for half a minute. A question that waits for a yes stays. When it is back there is a sound, and the line
+  says at once how the call stands. A change of the network that leaves the connection standing is not heard.
+- In a weak network a gap of a few seconds is waited out for a minute after the first loss, instead of
+  connecting again each time, and only the first loss is spoken.
+- Whoever is on one of the buttons above the page when the call ends is back where they were before the call,
+  or at *Call Puck*. Whoever reads, types or has a sheet open stays there and hears the reason, if there is one.
+  After *Yes, do it* or *No* VoiceOver is on the line that says how the call stands, not on *Hang up*.
+- After a phone call the line says that Puck's call comes back. If the iPhone does not give it its sound
+  within five seconds, it ends and says why, instead of being silent.
+- During a call nothing is read aloud by itself, and VoiceOver does not announce a finished answer, because
+  Puck says it. *Read this reply aloud* says that nothing else is played during a call. Errors and requests for a yes are still announced.
 - The sound comes from the loudspeaker, or from headphones when they are connected. It goes straight to
   your server, so away from home the VPN has to be on.
 
@@ -935,7 +953,8 @@ one commit, which names the checksum of the binary), `PuckCallBar.swift` what is
 server is reached with the `call.` actions of the [hub](hub.md#the-account-s-server). CallKit opens the
 audio session, so `AudioSessionCoordinator` leaves it alone during a call (`hold`). Muting closes the
 way of the sound; the microphone stays open for the system, and the orange dot with it. Tests:
-`MinisTests/PuckCallTests.swift`, one of them against a real voice service.
+`MinisTests/PuckCallTests.swift`, one of them against a real voice service, and `PuckCallWayTests.swift`,
+where the call loses a real other side and finds it again.
 
 ## Reply voices
 

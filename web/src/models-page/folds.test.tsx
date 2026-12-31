@@ -98,3 +98,21 @@ it("tells once of new models, when the lists were read", async () => {
   await act(async () => void vi.advanceTimersByTime(1300));
   expect(status.textContent).toBe("New models to choose from: 2.");
 });
+
+it("has one switch for a model at home, a named checkbox outside the folds", async () => {
+  const held = { provider: "Gate", model: "far" };
+  await show(view({ standin_internet: false, tasks: [task("chat", "talk", { standin_held: held }), task("background", "talk")] }));
+  const box = host.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+  expect(box.labels?.[0]?.textContent?.trim()).toBe("When a model at home does not answer, one on the internet may step in.");
+  expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toContain("Off:");
+  expect(box.checked).toBe(false);
+  expect(host.textContent).toContain("nobody steps in: far from Gate is on the internet");
+  now = view({ standin_internet: true });
+  await act(async () => box.click());
+  expect(host.querySelector<HTMLInputElement>("input[type=checkbox]")!.checked).toBe(true);
+  // a server from before does not have it
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await show(view());
+  expect(host.querySelector("input[type=checkbox]")).toBeNull();
+});

@@ -74,6 +74,19 @@ final class NanoMuseServerModelsTests: XCTestCase {
         XCTAssertTrue(Page.removal(gone.providers[0]).contains(Page.say("removeRecall")))
     }
 
+    /// One switch, only where the server has it, and the task says when nobody may step in.
+    func testAModelAtHomeKeepsItsWordsAtHome() async throws {
+        XCTAssertNil(try Page.parse(page()).standin_internet, "a server from before")
+        var held = task()
+        held["standin_held"] = ["provider": "Gate", "model": "far"]
+        var answer = page(tasks: [held])
+        answer["standin_internet"] = false
+        let next = try Page.parse(answer)
+        XCTAssertEqual(next.standin_internet, false)
+        XCTAssertTrue(Page.about(next.tasks[0]).contains(Page.say("standinHeld", ["model": "far", "provider": "Gate"])))
+        XCTAssertFalse(Page.about(next.tasks[0]).contains(Page.say("standinNone")))
+    }
+
     func testAReasonIsNeverABareCode() {
         for code in ["other", "from_later", ""] {
             XCTAssertEqual(Page.reason(code, nil), Page.say("e_unknown"))

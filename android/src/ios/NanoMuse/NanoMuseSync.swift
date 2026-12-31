@@ -115,6 +115,8 @@ final class NanoMuseSync: ObservableObject {
         var votes = NanoMuseReplyVotes()
         /// Message id → the addresses in it a picture may be loaded from without being asked (PuckPictures).
         var pictures: [String: [String]] = [:]
+        /// Answer id → the model that gave it and the one that was asked, when those are two (PuckStandIn).
+        var stoodIn: [String: [String: String]]?
 
         init(account: String = "") {
             self.account = account
@@ -137,6 +139,7 @@ final class NanoMuseSync: ObservableObject {
             mainSession = try c.decodeIfPresent(String.self, forKey: .mainSession)
             votes = try c.decodeIfPresent(NanoMuseReplyVotes.self, forKey: .votes) ?? NanoMuseReplyVotes()
             pictures = try c.decodeIfPresent([String: [String]].self, forKey: .pictures) ?? [:]
+            stoodIn = try c.decodeIfPresent([String: [String: String]].self, forKey: .stoodIn)
         }
     }
 
@@ -773,6 +776,18 @@ final class NanoMuseSync: ObservableObject {
     func pictures(of mid: String) -> [String] {
         if !loaded { load() }
         return store.pictures[mid.lowercased()] ?? []
+    }
+
+    func learnStoodIn(_ raw: Any?, of mid: String) {
+        guard !mid.isEmpty, let names = raw as? [String: String], names["model"]?.isEmpty == false else { return }
+        load()
+        store.stoodIn = (store.stoodIn ?? [:]).merging([mid.lowercased(): names]) { $1 }
+        save()
+    }
+
+    func stoodIn(_ mid: String) -> [String: String]? {
+        if !loaded { load() }
+        return store.stoodIn?[mid.lowercased()]
     }
 
     /// The thumbs, after the texts they belong to. A relay before 0.36 has no such call and takes none.

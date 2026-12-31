@@ -5,6 +5,12 @@
 is not chosen or does not answer: signed out, over its limit, unreachable. Another model can be
 chosen to step in for one that does not answer (:meth:`ModelRoles.steps_in`).
 
+Where the model asked first is decides who may step in. From the internet anybody may. For one at
+home, one on the internet does only when the person allowed it: once in :attr:`ModelRoles.once`,
+or for good with the switch on the page *Models* (:attr:`ModelRoles.internet_ok`). Until then it is
+struck from the row before anything is sent, and the answer is an error that says so
+(:data:`HELD`, :meth:`ModelRoles.held_back`).
+
 :func:`build_router` serves both as the models ``chat`` and ``background`` of one
 OpenAI-compatible address, ``/models/v1``, behind a key of its own. The account's relay takes it
 as its upstream, so a device on the account's model follows the choice without knowing about
@@ -34,6 +40,8 @@ from nanomuse.llm import session as llm_session
 from nanomuse.llm.abilities import abilities
 from nanomuse.llm.chatgpt_proxy import bearer_check
 from nanomuse.logger import logger
+from nanomuse.place import HERE, HOME, INTERNET, Places
+from nanomuse.server import failures
 from nanomuse.server.ask_note import Refused
 from nanomuse.server.chat_models import CALL_PREFIX, CALLS, PREFIX
 
@@ -48,12 +56,16 @@ STANDIN_KEY = "standin_model"
 EFFORT_KEY = "chat_effort"
 #: the model for calls; absent for "as in the chat"
 CALL_KEY = "call_model"
+#: a model on the internet may step in for one at home; absent for no
+INTERNET_KEY = "standin_internet"
 GATEWAY_KEY = "MODEL_GATEWAY_KEY"
 CHATGPT_LABEL = "ChatGPT"
 #: what an app says it has words for on the page *Models*: the tasks for speech, who steps in, calls
 KNOWS = ("speech", "standin", "call")
 #: how long a model that failed is left alone before it is asked again
 REST_S = 120.0
+#: how long the look whether a server is back may take
+LOOK_S = 5.0
 #: how long it may take to begin its answer
 FIRST_BYTE_S = 120.0
 
@@ -66,6 +78,9 @@ class ModelRoles:
         self._failed: dict[tuple[str, str], tuple[float, str]] = {}
         #: the ones whose last answer was a good one
         self._good: set[tuple[str, str]] = set()
+        self.places = Places(lambda: self.data, lambda: svc.connections._save())
+        #: the chats whose run under way may use a model on the internet this once
+        self.once: set[str] = set()
 
     @property
     def on(self) -> bool:
@@ -113,6 +128,81 @@ class ModelRoles:
     def steps_in(self) -> LLMSettings:
         """Who answers when the model asked first does not."""
         return self.own_standin() or self.standin()
+
+    # ------------------------------------------------------------------ from home to the internet
+    @property
+    def internet_ok(self) -> bool:
+        return bool(self.data.get(INTERNET_KEY))
+
+    def allow_internet(self, on: bool) -> None:
+        if on:
+            self.data[INTERNET_KEY] = True
+        else:
+            self.data.pop(INTERNET_KEY, None)
+        self.svc.connections._save()
+        self.svc.connections._publish()
+        self.svc.hurry_waiting()
+
+    def where(self, slot: LLMSettings) -> str:
+        """``here``, ``home``, ``internet``, or "" when nobody knows."""
+        address = slot.endpoint or slot.address
+        if slot.provider in (CHATGPT_PROVIDER, GEMINI_OAUTH_PROVIDER) or not address:
+            return INTERNET
+        if address.rstrip("/") == model_url(self.svc.settings.cloud.base_url).rstrip("/"):
+            return INTERNET  # the account's models are the relay's, wherever that stands
+        # Ollama at home passes these on to its maker's servers
+        if slot.model.endswith((":cloud", "-cloud")):
+            return INTERNET
+        return self.places.of(address)
+
+    def keeps_home(self, first: LLMSettings, other: LLMSettings) -> bool:
+        """Whether ``other`` may not step in for ``first``. In doubt the one asked first is at
+        home, and the other one is not."""
+        if self.internet_ok or self.where(first) == INTERNET:
+            return False
+        return not self.at_home(other)
+
+    def at_home(self, slot: LLMSettings) -> bool:
+        """For sure, that is."""
+        return self.where(slot) in (HERE, HOME)
+
+    def background_first(self) -> LLMSettings:
+        """The model work in the background asks first."""
+        if self.on:
+            return self._wanted("background")[0]
+        return self.chosen("background") or self.chosen("chat") or self.standin()
+
+    async def someone_answers(self) -> bool:
+        """Whether work in the background is worth beginning again. Asks a server at home for its
+        list of models and nothing else, and one on the internet nothing at all."""
+        slots = [t[2] for t in self._targets("background")] if self.on else []
+        for slot in slots or [self.background_first()]:
+            if self.where(slot) == INTERNET:
+                return True
+            if self._resting(slot):
+                continue
+            key = str(self.svc.app.vault.resolve(slot.api_key or "", strict=False) or "")
+            send = key and not self.svc.app.vault.has_placeholders(key)
+            try:
+                answer = await self.client.get(
+                    f"{(slot.endpoint or slot.address or '').rstrip('/')}/models",
+                    headers={"Authorization": f"Bearer {key}"} if send else {},
+                    timeout=LOOK_S,
+                )
+            except httpx.HTTPError:
+                continue
+            if answer.status_code < 500:
+                return True
+        return False
+
+    async def look_around(self, asked: str = "") -> None:
+        """Where the models are that ``asked`` leads to; without it, all that can be asked."""
+        slots = [s for a in ([asked] if asked else ROLES) for s in self._wanted(a)]
+        addresses = [str(s.endpoint or s.address or "") for s in [*slots, self.steps_in()]]
+        if not asked:
+            rows = self.svc.connections.endpoints.rows()
+            addresses += [str(row.get("base_url") or "") for row in rows]
+        await self.places.look(addresses)
 
     # ------------------------------------------------------------------ how long it thinks
     def about(self, slot: LLMSettings) -> list[str]:
@@ -275,12 +365,13 @@ class ModelRoles:
         for role in ROLES:
             slot = self.chosen(role)
             failed = self._resting(slot) if slot is not None else ""
+            other = steps_in if failed and not self.held_back(role) else slot or standin
             roles[role] = {
                 "chosen": slot is not None,
                 "source": self._source(slot),
                 "model": (slot or standin).model,
                 "provider": self._label(slot or standin),
-                "answers": steps_in.model if failed else (slot or standin).model,
+                "answers": other.model,
                 "failed": failed,
             }
         return {
@@ -393,6 +484,7 @@ class ModelRoles:
         """Another choice: what was seen of the models before says nothing about it."""
         self._failed.clear()
         self._good.clear()
+        self.svc.hurry_waiting()
 
     def note(self, slot: LLMSettings, ok: bool) -> None:
         """A model answered, or did not."""
@@ -414,30 +506,56 @@ class ModelRoles:
                 return self.svc.chat_models.first(chat, prefix == CALL_PREFIX)
         return {}
 
-    def _targets(self, model: str) -> list[tuple[str, str, LLMSettings]]:
-        slots: list[LLMSettings] = []
-        first = list(self._first(model).values())
-        if model.startswith((PREFIX, CALL_PREFIX)):
-            model = "chat"  # also when the choice went away while the turn was running
-        if model in ROLES:
-            # the model for calls, the chat's own, then the one chosen for all chats
-            wanted = [*first, self.chosen(model) or self.standin()]
-            for one in wanted:
-                if not self._resting(one) and self._mark(one) not in map(self._mark, slots):
-                    slots.append(self._thinking(one) if model == "chat" else one)
-            last = self.steps_in()
+    @staticmethod
+    def _role(asked: str) -> str:
+        """ "" for a model asked for by its own name: that is the config file's."""
+        if asked.startswith((PREFIX, CALL_PREFIX)):
+            return "chat"  # also when the choice went away while the turn was running
+        return asked if asked in ROLES else ""
+
+    def _wanted(self, asked: str) -> list[LLMSettings]:
+        """The models chosen for it, the first one first: the one for calls, the chat's own, then
+        the one for all chats, or for the background."""
+        role = self._role(asked)
+        if not role:
+            return [self.standin()]
+        row: dict[tuple[str, str], LLMSettings] = {}
+        for slot in [*self._first(asked).values(), self.chosen(role) or self.standin()]:
+            row.setdefault(self._mark(slot), self._thinking(slot) if role == "chat" else slot)
+        return list(row.values())
+
+    def _may(self, asked: str, slot: LLMSettings) -> bool:
+        """Whether the slot may answer what the first of them was asked."""
+        if asked.startswith(PREFIX) and asked.removeprefix(PREFIX) in self.once:
+            return True
+        first = self._wanted(asked)[0]
+        return self._mark(slot) == self._mark(first) or not self.keeps_home(first, slot)
+
+    def held_back(self, asked: str) -> tuple[LLMSettings, LLMSettings] | None:
+        """The model asked first and the one on the internet that may not step in for it; None
+        when nobody is held back."""
+        wanted = self._wanted(asked)
+        others = [*wanted[1:], self.steps_in()] if self._role(asked) else []
+        return next(((wanted[0], s) for s in others if not self._may(asked, s)), None)
+
+    def _targets(self, asked: str) -> list[tuple[str, str, LLMSettings]]:
+        """Who is asked, one after the other: not who failed a moment ago, and not who may not.
+        Somebody always is: who steps in, or the first when that one may not."""
+        wanted, last = self._wanted(asked), self.steps_in()
+        slots = [s for s in wanted if not self._resting(s) and self._may(asked, s)]
+        if self._role(asked) and self._may(asked, last):
             if not slots or self._mark(last) not in map(self._mark, wanted):
                 slots.append(last)
-        else:
-            slots.append(self.standin())
+        slots = slots or wanted[:1]
         return [t for s in slots if (t := self._target(s)) is not None]
 
     async def answer(self, body: dict[str, Any]) -> Response:
         self.forget_refused()
         asked = str(body.get("model") or "")
-        targets = self._targets(asked)
-        first = self._first(asked)
-        i = 0
+        await self.look_around(asked)
+        held, targets = self.held_back(asked), self._targets(asked)
+        first, wanted = self._first(asked), self._wanted(asked)[0]
+        i, said = 0, ""
         while i < len(targets):
             url, key, slot = targets[i]
             last = i == len(targets) - 1
@@ -469,30 +587,46 @@ class ModelRoles:
                             self.svc.chat_models.answered(who)
                             break
                         self.svc.chat_models.missed(who, slot.model)
+                    extra = {}
+                    if self._mark(slot) != self._mark(wanted):
+                        extra = llm_session.stepped_in_header(slot.model, wanted.model)
                     return StreamingResponse(
                         _pass_on(response),
                         response.status_code,
                         media_type=response.headers.get("content-type"),
-                        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+                        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **extra},
                     )
                 await response.aread()
                 await response.aclose()
                 if manners.learn(sent, url, response.status_code, _reason(response)):
                     self.forget_refused()
                     continue  # the same one again, without the field it does not take
-                if last:
+                if last and held is None:
                     kind = response.headers.get("content-type")
                     return Response(response.content, response.status_code, media_type=kind)
                 why = _reason(response)
-            if last:
+            if self._mark(slot) == self._mark(wanted):
+                said = why
+            if last and held is None:
                 return _error(502, f"{slot.model}: {why}")
-            logger.warning("model {} did not answer: {}; the stand-in does", slot.model, why)
+            logger.warning("model {} did not answer: {}", slot.model, why)
             if response is None or response.status_code not in (400, 413, 422):
                 # not the fault of this one request
                 self.note(slot, False)
                 self._failed[self._mark(slot)] = (time.monotonic(), why)
             i += 1
+        if held is not None:
+            return self._held(*held, said or self._resting(held[0]))
         return _error(503, "no model is set up")
+
+    def _held(self, first: LLMSettings, other: LLMSettings, said: str) -> Response:
+        """The first one failed, and the other one was not asked. As 400, which nobody tries
+        again and whose words the relay hands on to the account's devices."""
+        why = failures.why(said)
+        text = failures.HELD[why].format(model=first.model, other=other.model)
+        german = failures.HELD_DE[why].format(model=first.model, other=other.model)
+        facts = {"code": failures.HOME_ONLY, "why": why, "model": first.model, "other": other.model}
+        return _error(400, self.svc._push_words(text, german), **facts, detail=said)
 
 
 def _with_cache_key(body: dict[str, Any], slot: LLMSettings, url: str) -> dict[str, Any]:

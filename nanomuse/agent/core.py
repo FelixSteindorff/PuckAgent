@@ -43,7 +43,7 @@ from nanomuse.schema import (
     new_id,
 )
 from nanomuse.sentinel import AuditLog, Sentinel
-from nanomuse.sentinel.gate import current_task
+from nanomuse.sentinel.gate import WAITING, current_task
 from nanomuse.skills import SkillLibrary
 from nanomuse.tools.base import BaseTool, CallAssessment, ToolCollection
 from nanomuse.tools.terminate import Terminate
@@ -70,6 +70,11 @@ CUT_SHORT = (
     "look before doing it again)"
 )
 NOT_BEGUN = "(not run: the app was restarted before its turn came)"
+#: in place of a question that went away with the process, for work that is begun again
+LAPSED = (
+    "(not done: this step waited for the person's yes when the app was restarted, and the question "
+    "went away unanswered. Try the step again if it is still needed; they are asked anew)"
+)
 
 
 class Incoming:
@@ -83,7 +88,8 @@ class Incoming:
     whose answers from the person still hold. ``spoken``: the words come from a recording, so
     they can be misheard (nanomuse/server/voice.py). ``call``: said on a call, which has its own
     way of speaking to the model. ``relayed``: Puck's words and not the person's, though the run is
-    theirs. ``beside`` is the chat whose call this work goes on beside."""
+    theirs. ``beside`` is the chat whose call this work goes on beside. ``once``: a model on the
+    internet may answer this one, though one at home was asked (``ModelRoles.once``)."""
 
     __slots__ = (
         "beside",
@@ -94,6 +100,7 @@ class Incoming:
         "llm",
         "mid",
         "model",
+        "once",
         "relayed",
         "run",
         "spoken",
@@ -130,6 +137,7 @@ class Incoming:
         self.call = call
         self.relayed = relayed
         self.beside = beside
+        self.once = False
 
 
 class MuseAgent:
@@ -214,7 +222,7 @@ class MuseAgent:
             if incoming.run != "person" and self._run_kind == "person":
                 # nobody typed it: it does not get what a person's own run may do
                 break
-            if incoming.llm is not None or incoming.model or incoming.delivery:
+            if incoming.llm is not None or incoming.model or incoming.once or incoming.delivery:
                 # A one-turn client belongs to the queued turn, not to the run that happens
                 # to be in progress, and scheduled work (a reminder, a routine, a trigger)
                 # is a background run with a purpose of its own that acknowledges its
@@ -1354,6 +1362,7 @@ class MuseAgent:
         self.turns = max(self.turns, turns)
         if steps:
             self._mark_cut_short()
+        self._forget_questions()
         self._repair_dangling_tool_calls()
         self._remember_outcomes()
         self._journal = Journal()
@@ -1362,6 +1371,53 @@ class MuseAgent:
         elif self.session_file and Path(path) == Path(self.session_file):
             self._journal.go_on(base, len(data.get("messages", [])))
         return len(self.messages)
+
+    def put_off(self) -> bool:
+        """No model answered, and the work is begun again later. A turn that got nowhere leaves
+        no trace; one that did something counts as cut off by a restart: its steps stay known, and
+        the Sentinel asks before one of them is made again. True for the latter."""
+        begun = len(self.messages) > self._task_start + 1
+        if begun:
+            self._mark_cut_short()
+            self._remember_outcomes()
+        else:
+            del self.messages[self._task_start :]
+        self._save_session()
+        return begun
+
+    def _forget_questions(self) -> None:
+        """After a restart no question waits any more. Work that is begun again must not count on
+        the answer."""
+        cut_short = False
+        for message in self.messages:
+            if message.meta.get("turn_start"):
+                cut_short = bool(message.meta.get("cut_short"))
+            if cut_short and message.role == Role.TOOL and WAITING in (message.content or ""):
+                message.content = LAPSED
+
+    def settle(self, name: str, args: dict[str, Any], result: ToolResult | None) -> bool:
+        """What came of a step that waited (None: it only begins), put where the work that is begun again reads it: at
+        the call itself. False when that call is not in the conversation any more."""
+        calls = {
+            c.id: c
+            for m in self.messages
+            for c in m.tool_calls or []
+            if c.function.name == name and c.arguments == args
+        }
+        found = False
+        for message in self.messages:
+            if message.role != Role.TOOL or message.tool_call_id not in calls:
+                continue
+            if WAITING not in (message.content or "") and not message.meta.get("late"):
+                continue
+            found = True
+            message.meta["late"] = True
+            message.meta["outcome_unknown"] = result is None
+            message.meta["tool_ok"] = result is not None and result.ok
+            message.content = CUT_SHORT if result is None else result.for_model(20_000)
+        if found:
+            self._save_session()
+        return found
 
     def _mark_cut_short(self) -> None:
         """The latest turn did not get to its end. When it is work that comes at its time, it is

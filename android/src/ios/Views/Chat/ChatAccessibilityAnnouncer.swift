@@ -48,7 +48,7 @@ enum ChatAccessibilityAnnouncer {
         let message: String
         switch outcome {
         case .finished:
-            if NanoMuseReadAloud.shared.reading || PuckReaderView.followsTheWork { return } // nanoMuse: the answer itself is heard
+            if NanoMuseReadAloud.shared.reading || PuckReaderView.followsTheWork || PuckCall.shared.phase == .on { return } // nanoMuse: the answer itself is heard, or Puck is on a call
             message = AppLocalized("Reply complete",
                              comment: "VoiceOver announcement when the assistant finishes replying")
         case .stopped:

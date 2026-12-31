@@ -232,6 +232,7 @@ struct NanoMuseMuseHeader<Leading: View, Trailing: View>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint(Text(AppLocalized("About the agent")))
+                .puckPlace(.title)
                 .frame(minHeight: pillAreaHeight, alignment: .top)
                 // clear of the buttons; under a larger face the name is below them anyway
                 .padding(.horizontal, callChat != nil && (disc ?? 0) < 60 ? 110 : 62)

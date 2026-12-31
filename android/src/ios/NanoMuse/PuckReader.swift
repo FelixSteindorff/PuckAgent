@@ -8,8 +8,7 @@
 //  anywhere on the reply finds it; a card in it is found by itself. The message list's cells come
 //  and go with the scrolling and cannot promise that, so the view around the list answers for it.
 //
-//  Without VoiceOver none of this takes part. `on` = false gives the reading back to the cells,
-//  which still have what they need for it (NanoMuseSpokenMessage, PuckStepSilence).
+//  Without VoiceOver none of this takes part.
 //
 
 import SwiftUI
@@ -87,7 +86,7 @@ final class PuckReadElement: UIAccessibilityElement {
             case .reply(let message, let blocks, _):
                 guard !(reader?.source?.nmBridge(message).isActiveMessage ?? false) else { return "" }
                 let rated = NanoMuseReplyRating.value(mid.flatMap { NanoMuseFeedback.shared.votes[$0] })
-                return [rated, PuckSteps.failed(blocks)].filter { !$0.isEmpty }.joined(separator: ", ")
+                return [rated, PuckSteps.failed(blocks), PuckStandIn.line(of: mid)].filter { !$0.isEmpty }.joined(separator: ", ")
             case .working(let message, _, _): return PuckWorking.words(message)
             case .view: return ""
             }
@@ -190,21 +189,6 @@ final class PuckReadElement: UIAccessibilityElement {
 // MARK: - The view around the list
 
 final class PuckReaderView: UIView {
-    /// The switch: false gives the reading back to the cells. For the test it is in the settings too.
-    static var on: Bool {
-        get { PuckReaderSwitch.shared.on }
-        set { PuckReaderSwitch.shared.on = newValue }
-    }
-
-    /// The switch was used, also with a chat open: whoever asks next gets the other answer.
-    static func switched() {
-        for reader in readers.allObjects {
-            reader.answered = nil
-            reader.place = nil
-        }
-        UIAccessibility.post(notification: .layoutChanged, argument: nil)
-    }
-
     weak var source: PuckReaderSource?
     private var kept: [String: PuckReadElement] = [:]
     /// Their keys as they stood in the conversation.
@@ -212,7 +196,7 @@ final class PuckReaderView: UIView {
     /// The answer for this turn of the run loop; VoiceOver asks many times in a row.
     private var answered: [NSObject]?
 
-    var takesOver: Bool { Self.on && NanoMuseVoiceOver.shared.running && source != nil }
+    var takesOver: Bool { NanoMuseVoiceOver.shared.running && source != nil }
 
     // MARK: The stops
 
@@ -392,7 +376,7 @@ final class PuckReaderView: UIView {
 
     /// The same, asked by the app's outermost view (PuckFront), for a point of the window.
     static func found(at point: CGPoint, under root: UIView) -> NSObject? {
-        guard on, NanoMuseVoiceOver.shared.running else { return nil }
+        guard NanoMuseVoiceOver.shared.running else { return nil }
         for reader in readers.allObjects where reader.window != nil && reader.window === root.window && reader.isDescendant(of: root) && reader.reachable {
             if let found = reader.found(at: reader.convert(point, from: nil)) { return found }
         }
@@ -407,7 +391,7 @@ final class PuckReaderView: UIView {
     /// VoiceOver is at the line that says what the agent does. When that is over, the answer is
     /// read, so nothing else needs to say that it is there.
     static var followsTheWork: Bool {
-        on && readers.allObjects.contains { if case .working = $0.place?.row { return true } else { return false } }
+        readers.allObjects.contains { if case .working = $0.place?.row { return true } else { return false } }
     }
 
     func left(_ element: PuckReadElement) {
@@ -592,6 +576,5 @@ final class PuckWayBack {
 /// What the reader says for a cell, silent in the cell itself: the words beside a card.
 struct PuckSaidElsewhere: ViewModifier {
     @ObservedObject private var voiceOver = NanoMuseVoiceOver.shared
-    @ObservedObject private var isOn = PuckReaderSwitch.shared
-    func body(content: Content) -> some View { content.accessibilityHidden(voiceOver.running && isOn.on) }
+    func body(content: Content) -> some View { content.accessibilityHidden(voiceOver.running) }
 }

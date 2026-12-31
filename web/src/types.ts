@@ -62,6 +62,8 @@ export interface AssistantEvent extends BaseEvent {
   quiet?: boolean;
   /** *Use nanoMuse Cloud this time*: the model id this reply came from */
   model_used?: string;
+  /** the model that answered in place of the one that was asked and did not */
+  stood_in?: { model: string; instead: string };
   /** the device whose Muse said this (a chat addressed to a device) */
   device?: string;
   /** a synced reply written on another device of the account */
@@ -1755,6 +1757,8 @@ export interface TaskRow {
   covers?: "once" | "task";
   /** as in ApprovalEvent */
   by_hand?: boolean;
+  /** queued: its model at home does not answer, and it runs when that does */
+  held?: boolean;
   /** a planned reminder or routine: its id and how it repeats ("" once) */
   routine_id?: string;
   repeat?: string;

@@ -12,7 +12,6 @@ final class PuckReaderTests: XCTestCase {
     override func setUp() async throws {
         XCTAssertTrue(AccessibilityOn.ready)
         NanoMuseVoiceOver.shared.running = true
-        PuckReaderView.on = true
         vm = AIChatViewModel()
     }
 
@@ -20,7 +19,6 @@ final class PuckReaderTests: XCTestCase {
         window?.isHidden = true
         window = nil
         NanoMuseVoiceOver.shared.running = UIAccessibility.isVoiceOverRunning
-        PuckReaderView.on = true
     }
 
     private func text(_ words: String, mid: String? = nil) -> AssistantBlock {
@@ -120,6 +118,38 @@ final class PuckReaderTests: XCTestCase {
         }
         let user = try XCTUnwrap(reader.accessibilityElement(at: 0) as? PuckReadElement)
         XCTAssertTrue(reader.found(at: center(user.accessibilityFrame, in: reader)) === user)
+    }
+
+    /// *A model at home did not answer*: text, then the buttons, each a stop of its own.
+    func testTheWaysToTheInternetAreTextAndButtons() async throws {
+        let held = reply()
+        held.nmHeld = true
+        held.error = "small at home does not answer right now."
+        let found = leaves(try await show([mine("Hello"), held]))
+        let heard = found.map { $0.accessibilityLabel ?? "" }
+        let start = try XCTUnwrap(heard.firstIndex(of: held.error!), "\(heard)")
+        let ways = ["Allow this time", "Always allow", "Retry"].map { AppLocalized(String.LocalizationValue($0)) }
+        XCTAssertEqual(Array(heard[(start + 1)...].prefix(3)), ways, "\(heard)")
+        XCTAssertEqual(heard.filter { $0.contains(held.error!) }.count, 1, "\(heard)")
+        XCTAssertFalse(found[start].accessibilityTraits.contains(.button))
+        for index in 1...3 { XCTAssertTrue(found[start + index].accessibilityTraits.contains(.button)) }
+
+        // Something was written since: the message stays, and offers nothing that would do nothing.
+        let later = leaves(try await show([mine("Hello"), held, mine("And now?"), reply(text("Yes."))])).map { $0.accessibilityLabel ?? "" }
+        XCTAssertTrue(later.contains(held.error!), "\(later)")
+        XCTAssertTrue(Set(later).isDisjoint(with: ways), "\(later)")
+    }
+
+    func testAnAnswerOfAnotherModelEndsWithWhoGaveIt() async throws {
+        let mid = UUID().uuidString.lowercased()
+        NanoMuseSync.shared.learnStoodIn(["model": "big", "instead": "small"], of: mid)
+        let reader = try await show([mine("Hello"), reply(text("Hi.", mid: mid)), mine("And you?"), reply(text("Fine.", mid: UUID().uuidString))])
+        let line = PuckStandIn.line(["model": "big", "instead": "small"])
+        let elements = (0..<reader.accessibilityElementCount()).compactMap { reader.accessibilityElement(at: $0) as? NSObject }
+        let heard = elements.map { ($0.accessibilityLabel ?? "") + "|" + ($0.accessibilityValue ?? "") }
+        XCTAssertEqual(heard.count, 4, "\(heard)")
+        XCTAssertTrue(heard[1].hasSuffix(line), "\(heard)")
+        XCTAssertEqual(heard.filter { $0.contains(line) }.count, 1, "\(heard)")
     }
 
     func testACardInAReplyIsItsOwn() async throws {
@@ -533,35 +563,8 @@ final class PuckReaderTests: XCTestCase {
         XCTAssertEqual(moved.count, 1)
     }
 
-    // MARK: The switch
-
-    func testTheSwitchWorksAtOnceWithAChatOpen() async throws {
-        let reader = try await show([mine("Go"), reply(text("First."), step("x"), text("Second."))])
-        let host = try XCTUnwrap(window.rootViewController?.view)
-        func said() -> [String] { leaves(host).map { $0.accessibilityLabel ?? "" } }
-        XCTAssertTrue(PuckReaderSwitch.shared.on)
-        XCTAssertEqual(leaves(host).count, 2)
-        PuckReaderSwitch.shared.on = false
-        XCTAssertFalse(PuckReaderSwitch.stored())
-        XCTAssertFalse(reader.takesOver)
-        try await settle()
-        let single = said()
-        for words in ["Go", "First.", "Second."] { XCTAssertTrue(single.contains { $0.contains(words) }, "\(words) in \(single)") }
-        PuckReaderSwitch.shared.on = true
-        XCTAssertTrue(PuckReaderSwitch.stored())
-        XCTAssertTrue(leaves(host).allSatisfy { $0 is PuckReadElement })
-        XCTAssertEqual(leaves(host).count, 2)
-        let other = UserDefaults(suiteName: "puck-reader-switch")!
-        other.removePersistentDomain(forName: "puck-reader-switch")
-        XCTAssertTrue(PuckReaderSwitch.stored(in: other), "on when nobody chose")
-    }
-
-
-    func testWithoutVoiceOverOrSwitchedOffTheListAnswersItself() async throws {
+    func testWithoutVoiceOverTheListAnswersItself() async throws {
         let reader = try await show([mine("Hi"), reply(text("Hello"))])
-        PuckReaderView.on = false
-        XCTAssertNil(reader.accessibilityElements)
-        PuckReaderView.on = true
         NanoMuseVoiceOver.shared.running = false
         XCTAssertNil(reader.accessibilityElements)
         XCTAssertNil(reader.found(at: CGPoint(x: reader.bounds.midX, y: reader.bounds.midY)))

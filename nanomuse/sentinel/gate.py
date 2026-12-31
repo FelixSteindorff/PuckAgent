@@ -41,6 +41,7 @@ from nanomuse.sentinel.audit import AuditLog, channel_of
 from nanomuse.sentinel.captcha import TOOL as CAPTCHA_TOOL
 from nanomuse.sentinel.captcha import CaptchaHelp, CaptchaRefused
 from nanomuse.sentinel.grants import (
+    KEEP_TASKS,
     Grant,
     GrantStore,
     grant_key,
@@ -121,6 +122,7 @@ SAID_NO = (
     "the person already said no to this in this task. Do without it, and say in one line what "
     "was left out"
 )
+CALLED_OFF = "the work it belonged to was called off in the meantime; nothing was done"
 CHANGED = (
     "you confirmed this step, and then it was no longer the one that was shown (another price, "
     "another button); nothing was done"
@@ -249,8 +251,16 @@ class Sentinel:
         # what becomes of a step of a background run that was agreed to later; None where
         # nobody takes it, and the run then waits for the answer
         self.on_late: Callable[[Late], None] | None = None
-        # steps of background runs that wait for a yes: their task and the call
-        self._out: set[tuple[str, str]] = set()
+        # the same step was answered: the task, the call, and what came of it, or None when it
+        # is agreed to and only begins. True: the work is told, `on_late` is not needed
+        self.on_answer: Callable[[str, str, dict[str, Any], ToolResult | None], bool] = lambda *_: (
+            False
+        )
+        # whether the work a question belongs to is still to be done
+        self.wanted: Callable[[str], bool] = lambda _: True
+        # steps of background runs that wait for a yes, or are being carried out after one:
+        # their task and the call, with the question while it can still be taken back
+        self._out: dict[tuple[str, str], asyncio.Task[None] | None] = {}
         # calls the person declined, by task; the same call is not asked about twice
         self._declined: dict[str, set[str]] = {}
         self.reviewer: SentinelReviewer | None = None
@@ -516,7 +526,6 @@ class Sentinel:
         ctx = _current_task.get()
         if ctx is not None:
             self.captcha.forget(ctx.conversation_id)
-            self._declined.pop(ctx.id, None)
             self._opened.pop(ctx.id, None)
         if ctx is not None and not ctx.conversation:
             self._forget_read(ctx.id)
@@ -715,6 +724,7 @@ class Sentinel:
             whole=withhold(assessment.whole, self.vault.redact if self.vault else None),
             service=assessment.service,
             wait_s=wait_s,
+            task=task.id if task else "",
         )
         asked_at = time.monotonic()
         verdict = await self.ui.ask_approval(request)
@@ -870,8 +880,7 @@ class Sentinel:
                 ):
                     out = (task.id, tool.name + json.dumps(args, sort_keys=True, default=str))
                     if out not in self._out:
-                        self._out.add(out)
-                        spawn(
+                        self._out[out] = spawn(
                             self._later(tool, args, assessment, policy, call_hash, task, out),
                             "a step that waits for a yes",
                         )
@@ -902,6 +911,8 @@ class Sentinel:
     def _keep_no(self, task: TaskContext | None, call_hash: str | None, approved: bool) -> None:
         if task is not None and call_hash is not None and not approved:
             self._declined.setdefault(task.id, set()).add(call_hash)
+            while len(self._declined) > KEEP_TASKS:
+                del self._declined[next(iter(self._declined))]
 
     @staticmethod
     async def _same_step(tool: BaseTool, args: dict[str, Any], shown: CallAssessment) -> bool:
@@ -954,21 +965,35 @@ class Sentinel:
                         policy.reasons.append(CHANGED)
                 else:
                     policy.reasons.append("your yes for this task" if before else SAID_NO)
+            if before and not self.wanted(task.id):
+                before = False
+                policy.reasons.append(CALLED_OFF)
+            self._out[out] = None  # answered: it is carried out, or it is not
+            policy.decision = Decision.ALLOW if before else Decision.DENY
+            if before:
+                self.on_answer(task.id, tool.name, args, None)
+            result = await self._carry_out(
+                tool,
+                args,
+                assessment,
+                policy,
+                call_hash,
+                asked=Decision.ASK,
+                approved=approved,
+                settled_by=settled_by,
+            )
         finally:
-            self._out.discard(out)
-        policy.decision = Decision.ALLOW if before else Decision.DENY
-        result = await self._carry_out(
-            tool,
-            args,
-            assessment,
-            policy,
-            call_hash,
-            asked=Decision.ASK,
-            approved=approved,
-            settled_by=settled_by,
-        )
-        if before and self.on_late is not None:
+            # not before its end: the same step asked for meanwhile is still this one
+            self._out.pop(out, None)
+        told = self.on_answer(task.id, tool.name, args, result)
+        if before and not told and self.on_late is not None:
             self.on_late(Late(task, assessment.summary, result))
+
+    def withdraw(self, task: str) -> None:
+        """The work is called off, and with it the questions of its steps."""
+        for (of, _), question in list(self._out.items()):
+            if of == task and question is not None:
+                question.cancel()
 
     async def _carry_out(
         self,

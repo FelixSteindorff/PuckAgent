@@ -41,9 +41,9 @@ final class PuckCall: NSObject, ObservableObject {
     @Published private(set) var phase = Phase.idle
     @Published private(set) var doing = Doing.nothing
     @Published private(set) var muted = false
-    @Published private(set) var question: Question?
+    @Published private(set) var question: Question? { didSet { if question == nil { PuckPlace.shared.barLost(.yes, .no) } } }
     /// A step that takes more than a yes waits: its sheet comes up, and the bar leads there again.
-    @Published private(set) var proof: Question?
+    @Published private(set) var proof: Question? { didSet { if proof == nil { PuckPlace.shared.barLost(.proof) } } }
     /// A secret is typed; the call hears nothing meanwhile (PuckCallConfirm).
     @Published private(set) var typing = false { didSet { sound?.muted = silent } }
     private var typed: PuckTyping?
@@ -95,10 +95,15 @@ final class PuckCall: NSObject, ObservableObject {
     /// The system was told that somebody is there.
     private var connected = false
     /// Back from hold and not connected yet. The server may have ended its side meanwhile.
-    private var returning = false
+    @Published private(set) var returning = false
+    /// When the way of the sound was lost last.
+    private var lostAt = Date.distantPast
+    /// A question from before the hub was gone. The server says it again if it still waits.
+    private var doubted: String?
     /// Goes up when a call begins, ends or is held: what was started before is not wanted any more.
     private var turn = 0
     private var route: NSObjectProtocol?
+    private var reset: NSObjectProtocol?
 
     /// The account's server takes calls, and one can begin.
     static var possible: Bool { NanoMuseServerChat.shared.server?.actions.contains("call.begin") == true }
@@ -108,11 +113,15 @@ final class PuckCall: NSObject, ObservableObject {
     var probe: ((_ action: String, _ args: [String: Any]) async throws -> [String: Any])?
 
     func pretend() {
-        (phase, call, sound) = (.on, "test", PuckCallSound(muted: false) {})
+        // a name of its own, as from the server: what still follows the call before ends then
+        (phase, call, sound) = (.on, UUID().uuidString, PuckCallSound(muted: false) {})
         watchFront()
     }
 
     var hears: Bool { sound?.muted == false }
+    func watchAgain() { follow(call) }
+    /// The system gave the sound, which a simulator does not.
+    func pretendSound(_ on: Bool) { sounding = on }
 
     func fail(_ why: Why?) { finish(why) }
     #endif
@@ -132,6 +141,7 @@ final class PuckCall: NSObject, ObservableObject {
         Task { @MainActor in
             guard await Self.microphoneAllowed() else { return over(.denied) }
             guard mine == turn else { return }
+            NanoMuseVoicePlayer.shared.stop()
             VoiceOutputPlayer.shared.stopAll()
             VoiceOutputState.shared.activeController?.stopSpeech()
             GlobalAudioPlayer.shared.stop()
@@ -182,10 +192,18 @@ final class PuckCall: NSObject, ObservableObject {
     func yes() {
         guard let question else { return }
         self.question = nil
+        let call = call
         Task { @MainActor in
-            let answer = try? await ask("call.yes", ["call": call, "card": question.card, "seen": question.seen])
-            guard answer?["ok"] as? Bool != true else { return }
-            say(answer?["message"] as? String ?? AppLocalized("Confirm it in the chat. The call goes on."))
+            do {
+                let answer = try await ask("call.yes", ["call": call, "card": question.card, "seen": question.seen])
+                guard answer["ok"] as? Bool != true else { return }
+                say(answer["message"] as? String ?? AppLocalized("Confirm it in the chat. The call goes on."))
+            } catch {
+                guard self.call == call else { return }
+                // It may have arrived all the same. The server takes one yes for a card, so asking again does nothing twice.
+                if self.question == nil { self.question = question }
+                say(AppLocalized("Your answer did not reach the server. Try again."))
+            }
         }
     }
 
@@ -214,7 +232,7 @@ final class PuckCall: NSObject, ObservableObject {
     /// Offer, answer, sound. `call` is empty for the first one, and when the server's side ended
     /// while a phone call was on: then it begins again in the same chat.
     private func connect(_ mine: Int) async throws {
-        let sound = PuckCallSound(muted: silent) { [weak self] in
+        let sound = PuckCallSound(muted: silent, patient: { [weak self] in self?.shaky == true }) { [weak self] in
             guard let self, self.turn == mine, self.phase == .on else { return }
             self.lost()
         }
@@ -252,6 +270,7 @@ final class PuckCall: NSObject, ObservableObject {
             (connected, returning) = (true, false)
             tell(again: true)
             NanoMuseVoiceCues.shared.play(.send)
+            expectSound(mine)
         } catch {
             sound.close()
             throw error
@@ -263,20 +282,46 @@ final class PuckCall: NSObject, ObservableObject {
             try await connect(mine)
         } catch {
             if mine == turn { over(Self.reason(error, first: true)) }
-            return
         }
-        try? await Task.sleep(nanoseconds: UInt64(Self.handover * 1_000_000_000))
-        if mine == turn, phase == .on, !sounding { over(.silent) }
+    }
+
+    /// Also after a phone call: the system does not always give the sound back.
+    private func expectSound(_ mine: Int) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(Self.handover * 1_000_000_000))
+            if mine == turn, phase == .on, !sounding { over(.silent) }
+        }
     }
 
     /// The way of the sound is gone: for half a minute it tries again.
     private func lost() {
         NanoMuseVoiceCues.shared.play(.kept)
-        say(AppLocalized("Connection lost, trying again…"))
+        // In a weak network the sound is enough after the first time.
+        if !shaky { UIAccessibility.post(notification: .announcement, argument: AppLocalized("Connection lost, trying again…")) }
+        lostAt = Date()
         comeBack()
     }
 
+    /// It was lost a moment ago. A gap of a few seconds is waited out then, or the call would
+    /// connect again and again where the network is weak.
+    private var shaky: Bool { Date().timeIntervalSince(lostAt) < 60 }
+
+    /// The system's sound service began anew (rare): nothing it was told holds any more.
+    func soundBeganAnew() {
+        guard phase == .on || phase == .away else { return }
+        do {
+            try PuckCallSound.prepare()
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            return over(.silent)
+        }
+        PuckCallSound.activated(true, AVAudioSession.sharedInstance())
+        if phase == .on { lost() }
+    }
+
     private func comeBack() {
+        // Where the network changed, the way to the server may be as dead as the sound's and not know it.
+        NanoMuseHub.shared.wake()
         turn += 1
         let mine = turn
         sound?.close()
@@ -304,7 +349,7 @@ final class PuckCall: NSObject, ObservableObject {
             while self.call == call {
                 do {
                     let end = try await ask("call.watch", ["call": call], timeout: Self.watch) { news in
-                        if self.call == call { self.take(news) }
+                        if self.call == call { self.hear(news) }
                     }
                     guard self.call == call else { return }
                     if end["state"] as? String == "end" { return ended(end["reason"] as? String ?? "") }
@@ -312,6 +357,8 @@ final class PuckCall: NSObject, ObservableObject {
                     guard self.call == call else { return }
                     // The server knows nothing of it any more: another call took its place, or it was restarted.
                     if (error as? HubError)?.code == "over" { return ended("") }
+                    // It may be answered meanwhile. It stays until the server says how it stands.
+                    doubted = question?.card
                     // the hub is gone for a moment; the sound does not need it
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                 }
@@ -319,11 +366,29 @@ final class PuckCall: NSObject, ObservableObject {
         }
     }
 
+    func hear(_ news: [String: Any]) {
+        take(news)
+        settleDoubt()
+    }
+
+    /// The server is heard again and first tells what still waits: a question that is not among it is over.
+    private func settleDoubt() {
+        guard let card = doubted else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard doubted == card else { return }
+            doubted = nil
+            if question?.card == card { question = nil }
+        }
+    }
+
     /// One thing that happened on the call.
     func take(_ news: [String: Any]) {
         let card = news["card"] as? String ?? ""
         switch news["state"] as? String {
-        case "ready": question = Question(card: card, seen: news["seen"] as? String ?? "", about: news["about"] as? String ?? "")
+        case "ready":
+            if doubted == card { doubted = nil }
+            question = Question(card: card, seen: news["seen"] as? String ?? "", about: news["about"] as? String ?? "")
         case "proof":
             guard !card.isEmpty else { return }
             // told again when the call is found again; only a spoken yes opens what was put off
@@ -383,20 +448,23 @@ final class PuckCall: NSObject, ObservableObject {
         sound?.close()
         sound = nil
         let last = call
+        (lostAt, doubted) = (.distantPast, nil)
+        PuckPlace.shared.callEnds(stays: why != nil)
         (call, id, phase, question, sounding) = ("", nil, .idle, nil, false)
         PuckServerApprovals.shared.callIsOver()
         typed?.stop()
         (typed, typing, reading, proof, front, told) = (nil, false, false, nil, [], PuckCallOutput())
         if !last.isEmpty { Task { @MainActor in _ = try? await ask("call.end", ["call": last]) } }
         if let route { NotificationCenter.default.removeObserver(route) }
-        route = nil
+        if let reset { NotificationCenter.default.removeObserver(reset) }
+        (route, reset) = (nil, nil)
         AudioSessionCoordinator.shared.hold(false)
         NanoMuseVoiceCues.shared.play(.discard)
         said = nil
         if let why { tellWhy(why) }
     }
 
-    /// The bar brings VoiceOver to it (PuckCallBar): an announcement at this moment is lost in the
+    /// The bar tells it (PuckCallBar): an announcement at this moment is lost in the
     /// change of the sound, and on a locked phone nobody hears one.
     private func tellWhy(_ why: Why) {
         Self.log.notice("a call ended by itself: \(why.rawValue)")
@@ -404,7 +472,17 @@ final class PuckCall: NSObject, ObservableObject {
         endings += 1
     }
 
-    func putAway() { ending = nil }
+    func putAway() {
+        if ending != nil { PuckPlace.shared.barGoes() }
+        ending = nil
+    }
+
+    /// Whether a call is on, so that nothing else may play. Whoever asked for it is told.
+    func keepsQuiet() -> Bool {
+        guard phase != .idle else { return false }
+        say(AppLocalized("During a call nothing else is played."))
+        return true
+    }
 
     private func say(_ words: String) {
         UIAccessibility.post(notification: .announcement, argument: words)
@@ -479,6 +557,9 @@ final class PuckCall: NSObject, ObservableObject {
             Task { @MainActor in
                 PuckCall.shared.tell()
             }
+        }
+        reset = NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in PuckCall.shared.soundBeganAnew() }
         }
     }
 }

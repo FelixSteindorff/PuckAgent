@@ -11,6 +11,7 @@ sentence is the key, so the wording here must match ``web/src/i18n/zh-CN.ts``).
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 import httpx
@@ -23,7 +24,67 @@ _TOO_LONG = (
     "too many tokens",
     "token limit",
     "too long",
+    "context size",
+    "context window",
 )
+
+#: a model at home failed, and the one on the internet may not step in for it until the person
+#: allows it (``ModelRoles.held_back``). By why it failed; the web app translates the sentences.
+HOME_ONLY = "home_only"
+_NOT_ASKED = " {other} on the internet could answer, but was not asked: you have not allowed that."
+HELD = {
+    "away": "{model} at home does not answer right now." + _NOT_ASKED,
+    "too_long": "This is too long for {model} at home." + _NOT_ASKED,
+    "refused": "{model} at home refused the request." + _NOT_ASKED,
+    "gone": "{model} at home is no longer set up." + _NOT_ASKED,
+}
+_NICHT_GEFRAGT = (
+    " {other} im Internet könnte antworten, wurde aber nicht gefragt: Das hast du nicht erlaubt."
+)
+HELD_DE = {
+    "away": "{model} zu Hause antwortet gerade nicht." + _NICHT_GEFRAGT,
+    "too_long": "Das ist zu lang für {model} zu Hause." + _NICHT_GEFRAGT,
+    "refused": "{model} zu Hause hat die Anfrage abgelehnt." + _NICHT_GEFRAGT,
+    "gone": "{model} zu Hause ist nicht mehr eingerichtet." + _NICHT_GEFRAGT,
+}
+
+
+#: work in the background that waits for the model at home
+WAITS = "{model} at home does not answer right now. This waits and runs as soon as it does."
+WAITS_HELD = WAITS + " {other} on the internet could do it at once, but you have not allowed that."
+
+
+class HeldBack(Exception):
+    """The same, before anything was asked at all."""
+
+    def __init__(self, model: str, other: str, why: str) -> None:
+        super().__init__(HELD[why].format(model=model, other=other))
+        self.code = HOME_ONLY
+        self.extra = {"why": why, "model": model, "other": other}
+
+
+def why(said: str) -> str:
+    """What the gateway noted of a failure (``HTTP 400 …``, ``not reachable (…)``), as
+    ``too_long``, ``refused`` (both stay until something changes) or ``away`` (that passes)."""
+    status = int(m[1]) if (m := re.match(r"HTTP (\d{3})", said)) else 0
+    if status == 413 or (status and any(k in said.lower() for k in _TOO_LONG)):
+        return "too_long"
+    return "refused" if 400 <= status < 500 and status not in (408, 425, 429) else "away"
+
+
+def passes(exc: BaseException) -> bool:
+    """Whether the failure is one of the moment (nobody there, busy, out of order), so that the
+    same work can be done later. What the model refuses it refuses tomorrow as well."""
+    if type(exc).__name__ == "PartialStreamError" and exc.__cause__ is not None:
+        exc = exc.__cause__
+    code = describe_failure(exc)[0]
+    if code == HOME_ONLY:
+        return _relay_error(exc).get("why") == "away"
+    if code not in ("network", "timeout", "busy", "provider"):
+        return False
+    status = getattr(exc, "status_code", None)
+    return why(f"HTTP {status} {exc}" if status else "") == "away"
+
 
 # The relay's own refusals (cloud/nanomuse_cloud/service.py, api.py) by their error code.
 _RELAY: dict[str, tuple[str, str]] = {
@@ -173,6 +234,8 @@ def describe_failure(exc: BaseException) -> tuple[str, str]:
         return _ALLOWANCE_PAUSED
     if code in _RELAY:
         return _RELAY[code]
+    if code == HOME_ONLY and (why := _relay_error(exc).get("why")) in HELD:
+        return HOME_ONLY, HELD[str(why)]
     if isinstance(code, str) and code.startswith("upstream"):
         return "provider", "The model provider is having trouble; try again in a moment."
     if type(exc).__name__ == "GeminiOAuthError":
@@ -214,6 +277,14 @@ def describe_failure(exc: BaseException) -> tuple[str, str]:
     return "unknown", f"Something went wrong: {type(exc).__name__}: {_first_line(exc)}"
 
 
+def spelled_out(notice: dict[str, Any]) -> str:
+    """The sentence of a notice with its names in it, for whoever does not fill them in."""
+    text = str(notice.get("text") or "")
+    for name, value in (notice.get("vars") or {}).items():
+        text = text.replace("{" + name + "}", str(value))
+    return text
+
+
 def failure_notice(exc: BaseException, thread_id: str) -> dict[str, Any]:
     """The ``notice`` event for the apps: the sentence, the code, and the raw detail for
     bug reports (collapsed in the apps, never the only thing shown)."""
@@ -226,6 +297,12 @@ def failure_notice(exc: BaseException, thread_id: str) -> dict[str, Any]:
         "detail": f"{type(exc).__name__}: {str(exc).strip()[:400]}",
         "thread": thread_id,
     }
+    if code == HOME_ONLY:
+        held = _relay_error(exc)
+        notice["vars"] = {k: str(held.get(k) or "") for k in ("model", "other")}
+        notice["detail"] = str(held.get("detail") or "")
+        if not notice["detail"]:
+            del notice["detail"]
     allowance = allowance_detail(exc)
     if allowance is not None:
         # the apps draw the ways on (own key, a plan) from this

@@ -341,6 +341,11 @@ ROUTINE_PROMPT = """It is {now}. The user asked you, earlier, to do this at this
 Do it now. Every tool and connected source is yours to use, and you judge what is worth their time. Then call `terminate` with what they should read: the result and anything they need to do. If it cannot be done, say plainly why and stop. They are waiting to hear from you, so never begin with {quiet}, with one exception: their own request says that some runs need no message, and this is one of them. Then begin with {quiet}.
 """
 
+#: under the work of a routine, a goal or a trigger that runs long after its time
+LATE_NOTE = """
+[Runtime note, not from the user] This was planned for {planned}. It is {now} now: it could not run earlier. Do not write as if it were on time. Say which time it is about where that matters, and do not report as news what is over by now.
+"""
+
 TRIGGER_PROMPT = """It is {now}. Something the user asked you to watch for has happened (background session, you start the conversation):
 
     {what}
@@ -427,6 +432,7 @@ __all__ = [
     "NOTE_ENDS",
     "QUIET_MARKER",
     "REMINDER_PROMPT",
+    "LATE_NOTE",
     "ROUTINE_PROMPT",
     "STUCK_PROMPT",
     "SURFACING",

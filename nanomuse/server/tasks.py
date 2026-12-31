@@ -18,6 +18,7 @@ from nanomuse.reminders.store import name_of
 from nanomuse.schema import MAIN_THREAD
 from nanomuse.server import ask_note
 from nanomuse.server.events import STOPPED_NOTICE
+from nanomuse.server.failures import spelled_out
 from nanomuse.tools.terminate import NO_SUMMARY
 
 if TYPE_CHECKING:
@@ -246,7 +247,7 @@ class Tasks:
         running = {t.running.delivery for t in svc.threads.values() if t.running}
         for d in svc.deliveries.pending():
             if d.id not in running:
-                common = {"id": f"queued:{d.id}", "state": "queued"}
+                common = {"id": f"queued:{d.id}", "state": "queued", "held": bool(d.held)}
                 out.append(self._scheduled(d.kind, d.source_id, d.label, d.thread, common))
         queued = {row["goal_id"] for row in out if row["goal_id"]}
         later: list[dict[str, Any]] = []
@@ -308,7 +309,7 @@ class Tasks:
             if not (failed or stopped or (kind == "assistant" and ev.get("final"))):
                 continue
             at = _time(ev.get("ts"))
-            text = str(ev.get("text") or "")
+            text = spelled_out(ev)
             state = "failed" if failed else "stopped" if stopped else "done"
             common = {
                 "id": f"done:{ev['id']}",

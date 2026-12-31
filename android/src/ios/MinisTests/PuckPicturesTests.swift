@@ -15,7 +15,6 @@ final class PuckPicturesTests: XCTestCase {
     override func setUp() async throws {
         XCTAssertTrue(AccessibilityOn.ready)
         NanoMuseVoiceOver.shared.running = true
-        PuckReaderView.on = true
         pictures.forget()
         vm = AIChatViewModel()
         site = try await Site.open()

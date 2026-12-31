@@ -142,6 +142,8 @@ class WebUI:
         # threads on *Use nanoMuse Cloud this time* → the model id; the turn's reply and a
         # failure of it carry it as `model_used`
         self.model_once: dict[str, str] = {}
+        # threads whose last reply came from a model that stepped in → its name and the other's
+        self.stood_in: dict[str, tuple[str, str]] = {}
         # called with every persisted event; the service decides what deserves a push
         self.on_event: Callable[[dict[str, Any]], None] | None = None
         # called with a card that waited and does no longer: answered, expired or stopped
@@ -173,6 +175,7 @@ class WebUI:
         else:
             self.model_once.pop(thread, None)
         self.last_assistant_event.pop(thread, None)
+        self.stood_in.pop(thread, None)
         self._step_text.pop(thread, None)
         self._artifacts[thread] = {}
         self._browser_card.pop(thread, None)
@@ -517,6 +520,10 @@ class WebUI:
         thread = self.thread()
         sid = self._stream_ids.pop(thread, None)
         self._stream_buf.pop(thread, None)
+        if (stood := llm_session.stepped_in()) is not None:
+            self.stood_in[thread] = stood
+        else:
+            self.stood_in.pop(thread, None)
         # _step_text describes this response only; a terminate-only response after a
         # text reply must not look like "already said its piece".
         self._step_text.pop(thread, None)

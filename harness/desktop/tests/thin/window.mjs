@@ -110,7 +110,7 @@ try {
     await app.until(atHome, "the server's page");
     assert.equal(await app.run("window.first"), `#token=${TOKEN}`);
     const bridge = await app.run("({ own: typeof window.puckWindow, node: typeof window.require, keys: Object.keys(window.nanomuseDesktop), platform: window.nanomuseDesktop.platform, version: window.nanomuseDesktop.version })");
-    assert.deepEqual({ ...bridge, version: /^\d+\.\d+\.\d+$/.test(bridge.version) }, { own: "undefined", node: "undefined", keys: ["platform", "version", "build", "onQuickChat", "notifications", "onNotifications"], platform: process.platform, version: true });
+    assert.deepEqual({ ...bridge, version: /^\d+\.\d+\.\d+$/.test(bridge.version) }, { own: "undefined", node: "undefined", keys: ["platform", "version", "build", "onQuickChat", "notifications", "onNotifications", "confirmStep", "confirmOver", "confirmChange"], platform: process.platform, version: true });
     await app.run("location.reload()").catch(() => undefined);
     await app.until(`${atHome} && window.first === ""`, "the page again, without a token");
     await sleep(300);

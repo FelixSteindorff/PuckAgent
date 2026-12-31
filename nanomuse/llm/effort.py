@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from nanomuse.config import CHATGPT_PROVIDER, SIGN_INS, LLMSettings
 from nanomuse.llm import catalogue
+from nanomuse.place import place
 
 LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
 #: how a level is kept among what is known of a model (``llm/abilities.py``)
@@ -55,8 +56,6 @@ def _hints(slot: LLMSettings) -> dict[str, Any]:
 
 
 def _at_home(address: str) -> bool:
-    from nanomuse.server.models_page import place  # that module uses this one
-
     return bool(urlsplit(address).hostname) and place(address) != "internet"
 
 

@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, fileUrl, frameUrl } from "../api";
+import type { AllowInternet } from "../allow-internet";
 import { AllowanceWays, limitText } from "./AllowanceWays";
 import { localLabel, localReason, t, useT } from "../i18n";
 import { useStore } from "../store";
@@ -466,7 +467,41 @@ function noticeText(event: NoticeEvent): string {
  * when the person is signed in, the chat is not the account's and the failed turn was not
  * on the account already.
  */
-export function Notice({ event, onCloudRetry }: { event: NoticeEvent; onCloudRetry?: () => Promise<void> }) {
+/** The ways on when a model at home did not answer. Plain text and buttons: nothing moves the
+ *  focus, and the one status line is empty until something was pressed. */
+function AllowButtons({ allow }: { allow: AllowInternet }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const press = (go: () => Promise<void>, done: string) => {
+    setBusy(true);
+    setSaid("");
+    go()
+      .then(() => setSaid(done))
+      .catch((e: Error) => {
+        setSaid(t("That did not work: {why}", { why: e.message }));
+        setBusy(false);
+      });
+  };
+  const look = "rounded-full bg-accent/12 px-3 py-1 text-[12px] font-medium text-accent disabled:opacity-50";
+  return (
+    <div className="mt-1.5 flex flex-col items-center gap-1">
+      <div className="flex flex-wrap justify-center gap-2">
+        {allow.once && (
+          <button type="button" aria-disabled={busy} onClick={() => !busy && press(allow.once!, t("Sent again."))} className={look}>
+            {t("Allow this time")}
+          </button>
+        )}
+        <button type="button" aria-disabled={busy} onClick={() => !busy && press(allow.always, t("Allowed. You can change it under Settings, Models."))} className={look}>
+          {t("Always allow")}
+        </button>
+      </div>
+      <div role="status" className="text-[12px]">{said}</div>
+    </div>
+  );
+}
+
+export function Notice({ event, onCloudRetry, allow }: { event: NoticeEvent; onCloudRetry?: () => Promise<void>; allow?: AllowInternet }) {
   const t = useT();
   const [showDetail, setShowDetail] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -524,6 +559,7 @@ export function Notice({ event, onCloudRetry }: { event: NoticeEvent; onCloudRet
             {showDetail && <div className="mt-1.5 break-all text-left font-mono text-[11px] opacity-80">{detail}</div>}
           </>
         )}
+        {allow && <AllowButtons allow={allow} />}
         {onCloudRetry && (
           <div className="mt-1.5 flex flex-col items-center gap-1">
             <button

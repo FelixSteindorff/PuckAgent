@@ -70,7 +70,8 @@ final class NanoMuseReadAloud: ObservableObject {
     @discardableResult
     func answered(_ text: String, mid: String, spoken: Bool, personal: Bool, in vm: AIChatViewModel) -> Bool {
         question = nil
-        guard !text.isEmpty, UIApplication.shared.applicationState != .background, AIChatViewModel.activeSessionId == vm.sessionId,
+        // Not during a call either: Puck says it there, and the voices would speak at once.
+        guard PuckCall.shared.phase == .idle, !text.isEmpty, UIApplication.shared.applicationState != .background, AIChatViewModel.activeSessionId == vm.sessionId,
               NanoMuseVoiceRecorder.shared.phase == .idle else { return false }
         switch Self.what(choice, muted: choice == .always && VoiceOutputState.shared.isMuted, spoken: spoken, personal: personal, headphones: Self.headphones) {
         case .nothing: return false
@@ -93,6 +94,7 @@ final class NanoMuseReadAloud: ObservableObject {
 
     /// Reads it, with the server's voice if there is one.
     func read(_ text: String, mid: String, in vm: AIChatViewModel) {
+        guard !PuckCall.shared.keepsQuiet() else { return }
         question = nil
         guard NanoMuseServerPlan.shared.plan.voice?.speak == true else { return stand(in: vm, text) }
         vm.stopSpeechForThisSession()
@@ -137,7 +139,7 @@ enum NanoMuseSpokenText {
 
     static func pieces(_ markdown: String) -> [String] {
         let instead = AppLocalized("There is something here that looks like a password or a code. It is in the chat.")
-        let parts = NanoMuseMessagePart.split(markdown).filter { $0.kind != .code }.map(\.text)
+        let parts = NanoMuseMessagePart.split(markdown).filter { $0.kind != .code }.map(\.said)
         var out: [String] = []
         var follows = false
         for part in parts {

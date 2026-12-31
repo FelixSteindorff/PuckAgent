@@ -25,7 +25,6 @@ struct NanoMuseSettingsHomeView: View {
 
     var body: some View {
         NanoMusePage(title: AppLocalized("Settings")) {
-            PuckReaderSwitchCard() // for the test only
             modelCard
             agentCard
             phoneCard

@@ -20,6 +20,7 @@ from tenacity import RetryCallState
 # Refusal codes that must NEVER be retried because waiting will not resolve them.
 _NON_RETRYABLE_CODES = frozenset(
     {
+        "home_only",
         "allowance_exhausted",
         "allowance_paused",
         "daily_cap",

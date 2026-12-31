@@ -19,10 +19,9 @@ final class PuckStepsTests: XCTestCase {
         XCTAssertEqual(PuckSteps.of(message, around: blocks[1]).map(\.toolUseId), ["a", "b"])
         XCTAssertTrue(PuckSteps.of(message, around: routine).isEmpty, "a routine's words are not the answer before them")
         XCTAssertNil(PuckSteps.action(for: message, around: routine) { [] })
+        XCTAssertFalse(PuckSteps.failed(PuckSteps.of(message, around: first)).isEmpty)
+        XCTAssertTrue(PuckSteps.failed([step("a")]).isEmpty)
         XCTAssertTrue(PuckSteps.action(for: message, around: first) { [] }?.title.contains("2") ?? false)
-        XCTAssertFalse(PuckSteps.failures(in: message, endingWith: first).isEmpty)
-        XCTAssertTrue(PuckSteps.failures(in: message, endingWith: blocks[0]).isEmpty, "said once, at the end")
-        XCTAssertTrue(PuckSteps.failures(in: message, endingWith: routine).isEmpty)
     }
 
     func testARunningReplyHasThemToo() {

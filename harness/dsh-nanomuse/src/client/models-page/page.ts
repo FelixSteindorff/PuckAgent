@@ -46,6 +46,8 @@ export interface TaskView {
   automatic: { provider: string; model: string }
   standin: { provider: string; model: string } | null
   standin_answers: boolean
+  /** it is on the internet and may not step in for this model at home */
+  standin_held?: { provider: string; model: string } | null
   /** the provider's list does not name the model, and it has not answered since */
   unlisted?: boolean
   /** the chat: how long its model can think, what is chosen ('' for automatic) and what automatic is */
@@ -84,6 +86,8 @@ export interface PageView {
   recall: { state: 'idle' | 'running' | 'done' | 'failed' | 'stopped'; done: number; total: number; indexed: number; memories: number; code?: string; detail?: string }
   scan: { state: 'idle' | 'running' | 'done' | 'stopped'; range: string; own: string[]; near?: string[]; container: boolean; done: number; total: number; alive: number; found: Found[] }
   chat: { proxy: string; tool_mode: string } | null
+  /** a model on the internet may step in for one at home; absent on a server from before */
+  standin_internet?: boolean
   error?: { code: string; detail: string } | null
   /** the answer to `op: thread`: the model of that chat, empty for the choice above */
   thread?: { source: string; model: string; provider: string } | null
@@ -174,7 +178,7 @@ function standinLine(say: Say, task: TaskView): string {
   if (task.state === 'off' || task.state === 'none') return ''
   if (task.id === 'recall') return say('standinWords')
   if (task.id === 'standin' || SPEECH.includes(task.id)) return '' // that nothing steps in is no news here
-  if (!task.standin) return say('standinNone')
+  if (!task.standin) return task.standin_held ? say('standinHeld', task.standin_held) : say('standinNone')
   return say(task.standin_answers ? 'standinNow' : 'standin', task.standin)
 }
 
@@ -364,6 +368,7 @@ export function ModelsPage(props: PageProps): ReactNode {
         h(big, { ...look.heading, id: `${base}-main` }, say('g_main')),
         h('p', look.muted, say('tasksWhy')),
         rows(main),
+        typeof view.standin_internet === 'boolean' && h(FromHome, { id: `${base}-from-home`, allowed: view.standin_internet, ...shared }),
         view.chat && h(ChatMore, { chat: view.chat, ...shared }),
       ),
       folded.map((group) => h('section', { key: group.id, ...look.section, 'aria-labelledby': `${base}-${group.id}` },
@@ -389,6 +394,15 @@ export function ModelsPage(props: PageProps): ReactNode {
       ),
     ),
   )
+}
+
+/** The one switch for a model at home that does not answer. */
+function FromHome({ id, allowed, say, look, run }: Shared & { id: string; allowed: boolean }): ReactNode {
+  return h('div', look.row,
+    h('label', { ...look.label, htmlFor: id },
+      h('input', { id, type: 'checkbox', checked: allowed, 'aria-describedby': `${id}-hint`, onChange: (e: { target: HTMLInputElement }) => void run({ op: 'standin_internet', allow: e.target.checked }) }),
+      ' ', say('fromHome')),
+    h('p', { ...look.muted, id: `${id}-hint` }, say('fromHomeHint')))
 }
 
 interface Shared {
