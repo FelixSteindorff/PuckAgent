@@ -114,6 +114,7 @@ async def begin(svc: MuseService) -> tuple[str, list[dict[str, Any]]]:
     svc.bus.listeners.append(lambda m: shown.append(m) if m["kind"] == "call" else None)
     made = await svc.call_link.begin(MAIN_THREAD, "the offer", "de", False, "puck.example")
     assert made["sdp"] == "the answer"
+    await until(lambda: shown)  # the connection is there
     return made["id"], shown
 
 
@@ -199,15 +200,16 @@ async def test_a_device_that_went_away_has_time_to_come_back(
     parts: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     svc, voice, _speech = parts
-    monkeypatch.setattr(module, "AWAY_S", 0.2)
     call_id, shown = await begin(svc)
-    await until(lambda: shown and shown[-1]["state"] == "on")
+    assert shown[-1]["state"] == "on"
     await voice.tell("link", on=False)
     await until(lambda: shown[-1]["state"] == "away")
+    assert svc.call_link.line._away is not None  # the time it has is running
     assert await svc.call_link.again(call_id, "another offer", "h") == "the answer"
     await until(lambda: shown[-1]["state"] == "on")
-    await asyncio.sleep(0.3)
-    assert svc.calls.call is not None
+    assert svc.call_link.line._away is None and svc.calls.call is not None
+    # only now a short time: a slow machine may take longer to connect
+    monkeypatch.setattr(module, "AWAY_S", 0.2)
     await voice.tell("link", on=False)
     await until(lambda: shown[-1]["state"] == "end")
     assert shown[-1]["reason"] == "lost"
