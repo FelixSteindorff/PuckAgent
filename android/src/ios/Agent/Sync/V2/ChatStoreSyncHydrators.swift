@@ -1687,11 +1687,6 @@ enum ChatStoreSyncHydrators {
             updatedAt: (dateField(record, "updatedAt") ?? Date()).timeIntervalSince1970
         )
         logger.info("[v3] mergeProviderThinkingRuleV3 \(applied ? "APPLIED" : "SKIPPED (local newer)") id=\(id.prefix(8))")
-        if applied {
-            // The resolver reads a synchronous in-memory cache, so an inbound change is
-            // invisible to the request path until the cache is reloaded.
-            await ProviderConfigStore.shared.reloadThinkingRuleCache()
-        }
     }
 
     /// Inbound delete. The local row really is removed — the tombstone written by the
@@ -1703,7 +1698,6 @@ enum ChatStoreSyncHydrators {
         }
         await db.deleteThinkingRule(id: id)
         logger.info("[v3] deleted ProviderThinkingRuleV3 \(id.prefix(8))")
-        await ProviderConfigStore.shared.reloadThinkingRuleCache()
     }
 
     private static func deleteProviderModelGroupV3(id: String) async {

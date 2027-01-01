@@ -567,10 +567,6 @@ export function SettingsScreen() {
                 <a href="https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/cli.md" target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">
                   {t("The command line and the API")}
                 </a>
-                {" · "}
-                <a href="https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/harness.md" target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">
-                  {t("Puck on DeepSeek Harness")}
-                </a>
               </div>
             </div>
           )}

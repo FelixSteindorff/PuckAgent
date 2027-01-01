@@ -1,5 +1,7 @@
 # hub：让各台设备协作 {#hub-每台设备都是一个-muse}
 
+> 本页提到 Puck 桌面版，或把桌面版当作带有自己设置和智能体的应用时，指的是以前的桌面应用，最后一版是 1.1.0。现在的[桌面应用](desktop.md)显示你服务器的网页应用，适用网页版的说明。
+
 ## 固定在设备上的对话 {#persistent-device-conversations}
 
 在运行 `nanomuse serve` 的电脑上退出登录时，即使恰好收到进度更新，也会取消正在执行的设备任务。单纯断网不会取消任务。重连后请先查看执行状态，再决定是否发起下一轮。
@@ -34,7 +36,7 @@ phone ──┐                         ┌── computer (Puck Desktop)
 web  ───┘        /v1/hub          └── another phone / computer
 ```
 
-每台设备都会主动向中继建立一条 WebSocket 并保持连接。设备不开放监听端口，不需要端口转发，也不必连接同一 Wi-Fi。中继只在同一账号的设备之间转发消息帧，不分析任务内容。添加电脑时，在电脑上安装 Puck 桌面版并登录同一账号即可，不用另外手动下载组件或输入配对码。以前通过局域网配对的独立主机脚本已在 0.1.13–0.1.23 之后移除，现在只通过账号接入。如果手机设备列表中没有电脑，通常是两端登录了不同账号；手机的设置 → 电脑可以查看当前账号。
+每台设备都会主动向中继建立一条 WebSocket 并保持连接。设备不开放监听端口，不需要端口转发，也不必连接同一 Wi-Fi。中继只在同一账号的设备之间转发消息帧，不分析任务内容。添加电脑时，在电脑上运行 [`nanomuse serve`](app.md) 并登录同一账号，或者打开[桌面应用](desktop.md#the-helper)的助手。以前通过局域网配对的独立主机脚本已在 0.1.13–0.1.23 之后移除，现在只通过账号接入。如果手机设备列表中没有电脑，通常是两端登录了不同账号；手机的设置 → 电脑可以查看当前账号。
 
 设备重连时，即使旧连接还在关闭，中继也会先向新连接发送 `welcome`，再转发调用。使用旧版中继时，桌面端和 Android 会等当前连接收到与设备 ID 匹配的 `welcome` 后再处理提前到达的调用。断开后会丢弃这些调用。iPhone 断线时会清除在线标记并撤销远程审批。调用结果只回到原来的连接，切换账号后也一样。电脑断线时，设备对话会保留草稿，提示暂时无法获取对方的状态。电脑重新连接后即可继续发送。
 
@@ -59,17 +61,17 @@ Codex 会话写入被占用时，运行可携带 `resume_conflict: {process, con
 - 「让电脑把项目编译一遍，把日志发给我」：`nanomuse-pc task "…" --on desk`
 - 「电脑截个图给我看」：`nanomuse-pc screen --on desk`
 
-在电脑的 Puck 桌面版或终端 `nanomuse chat` 中，可以这样说：
+在电脑上的网页应用或终端 `nanomuse chat` 中，可以这样说：
 
-- 「在我手机上截个图」：`device_screen`
-- 「让手机的 Muse 把最后一条通知读给我」：`delegate`
+- 「在我的安卓手机上截个图」：`device_screen`
+- 「让安卓手机上的 Puck 把最后一条通知读给我」：`delegate`（iPhone 两者都不提供）
 - 「给手机发个通知：晚饭好了」：`device_notify`
 
 网页控制台 `/app` 中，选中设备后输入请求即可。任务由目标设备的智能体执行，需要审批时，网页会显示卡片让你确认是否允许操作。
 
 hub 传递以下请求：
 
-- **直接动作**。包括 `info`、`shell`、`files`、`file.get`、`file.put`、`open`、`screen`、`notify`，用于立即获取信息或执行单项操作。`shell` 命令会在发送前由发起设备判断风险，采用与本地命令相同的规则，即手机 ShellGuard 或桌面 `guard.py`。读取和构建通常直接放行；删除、发送、付款和系统命令则需要在发起设备的审批卡片上确认。
+- **直接动作**。包括 `info`、`shell`、`files`、`file.get`、`file.put`、`open`、`screen`、`notify`，用于立即获取信息或执行单项操作。`shell` 命令会在发送前由发起设备判断风险，采用与本地命令相同的规则，即手机 ShellGuard 或桌面 `guard.py`。读取和构建通常直接放行；删除、发送、付款和系统命令则需要在发起设备的审批卡片上确认。目标设备没有声明的动作，发起设备会立即拒绝，不显示审批卡片，并说明那台设备上可以用哪些工具。
 - **完整任务**。格式为 `task {text, conversation?, language?, stream?}`，把自然语言描述的工作交给目标设备的智能体。任务在目标设备独立的对话中执行，`conversation` 指定对话，省略时使用发起设备 ID。可选 `language` 从运行时 1.0.0 起支持，使用 BCP-47 语言标签表示发起设备的界面语言，目标按它回答，不再从请求文本猜测。
 
   任务可能需要几分钟。目标智能体遇到需审批的步骤时，会通过 `event {stage:"approval"}` 把问题发回，发起设备显示自己的审批界面。用户回答以 `approve {approval_id, allow, reason?}` 发回目标设备。手动拒绝时可向目标智能体发送最多 400 字的原因。旧客户端可以照常决定审批。
@@ -97,20 +99,21 @@ Python 运行时把 `notify` 的标题和正文作为普通文本交给系统，
 
 ### 带助手的电脑 {#a-computer-with-a-helper}
 
-轻量桌面应用可以提供一台自己不思考的电脑：上面只有一个执行单个步骤的助手（`nanomuse/helper/`）。它以 `computer` 身份加入，密钥由账户的服务器代为申请（`POST /api/computer/key`，见 [app.md](app.md)），并声明 `info`、`shell`、`files`、`file.get`、`file.put`、`open`、`notify` 和 `level`。它没有 `task`，所以 `delegate` 会拒绝它，并说明该改用哪些工具。
+桌面应用可以提供一台自己不思考的电脑：上面只有一个执行单个步骤的助手（`nanomuse/helper/`）。它以 `computer` 身份加入，密钥由账户的服务器代为申请（`POST /api/computer/key`，见 [app.md](app.md)），并声明 `info`、`shell`、`files`、`file.get`、`file.put`、`open`、`notify` 和 `level`。它没有 `task`，所以 `delegate` 会拒绝它，并说明该改用哪些工具。
 
 - 只有代为申请密钥的那台服务器可以调用它，其他设备会收到 `not_allowed`。
 - `level {level}` 告知安全级别（`cautious`、`balanced`、`independent`），每次连接和每次更改后各发一次，返回 `{level, wanted}`。比当前更宽松的级别先记为 `wanted`，等用户同意后才生效。设备声明了这个动作，就说明它是助手。
 - `info` 另外带有 `helper: true`、`level` 和 `wanted`。
 - 每个步骤都由它自己判断。`forbidden` 表示该位置在任何级别都关闭，`not_allowed` 表示用户拒绝或 180 秒内无人回答，`busy` 表示等待回答的问题太多，`too_long` 表示命令太长，无法完整显示。对可能需要询问的步骤，调用方最多多等 200 秒。
 - 文件已存在时，`file.put` 不带 `force` 会返回 `exists`；带 `force` 会先保留旧文件的副本，并在结果中给出副本位置。
-- 它的问题以[主动推送的卡片](#a-computer-s-own-cards-on-the-phone)发到手机，`scopes` 为 `["once"]`。它只接受手机发来的 `approve`。中继把每个密钥绑定到一台设备及其类型，所以服务器用自己的密钥，或用它申请到的密钥，都不能回答。但以手机身份重新登录后可以回答，见[说明](../desktop-thin.md#the-helper-steps-on-this-computer)。
+- 它的问题以[主动推送的卡片](#a-computer-s-own-cards-on-the-phone)发到手机，`scopes` 为 `["once"]`。它只接受手机发来的 `approve`。中继把每个密钥绑定到一台设备及其类型，所以服务器用自己的密钥，或用它申请到的密钥，都不能回答。但以手机身份重新登录后可以回答，见[说明](../desktop.md#the-helper-steps-on-this-computer)。
 
 ### 账户的服务器 {#the-account-s-server}
 
 账户里可以有一台常开的服务器：设置了 `[server] share_url` 的那个 runtime，`server/install.sh` 会设置好。只有它会声明 `chat.send`、`chat.watch`、`chat.status`、`chat.stop` 和 `chat.seen`，所以手机不会把普通电脑当成服务器。iPhone 自己不思考：在手机上写的消息会在服务器上的同一个同步对话里运行，手机只显示过程。
 
 - `chat.send {chat {cid, kind, title}, mid, text, attachments, language, attempt}` 保存消息并立即返回。同一个 `mid` 再发一次不会重复运行；只有更大的 `attempt`（用户自己点“重试”）才会再运行一次。附件先用 `PUT /v1/blobs/{sha256}` 上传。
+- `chat.reply` 等于带有 `reply_to {kind: message | post, id}` 的 `chat.send`：这条消息回复对话中较早的一条消息（用它的 `mid`），或动态中的一条内容（用它的 `id`）。原文由服务器自己查找，并告诉模型回复的是什么；动态内容只是材料，不代表任何许可。动态内容可以附带 `whole: true`、`title` 和 `text`（最多 8000 个字符），只在服务器上没有这条内容时使用，因为 iPhone 有些内容只留在本机。Puck 正在等待回答时，只有不带引用的消息，或者回复提问卡片（或同一次运行中紧挨在它前面的那条消息）的消息，才算作回答。如果回复是录音，这类动态内容的全文会留在服务器的录音列表里，直到文字识别完成或录音被删除；对话和中继只保留 280 个字符。较旧的服务器返回 `unknown_action`，因此不会在缺少引用的情况下执行这些话：手机会说明情况并保留消息。
 - `chat.watch {mid}` 回放并跟随各个步骤，每次最多十分钟；运行本身没有 Hub 的时间限制。写完的 `text` 会带上 [`pictures`](cloud.md)，列出可以自动加载的地址；`completed` 的结果里也有。
 - `chat.status {mid}` 返回 `unknown`、`accepted`、`completed`、`failed`、`cancelled` 或 `interrupted`。断线后手机先问这个。
 - `chat.stop {mid, attempt}` 是停止按钮，对正在接收附件或尚未到达的消息同样有效，这次尝试不会运行；`chat.seen {mid}` 表示答案已经显示，否则服务器会在四秒后发通知。
@@ -260,7 +263,7 @@ Python 运行时的 `files` 最多返回 2,000 个目录项。如果还有更多
 
 - 中继：[`cloud/nanomuse_cloud/hub.py`](../../cloud/nanomuse_cloud/hub.py) 管理按账号划分的设备注册、路由、`GET /v1/devices`、`DELETE /v1/devices/{id}`；控制台位于 [`cloud/nanomuse_cloud/console/`](../../cloud/nanomuse_cloud/console/)。
 - Android：`io.github.nanomuse.hub` 中，`HubClient` 负责 OkHttp 连接与重连；`Hub` 管理状态、偏好和 `call` / `find`；`HubActions` 实现手机接受的动作，包括通过无界面聊天执行器运行且遵守 `language` 的 `task`；`HubService` 以前台 `remoteMessaging` 服务运行。`io.github.nanomuse.reach` 的 `nanomuse-pc` 让手机沙箱 shell 访问 hub 设备。
-- Puck 桌面版：[`harness/dsh-nanomuse/src/hub.ts`](../../harness/dsh-nanomuse/src/hub.ts) 管理 socket 和重连；[`harness/dsh-nanomuse/src/actions.ts`](../../harness/dsh-nanomuse/src/actions.ts) 实现电脑接受的动作，以及远程操作前的审批卡片，见 [desktop.md](desktop.md)。
+- 桌面应用：没有自己的客户端；它的助手（`nanomuse/helper/`）使用运行时的客户端，见 [desktop.md](desktop.md#the-helper)。
 - iOS：[`NanoMuse/NanoMuseHub.swift`](../../android/src/ios/NanoMuse/NanoMuseHub.swift) 支持 `info`、`open`、遵守 `language` 的 `task`、`notify` 和 `stop`。`screen` 返回 `no_screen`，shell 和文件动作返回 `not_supported`。目标为 iPhone 时，`task` 内的审批步骤不会以 `event` 回传：Puck 在前台就显示本机卡片，后台则拒绝并在回答中说明。反过来，手机通过 `@〈设备〉` 发起的任务，见 [`NanoMuseDeviceMention.swift`](../../android/src/ios/NanoMuse/NanoMuseDeviceMention.swift)，会由 [`NanoMuseRemoteApproval.swift`](../../android/src/ios/NanoMuse/NanoMuseRemoteApproval.swift) 显示收到的 `approval`，将 `approve` 发回，并在收到 `approval_result` 后关闭卡片。电脑[主动推送的审批](#a-computer-s-own-cards-on-the-phone)也使用这张卡片，提供「允许一次」「此定时任务中始终允许」「拒绝」。[`NanoMuseDeviceReply.swift`](../../android/src/ios/NanoMuse/NanoMuseDeviceReply.swift) 在目标工作时持续更新回复，以步骤胶囊显示 `tool` / `tool_result`，逐段显示 `text`；停止按钮发送 `stop {call}`。
 - 运行时 `nanomuse serve`：[`nanomuse/cloud.py`](../../nanomuse/cloud.py) 管理账号；[`nanomuse/hub/client.py`](../../nanomuse/hub/client.py) 管理连接与重连；[`nanomuse/hub/actions.py`](../../nanomuse/hub/actions.py) 实现电脑动作；[`nanomuse/hub/service.py`](../../nanomuse/hub/service.py) 将收到的 `task` 放入可见旁聊，处理双向 `tool` / `tool_result` / `approval` / `approval_result` 及设备线程；[`nanomuse/tools/devices.py`](../../nanomuse/tools/devices.py) 提供 `devices`、`device_*`、`delegate`。`/api/cloud/*` 和 `/api/hub/*` 定义在 [`nanomuse/server/api.py`](../../nanomuse/server/api.py)。`tests/test_hub.py` 使用模拟中继测试。
 - 网页版：[`web/src/`](../../web/src/) 中的 `DevicesScreen`、设备聊天和远程审批卡片，见 [every-device.md](every-device.md)。

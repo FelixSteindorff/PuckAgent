@@ -225,8 +225,7 @@ struct NanoMuseGuidance: Equatable, Sendable {
         var providers = NanoMuseCatalogue.vendors(o["providers"] as? [[String: Any]])
         if providers.isEmpty { return nil }
         // `session_providers`: vendors that want a session id per conversation (OpenCode Go),
-        // which the relay lists apart for the apps of before this one; this app sends the id
-        // (NanoMuseOpenCodeSession), so they follow the relay's own list
+        // which the relay lists apart for the apps of before 1.0; they follow the relay's own list
         for v in NanoMuseCatalogue.vendors(o["session_providers"] as? [[String: Any]]) where !providers.contains(where: { $0.id == v.id }) {
             providers.append(v)
         }

@@ -52,6 +52,16 @@ export interface UserEvent extends BaseEvent {
   /** a voice message sent here or from a phone; its words are `text` once they are there */
   voice?: VoiceStep;
   voice_code?: string;
+  /** the message or the post this answers, with its beginning as it was then */
+  reply_to?: ReplyTo;
+}
+
+export interface ReplyTo {
+  kind: "message" | "post";
+  id: string;
+  by?: "puck" | "user";
+  title?: string;
+  text?: string;
 }
 
 export interface AssistantEvent extends BaseEvent {

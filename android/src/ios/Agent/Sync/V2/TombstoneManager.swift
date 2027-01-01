@@ -44,21 +44,6 @@ final class TombstoneManager {
         return true
     }
 
-    /// Compatibility shim — old callers asked "is this session
-    /// tombstoned?" Answer is now always false (we don't tombstone
-    /// anymore) but legacy DB rows might still have a value, which we
-    /// ignore.
-    func isTombstoned(sessionId: String) async -> Bool {
-        return false
-    }
-
-    /// Diagnostic for debug RPC: list any rows that still carry a legacy
-    /// tombstone timestamp on disk. Should always return [] on a clean
-    /// install but will surface old data if migrations didn't sweep.
-    func allTombstonedSessionIds() async -> [String] {
-        await ChatStore.shared.tombstonedSessionIds()
-    }
-
     /// Reconciliation after a full fetch: sessions present locally but
     /// absent from the cloud are stale local copies → hard-delete them.
     /// Same policy as inbound: don't re-queue any cloud delete (the

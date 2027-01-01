@@ -2,11 +2,10 @@
 
 ### Remodex (Apache-2.0)
 
-The apply_patch reader in `nanomuse/coding/timeline.py` and
-`harness/dsh-nanomuse/src/coding-timeline.ts` adapts
+The apply_patch reader in `nanomuse/coding/timeline.py` adapts
 `phodex-bridge/src/apply-patch-changes.js` from Remodex at
 commit `f67b1499dbd8ace7a23902fad3242cc88f7e9a9e`,
-Copyright 2025-2026 Emanuele Di Pietro. Modifications are documented in those files.
+Copyright 2025-2026 Emanuele Di Pietro. Modifications are documented in that file.
 The full licence is retained below in [Apache License 2.0 (Remodex)](#apache-license-20-remodex).
 The iOS layout follows nanoMuse's own components. No Remodex relay, SDK or daemon is shipped.
 
@@ -15,6 +14,16 @@ nanoMuse is licensed under the GNU General Public License, version 3 or later ([
 ## The Tresor (`tresor/`)
 
 The image downloads [Bitwarden CLI](https://github.com/bitwarden/clients/releases/tag/cli-v2026.11.2) 2026.11.2, the `bw-oss` build (**GPL-3.0**), while it is built on the user's machine; it is neither in this repository nor in an image we publish. The guard uses [publicsuffixlist](https://github.com/ko-zu/psl) (**MPL-2.0**, with the Public Suffix List, **MPL-2.0**), [idna](https://github.com/kjd/idna) (**BSD-3-Clause**) and [cryptography](https://github.com/pyca/cryptography) (**Apache-2.0 or BSD-3-Clause**).
+
+## The ready server images
+
+`ghcr.io/felixsteindorff/puckagent/app`, `/relay` and `/voice` hold Puck and, unchanged, what it runs on. Every image lists its packages with versions and licences in `/usr/share/doc/puck/packages.txt` and says in `SOURCES.md` beside it where the source is.
+
+- **All three:** Debian 13, section *main* only (each licence in `/usr/share/doc/<package>/copyright`), [Python](https://www.python.org) (**PSF-2.0**) and the Python packages of the service. Among those are [html2text](https://github.com/Alir3z4/html2text) (**GPL-3.0-or-later**, app) and [certifi](https://github.com/certifi/python-certifi), [pywebpush](https://github.com/web-push-libs/pywebpush) and [py-vapid](https://github.com/web-push-libs/vapid) (**MPL-2.0**); the rest is under permissive licences.
+- **app:** [Node.js](https://github.com/nodejs/node) (**MIT**, with the licences of its parts), [npm](https://github.com/npm/cli) (**Artistic-2.0**), [Playwright](https://github.com/microsoft/playwright) (**Apache-2.0**), and from Debian the virtual screen Xvfb and free fonts, among them IPA Gothic (**IPA-1.0**), WenQuanYi Zen Hei, FreeFont and Unifont (**GPL** with the exception for fonts), Liberation and Noto Color Emoji (**OFL-1.1**).
+- **voice:** [Pipecat](https://github.com/pipecat-ai/pipecat) (**BSD-2-Clause**) with the models [Silero VAD](https://github.com/snakers4/silero-vad) (**MIT**) and [Smart Turn v3](https://github.com/pipecat-ai/smart-turn) (**BSD-2-Clause**), [aiortc](https://github.com/aiortc/aiortc) (**BSD-3-Clause**), [ONNX Runtime](https://github.com/microsoft/onnxruntime) (**MIT**), [libsndfile](https://github.com/libsndfile/libsndfile) (**LGPL-2.1-or-later**), and [PyAV](https://github.com/PyAV-Org/PyAV) (**BSD-3-Clause**), whose package holds FFmpeg with [x264](https://www.videolan.org/developers/x264.html) and [x265](https://github.com/Multicorewareinc/x265) (**GPL-2.0-or-later**). The FFmpeg in it calls itself LGPL-3.0-or-later; because of those two it is passed on under the **GPL-3.0**.
+
+**Not in them, because we may not pass them on:** the browser. Playwright uses Google's *Chrome for Testing* with Widevine, under [Google's terms](https://www.google.com/chrome/terms/); `server/install.sh` fetches it on the user's machine. Bitwarden's program is free, but is left out as well: the [Tresor](#the-tresor-tresor) has no published image.
 
 ## The phone apps (`android/`: Android and iOS)
 
@@ -68,14 +77,8 @@ Test-only: JUnit 4.13.2 (**EPL-1.0**), MockWebServer 4.12.0 (**Apache-2.0**), ko
 
 | Component | Source | License | Notes |
 |---|---|---|---|
-| [iSH](https://github.com/OpenMinis/ish-arm64) (arm64 fork) | git submodule `android/deps/ish` | **GPL-3.0** (later contributions also GPL-2.0), with an App Store distribution exception (`LICENSE.IOS`) | x86 Linux user-mode emulation: the sandbox on iOS |
-| [FFmpeg](https://ffmpeg.org) 6.1.2 with [LAME](https://lame.sourceforge.io) 3.100 | built by `android/deps/build_ffmpeg.sh` (LAME vendored at `android/deps/lame-3.100`) | **LGPL-2.1-or-later** (FFmpeg, built without `--enable-gpl`/`--enable-nonfree`), **LGPL-2.0-or-later** (LAME) | Dynamic frameworks; keep the LGPL configuration |
 | [rclone](https://github.com/rclone/rclone) | `android/deps/rclone-mobile`, built by `android/deps/build_rclone_ios.sh` with gomobile | **MIT** | Remote destinations for backup |
-| Alpine Linux minirootfs | downloaded at build time by `android/deps/prepare_alpine_rootfs.sh` | aggregate of package licenses | The sandbox's root file system; not stored in this repository |
-| [cppjieba](https://github.com/yanyiwu/cppjieba) and its dictionaries | `android/src/ios/Vendor/cppjieba`, `Resources/jieba.dict.utf8`, `Resources/hmm_model.utf8` | **MIT** | Chinese word segmentation |
-| `cl100k_base` vocabulary (OpenAI [tiktoken](https://github.com/openai/tiktoken)) | `android/src/ios/Shared/cl100k_base.tiktoken`, read by `BPETokenizer.swift` | **MIT** | Token counting |
-| models.dev registry snapshot | `android/src/ios/Resources/models-dev-api.json` | **MIT** ([models.dev](https://models.dev)) | |
-| Swift packages: SwiftAnthropic (**MIT**), swift-cmark (**BSD-2-Clause**), SwiftMath (**MIT**), RealTimeCutVADLibrary (**MIT**), WebRTC built by stasel/WebRTC (**BSD-3-Clause**, calls with Puck) and the Apache-2.0 Swift Server packages they pull in | `Minis.xcodeproj`, pinned in `Package.resolved` | as listed | Versions in upstream's inventory |
+| Swift packages: swift-cmark (**BSD-2-Clause**), SwiftMath (**MIT**), RealTimeCutVADLibrary (**MIT**), WebRTC built by stasel/WebRTC (**BSD-3-Clause**, calls with Puck) | `Minis.xcodeproj`, pinned in `Package.resolved` | as listed | Versions in upstream's inventory |
 
 ### Names and marks
 
@@ -83,44 +86,19 @@ The name nanoMuse and its mark belong to the [nanoMuse](https://github.com/nano-
 
 ### The default face
 
-The dragon that every app wears until a person picks another is the project's own asset, under the same GPL-3.0-or-later as the rest of the repository. The maintainer made it on 2026-09-25 (commit `58ccf1aa`): the five stills (`idle`, `working`, `waiting`, `happy`, `error`; WebP, 1024 × 1024) were drawn and posed with Alibaba Cloud Model Studio's `qwen-image-3.0-pro`, and the four short clips were animated from them with MiniMax's `MiniMax-H3`. The one set of files is shipped byte for byte in `web/public/avatars/dragon-*` (and the built copy under `nanomuse/server/static/avatars/`), `harness/dsh-nanomuse/assets/dragon-*`, the Android app's `res/drawable-nodpi/nm_avatar_*.webp` and `res/raw/nm_motion_*.mp4`, the iOS app's `NanoMuse/Resources/dragon-*`, and `demo/mobilegym/apps/nanoMuse/res/dragon-idle.webp`. The terms of the two services under which generated output may be redistributed are not recorded in this repository; the maintainer is the one to confirm them.
+The dragon that every app wears until a person picks another is the project's own asset, under the same GPL-3.0-or-later as the rest of the repository. The maintainer made it on 2026-09-25 (commit `58ccf1aa`): the five stills (`idle`, `working`, `waiting`, `happy`, `error`; WebP, 1024 × 1024) were drawn and posed with Alibaba Cloud Model Studio's `qwen-image-3.0-pro`, and the four short clips were animated from them with MiniMax's `MiniMax-H3`. The one set of files is shipped byte for byte in `web/public/avatars/dragon-*` (and the built copy under `nanomuse/server/static/avatars/`), the Android app's `res/drawable-nodpi/nm_avatar_*.webp` and `res/raw/nm_motion_*.mp4`, the iOS app's `NanoMuse/Resources/dragon-*`, and `demo/mobilegym/apps/nanoMuse/res/dragon-idle.webp`. The terms of the two services under which generated output may be redistributed are not recorded in this repository; the maintainer is the one to confirm them.
 
 ## The runtime, the relay, the web console, the desktop app and the showcase (`nanomuse/`, `cloud/`, `web/`, `harness/`, `demo/`)
 
 Our own code, GPL-3.0-or-later like the rest. Third-party code inside it keeps its own licence and notice; the ports named below say where they come from.
 
+### Electron (MIT)
+
+The desktop app runs in [Electron](https://github.com/electron/electron), installed by npm at build time and packed with its licence files.
+
 ### DeepSeek Harness (MIT)
 
-The desktop app is a plugin for [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) (`@deepseek-ai/dsh` and the `@deepseek-ai/dsh-*` packages, 0.2.0-rc.2, MIT), carried inside nanoMuse Desktop unmodified with every package's licence file; it is not vendored in this repository (`harness/dsh-nanomuse/package.json`, `harness/desktop/scripts/prepare-dsh.mjs`). "DeepSeek Harness" and "DSH" are DeepSeek's names; *harness* in `harness/` is the word ([harness/README.md](harness/README.md#licence-and-names)). The shell is [Electron](https://github.com/electron/electron) (MIT), installed by npm at build time.
-
-### DSH Desktop Windows console adapter (MIT)
-
-The Windows ACL runner adapter in `harness/dsh-nanomuse/src/windows-*.ts` is adapted from
-[DSH Desktop](https://github.com/anywhere-labs/dsh-desktop).
-
-```
-MIT License
-
-Copyright (c) 2026 Anywhere Labs
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+`harness/desktop/mac/computer-use/Sources/BackgroundWindow.swift` follows the Cua Driver adaptation in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) for the way it routes events to one window. The file is kept for the hands on a Mac and not built into any app today.
 
 ### MemGUI-Bench (MIT)
 
@@ -164,11 +142,7 @@ The showcase's Caddy is built with [caddy-dns/cloudflare](https://github.com/cad
 
 ### Figtree (SIL Open Font License 1.1)
 
-The web app's typeface, [Figtree](https://github.com/erikdkennedy/figtree) by Erik Kennedy, ships in `web/public/fonts/` under the OFL (`web/public/fonts/OFL.txt`). The desktop app and the docs site are set in the system's fonts (`harness/dsh-nanomuse/src/client/styles.ts`, `website/.vitepress/theme/custom.css`; VitePress's default theme still ships its own Inter files, OFL, in the built site); the Android app's monospace face, JetBrains Mono under `res/font/`, is upstream's and covered by the OpenMinis inventory above.
-
-### simple-icons (CC0 1.0)
-
-The brand marks beside the services in the desktop app's connector catalogue are SVG paths from [simple-icons](https://simpleicons.org/) 16.33.0, written into `harness/dsh-nanomuse/src/client/brand-marks.ts` by `harness/dsh-nanomuse/scripts/brand-marks.mjs`. The set is CC0 1.0; the marks and names themselves belong to the services they stand for and only say which service a row is.
+The web app's typeface, [Figtree](https://github.com/erikdkennedy/figtree) by Erik Kennedy, ships in `web/public/fonts/` under the OFL (`web/public/fonts/OFL.txt`). The docs site is set in the system's fonts (`website/.vitepress/theme/custom.css`; VitePress's default theme still ships its own Inter files, OFL, in the built site); the Android app's monospace face, JetBrains Mono under `res/font/`, is upstream's and covered by the OpenMinis inventory above.
 
 ### nanobot (MIT)
 
@@ -176,18 +150,11 @@ The Feishu channel's WebSocket runner (`nanomuse/channels/feishu.py`, class `_Ru
 
 ### UI-TARS-desktop (Apache-2.0)
 
-The desktop app's hands on the computer are ported from [UI-TARS-desktop](https://github.com/bytedance/UI-TARS-desktop) (Copyright (c) 2025 Bytedance, Inc. and its affiliates), Apache-2.0:
-
-- `harness/desktop/src/operator.ts`: the operator (`NutJSOperator` in `packages/ui-tars/operators/nut-js/src/index.ts`, `NutJSElectronOperator` in `apps/ui-tars/src/main/agent/operator.ts`, `getScreenSize` in `apps/ui-tars/src/main/utils/screen.ts`): the screenshot through Electron's `desktopCapturer` at the display's size with the libnut fallback, the action switch (move straight to the point, a 100 ms rest, then the click; drag; scroll; type through the clipboard; the hotkey table with `ctrl` as ⌘ on a Mac), the screen size as logical size × scale factor (1 on macOS), the mouse speed.
-- `harness/desktop/resources/glow.html`: the prediction marker (`apps/ui-tars/src/main/shared/setOfMarks.ts`, `apps/ui-tars/src/main/window/ScreenMarker.ts`): the turning dashed ring with a dot at the point and the action's name beside it; the edge flow was already after their "screen water flow".
-- `nanomuse/computer/coords.py`: `smart_resize` and the picture-size rules (`smartResizeForV15` in `packages/ui-tars/action-parser/src/actionParser.ts`, `parseBoxToScreenCoords` in `packages/ui-tars/sdk/src/utils.ts`: factor 28, the pixel bounds, the 1000-grid conversion).
-- `harness/desktop/src/mac-permissions.ts`: the macOS permission arrangement (`apps/ui-tars/src/main/utils/systemPermissions.ts`): the two native modules below, `getAuthStatus` for Screen Recording and Accessibility, the system's own prompts at launch and the Screen Recording pane opened when it is missing; and the Chromium `disable-features` switch for ScreenCaptureKit thumbnails (electron/electron#44504) in `main.ts`.
-
-Each file carries the attribution line; rewritten in nanoMuse's structure (the operator answers the runtime over loopback HTTP rather than running the model loop itself). The dependency `@computer-use/nut-js` (`harness/desktop/package.json`) is their fork of nut.js, Apache-2.0, with libnut's prebuilt addon per platform. Two more of their packages are optional dependencies of the desktop app, macOS only, both **MIT**: `@computer-use/node-mac-permissions` 2.2.2 (nut-tree's fork of Shelley Vohr's [node-mac-permissions](https://github.com/codebytere/node-mac-permissions); a prebuilt universal `permissions.node` for TCC status and the system prompts) and `@computer-use/mac-screen-capture-permissions` 1.0.2 (a fork of George Karagkiaouris's [mac-screen-capture-permissions](https://github.com/karaggeorge/mac-screen-capture-permissions); `CGPreflightScreenCaptureAccess` through a small N-API addon built at install time on a Mac, with `electron-util`, `execa` and `macos-version`, all MIT, beneath it).
+`nanomuse/computer/coords.py`: `smart_resize` and the picture-size rules are ported from [UI-TARS-desktop](https://github.com/bytedance/UI-TARS-desktop) (Copyright (c) 2025 Bytedance, Inc. and its affiliates), Apache-2.0 (`smartResizeForV15` in `packages/ui-tars/action-parser/src/actionParser.ts`, `parseBoxToScreenCoords` in `packages/ui-tars/sdk/src/utils.ts`: factor 28, the pixel bounds, the 1000-grid conversion). `harness/desktop/mac/computer-use/` keeps the order of its operator's steps. The file carries the attribution line.
 
 ### Python and JavaScript dependencies
 
-Installed from PyPI and npm, not vendored; each carries its own license: openai, pydantic, httpx, typer, rich, loguru, cryptography, tenacity, ddgs, beautifulsoup4, html2text, mcp, fastapi, uvicorn, qrcode, pywebpush, python-dateutil, pillow, pypdf, zstandard (Python); lark-oapi, dingtalk-stream, wecom-aibot-sdk-python when the `channels` extras are installed; react, react-dom, react-markdown, remark-gfm, lucide-react, tailwindcss, vite (web); `@computer-use/nut-js`, `@computer-use/node-mac-permissions`, `@computer-use/mac-screen-capture-permissions` (desktop, above). `pip show <name>` / `npm view <name> license` for any of them.
+Installed from PyPI and npm, not vendored; each carries its own license: openai, pydantic, httpx, typer, rich, loguru, cryptography, tenacity, ddgs, beautifulsoup4, html2text, mcp, fastapi, uvicorn, qrcode, pywebpush, python-dateutil, pillow, pypdf, zstandard (Python); lark-oapi, dingtalk-stream, wecom-aibot-sdk-python when the `channels` extras are installed; react, react-dom, react-markdown, remark-gfm, lucide-react, tailwindcss, vite (web). `pip show <name>` / `npm view <name> license` for any of them.
 
 ### Tools called, not bundled
 

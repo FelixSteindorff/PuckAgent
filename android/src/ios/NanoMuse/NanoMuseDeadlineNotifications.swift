@@ -24,7 +24,6 @@ final class NanoMuseDeadlineNotifications: ObservableObject {
     nonisolated private static func preferencesEnabled(in defaults: UserDefaults = .standard) -> Bool {
         NanoMuseGoalDeadline.notificationsEnabled(in: defaults)
             && (defaults.object(forKey: NanoMuseGoalDeadline.preference) as? Bool ?? true)
-            && (defaults.object(forKey: "nanomuse.shell.enabled") as? Bool ?? true)
     }
     nonisolated static func permitsNotification(authorization: UNAuthorizationStatus, in defaults: UserDefaults = .standard) -> Bool {
         preferencesEnabled(in: defaults) && [.authorized, .provisional, .ephemeral].contains(authorization)

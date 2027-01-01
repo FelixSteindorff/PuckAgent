@@ -1,9 +1,14 @@
-Neu:
-- Antwortet ein Modell zu Hause nicht, fragt Puck nicht mehr von selbst eines im Internet. Im Chat steht dann, welches nicht geantwortet hat, mit „Diesmal erlauben“, „Immer erlauben“ und „Erneut versuchen“. Der Schalter dazu steht unter „Modelle“ und ist zu Anfang aus.
-- Hat ein anderes Modell geantwortet, steht das in einer Zeile unter der Antwort.
-- VoiceOver steht nach dem Auflegen wieder dort, wo du vor dem Anruf warst, und nach dem Seitenmenü im gewählten Chat. Nach dem Senden bleibt es auf der Taste.
-- VoiceOver sagt bei Listen die Ebene, bei Aufgaben „erledigt“ oder „offen“, und bei langem Code nur, wie viele Zeilen er hat. „Abschnittsweise lesen“ enthält alles.
-- Anrufe: Eine verlorene Verbindung wird schneller bemerkt, und während eines Anrufs liest VoiceOver keine Antworten mehr über Pucks Stimme.
-- Vom Server: Routinen warten, wenn ihr Modell zu Hause nicht erreichbar ist, und laufen später.
+Version 1.2.0, Build 36. Neu gegenüber Build 35:
 
-Bitte ausprobieren: Rufe Puck aus einem Chat an und lege auf. Steht VoiceOver wieder dort, wo du vorher warst? Schalte in einem Anruf kurz den Flugmodus ein und wieder aus: Kommt der Anruf zurück, und sagt Puck es nur einmal? Lass dir eine Liste mit Unterpunkten und ein langes Stück Code schreiben und lies beides mit VoiceOver. Unter „Über“ soll auf allen Geräten Build 33 stehen.
+- „Auf diesem Telefon abmelden“ und „Überall abmelden“ fragen wieder nach. Bisher schloss ein Tippen nur die Einstellungen.
+- Das Feld für den Anmeldecode ist nach einem Neustart der App noch da, zehn Minuten lang. Der Knopf zum Anmelden steht auch über der Tastatur.
+- „Jetzt nachsehen“ im Feed zeigt das Ergebnis auch auf dem Bildschirm.
+- Fragt das iPhone nach dem Standort, wartet Puck bis zu 30 Sekunden auf deine Antwort.
+- Puck nutzt den Standort nicht mehr im Hintergrund.
+
+Bitte ausprobieren:
+- Melde dich ab und wieder an. Schließe die App, nachdem du den Code angefordert hast, und öffne sie wieder: Das Codefeld soll noch da sein.
+- Tippe im Feed auf „Jetzt nachsehen“. Sagt VoiceOver, was dabei herauskam?
+- Frage Puck, wo du gerade bist, und beantworte die Standortfrage in Ruhe.
+- Bleibt nach dem Update noch ein Standortpfeil in der Statusleiste stehen, starte das iPhone einmal neu. Danach soll er weg sein.
+- Unter „Über Puck“ soll Build 36 stehen.

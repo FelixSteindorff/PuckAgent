@@ -4,7 +4,7 @@
 //
 // Standalone (`swift CJKPaginationThresholdTests.swift`) because the
 // MinisTests target has a pre-existing compile break — same rationale and
-// directory as SkillDescriptionStaleTests / InLoopCompactOrderTests.
+// directory as SkillDescriptionStaleTests.
 //
 // The two functions below are copied VERBATIM from
 // PaginatedMarkdownView.swift so this pins the shipped logic, not a

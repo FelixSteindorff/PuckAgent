@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from nanomuse.background import spawn
+from nanomuse.fences import MAX_NAME
 from nanomuse.links import canonical, known_pictures
 from nanomuse.logger import logger
 from nanomuse.permissions import mode_of
@@ -41,7 +42,7 @@ MEDIA = frozenset(
 #: bus messages after which a room may look different
 MOVES = frozenset(
     "event update thread goals reminders triggers ideas rooms_changed hello settings working "
-    "tresor confirm".split()
+    "tresor confirm firstrun".split()
 )
 _COMMON = frozenset(
     "about after also aber alle auch dein deine deinen dich dir eine einen einem einer for from "
@@ -111,6 +112,7 @@ class Rooms:
                 **self.svc.discovery.view(),
                 "wishes": self.svc.feed_posts()["instructions"],
             },
+            "firstrun": self._firstrun(),
         }
         if self.svc.confirm.active:
             rooms["confirm"] = True  # buying and deleting take Face ID, a passkey or the PIN
@@ -125,6 +127,12 @@ class Rooms:
             [r.to_dict() for s in ("active", "paused") for r in app.reminders.list(s)],
         ]
         return {"stamp": digest([rooms, beside]), **rooms}
+
+    def _firstrun(self) -> dict[str, Any]:
+        """Where the first conversation stands, for a phone that shows its opening and the names
+        to choose from in its own words."""
+        view = self.svc.firstrun_view()
+        return {key: view[key] for key in ("phase", "opening", "chips")}
 
     def badge(self) -> dict[str, Any]:
         """What the ``plan`` document says about the rooms."""
@@ -253,7 +261,24 @@ class Rooms:
             "safety_level_set": self._safety,
             "notify_mail_text_set": self._mail_text,
             "voice_keep_set": self._voice_keep,
+            "firstrun_start": self._firstrun_start,
+            "firstrun_pick": self._firstrun_pick,
         }
+
+    def _firstrun_start(self, body: dict[str, Any]) -> str:
+        """*Start* on a phone: what the web app's button does."""
+        self.svc.start_first_conversation(str(body.get("lang") or "")[:20])
+        return ""
+
+    def _firstrun_pick(self, body: dict[str, Any]) -> str:
+        name = " ".join(str(body.get("name") or "").split())[:MAX_NAME].strip()
+        if not name:
+            raise ValueError("name is required")
+        try:
+            self.svc.pick_first_name(name)
+        except LookupError as exc:
+            raise KeyError(str(exc)) from exc
+        return ""
 
     def _look(self, _: dict[str, Any]) -> str:
         self.svc.discovery.look_now()
@@ -344,8 +369,13 @@ class Rooms:
         return goal.id
 
     def _stop_task(self, body: dict[str, Any]) -> str:
-        thread = str(body.get("thread") or "")
-        if not self.svc.stop_thread(thread):
+        """``at`` is when the run began, as the row says it: only that run ends then. An app
+        from before this leaves it out and stops what runs in the chat."""
+        thread, since = str(body.get("thread") or ""), str(body.get("at") or "")
+        if since:
+            if not self.svc.stop_run(thread, since):
+                raise ask_note.Refused("over", "This task is already over.")
+        elif not self.svc.stop_thread(thread):
             raise KeyError("nothing is running there any more")
         return thread
 

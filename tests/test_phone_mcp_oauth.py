@@ -8,17 +8,13 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1] / "android/src"
-TRANSPORTS = [
-    ROOT / "ios/default_mount/usr/local/lib/minis-mcp-cli/transport/http.py",
-    ROOT
-    / "android/app/src/main/assets/default_mount/usr/local/lib/minis-mcp-cli/transport/http.py",
-]
+ASSETS = Path(__file__).resolve().parents[1] / "android/src/android/app/src/main/assets"
+TRANSPORT = ASSETS / "default_mount/usr/local/lib/minis-mcp-cli/transport/http.py"
 
 
-@pytest.fixture(params=TRANSPORTS, ids=["ios", "android"])
-def transport(request: pytest.FixtureRequest) -> ModuleType:
-    spec = importlib.util.spec_from_file_location("phone_mcp_http", request.param)
+@pytest.fixture
+def transport() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("phone_mcp_http", TRANSPORT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

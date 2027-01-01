@@ -175,7 +175,7 @@ def test_pick_and_dismiss():
 def test_pool_pick_is_stable_distinct_and_the_desktops():
     a = firstrun.built_in_suggestions("session-1", "en")
     assert a == firstrun.built_in_suggestions("session-1", "en") and len(a) == 2 and a[0] != a[1]
-    # the same numbers as `builtInSuggestions` in harness/dsh-nanomuse/src/firstrun.ts
+    # numbers every app worked out the same way
     assert a == ["Remy", "Juno"]
     assert firstrun.built_in_suggestions("x", "zh") == ["一一", "叮叮"]
     assert firstrun.hash_code("session-1") == 607795898

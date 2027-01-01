@@ -13,7 +13,6 @@
 #import <UIKit/UIKit.h>
 #import <CoreLocation/CoreLocation.h>
 #import "NativeOffloadUtils.h"
-#include "kernel/native_offload.h"
 #include <unistd.h>
 
 static NSString *const TOOL_NAME = @"apple-photos";
@@ -168,7 +167,7 @@ static BOOL requestPhotosAccess(NSString **outError) {
     if (!granted && outError) {
         *outError = @"Photo library access not granted. "
                      "To grant access, open Settings > Privacy & Security > Photos "
-                     "and enable Minis.";
+                     "and enable Puck.";
     }
     return granted;
 }
@@ -1386,11 +1385,5 @@ static int photos_handler(int argc, char **argv,
 }
 
 void photos_offload_register(void) {
-    int err = native_offload_add_handler("apple-photos", photos_handler);
-    if (err == 0) {
-        noff_ensure_guest_stub("/usr/local/bin/apple-photos");
-        NSLog(@"NativeOffloads: apple-photos handler registered");
-    } else {
-        NSLog(@"NativeOffloads: failed to register apple-photos handler (err=%d)", err);
-    }
+    native_offload_add_handler("apple-photos", photos_handler); // nanoMuse: there is no guest to tell
 }

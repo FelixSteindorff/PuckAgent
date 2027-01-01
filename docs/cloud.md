@@ -73,7 +73,8 @@ chats, memory, feed, goals, routines and face are removed from the phone (with
 sync on, the relay still has the chats for the next sign-in); on, they are put
 aside and come back when the account signs in again. Signing in as another
 account goes through the same sign-out. *Delete the account* removes the account
-at the relay and everything of it on the phone, no question asked; the next
+at the relay and everything of it on the phone; what your own server keeps, chats,
+memory, goals, tasks, files and connections, stays and is deleted in its web app. The next
 sign-in with the same address is a new account that starts empty. A key the
 relay refuses (`401 bad_key`: *Sign out everywhere* from another device, a
 relay reset, a relay bug) is a sign-out nobody on the phone could answer, so
@@ -151,8 +152,8 @@ The relay is the code in [`cloud/`](../cloud/README.md). It stores:
 - since relay 0.19, the **synced conversations** (*Sync conversations between
   my devices*, on by default): the text of the account's chats (each
   conversation's title, kind and which device started it, each message's role,
-  text, time and device, and the names and sizes of attached files, never the
-  files themselves), so every device shows the same ones. Turning the switch
+  text, time and device, the names and sizes of attached files, and the files
+  themselves where the server or the iPhone sent them), so every device shows the same ones. Turning the switch
   off deletes all of it; so does deleting the account. The section
   [Conversation sync](#conversation-sync) below has the shape.
 
@@ -578,7 +579,7 @@ keeps the same conversation ID.
 A conversation is `{cid, kind: main | side, title, device, device_name,
 created_at, updated_at, deleted, seq, title_auto?}` and a message `{mid, cid, seq, device,
 device_name, role: user | assistant, text, truncated, attachments[{name, mime,
-size, sha256?}], created_at, deleted, stays_here?, pictures?}` (`sha256` names the file at `/v1/blobs`;
+size, sha256?}], created_at, deleted, stays_here?, pictures?, reply_to?}` (`sha256` names the file at `/v1/blobs`;
 `stays_here: true`, relay 0.37, marks a message of a conversation that used a tool with
 [`only_when_asked`](configuration.md#only-when-asked): the device that pulls it shows it and
 neither learns from it nor posts it by itself; an older relay drops the field); `cid` and `mid` are opaque IDs the device makes (4–64
@@ -620,6 +621,13 @@ to the `device` named in the request and that device is a computer that offers `
 refusal. At most 50 addresses are kept, and only on `assistant` messages. The runtime itself does not
 believe the field in another device's row either: it goes by what it has seen. An older relay
 drops the field, and an older app does not know it.
+
+<a id="replies"></a>**What a message answers (relay 0.42).** A message of the person's may carry
+`reply_to {kind: message | post, id, by?, title?, text?}`: the `mid` of an earlier message, or the
+`id` of a Feed entry, with who wrote it (`puck` or `user`), its title and the first 300 characters
+of its text as they were then. A device shows that above the message, also where it does not have
+the original. The relay keeps the field on `user` messages only, drops anything else in it and
+removes it with the message. An older relay drops the field; the message arrives without it.
 
 **The thumbs on replies (relay 0.36).** A thumb belongs to the reply, not to the
 device it was set on. `POST /v1/sync/feedback` puts `up`, `down` or `""` (taken
@@ -853,8 +861,8 @@ turns it off, `HUB_FRAME_LIMIT` caps one frame (files and screenshots travel
 inside frames, 16 MB by default).
 
 The apps have no server built in and ask for the address of yours. On a phone it is
-the first thing the start asks for ([android.md](android.md), [ios.md](ios.md)); the desktop reads it from
-the plugin's `config.baseURL` ([desktop.md](desktop.md)) and the web console is
+the first thing the start asks for ([android.md](android.md), [ios.md](ios.md)); the [desktop app](desktop.md) asks for the address of the server with
+the web app and the web console is
 whatever relay serves it at `/app`.
 
 ## Protocol
@@ -886,7 +894,7 @@ PUT  /v1/me/push/phone      Bearer  {token, environment, preview, device, forms?
 POST /v1/me/push/phone/remove  Bearer  {token}                 → the same
 POST /v1/me/push/send       Bearer  {title, body, kind, tag, url, badge, id?, form?, until?} → {sent, phones, error?}; kind: approval, question, background, test; or {kind: "settled", ids, badge?} when questions were answered or ran out
 POST /v1/push/wake          -       {token, environment, kind} → {sent}; only with PUSH_GATEWAY_OPEN=1: another relay wakes a phone, without any text
-GET  /v1/me/connectors      Bearer  ?kind=phone                → {connectors: [{name, note?, label?, url, headers?, shared?, device?}], can_share, share_new}; the MCP servers this device connects to: those a self-hosted relay's operator set up in the CLOUD_CONNECTORS file, by account and device kind, and those the person shared from any device (`shared`). For the same name or address the operator's comes, so a device keeps its own key
+GET  /v1/me/connectors      Bearer  ?kind=phone (iPhone apps before 1.2.0) → {connectors: [{name, note?, label?, url, headers?, shared?, device?}], can_share, share_new}; the MCP servers this device connects to: those a self-hosted relay's operator set up in the CLOUD_CONNECTORS file, by account and device kind, and those the person shared from any device (`shared`). For the same name or address the operator's comes, so a device keeps its own key
 PUT  /v1/me/connectors/{name}  Bearer  {url, headers?, label?, note?} → {ok}; shares one HTTP server with every device of the account, encrypted at rest like provider keys; 400 bad_name, bad_url, url_userinfo, local_url, bad_headers; 409 connector_limit (32)
 DELETE /v1/me/connectors/{name}  Bearer                      → {deleted}; the devices that got it from here drop it. Either change sends the Hub frame `{"type": "connectors", "device"}` to the other devices
 DELETE /v1/me/docs/{name}   Bearer                            → {deleted}
@@ -901,7 +909,7 @@ POST /v1/me/avatar           Bearer  {op, ...}                 → one step and 
 GET  /v1/me/avatar/{session}/{index}  Bearer                   → one of the pictures to choose from, passed through and not kept here; 410 for one that is gone
 GET  /v1/me/watches          Bearer                            → {enabled, revision, watches: [{id, kind, target, label, status, origin, last_checked, unavailable}]}; the public sources the runtime follows (relay 0.40); 404 `too_old` with an older server
 POST /v1/me/watches          Bearer  {op, ...}                 → one change and the list afterwards; `op` is `edit` (with the `revision` that was seen; `error` says why it was refused) or `take_over` with `watches`, the list a phone kept itself, answered by `results`: `taken`, `known`, `full` or `invalid` for each
-GET  /v1/me/rooms            Bearer                            → {stamp, tasks{waiting[], running[], planned[], done[]}, ideas{source, busy, ideas[], answered[]}, triggers{items[], available}, posts[], feed, vault_waits?}; what the runtime works on, proposes and keeps, the same on every device
+GET  /v1/me/rooms            Bearer                            → {stamp, tasks{waiting[], running[], planned[], done[]}, ideas{source, busy, ideas[], answered[]}, triggers{items[], available}, posts[], feed, firstrun, vault_waits?}; what the runtime works on, proposes and keeps, the same on every device
 GET  /v1/me/files            Bearer                            → {files: [{path, name, size, modified, kind, starred, thread, thread_title, chat}]}; what the runtime made, and what is starred; never the browser's profile
 GET  /v1/me/files/{path}     Bearer                            → the file's bytes; 410 for one that is gone, hidden or in the browser's profile
 GET  /v1/me/providers       Bearer  ?since_rev=0              → {enabled, rev, count, keeps_keys, providers: [{id, rev, updated_at, device, deleted, provider?, label?, protocol?, base_url?, append_v1?, api_key?, models?, custom_models?, capabilities?, custom_user_agent?, azure_mode?, enabled?}]}
@@ -928,12 +936,16 @@ yes holds for, `task` or `once`, `whole` has a mail with every word, and `timeou
 carries it as `notify_mail_text`, false until somebody turns it on),
 `voice_keep_set {days}` (how long recordings of voice messages stay: 0, 7, 30, 365 or -1 for always; the plan
 carries `voice {listen, speak, keep_days, kept, would_go}`, where `would_go` says how many each choice deletes at once),
-`proposal_decide {id, approved}`, `task_stop {thread}`,
+`proposal_decide {id, approved}`, `task_stop {thread, at?}` (`at` as the row in `tasks.running` has it: only that run ends, and a 410 with
+`reason: "over"` says that it is over already; without it, what runs in the chat is stopped and what waits there is dropped),
 `idea_accept {id, idea?, language?}` (answers with `chat:<thread>`, `routine:<id>` or `goal:<id>`),
 `idea_dismiss {id, idea?}`, `idea_refresh`, `trigger_new`, `trigger_change`, `trigger_delete`,
 `trigger_run`, `file_star {path, on}`, `post_save {id?, title, body, area, ts, on}`, `feed_look` (look for
 new finds now), `feed_wishes {text, before}` (what the Feed is about, at most 2000 characters; `before` is the
-text the device showed, and a 400 says that it was changed meanwhile) and `proactivity_set {level}` (`off`, `low`, `default` or `high`). `feed` in `/v1/me/rooms` is
+text the device showed, and a 400 says that it was changed meanwhile) and `proactivity_set {level}` (`off`, `low`, `default` or `high`),
+`firstrun_start {lang}` (*Start* in the setup of a phone) and `firstrun_pick {name}` (a name for the agent was picked; 410 when none is
+being chosen). `firstrun {phase, opening, chips}` in `/v1/me/rooms` says where the first conversation stands
+([app.md](app.md)); an older runtime leaves it out, and the phone then shows no opening. `feed` in `/v1/me/rooms` is
 the `discovery` of `GET /api/feed/posts` ([app.md](app.md#feed-discovery)) with that text as `wishes`; an older runtime leaves either out. A routine carries a short `title`
 beside its `text`; `routine_new` and `routine_change` take one, and an empty one goes back to the
 name from the text. A routine that runs when something happens is a `trigger`: its row in `/v1/me/rooms`
@@ -964,7 +976,7 @@ model defaults. This also applies when a screen-operation request switches from 
 chat model to the screen model. Smaller budgets remain unchanged; an omitted budget
 or an unknown model capacity does not acquire a new default.
 
-Android and the packaged desktop app use these values when a model's capacity field is blank. A manual
+Android uses these values when a model's capacity field is blank. A manual
 model override wins; group context limits still apply. Refresh updates inherited values
 without another sign-in and preserves manual overrides. An older relay without these
 fields retains the client's existing fallback. Context capacity is not accumulated

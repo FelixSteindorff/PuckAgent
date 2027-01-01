@@ -33,12 +33,12 @@ enum FontScaleLevel: Int, CaseIterable, Identifiable, Comparable {
 
     var label: String {
         switch self {
-        case .xSmall:     return "XS"
-        case .small:      return "Small"
-        case .default:    return "Default"
-        case .medium:     return "Medium"
-        case .large:      return "Large"
-        case .extraLarge: return "Extra Large"
+        case .xSmall:     return AppLocalized("Extra small") // nanoMuse:
+        case .small:      return AppLocalized("Small") // nanoMuse:
+        case .default:    return AppLocalized("Default") // nanoMuse:
+        case .medium:     return AppLocalized("Medium") // nanoMuse:
+        case .large:      return AppLocalized("Large") // nanoMuse:
+        case .extraLarge: return AppLocalized("Extra large") // nanoMuse:
         }
     }
 
@@ -130,11 +130,6 @@ final class FontSettings: ObservableObject {
         size * messageBaseScale.multiplier
     }
 
-    /// Scale a font size by the app-base multiplier.
-    func scaledApp(_ size: CGFloat) -> CGFloat {
-        size * appBaseScale.multiplier
-    }
-
     // MARK: - Init
 
     private init() {
@@ -198,19 +193,3 @@ final class FontSettings: ObservableObject {
 
 // MARK: - View extension for app-wide font scaling
 
-/// Applies app-base font scaling via `dynamicTypeSize`.
-/// Use on sheet content and any view that doesn't inherit the root environment.
-private struct AppFontScaleModifier: ViewModifier {
-    @ObservedObject private var fontSettings = FontSettings.shared
-
-    func body(content: Content) -> some View {
-        content.dynamicTypeSize(fontSettings.appBaseScale.dynamicTypeSize)
-    }
-}
-
-extension View {
-    /// Applies the user's App Base font scale to this view hierarchy.
-    func appFontScale() -> some View {
-        modifier(AppFontScaleModifier())
-    }
-}

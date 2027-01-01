@@ -702,7 +702,7 @@ class ModelsPage:
                 source = ""  # it does that anyway, as the file has it
             told = task in SPEECH and source == before  # said when it was chosen
             asks = task == "recall" or (task in SPEECH and not told)
-            if asks and place(address) == "internet" and not body.get("consent"):
+            if asks and place(address) == "internet" and body.get("consent") is not True:
                 raise Refused("consent", row["label"])
         elif source == OFF and task != "recall":
             raise Refused("no_provider")
@@ -712,7 +712,7 @@ class ModelsPage:
             address = spare.address
         elif not source and task == "recall":
             chat = self.settings.llm.address
-            if chat and place(chat) == "internet" and not body.get("consent"):
+            if chat and place(chat) == "internet" and body.get("consent") is not True:
                 raise Refused("consent", self._label(self.settings.llm))
 
         async def change() -> None:

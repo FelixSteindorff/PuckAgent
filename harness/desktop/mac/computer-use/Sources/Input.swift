@@ -1,5 +1,5 @@
 // The hands: CGEvent mouse and keyboard events posted at the HID level, in the operator's
-// vocabulary (src/operator.ts). Coordinates are points of the main display, top-left origin —
+// vocabulary (nanomuse/computer/operator.py). Coordinates are points of the main display, top-left origin —
 // what CGEvent wants and what the operator's screen space is on a Mac.
 
 import AppKit

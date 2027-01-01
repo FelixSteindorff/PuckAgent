@@ -5,8 +5,8 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * The services Settings → Connectors offers — the same list the desktop keeps in
- * `harness/dsh-nanomuse/src/connectors-catalogue.ts`, written to `assets/nanomuse/connectors.json`
+ * The services Settings → Connectors offers — the list in
+ * `scripts/connectors-catalogue.ts`, written to `assets/nanomuse/connectors.json`
  * by `scripts/connectors-json.mjs`. Each entry is a remote MCP server and how it lets a client in:
  * the MCP authorization flow (discovery, dynamic client registration, PKCE), a key the person
  * pastes, nothing at all, or "probe first".

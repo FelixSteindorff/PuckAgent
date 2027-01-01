@@ -3,13 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { staleInstance } from "../out/glow.js";
 import { otherInstalled, readRelease, releaseId, releaseLabel } from "../out/installed.js";
 
 function put(root, name, release) {
   mkdirSync(join(root, name, "resources"), { recursive: true });
   if (release) writeFileSync(join(root, name, "resources", "version.json"), JSON.stringify(release));
-  return join(root, name, "nanomuse-desktop");
+  return join(root, name, "puck-app");
 }
 
 test("a newer Puck next to the running one is noticed, and it is the one to start", { skip: process.platform === "win32" }, () => {
@@ -49,11 +48,6 @@ test("a package that replaced the files of the running app is noticed too", () =
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test("the same version with another build is another Puck for the running one", () => {
-  assert.equal(staleInstance("1.1.0+18", { version: "1.1.0+19" }), true);
-  assert.equal(staleInstance("1.1.0+18", { version: "1.1.0+18" }), false);
 });
 
 test("a preview carries its commit, so two states with one build number are told apart", () => {

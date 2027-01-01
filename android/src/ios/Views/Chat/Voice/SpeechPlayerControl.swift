@@ -322,7 +322,7 @@ struct SpeechPlayerControl: View {
         }
         .sheet(isPresented: $showModelSelector, onDismiss: { refreshModelLabel(); bumpIdle() }) {
             NavigationStack {
-                UnifiedModelPicker(config: .voiceOutput())
+                PuckVoicePicker(direction: .output)
             }
         }
     }

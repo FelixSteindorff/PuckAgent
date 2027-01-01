@@ -214,7 +214,7 @@ instead of relying on Windows to rename it. Other platforms retain their own fil
 
 With `language = "auto"` the system prompt names the reply language and tells the model to answer in it: the language of the client's screens when the client sends one with the message (the web console does, as `language` on `POST /api/threads/{id}/send`; a `task` over the hub may), else the language of the latest user message, detected by script and named in the note that goes along with it. A generic "reply in the user's language" instruction turned out to be unreliable with some models; naming it works. A fixed `language` wins over both.
 
-`max_context_images` is for the hands. A run on a screen appends a screenshot per step and the whole conversation goes up again on every step, so a dozen full-size pictures had passed the relay's body limit (413 `too_large`, 0.1.37). Only the newest four travel now, each downscaled to at most two megapixels; the older ones are replaced by a one-line note so the model still knows a screenshot was there. The desktop app's harness counts bytes rather than pictures (its adapter takes no count): the base64 of a request's pictures is held to 2 MiB, about the newest four to eight screenshots, the older ones replaced by a line the same way.
+`max_context_images` is for the hands. A run on a screen appends a screenshot per step and the whole conversation goes up again on every step, so a dozen full-size pictures had passed the relay's body limit (413 `too_large`, 0.1.37). Only the newest four travel now, each downscaled to at most two megapixels; the older ones are replaced by a one-line note so the model still knows a screenshot was there.
 
 `max_context_messages` is the most of the history that goes along with a request. Up to it nothing is left out. Beyond it the beginning moves on by a quarter, from 80 messages to about 60, and stays there until 80 are full again, so that a provider can keep using what it has read. It begins with a message of the person's if one is near; otherwise, as in a long turn, with a complete tool exchange, which can take the count a little over the limit. `max_context_tokens` takes precedence when it is set: tool results are shortened first, then the beginning moves on in large steps as well. The person's requests for the current turn and the one before it stay in view even when they fall outside the window, so a long turn does not forget what it was asked and "carry on" after one still means something, and the wrap-up at `max_steps` still sees the turn's work. Stored conversation history is unchanged.
 
@@ -228,6 +228,15 @@ side_chats = true   # Set to false to sync only the main chat.
 ```
 
 The account-wide sync switch is in *Data controls → Sync*. With sync on, this device includes side chats by default. A choice saved in *Also sync side chats* takes precedence over this file and is kept in `sync.json`. [every-device.md](every-device.md#the-same-conversations-everywhere) has the whole picture.
+
+## `[feed]`
+
+```toml
+[feed]
+round_tokens = 100000   # input tokens one look for new finds may use; 0: no limit
+```
+
+Counted is what the provider reports as input, the cached part included. Each step sends everything read so far again, so the number grows faster than the text. A round that has reached the limit may only write what it has, in two more steps at most; these and the step that crosses the limit come on top. [app.md](app.md#feed-discovery) says what a round does.
 
 ## `[cloud]` and `[hub]`
 
@@ -502,7 +511,7 @@ Logins made in Chromium live in `<workspace>/browser-profile/` (on the server fr
 ```toml
 [hands]
 enabled         = false    # the switch is Devices → Hands on this computer in the app
-backend         = "auto"   # auto | desktop | pyautogui | xdotool (X11); desktop: the desktop app's own hands (auto takes them when the app set NANOMUSE_OPERATOR_URL)
+backend         = "auto"   # auto | desktop | pyautogui | xdotool (X11); desktop: an operator beside the runtime (auto takes it when NANOMUSE_OPERATOR_URL is set)
 mode            = "auto"   # auto | screen | window; window: one app's window on macOS, events to its process, your mouse untouched; auto = window on macOS once an app is named
 coords          = "pixels" # pixels | norm1000; what the model's x, y mean: pixels of the picture it was shown (default), or a 0–1000 grid over it
 max_image_width = 1600
@@ -567,7 +576,7 @@ reads_private_data = false
 only_when_asked    = true         # only in a run you started yourself in the chat
 ```
 
-`public_source = true` says that what a tool returns is public: news, a search, a catalogue. After private data was read, an address from its result can then be opened with `web_fetch` ([seen addresses](sentinel.md#seen-addresses)). Set it only for tools that do nothing but read public content, never for one that stores what the agent gives it. The Feed [begins its look for new finds](app.md#feed-discovery) with these tools; every other tool that only reads counts as private there and closes the web for the rest of the round. Tools with `risk = "sensitive"` are not used. It is off unless set, for the server or for one tool, and `reads_private_data` wins over it.
+`public_source = true` says that what a tool returns is public: news, a search, a catalogue. After private data was read, an address from its result can then be opened with `web_fetch` ([seen addresses](sentinel.md#seen-addresses)). Set it only for tools that do nothing but read public content, never for one that stores what the agent gives it. The Feed [begins its look for new finds](app.md#feed-discovery) with these tools; every other tool that only reads counts as private there, and except at the level *Independent* it closes the web for the rest of the round. Tools with `risk = "sensitive"` are not used. It is off unless set, for the server or for one tool, and `reads_private_data` wins over it.
 
 <a id="only-when-asked"></a>
 
@@ -579,7 +588,7 @@ only_when_asked    = true         # only in a run you started yourself in the ch
 - When the agent wants to remember something from that conversation, to save a skill, a goal, a routine, a contact or a post, to write to a connected service, or to hand work to another device or a coding agent, you are asked each time a task does so, at every level.
 - It includes `reads_private_data` and switches `public_source` off. The server is not shared with your other devices, and with the setting on the whole server its resources are not offered for the Feed's reviews.
 
-The chat itself is kept and synced like any other. Files the agent writes into the workspace and commands it runs are not covered by the question above; the rules for private data hold for them ([taint tracking](sentinel.md#taint-tracking)). A phone or desktop app that works without your server does not know the mark. In `nanomuse chat` in the terminal there is no pause: the part lasts until `/reset`.
+The chat itself is kept and synced like any other. Files the agent writes into the workspace and commands it runs are not covered by the question above; the rules for private data hold for them ([taint tracking](sentinel.md#taint-tracking)). A phone app that works without your server does not know the mark. In `nanomuse chat` in the terminal there is no pause: the part lasts until `/reset`.
 
 `egress` left out is read from the address: a `url` on another host sends every argument of a call there, so it counts as egress to that host (taint tracking asks before a call that follows private data, unless the host is on `egress_allowlist`); a `command` or a loopback address does not. Set `egress` to say otherwise. The approval card and the audit log name the tool and the shape of its arguments (a string's length, a list's length, an object's keys), never their values.
 
@@ -617,9 +626,7 @@ the version under *Settings → About* with a link to the release page; nothing 
 nothing about the install is sent beyond the runtime's version in the request's `User-Agent`. `NANOMUSE_NO_UPDATE_CHECK=1` turns it off too, and a hosted
 web session (a runtime started with `NANOMUSE_CLOUD_KEY`) never checks; its operator updates it.
 
-These settings apply to the Python runtime. The Windows desktop shell checks separately
-after startup and every six hours. Its saved automatic download switch is on by default,
-but metered or unknown networks wait for a manual download. See [desktop.md](desktop.md#updating-on-windows).
+These settings apply to the Python runtime.
 
 ## Where things live
 

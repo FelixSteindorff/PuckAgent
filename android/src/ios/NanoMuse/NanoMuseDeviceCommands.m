@@ -3,15 +3,11 @@
 //  nanoMuse
 //
 //  The phone's own commands for the account's server (NanoMuseDeviceTools.swift). Each of them
-//  registers a handler with the Linux system by name; NativeOffloadUtils.h sends that call here
-//  first, so the handlers are known to the app as well and can be called without a guest process.
+//  registers a handler by its name, as upstream's do with the Linux system.
 //
 
-#include "kernel/native_offload.h"
 #import "NativeOffloadUtils.h"
-#undef native_offload_add_handler // the real one, for this file only
 #import "NanoMuseDeviceCommands.h"
-#include <os/lock.h>
 #include <unistd.h>
 
 void calendar_offload_register(void);
@@ -27,24 +23,17 @@ void homekit_offload_register(void);
 void notification_offload_register(void);
 void reminders_offload_register(void);
 
-static os_unfair_lock tableLock = OS_UNFAIR_LOCK_INIT;
 static NSMutableDictionary<NSString *, NSValue *> *table;
-/// Set on the thread that only collects: the Linux system may not be there, and must not be started.
-static _Thread_local BOOL collecting = NO;
 
-int nm_offload_add_handler(const char *name, native_handler_func handler) {
-    os_unfair_lock_lock(&tableLock);
-    if (!table) table = [NSMutableDictionary dictionary];
+int native_offload_add_handler(const char *name, native_handler_func handler) {
     table[@(name)] = [NSValue valueWithPointer:(const void *)handler];
-    os_unfair_lock_unlock(&tableLock);
-    // Not zero: the caller then leaves the guest's file system alone.
-    return collecting ? -1 : native_offload_add_handler(name, handler);
+    return 0;
 }
 
 static native_handler_func handler_for(NSString *command) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        collecting = YES;
+        table = [NSMutableDictionary dictionary];
         calendar_offload_register();
         location_offload_register();
         weather_offload_register();
@@ -57,12 +46,8 @@ static native_handler_func handler_for(NSString *command) {
         homekit_offload_register();
         notification_offload_register();
         reminders_offload_register();
-        collecting = NO;
     });
-    os_unfair_lock_lock(&tableLock);
-    NSValue *value = table[command];
-    os_unfair_lock_unlock(&tableLock);
-    return (native_handler_func)value.pointerValue;
+    return (native_handler_func)table[command].pointerValue;
 }
 
 BOOL nanomuse_device_tool_known(NSString *command) {

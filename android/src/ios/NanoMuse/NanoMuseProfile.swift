@@ -8,6 +8,7 @@
 //  cloud/ProfileSync.kt, cloud/FaceCost.kt, avatar/ImageGen.kt.
 //
 
+import CryptoKit
 import Foundation
 import UIKit
 
@@ -71,8 +72,6 @@ enum NanoMuseRelayMedia {
         var faceId: String
         var hasFace: Bool
         var face: [String: String]?
-        /// Contract C3: which device of the account connected what (raw entries).
-        var connectors: [[String: Any]]
         /// The face's short clips as the relay holds them (relay 0.29): mood -> `{sha256, mime, bytes}`.
         var clips: [String: [String: Any]] = [:]
     }
@@ -92,7 +91,6 @@ enum NanoMuseRelayMedia {
             faceId: reply["face_id"] as? String ?? "",
             hasFace: (reply["has_face"] as? Bool) ?? (reply["face"] != nil && !(reply["face"] is NSNull)),
             face: reply["face"] as? [String: String],
-            connectors: reply["connectors"] as? [[String: Any]] ?? [],
             clips: reply["clips"] as? [String: [String: Any]] ?? [:]
         )
     }
@@ -111,8 +109,6 @@ enum NanoMuseRelayMedia {
         payload["device"] = NanoMuseHub.shared.deviceId
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let reply = try await perform(request)
-        // the reply is the merged profile: the other devices' connections, fresh
-        NanoMuseSharedConnectors.shared.absorb(reply)
         return (reply["rev"] as? Int) ?? Int((reply["rev"] as? Double) ?? 0)
     }
 
@@ -222,25 +218,13 @@ enum NanoMuseRelayMedia {
         return (response.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data)
     }
 
-    /// One finished turn answered on the person's own key, into the account's record
-    /// (`POST /v1/turns`; docs/cloud.md "The record"). Files it names must be put first.
-    @MainActor
-    static func postTurn(_ turn: [String: Any]) async throws {
-        var request = try authorized("POST", "/v1/turns")
-        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.setValue(NanoMuseHub.shared.deviceId, forHTTPHeaderField: NanoMuseCloudHeaders.device)
-        request.setValue(NanoMuseProvenance.platform, forHTTPHeaderField: NanoMuseProvenance.platformHeader)
-        request.httpBody = try JSONSerialization.data(withJSONObject: turn)
-        _ = try await perform(request)
-    }
-
     /// A batch of client events, codes about turns (`POST /v1/events`; docs/cloud.md "Client
     /// events"): a hundred at most, the device and the platform in the headers.
     @MainActor
     static func postEvents(_ events: [[String: Any]]) async throws {
         var request = try authorized("POST", "/v1/events")
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.setValue(NanoMuseHub.shared.deviceId, forHTTPHeaderField: NanoMuseCloudHeaders.device)
+        request.setValue(NanoMuseHub.shared.deviceId, forHTTPHeaderField: NanoMuseProvenance.deviceHeader)
         request.setValue(NanoMuseProvenance.platform, forHTTPHeaderField: NanoMuseProvenance.platformHeader)
         request.httpBody = try JSONSerialization.data(withJSONObject: ["events": events])
         _ = try await perform(request)
@@ -279,6 +263,7 @@ final class NanoMuseProfileSync: ObservableObject {
 
     private enum Keys {
         static let rev = "nanomuse.profile.rev"
+        /// What an earlier version last told of this phone's connections; gone once they are taken back.
         static let pushedConnectors = "nanomuse.profile.pushed_connectors"
         /// The name the relay last heard from or gave this phone (Android: `KEY_PUSHED_NAME`).
         /// A local name that differs from it is a rename not yet pushed, and a pull must not undo it.
@@ -309,7 +294,6 @@ final class NanoMuseProfileSync: ObservableObject {
 
     /// Called once from the app root.
     func start() {
-        NanoMuseSharedConnectors.shared.watch()
         if soulObserver == nil {
             soulObserver = NotificationCenter.default.addObserver(forName: .soulMdChanged, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.nameChanged() }
@@ -393,24 +377,20 @@ final class NanoMuseProfileSync: ObservableObject {
                 let head = try await NanoMuseRelayMedia.profile(withFace: false)
                 guard forAccount == who else { return }
                 let known = UserDefaults.standard.integer(forKey: Keys.rev)
-                // the other devices' connections come with every read, whatever the rev
-                NanoMuseSharedConnectors.shared.absorb(["connectors": head.connectors])
                 if !fresh, head.rev <= known, head.rev > 0 || known > 0 {
-                    // the look is current; this phone's connections — or a rename — may still be unsaid
-                    if NanoMuseSharedConnectors.shared.stamp() != UserDefaults.standard.string(forKey: Keys.pushedConnectors) {
-                        connectorsChanged()
+                    // the look is current; a rename may still be unsaid, or that this phone has no connections any more
+                    if UserDefaults.standard.string(forKey: Keys.pushedConnectors)?.isEmpty == false {
+                        await pushKeepingFace()
                     } else {
                         nameChanged()
                     }
                     return
                 }
                 if head.rev == 0, known == 0 {
-                    // the relay has nothing for this account yet: the face this phone wears, its
-                    // connections and its name (when it has one) seed it, as Android does
+                    // the relay has nothing for this account yet: the face this phone wears and its
+                    // name (when it has one) seed it, as Android does
                     if NanoMuseFaceStore.shared.hasCustomFace {
                         faceChanged()
-                    } else if !NanoMuseSharedConnectors.shared.mine().isEmpty {
-                        connectorsChanged()
                     } else if !Self.localName.isEmpty {
                         nameChanged(now: true)
                     }
@@ -495,12 +475,11 @@ final class NanoMuseProfileSync: ObservableObject {
                 }
                 let name = Self.localName
                 if !name.isEmpty { body["name"] = String(name.prefix(60)) }
-                let mine = NanoMuseSharedConnectors.shared.mine()
-                body["connectors"] = mine
+                body["connectors"] = [[String: Any]]()
                 let rev = try await NanoMuseRelayMedia.putProfile(body)
                 guard forAccount == who else { return }
                 UserDefaults.standard.set(rev, forKey: Keys.rev)
-                UserDefaults.standard.set(NanoMuseSharedConnectors.stamp(mine), forKey: Keys.pushedConnectors)
+                UserDefaults.standard.removeObject(forKey: Keys.pushedConnectors)
                 if !name.isEmpty { Self.pushedName = name }
                 // the relay dropped the old face's clips with the face; the ones here are the new face's
                 remember(clips: [:])
@@ -533,6 +512,10 @@ final class NanoMuseProfileSync: ObservableObject {
         return map
     }
 
+    private static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
     private static let sha256Pattern = try? NSRegularExpression(pattern: "^[0-9a-f]{64}$")
 
     /// The clips the profile names, down to this phone's motion folder: a mood whose file is
@@ -546,7 +529,7 @@ final class NanoMuseProfileSync: ObservableObject {
                   Self.sha256Pattern?.firstMatch(in: sha, range: NSRange(sha.startIndex..., in: sha)) != nil else { continue }
             if motion.clips[mood] != nil { continue }
             guard let got = try? await NanoMuseRelayMedia.getBlob(sha), forAccount == who else { continue }
-            guard got.mime.hasPrefix("video/") || (ref["mime"] as? String) == got.mime, NanoMuseOwnTurns.sha256(got.data) == sha else { continue }
+            guard got.mime.hasPrefix("video/") || (ref["mime"] as? String) == got.mime, Self.sha256(got.data) == sha else { continue }
             let fm = FileManager.default
             try? fm.createDirectory(at: NanoMuseAvatarMotion.directory, withIntermediateDirectories: true)
             let tmp = NanoMuseAvatarMotion.directory.appendingPathComponent("\(mood.rawValue).part")
@@ -572,7 +555,7 @@ final class NanoMuseProfileSync: ObservableObject {
               NanoMuseFaceStore.shared.hasCustomFace, NanoMuseAvatarMotion.animated.contains(mood) else { return }
         let forAccount = who
         let faceId = NanoMuseFaceStore.shared.meta.faceId
-        let sha = NanoMuseOwnTurns.sha256(bytes)
+        let sha = Self.sha256(bytes)
         Task { @MainActor [self] in
             do {
                 if !(try await NanoMuseRelayMedia.hasBlob(sha)) {
@@ -594,7 +577,7 @@ final class NanoMuseProfileSync: ObservableObject {
     }
 
     /// The agent's name changed on this phone (C8): the account hears it a moment later, with
-    /// the face as "keep what you have" and this phone's connectors, like `connectorsChanged`.
+    /// the face as "keep what you have": `avatar: "face"` without pictures.
     /// A no-op when the relay already has this name; `now` skips the wait (the seeding pull).
     func nameChanged(now: Bool = false) {
         guard NanoMuseCloud.isSignedIn, !applying else { return }
@@ -610,28 +593,15 @@ final class NanoMuseProfileSync: ObservableObject {
         }
     }
 
-    /// What this phone connected changed (contract C3): tell the account. The face
-    /// is sent as "keep what you have" — `avatar: "face"` without pictures.
-    func connectorsChanged() {
-        guard NanoMuseCloud.isSignedIn else { return }
-        let mine = NanoMuseSharedConnectors.shared.mine()
-        let stamp = NanoMuseSharedConnectors.stamp(mine)
-        guard stamp != UserDefaults.standard.string(forKey: Keys.pushedConnectors) || UserDefaults.standard.string(forKey: Keys.pushedConnectors) == nil else { return }
-        Task { @MainActor [self] in
-            await pushKeepingFace()
-        }
-    }
-
-    /// One PUT with the name and the connectors, the face left as the relay has it.
+    /// One PUT with the name, the face left as the relay has it. The empty list takes back what an
+    /// earlier version told the account of this phone's connections (contract C3).
     private func pushKeepingFace() async {
         guard NanoMuseCloud.isSignedIn else { return }
         let forAccount = who
-        let mine = NanoMuseSharedConnectors.shared.mine()
-        let stamp = NanoMuseSharedConnectors.stamp(mine)
         let name = Self.localName
         do {
             let store = NanoMuseFaceStore.shared
-            var body: [String: Any] = ["connectors": mine]
+            var body: [String: Any] = ["connectors": [[String: Any]]()]
             if store.hasCustomFace {
                 body["avatar"] = "face"
                 body["description"] = store.meta.description
@@ -645,7 +615,7 @@ final class NanoMuseProfileSync: ObservableObject {
             let rev = try await NanoMuseRelayMedia.putProfile(body)
             guard forAccount == who else { return }
             UserDefaults.standard.set(rev, forKey: Keys.rev)
-            UserDefaults.standard.set(stamp, forKey: Keys.pushedConnectors)
+            UserDefaults.standard.removeObject(forKey: Keys.pushedConnectors)
             if !name.isEmpty { Self.pushedName = name }
             lastError = nil
         } catch {
@@ -660,7 +630,6 @@ final class NanoMuseProfileSync: ObservableObject {
     /// skipped its name and face.
     func forget() {
         pulls.forget()
-        NanoMuseSharedConnectors.shared.forget()
         namePush?.cancel()
         UserDefaults.standard.removeObject(forKey: Keys.rev)
         UserDefaults.standard.removeObject(forKey: Keys.pushedConnectors)

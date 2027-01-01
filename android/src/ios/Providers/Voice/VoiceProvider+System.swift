@@ -8,7 +8,7 @@ import AVFoundation
 // offline with no API key. Exposed through the provider system as a built-in
 // fallback so voice input/output is always available.
 
-final class SystemVoiceProvider: NSObject, VoiceInputCapable, VoiceOutputCapable {
+final class SystemVoiceProvider: NSObject {
 
     static let builtinProviderId = "__builtin_system_speech__"
     static let shared = SystemVoiceProvider()
@@ -48,7 +48,6 @@ final class SystemVoiceProvider: NSObject, VoiceInputCapable, VoiceOutputCapable
     }
 
     var supportsVoiceInput: Bool  { SFSpeechRecognizer.authorizationStatus() == .authorized }
-    var supportsVoiceOutput: Bool { true }
 
     // MARK: - Speech recognition authorization
 
@@ -441,4 +440,3 @@ private extension Data {
         Swift.withUnsafeBytes(of: &v) { append(contentsOf: $0) }
     }
 }
-

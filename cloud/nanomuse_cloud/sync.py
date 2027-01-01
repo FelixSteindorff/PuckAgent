@@ -57,6 +57,9 @@ A reply or a Feed entry may carry `pictures` (0.41): the addresses in its text t
 load by itself. Only the account's own runtime knows which came from the person or a public page
 and not from the model, so the list is taken from that device alone (`is_server`) and left out
 of anybody else's rows.
+
+A message of the person's may say `reply_to` (0.42): which message or Feed entry it answers, with
+the beginning of its text as it was then, so that a device without the original can show it.
 """
 
 from __future__ import annotations
@@ -98,6 +101,9 @@ MAX_TAIL = 500
 WORKING_TTL_S = 10 * 60
 _ID = re.compile(r"^[a-z0-9][a-z0-9._:-]{3,63}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+REPLY_KINDS = ("message", "post")
+MAX_REPLY_TEXT = 300
+_REPLY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
 _WEB_ADDRESS = re.compile(r"https?://[^\s<>\"\\]{1,3990}")
 
 
@@ -179,6 +185,23 @@ def _pictures(r: sqlite3.Row) -> dict:
     return {"pictures": found} if found and isinstance(found, list) else {}
 
 
+def clean_reply(value: object) -> str:
+    """What a message answers (0.42), as JSON; "" for none or for something else."""
+    if not isinstance(value, dict) or value.get("kind") not in REPLY_KINDS:
+        return ""
+    found = value.get("id")
+    if not isinstance(found, str) or not _REPLY_ID.fullmatch(found):
+        return ""
+    out = {"kind": value["kind"], "id": found}
+    if value.get("by") in ("puck", "user"):
+        out["by"] = value["by"]
+    for name in ("title", "text"):
+        words = value.get(name)
+        if isinstance(words, str) and words.strip():
+            out[name] = words.strip()[:MAX_REPLY_TEXT]
+    return json.dumps(out, ensure_ascii=False)
+
+
 def _ts(value: object, default: int, ceiling: int | None = None) -> int:
     """A Unix time in seconds from what a device sent: milliseconds are divided down, anything
     unreadable, non-positive or more than a week past `ceiling` (the relay's clock; `default`
@@ -228,6 +251,7 @@ def _message_row(r: sqlite3.Row, names: dict[str, str]) -> dict:
         "deleted": bool(r["deleted"]),
         **({"stays_here": True} if r["stays_here"] else {}),
         **_pictures(r),
+        **({"reply_to": json.loads(r["reply_to"])} if r["reply_to"] else {}),
     }
 
 
@@ -716,7 +740,7 @@ class SyncStore:
                     if deleted and not row["deleted"]:
                         seq = self._next_seq(c, account_id)
                         c.execute(
-                            "UPDATE sync_messages SET deleted=1, deleted_at=?, text='', truncated=0, attachments='[]', pictures='[]', "
+                            "UPDATE sync_messages SET deleted=1, deleted_at=?, text='', truncated=0, attachments='[]', pictures='[]', reply_to='', "
                             "feedback='', feedback_reason='', feedback_at=0, feedback_seq=0, recording_seq=0, seq=? WHERE account_id=? AND mid=?",
                             (t, seq, account_id, mid),
                         )
@@ -737,8 +761,8 @@ class SyncStore:
                 clean = [] if deleted else clean_attachments(msg.get("attachments"), allowed_shas=allowed_shas)
                 seq = self._next_seq(c, account_id)
                 c.execute(
-                    "INSERT INTO sync_messages(account_id, mid, cid, seq, device, role, text, truncated, attachments, created_at, deleted, deleted_at, stays_here, pictures) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO sync_messages(account_id, mid, cid, seq, device, role, text, truncated, attachments, created_at, deleted, deleted_at, stays_here, pictures, reply_to) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         account_id,
                         mid,
@@ -754,6 +778,7 @@ class SyncStore:
                         t if deleted else None,
                         1 if msg.get("stays_here") and not deleted else 0,
                         json.dumps(clean_pictures(msg.get("pictures")) if server and role == "assistant" and not deleted else []),
+                        clean_reply(msg.get("reply_to")) if role == "user" and not deleted else "",
                     ),
                 )
                 for att in clean:

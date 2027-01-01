@@ -339,7 +339,6 @@ struct NanoMuseChatHooks: ViewModifier {
     /// `vm.isProcessing`, passed as a value so a change re-runs this body and `onChange` sees it.
     let processing: Bool
     let composer: NanoMuseComposerWatch
-    let readOnly: Bool
     let perform: (NanoMuseChatAction) -> Void
     /// The composer's voice panel model, and the chat's switch into voice mode (the mic
     /// button's path), for a voice prompt the Action Button asked for.
@@ -353,17 +352,16 @@ struct NanoMuseChatHooks: ViewModifier {
                 perform(action)
             }
             .onReceive(NanoMuseVoicePrompt.shared.$pending) { _ in
-                // A request for this chat, or for the chat that is open when the Muse shell is
-                // off (with it on, the shell aims the request at the main chat first). A chat
+                // A request for this chat; the shell aims one without a name at the main chat. A chat
                 // that cannot be typed in cannot be spoken to either; the press is dropped.
-                let mine = NanoMuseVoicePrompt.shared.take(for: vm.nmSessionKey, unaddressed: !NanoMuseShellPrefs.shell)
-                guard mine, !readOnly else { return }
+                let mine = NanoMuseVoicePrompt.shared.take(for: vm.nmSessionKey)
+                guard mine else { return }
                 NanoMuseVoicePrompt.listen(with: voice, enterVoice: enterVoice)
             }
             .nmOnChange(of: processing) { running in
                 // a message went out (any path: the pill, a card's pick, a flow) or a turn ended —
                 // the composer must be there a second later
-                if !readOnly { composer.expect(running ? "a message went out" : "the turn ended") }
+                composer.expect(running ? "a message went out" : "the turn ended")
             }
             .onReceive(NanoMusePresence.shared.$revision) { _ in vm.nmApplyPresence() }
             .onReceive(vm.$messages) { _ in vm.nmApplyPresence() }

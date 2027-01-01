@@ -29,6 +29,7 @@ final class PuckPush: ObservableObject {
     private static let sentKey = "puck.push.sent"
     private static let answersKey = "puck.push.answers"
     private static let askedKey = "puck.push.asked"
+    private static let agreedKey = "puck.push.agreed"
     private let defaults = UserDefaults.standard
     private var token = ""
     private var sentForms: [String]?
@@ -87,12 +88,25 @@ final class PuckPush: ObservableObject {
         await register()
     }
 
+    /// *Allow* on the setup's page. A server that cannot notify yet, or is away, is asked again by
+    /// `offer`; the person is not.
+    func agreed() async {
+        defaults.set(true, forKey: Self.askedKey)
+        defaults.set(true, forKey: Self.agreedKey)
+        await turn(on: true)
+    }
+
+    /// *Skip* there: the switch stays under Background & notifications.
+    func declined() { defaults.set(true, forKey: Self.askedKey) }
+
     /// Once per sign-in, when the app is on screen: may the server notify this iPhone? Nothing is
     /// asked, and nothing remembered, while the server cannot notify or the app is locked.
     func offer() async {
-        guard !offering, !wanted, !defaults.bool(forKey: Self.askedKey), NanoMuseCloud.isSignedIn else { return }
+        guard !offering, !wanted, NanoMuseCloud.isSignedIn else { return }
         offering = true
         defer { offering = false }
+        if defaults.bool(forKey: Self.agreedKey) { await turn(on: true); return }
+        guard !defaults.bool(forKey: Self.askedKey) else { return }
         guard let view = try? await NanoMuseCloud.push(), view["available"] as? Bool == true else { return }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         guard settings.authorizationStatus != .denied else { return }
@@ -208,6 +222,7 @@ final class PuckPush: ObservableObject {
         defaults.removeObject(forKey: Self.wantedKey)
         defaults.removeObject(forKey: Self.sentKey)
         defaults.removeObject(forKey: Self.askedKey)
+        defaults.removeObject(forKey: Self.agreedKey)
         token = ""
         UIApplication.shared.unregisterForRemoteNotifications()
         state = .off

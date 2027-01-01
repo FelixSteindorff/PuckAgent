@@ -400,6 +400,17 @@ class Sentinel:
             self.grants.ask_again(task.id)
             self._declined.pop(task.id, None)
 
+    def shown_post(self, text: str, private: bool = False) -> None:
+        """The running conversation got a post of the Feed to read, as if a tool had read it: its
+        addresses are known, none is the person's, and what a private source said counts as read."""
+        links = find_links(text)
+        if private and self.settings.taint_tracking:
+            self.links.learn(self._read_key(), links)
+            self.taint()
+        else:
+            self.links.learn(self._taint_key(), links)
+        self.read_foreign()
+
     def said(self) -> str:
         """The person's latest message in the running conversation, word for word."""
         return self._last_said.get(self._taint_key(), "")
@@ -760,6 +771,8 @@ class Sentinel:
             # nothing to approve and nothing to run. The result tells the model what happened.
             return await safe_execute(tool, args)
         try:
+            if why := tool.refusal(args):
+                return ToolResult.fail(why)
             await tool.look(args)
             assessment = tool.assess(args)
         except Exception as exc:  # noqa: BLE001

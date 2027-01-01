@@ -86,8 +86,6 @@ const getStarted: DefaultTheme.SidebarItem[] = [
 const useIt: DefaultTheme.SidebarItem[] = [
   { text: 'Every device', link: '/every-device' },
   { text: 'The screen as a hand', link: '/gui' },
-  { text: 'Computer use, on the desktop', link: '/desktop-muse#computer-use' },
-  { text: 'Feed, Ideas, Goals, Library', link: '/desktop-muse#rail-rooms' },
   { text: 'Migrating from another assistant', link: '/migration' },
   { text: 'Memory and goals from the terminal', link: '/cli' },
   { text: 'Connectors', link: '/configuration#connectors' },
@@ -115,7 +113,6 @@ const understandIt: DefaultTheme.SidebarItem[] = [
   { text: 'What stays on a phone, and whose it is', link: '/sync' },
   { text: 'The hub', link: '/hub' },
   { text: 'Design: how it looks, and why', link: '/design' },
-  { text: 'Puck on DeepSeek Harness', link: '/harness' },
   { text: 'The phone’s own capabilities', link: '/device' },
   { text: 'The app, as designed', link: '/app' },
   { text: 'The local runtime on the phone', link: '/local-runtime' },
@@ -150,8 +147,6 @@ const zhGetStarted: DefaultTheme.SidebarItem[] = [
 const zhUseIt: DefaultTheme.SidebarItem[] = [
   { text: '跨设备使用', link: '/zh/every-device' },
   { text: '手机屏幕操作', link: '/zh/gui' },
-  { text: '桌面版的电脑操作', link: '/zh/desktop-muse#computer-use' },
-  { text: '动态、点子、目标、资源库', link: '/zh/desktop-muse#rail-rooms' },
   { text: '从其他助手迁移', link: '/zh/migration' },
   { text: '命令行使用说明', link: '/zh/cli' },
   { text: '连接器', link: '/zh/configuration#connectors' },
@@ -179,7 +174,6 @@ const zhUnderstandIt: DefaultTheme.SidebarItem[] = [
   { text: '手机数据的保存与账号归属', link: '/zh/sync' },
   { text: 'hub：设备互联', link: '/zh/hub' },
   { text: '界面设计与设计理由', link: '/zh/design' },
-  { text: '在 DeepSeek Harness 中运行', link: '/zh/harness' },
   { text: '手机自身的能力', link: '/zh/device' },
   { text: '手机 App 的设计', link: '/zh/app' },
   { text: '手机上的本地运行时', link: '/zh/local-runtime' },

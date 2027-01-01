@@ -1,139 +1,34 @@
 import Foundation
 import UIKit
 
-private let logger = AppLogger(category: "AIChatVM")
-
-// MARK: - Kernel Boot + Prompt Queue + Minis paths + Dynamic Max Tokens
+// MARK: - Prompt Queue + Minis paths
 
 extension AIChatViewModel {
 
-    // MARK: - Kernel Boot
-
-    private static var defaultMountOverlayApplied = false
-
-    func ensureKernelBooted() {
-        guard kernelStatus == .notBooted else { return }
-        if ISHKernel.shared.isBooted && Self.defaultMountOverlayApplied {
-            kernelStatus = .booted
-            return
-        }
-        kernelStatus = .booting
-
-        let shouldApplyOverlay = !Self.defaultMountOverlayApplied
-        Task {
-            let bootStart = CFAbsoluteTimeGetCurrent()
-            do {
-                let bootErr: Int32 = try await Task.detached(priority: .userInitiated) {
-                    if !ISHKernel.shared.isBooted {
-                        let installStart = CFAbsoluteTimeGetCurrent()
-                        try RootfsManager.shared.installIfNeeded()
-                        let installElapsed = (CFAbsoluteTimeGetCurrent() - installStart) * 1000
-                        logger.info("[KernelBoot] installIfNeeded: \(String(format: "%.1f", installElapsed))ms")
-
-                        let kernelStart = CFAbsoluteTimeGetCurrent()
-                        let rootPath = RootfsManager.shared.rootfsPath.path
-                        var err = ISHKernel.shared.boot(withRootPath: rootPath)
-                        if err < 0 { err = try NanoMuseGuest.bootAnew() } // nanoMuse: with a new system
-                        let kernelElapsed = (CFAbsoluteTimeGetCurrent() - kernelStart) * 1000
-                        logger.info("[KernelBoot] kernel boot call: \(String(format: "%.1f", kernelElapsed))ms")
-                        if err < 0 {
-                            return err
-                        }
-                        // Wire fakefs change events into the iCloud Sync v2
-                        // SessionFile dirty pipeline.
-                        installSessionFileChangeTracker(kernel: ISHKernel.shared)
-                        // Install per-session path-translate hook.
-                        MinisFsRouter.shared.installHook()
-                    }
-                    if shouldApplyOverlay {
-                        RootfsManager.shared.applyDefaultMountOverlay()
-                    }
-                    NanoMuseGuest.checkOnce() // nanoMuse: a system that cannot start a shell is laid out again
-                    return 0
-                }.value
-                if bootErr < 0 {
-                    kernelStatus = .failed("Kernel boot failed: \(bootErr)")
-                    return
-                }
-                if shouldApplyOverlay {
-                    Self.defaultMountOverlayApplied = true
-                }
-                Task { @MainActor in MirrorSpeedTestViewModel.shared.autoDetectOnceIfNeeded() }
-                kernelStatus = .booted
-                let totalElapsed = (CFAbsoluteTimeGetCurrent() - bootStart) * 1000
-                logger.info("[KernelBoot] TOTAL: \(String(format: "%.1f", totalElapsed))ms")
-            } catch {
-                kernelStatus = .failed(error.localizedDescription)
-                logger.error("[KernelBoot] error: \(error.localizedDescription)")
-            }
-        }
-    }
-
     // MARK: - Prompt Queue
-
-    /// Queue the current input text as a prompt to be injected into the running agent loop.
-    /// The message immediately appears in the chat with a dashed border (isQueued=true).
+    /// nanoMuse: what is written while an answer runs; the server takes it into the running work.
     func enqueuePrompt() {
         let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty, isProcessing else { return }
-        if NanoMuseServerChat.thinks { // nanoMuse: the server takes it into the running work; nothing waits here
-            guard sessionId != nil else { return }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            let files = attachments
-            inputText = ""
-            attachments = []
-            NanoMuseServerChat.shared.interject(text, attachments: files, in: self)
-            return
-        }
+        guard sessionId != nil else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        let pendingAttachments = attachments
-        let prompt = QueuedPrompt(text: text, attachments: pendingAttachments, directComposer: true) // nanoMuse: local input bar only.
-        promptQueue.append(prompt)
-        // Show in chat immediately with queued styling
-        let chatMsg = ChatMessage(role: .user, content: text, isQueued: true)
-        chatMsg.queuedPromptId = prompt.id
-        chatMsg.inputAttachments = pendingAttachments
-        messages.append(chatMsg)
-        scrollToBottomSignal.send()
+        let files = attachments
         inputText = ""
         attachments = []
-        logger.info("Enqueued prompt (\(text.count)ch, \(pendingAttachments.count) attachments), queue size=\(self.promptQueue.count)")
-        // [T-ios-queued-candidate-not-onscreen] Log the queued candidate text
-        // (prefix 100) + a queue/messages snapshot so we can later correlate a
-        // queued send against whether it ever rendered.
-        logger.info("📋[QueueDiag] ENQUEUE candidate id=\(prompt.id.uuidString.prefix(8)) text(prefix100)=\"\(text.prefix(100))\"")
-        dumpQueueSnapshot("after-enqueue")
-    }
-
-    /// Remove a queued prompt by ID and its corresponding chat message.
-    func removeQueuedPrompt(id: UUID) {
-        promptQueue.removeAll { $0.id == id }
-        messages.removeAll { $0.queuedPromptId == id }
-    }
-
-    /// Withdraw a queued message from the chat before it gets injected into the agent loop.
-    func withdrawQueuedMessage(_ messageId: UUID) {
-        guard let msg = messages.first(where: { $0.id == messageId }), msg.isQueued,
-              let promptId = msg.queuedPromptId else { return }
-        promptQueue.removeAll { $0.id == promptId }
-        messages.removeAll { $0.id == messageId }
-        logger.info("Withdrew queued message, queue size=\(self.promptQueue.count)")
+        NanoMuseServerChat.shared.interject(text, attachments: files, about: PuckReplies.shared.take(nmSessionKey), in: self)
     }
 
     // MARK: - /var/minis/ Shared Directory
     //
-    // Unified bidirectional file area between iOS and iSH:
+    // The files of a chat, by the names they had in the Linux system (PuckPhonePaths.swift):
     //   /var/minis/attachments/  — screenshots, images, media
     //   /var/minis/offloads/     — large tool outputs (migrated from /var/offloads/)
     //   /var/minis/workspace/    — general session working area
     //
     // Persistent storage: Library/MinisChat/minis/<sessionId>/{attachments,offloads,workspace}/
-    // iSH-visible path:   /var/minis/{attachments,offloads,workspace}/  (session-unaware)
     //
-    // On session load/switch, the current session's files are synced into the
-    // iSH-visible directory so the model and shell commands always see /var/minis/.
+    // On session load/switch the links in PuckPhonePaths.minis point to the current session's files.
 
-    nonisolated static let minisLinuxBaseDir = "/var/minis"
     nonisolated static let minisAttachmentsLinuxDir = "/var/minis/attachments"
     nonisolated static let minisOffloadsLinuxDir = "/var/minis/offloads"
     nonisolated static let minisWorkspaceLinuxDir = "/var/minis/workspace"
@@ -287,101 +182,4 @@ extension AIChatViewModel {
         }
         return (compressed.data, mime)
     }
-
-    // MARK: - Dynamic Max Tokens
-
-    /// Effective context window for the given model, respecting the bound
-    /// group's context-limit override. The slider's "Unlimited" stop stores
-    /// `Int.max` as a sentinel meaning "no override — use whatever the model
-    /// declares natively". This keeps the slider visible (toggle stays ON,
-    /// slider at the rightmost stop) without leaking Int.max as a real ceiling.
-    ///
-    /// The group limit is read LIVE from the store on every call — it used to
-    /// be mirrored into an in-memory `activeContextLimitTokens` that was only
-    /// refreshed on model/group re-bind, so editing the group's limit (or the
-    /// model's context window) with a session open kept judging capacity by
-    /// the stale mirror until the user re-picked the model. One live lookup
-    /// (binding + group) per capacity check is cheap and always current.
-    func effectiveContextWindow(for model: LLMModel) -> Int {
-        if let override = activeGroupContextLimit(), override < Int.max {
-            return override
-        }
-        return model.contextWindowTokens
-    }
-
-    /// The bound group's context-limit override for the current session, or nil
-    /// when the session is bound to a direct entry / has no binding / the group
-    /// has no limit configured.
-    private func activeGroupContextLimit() -> Int? {
-        guard let sid = sessionId,
-              let binding = ProviderConfigStore.shared.binding(for: sid),
-              case .group(let gid, _) = binding.primarySource,
-              let group = ProviderConfigStore.shared.group(for: gid) else { return nil }
-        return group.contextLimitTokens
-    }
-
-    /// Hard ceiling on max_tokens we ever send to a provider, regardless of
-    /// what the model itself claims. Some models advertise very large output
-    /// windows; this bounds a single turn so it can't run away and burn the
-    /// whole context budget. The final effective limit is
-    /// min(globalMaxTokensCeiling, contextWindow - used, modelMaxTokens).
-    ///
-    /// Raised 64K → 128K: newer models (and the number-budget thinking tiers
-    /// whose budget is carved out of max_tokens — Anthropic legacy high/xhigh/
-    /// max, Qwen) were being clipped at 64K, squeezing high-effort thinking.
-    static let globalMaxTokensCeiling: Int = 128_000
-
-    /// Compute max output tokens that fits within the remaining context window.
-    /// Returns `min(provider.defaultMaxTokens, contextWindow - inputTokens)`, floored at 1024.
-    /// `lastContextTokens` is the API-reported input token count from the last call;
-    /// when 0 (first call in a turn), falls back to char-based estimate.
-    func dynamicMaxTokens(provider: any AgentProvider, model: LLMModel, lastContextTokens: Int = 0) -> Int {
-        // Upper bound: prefer the user's configured value on this model.
-        //
-        // `model.maxOutputTokens` already combines `ModelEntry.baseModel.maxOutputTokens`
-        // (API truth, may be nil) with `ModelEntry.overrides.maxOutputTokens` (user edit
-        // in the model detail view). If the user set an override, it wins here —
-        // previously this function only looked at `provider.defaultMaxTokens` and
-        // silently ignored the override, which was the bug that made tiny per-model
-        // limits have no effect on the actual request body.
-        //
-        // Fall back to provider.defaultMaxTokens only when neither the API nor the user
-        // gave us a model-specific cap.
-        //
-        // Then clamp by the global ceiling so a model claiming 200K output never
-        // actually causes us to request 200K.
-        let modelOrProvider = model.maxOutputTokens ?? provider.defaultMaxTokens
-        let upperBound = min(Self.globalMaxTokensCeiling, modelOrProvider)
-
-        let contextWindow = effectiveContextWindow(for: model)
-        guard contextWindow > 0 else { return upperBound }
-
-        let inputTokens = lastContextTokens > 0 ? lastContextTokens : estimateContextTokens()
-        let remaining = contextWindow - inputTokens
-
-        // Floor: originally a fixed 1024, to guarantee enough room for a useful reply
-        // when the context window is nearly full. If the user deliberately set a tiny
-        // upper bound (e.g. 32 to test something), respect it — cap the floor to the
-        // upper bound so we never inflate a deliberately small value.
-        let floor = min(1024, upperBound)
-        let clamped = max(remaining, floor)
-        let result = min(upperBound, clamped)
-
-        if result != upperBound {
-            logger.info("📐 dynamicMaxTokens: \(result) (upperBound \(upperBound), remaining \(remaining), floor \(floor), window \(contextWindow), input \(inputTokens))")
-        }
-        // [T-maxtokens-override-receipt] One line per computation naming the
-        // SOURCE of the upper bound. Field reports of "I changed Max Output
-        // Tokens and the request still says 16384" have two very different
-        // causes — the override never reaching this computation (code bug) vs
-        // the user editing a different entry than the one the session is
-        // bound to (data/UX issue). The 2026-07-21 audit traced every request
-        // path (group loop, auto-retry, reminder/retry call sites) to
-        // entry-merged models, so src=model here with the expected value
-        // proves the chain; src=providerDefault on a model the user "edited"
-        // means the bound entry has no override — check WHICH entry they edited.
-        logger.info("📐 maxTokens=\(result) src=\(model.maxOutputTokens != nil ? "model(\(model.maxOutputTokens!))" : "providerDefault(\(provider.defaultMaxTokens))") ceiling=\(Self.globalMaxTokensCeiling) model=\(model.id)")
-        return result
-    }
-
 }

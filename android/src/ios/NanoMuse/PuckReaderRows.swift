@@ -152,6 +152,11 @@ enum PuckWords {
     /// Without who says it; empty when there is nothing to say.
     static func mine(_ message: ChatMessage) -> String {
         if let wake = message.nmRoutine { return NanoMuseRoutineWakes.caption(label: wake.label, at: wake.at) }
+        if let about = message.nmReplyTo { return about.words + ". " + said(message) }
+        return said(message)
+    }
+
+    private static func said(_ message: ChatMessage) -> String {
         if let note = message.nmVoice { return NanoMuseVoiceBubble.spoken(note) }
         let words = text(message)
         return ([words.isEmpty ? "" : NanoMuseMessagePart.spoken(words)] + attached(message)).filter { !$0.isEmpty }.joined(separator: "\n")
@@ -228,7 +233,7 @@ enum PuckWorking {
 
     /// Something in this app or on the server needs the person's yes.
     static var waits: Bool {
-        OffloadPermissionManager.shared.pendingRequest != nil || ConfigConfirmationGate.shared.pending != nil || !PuckServerApprovals.shared.waiting.isEmpty
+        OffloadPermissionManager.shared.pendingRequest != nil || !PuckServerApprovals.shared.waiting.isEmpty
     }
 }
 
@@ -261,10 +266,10 @@ enum PuckMessageActions {
     }
 
     /// A reply: what its long-press menu offers, and how it was.
-    static func reply(_ mid: String?, bridge: CellStateBridgeV2) -> [NanoMuseMessageAction] {
-        var all: [NanoMuseMessageAction] = []
+    static func reply(_ mid: String?, about: PuckReplyTo? = nil, bridge: CellStateBridgeV2) -> [NanoMuseMessageAction] {
+        var all = [PuckReplies.action(about)].compactMap { $0 }
         if let read = bridge.onReadAloud, !bridge.isStreaming { all.append(.init(title: AppLocalized("Read from Start"), run: read)) }
-        if let mid { all += NanoMuseReplyRating.actions(for: mid, session: AIChatViewModel.activeSessionId ?? "").map { .init(title: $0.title, last: true, run: $0.run) } }
+        if let mid { all += NanoMuseReplyRating.actions(for: mid).map { .init(title: $0.title, last: true, run: $0.run) } }
         if let shot = bridge.onCopyScreenshot { all.append(.init(title: AppLocalized("Copy Screenshot"), last: true, run: shot)) }
         return all
     }
@@ -273,6 +278,7 @@ enum PuckMessageActions {
     static func mine(_ message: ChatMessage, withdraw: (() -> Void)?, edit: (() -> Void)?, retry: (() -> Void)?,
                      screenshot: (() -> Void)?, delete: (() -> Void)?) -> [NanoMuseMessageAction] {
         var all: [NanoMuseMessageAction] = []
+        if let reply = PuckReplies.action(PuckReplies.about(message)) { all.append(reply) }
         if message.isQueued, let withdraw { all.append(.init(title: AppLocalized("Withdraw message"), run: withdraw)) }
         if message.nmFromDevice == nil {
             if let edit { all.append(.init(title: AppLocalized("Edit"), run: edit)) }

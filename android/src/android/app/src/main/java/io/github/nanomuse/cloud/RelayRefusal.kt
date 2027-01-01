@@ -6,8 +6,7 @@ import org.json.JSONObject
  * The relay's refusals as the chat shows them (docs/parity.md, item 35): one kind per code,
  * read off the HTTP status and the body of a refused model call, so the chat can show one
  * plain sentence and the right button instead of upstream's "Rate limited" / "[429] {…}".
- * The kinds, the codes and the sentences' meaning are the desktop's
- * (`harness/dsh-nanomuse/src/refusals.ts`) and the runtime's (`nanomuse/server/failures.py`);
+ * The kinds, the codes and the sentences' meaning are the runtime's (`nanomuse/server/failures.py`);
  * the words are the phone's own, in every locale (`nm_cloud_err_*`).
  *
  * Pure Kotlin: the unit tests run it without Android. The sentence itself is

@@ -2,34 +2,12 @@
 //  NanoMuseHosts.swift
 //  nanoMuse
 //
-//  What an address is: the relay's, one on this network, or somebody else's.
+//  Whether an address is on this device's own network.
 //
 
 import Foundation
 
 enum NanoMuseHosts {
-    private static let lock = NSLock()
-    private nonisolated(unsafe) static var relayHost = ""
-
-    /// Reads the relay's host; on the main actor because the sign-in is. Called at launch.
-    @MainActor
-    static func refresh() {
-        let relay = hostOf(NanoMuseCloud.baseURL) ?? ""
-        lock.lock()
-        relayHost = relay
-        lock.unlock()
-    }
-
-    /// Whether `host` is the relay's (as `refresh` last read it): a 413 or a bare 5xx from
-    /// there is nanoMuse Cloud's refusal, not another provider's (NanoMuseRelayRefusal).
-    static func isRelayHost(_ host: String) -> Bool {
-        let h = host.lowercased()
-        lock.lock()
-        let relay = relayHost
-        lock.unlock()
-        return !relay.isEmpty && h == relay
-    }
-
     /// Whether `host` (a name or an IP literal, brackets allowed) is this device or on its own
     /// network. One rule for the relay address's plain-http allowance
     /// (`NanoMuseCloud.isPrivateHost`) and Android's `LanOnly`: the address is parsed before it is

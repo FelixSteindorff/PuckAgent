@@ -898,6 +898,14 @@ class SyncSettings(BaseModel):
     feed: bool = False
 
 
+class FeedSettings(BaseModel):
+    """The Feed's own look for new finds (docs/app.md, "New finds in the Feed")."""
+
+    # Input tokens one round may use as the provider counts them, the cached ones included. After
+    # that it may only write what it has. 0: no limit.
+    round_tokens: int = Field(default=100_000, ge=0)
+
+
 class HubSettings(BaseModel):
     """The hub: this computer as one of the account's devices (see docs/hub.md).
 
@@ -966,6 +974,7 @@ class Settings(BaseModel):
     hands: HandsSettings = Field(default_factory=HandsSettings)
     cloud: CloudSettings = Field(default_factory=CloudSettings)
     sync: SyncSettings = Field(default_factory=SyncSettings)
+    feed: FeedSettings = Field(default_factory=FeedSettings)
     hub: HubSettings = Field(default_factory=HubSettings)
     mcp: MCPSettings = Field(default_factory=MCPSettings)
     server: ServerSettings = Field(default_factory=ServerSettings)

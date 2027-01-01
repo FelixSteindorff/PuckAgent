@@ -1,5 +1,6 @@
 import { ArrowUp, ChevronDown, FileText, Loader2, Menu, MessageSquarePlus, Monitor, MonitorSmartphone, Moon, Phone, Plus, Smartphone, Square, Table2, Trash2, Wand2, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { announce } from "../announce";
 import { api, fileUrl } from "../api";
 import { AllowanceHeadsUp } from "../components/AllowanceWays";
 import { chatHeadings, headingLabel, headingShift, newDay } from "../chat-headings";
@@ -18,6 +19,7 @@ import { Markdown, splitBlocks } from "../components/Markdown";
 import { MuseHeader, MuseRoundButton } from "../components/MuseHeader";
 import { ChatModelSheet } from "../components/ChatModelSheet";
 import { MoreMenu } from "../components/TabHeader";
+import { ReplyBar, ReplyButton, ReplyLine } from "../components/Reply";
 import { Suggestions, useSuggestions, type Suggestion } from "../components/Suggestions";
 import { UnsentMessages, UnsentNote } from "../components/Unsent";
 import { CallButton } from "../components/Call";
@@ -27,8 +29,9 @@ import { stripNamingFence } from "../fences";
 import { chatTitle, localDetail, localLabel, num, useLocale, useT } from "../i18n";
 import { mentionSuggestions, mentionTarget } from "../mention";
 import { WORKING_TTL_MS } from "../presence";
+import { setReply, takeReply, useReply } from "../replying";
 import { useStore, type Stream } from "../store";
-import type { AssistantEvent, AttachmentInfo, HubDevice, SkillInfo, ThreadMeta, TimelineEvent, UserEvent, WorkingPresence } from "../types";
+import type { AssistantEvent, AttachmentInfo, HubDevice, ReplyTo, SkillInfo, ThreadMeta, TimelineEvent, UserEvent, WorkingPresence } from "../types";
 import { cx, timeDivider, timeShort } from "../util";
 import { MuseSheet } from "./MuseSheet";
 import { noteStopped, StopAskCard, Thumbs, useStopAsk } from "../components/Feedback";
@@ -280,14 +283,14 @@ export function ChatScreen({ drafts, fileDrafts }: { drafts: Map<string, string>
   const cloudRetryCtx = { signedIn: Boolean(state.hub?.account.signed_in), chatOnCloud: Boolean(state.settings?.llm.cloud), deviceChat: Boolean(thread?.device) };
   const cloudRetryFor = (i: number): (() => Promise<void>) | undefined => {
     const target = cloudRetryTarget(shown, i, cloudRetryCtx);
-    return target ? () => sendViaCloud(activeThread, target.text, target.files) : undefined;
+    return target ? () => sendViaCloud(activeThread, target.text, target.files, target.about) : undefined;
   };
   // a model at home did not answer, and one on the internet may only when it is allowed
   const allowFor = (i: number): AllowInternet | undefined => {
     const target = allowTarget(shown, i, Boolean(thread?.device));
     if (!target) return undefined;
     const again = target.again;
-    const send = again ? () => sendViaInternet(activeThread, again.text, again.files) : undefined;
+    const send = again ? () => sendViaInternet(activeThread, again.text, again.files, again.about) : undefined;
     return {
       once: send,
       always: async () => {
@@ -402,6 +405,7 @@ export function ChatScreen({ drafts, fileDrafts }: { drafts: Map<string, string>
               newestReplyId={newestReplyId}
               canSpeak={canSpeak}
               held={reading.private.has(ev.id)}
+              canReply={!thread?.device && ev.id !== live?.id}
             />
           ))}
           <UnsentMessages thread={activeThread} />
@@ -441,8 +445,8 @@ export function ChatScreen({ drafts, fileDrafts }: { drafts: Map<string, string>
         busy={!!thread?.busy && pendingApprovals === 0}
         waiting={events.some((e) => e.type === "question" && e.status === "pending")}
         onStop={stopActive}
-        onSend={(text, files) =>
-          send(activeThread, text, files).catch((e: Error) => {
+        onSend={(text, files, about) =>
+          send(activeThread, text, files, about).catch((e: Error) => {
             toast(e.message || t("Could not send"));
             throw e;
           })
@@ -502,6 +506,7 @@ function EventView({
   newestReplyId,
   canSpeak,
   held = false,
+  canReply = false,
 }: {
   event: TimelineEvent;
   prev?: TimelineEvent;
@@ -525,6 +530,8 @@ function EventView({
   /** a voice is chosen on the page Models; `held`: this answer was not read by itself */
   canSpeak?: boolean;
   held?: boolean;
+  /** not in a chat of another device: what is answered is known here alone */
+  canReply?: boolean;
 }) {
   // a small centred time, iMessage style, when the conversation pauses for a while
   const divider = needsDivider(prev, event) ? <TimeDivider ts={event.ts} day={newDay(prev?.ts, event.ts)} /> : null;
@@ -578,6 +585,7 @@ function EventView({
       {divider}
       {heading && <MessageHeading id={event.id}>{heading}</MessageHeading>}
       {body}
+      {canReply && thread && <ReplyButton event={event} thread={thread} />}
     </>
   );
 }
@@ -621,6 +629,7 @@ function UserBubble({ event, onOpenFile }: { event: UserEvent; onOpenFile: (path
           <span aria-hidden className="mb-1 text-[11.5px] font-medium text-muted">{t("From {device}", { device: event.via_device_name || event.via_device || "" })}</span>
         )
       )}
+      {event.reply_to && <ReplyLine about={event.reply_to} />}
       {pictures.length > 0 && (
         <div className="mb-1 flex max-w-full flex-wrap justify-end gap-1.5">
           {pictures.map((f) => (
@@ -931,7 +940,7 @@ export function Composer({
   name: string;
   busy: boolean;
   waiting: boolean;
-  onSend: (text: string, files: string[]) => Promise<void>;
+  onSend: (text: string, files: string[], about?: ReplyTo) => Promise<void>;
   onStop?: () => Promise<void>;
 }) {
   const { state, draft, draftFiles, toast } = useStore();
@@ -941,6 +950,8 @@ export function Composer({
     if (text) drafts.set(thread, text);
     else drafts.delete(thread);
   }, [drafts, text, thread]);
+  const about = useReply(thread);
+  const aboutId = useId();
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   // a voice message, when a model here turns speech into words; without one the browser's own
@@ -1143,9 +1154,11 @@ export function Composer({
     setText("");
     setPending([]);
     ref.current?.focus();
-    onSend(trimmed, attached)
+    const answered = thread ? takeReply(thread) : undefined;
+    onSend(trimmed, attached, ...(answered ? [answered] : []))
       .then(() => revoke(files))
       .catch(() => {
+        if (thread && answered) setReply(thread, answered);
         setText((cur) => cur || trimmed);
         setPending((cur) => (cur.length ? cur : files));
       })
@@ -1163,6 +1176,7 @@ export function Composer({
           <MonitorSmartphone size={12} /> {t("This goes to {device}.", { device: target.name })}
         </div>
       )}
+      {about && thread && <ReplyBar about={about} thread={thread} name={name} id={aboutId} onGone={() => ref.current?.focus()} />}
       {pending.length > 0 && (
         <div className="mb-1 flex gap-2.5 overflow-x-auto px-1 pt-2.5 pb-1 pr-3" role="list" aria-label={t("Attachments")}>
           {pending.map((p) => (
@@ -1240,6 +1254,12 @@ export function Composer({
           }}
           onKeyDown={(e) => {
             if (suggestions.onKeyDown(e)) return;
+            if (e.key === "Escape" && about && thread && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              setReply(thread, null);
+              announce(t("No longer a reply. Your text is still there."));
+              return;
+            }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               submit();
@@ -1248,6 +1268,7 @@ export function Composer({
           rows={1}
           placeholder={waiting ? t("Answer {name}…", { name }) : pending.length > 0 ? t("Say what to do with it…") : t("Message")}
           aria-label={t("Message")}
+          aria-describedby={about ? aboutId : undefined}
           {...suggestions.field}
           className={cx(recording && "hidden", "flex-1 resize-none bg-transparent px-1 py-2 text-[15px] leading-[1.4] outline-none placeholder:text-muted")}
         />

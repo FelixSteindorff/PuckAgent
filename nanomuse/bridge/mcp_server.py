@@ -1,6 +1,6 @@
 """The hands as an MCP server: ``nanomuse mcp``.
 
-A host that is not our runtime — Puck on DeepSeek Harness (docs/harness.md) — gets
+A host that is not our runtime, DeepSeek Harness for example, gets
 this computer's screen and hands the way it gets any other capability: as an MCP server
 on stdio. The two tools are the runtime's own ``computer_screen`` and ``computer_act``
 (:mod:`nanomuse.tools.computer`), with their descriptions and schemas, so a model that
@@ -101,10 +101,10 @@ def ticket(
 ) -> str:
     """The confirmation ticket for one exact call: HMAC of its arguments under the secret.
 
-    The plugin (``harness/dsh-nanomuse/src/cloud.ts`` ``confirmTicket``) and this server
+    The client that asks the person and this server
     compute it the same way — sorted keys, compact JSON, the ``confirmed`` field left out —
     so a ticket confirms these arguments and no others. The ``step`` words are part of the
-    arguments the plugin signs; ``signed_step=False`` is the ticket without them (the
+    arguments the client signs; ``signed_step=False`` is the ticket without them (the
     arguments the tool itself runs on), which :func:`_confirmed` accepts as well.
     The prefix separates the mode selection ticket from a person's confirmation.
     """

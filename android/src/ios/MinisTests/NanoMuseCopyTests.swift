@@ -2,8 +2,8 @@ import XCTest
 @testable import Minis
 
 /// The words a person reads in the nanoMuse layer follow the project's voice: no dashes
-/// (`—`, `–`, `——`) in any of the nine languages, no exclamation marks, and the relay is
-/// "nanoMuse Cloud" in every language. Our keys are the ones the Swift files under
+/// (`—`, `–`, `——`) in any of the nine languages, no exclamation marks, and "Puck Server"
+/// stays as it is in every language. Our keys are the ones the Swift files under
 /// `NanoMuse/` reference; upstream OpenMinis keys are not ours to rewrite.
 ///
 /// Reads the sources next to this file (Mac only, as all of MinisTests): the catalogue is
@@ -63,7 +63,7 @@ final class NanoMuseCopyTests: XCTestCase {
     func testOurKeysAreFound() throws {
         let cat = try Self.catalogue.get()
         XCTAssertGreaterThan(cat.ours.count, 500, "the NanoMuse/ sources reference hundreds of keys")
-        XCTAssertTrue(cat.ours.contains("Before we start, what should I call you?"))
+        XCTAssertTrue(cat.ours.contains("Sign in to your server first; it does the thinking."))
     }
 
     func testNoDashesInOurCopy() throws {
@@ -89,17 +89,13 @@ final class NanoMuseCopyTests: XCTestCase {
         XCTAssertTrue(offenders.isEmpty, "exclamation marks:\n" + offenders.sorted().joined(separator: "\n"))
     }
 
-    func testTheRelayIsNanoMuseCloudInEveryLanguage() throws {
+    func testPuckServerKeepsItsNameInEveryLanguage() throws {
         let cat = try Self.catalogue.get()
         var offenders: [String] = []
-        for key in cat.ours {
-            for (lang, value) in cat.values[key] ?? [:] {
-                for translated in ["Puck Server", "Puck Server", "Puck Server", "Puck Server"] where value.contains(translated) {
-                    offenders.append("[\(lang)] \(value.prefix(80))")
-                }
-            }
+        for (key, values) in cat.values where (values["en"] ?? key).contains("Puck Server") {
+            for (lang, value) in values where !value.contains("Puck Server") { offenders.append("[\(lang)] \(value.prefix(80))") }
         }
-        XCTAssertTrue(offenders.isEmpty, "the relay's name is translated:\n" + offenders.sorted().joined(separator: "\n"))
+        XCTAssertTrue(offenders.isEmpty, "Puck Server is translated:\n" + offenders.sorted().joined(separator: "\n"))
     }
 
     /// The Chinese copy uses Android's words: the agent is 智能体 / 智慧體 (never "agent" left in

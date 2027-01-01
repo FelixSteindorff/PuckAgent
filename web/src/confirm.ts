@@ -108,7 +108,7 @@ export const askingApp = () => {
   return bridge?.confirmStep && bridge.confirmChange ? bridge : null;
 };
 /** Passkeys work in browsers. In that app the request for one waits forever and shows nothing
- *  (tried in Electron 44 on Linux, docs/desktop-thin.md). */
+ *  (tried in Electron 44 on Linux, docs/desktop.md). */
 export const mayPasskey = (): boolean => !desktopBridge() && canPasskey();
 export const passkeysHere = (view: ConfirmView) => (mayPasskey() ? view.passkeys.filter((p) => p.host === window.location.hostname) : []);
 /** The vault's PIN is tried only by a browser that once had the code from the server. */

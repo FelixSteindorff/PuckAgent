@@ -1,37 +1,29 @@
 {
   "name": "nanomuse-desktop",
   "private": true,
-  "version": "1.1.0",
-  "description": "Puck Desktop, built on nanoMuse and DeepSeek Harness. The web app in a window of its own, with the account, face, Hands and Reach as plugins and the runtime for the hands bundled.",
+  "version": "1.2.0",
+  "description": "Puck for Linux: the web app of your own server in a window of its own, and the helper that may use this computer.",
   "homepage": "https://github.com/FelixSteindorff/PuckAgent",
   "license": "GPL-3.0-or-later",
   "engines": {
     "node": ">=22"
   },
-  "main": "./out/main.js",
+  "main": "./out/thin/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsc -p tsconfig.json && node --test tests/*.test.mjs",
-    "prepare-dsh": "node scripts/prepare-dsh.mjs",
-    "start": "tsc -p tsconfig.json && electron .",
-    "start:thin": "tsc -p tsconfig.json && electron out/thin/main.js",
     "check:thin": "tsc -p tsconfig.json && xvfb-run -a node tests/thin/window.mjs",
     "check:thin:background": "tsc -p tsconfig.json && bash tests/thin/background.sh",
     "check:thin:helper": "tsc -p tsconfig.json && bash tests/thin/helper.sh",
     "check:thin:confirm": "tsc -p tsconfig.json && xvfb-run -a dbus-run-session -- node tests/thin/confirm.mjs",
     "check:thin:orca": "tsc -p tsconfig.json && bash tests/thin/orca.sh",
-    "smoke": "node scripts/smoke.mjs",
-    "dist": "tsc -p tsconfig.json && electron-builder --config electron-builder.yml --publish never",
-    "dist:linux-arm64": "tsc -p tsconfig.json && node scripts/dist-linux-arm64.mjs",
-    "dist:dir": "tsc -p tsconfig.json && electron-builder --config electron-builder.yml --dir",
     "dist:thin": "tsc -p tsconfig.json && electron-builder --config electron-builder.thin.yml --publish never",
     "dist:release": "tsc -p tsconfig.json && electron-builder --config electron-builder.release.yml --publish never",
-    "check:update-feed": "node scripts/update-feed-check.mjs"
+    "start": "tsc -p tsconfig.json && electron out/thin/main.js"
   },
   "devDependencies": {
     "@types/node": "^22.20.4",
-    "builder-util-runtime": "9.7.0",
     "electron": "44.11.6",
     "electron-builder": "^26.18.0",
     "typescript": "^5.6.0"
@@ -39,16 +31,5 @@
   "author": {
     "name": "lgy0404",
     "email": "lgy0404@users.noreply.github.com"
-  },
-  "dependencies": {
-    "@computer-use/nut-js": "4.2.0",
-    "electron-updater": "^6.8.11"
-  },
-  "optionalDependencies": {
-    "@computer-use/mac-screen-capture-permissions": "1.0.2",
-    "@computer-use/node-mac-permissions": "2.2.2"
-  },
-  "allowScripts": {
-    "@computer-use/mac-screen-capture-permissions@1.0.2": true
   }
 }

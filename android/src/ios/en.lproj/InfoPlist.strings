@@ -1,26 +1,20 @@
 /* Info.plist permission strings — English */
 
-"NSLocationWhenInUseUsageDescription" = "Puck uses your location to record where agent sessions are started for your session history.";
-"NSLocationAlwaysAndWhenInUseUsageDescription" = "Puck uses background location to keep agent tasks running when the app is in the background. Location data is only used to record session connection history.";
-"NSCalendarsUsageDescription" = "Puck uses calendar access so the AI agent can query your schedule, check availability, and create events on your behalf.";
-"NSCalendarsFullAccessUsageDescription" = "Puck uses calendar access so the AI agent can query your schedule, check availability, and create events on your behalf.";
-"NSRemindersUsageDescription" = "Puck uses reminders access so the AI agent can query and create reminders on your behalf.";
-"NSRemindersFullAccessUsageDescription" = "Puck uses reminders access so the AI agent can query and create reminders on your behalf.";
-"NSCameraUsageDescription" = "Puck needs camera access to take photos for AI conversations.";
-"NSPhotoLibraryUsageDescription" = "Puck needs photo library access to attach images to AI conversations.";
-"NSPhotoLibraryAddUsageDescription" = "Puck needs permission to save videos and images to your photo library.";
-"NSHealthShareUsageDescription" = "Puck uses HealthKit access so the AI agent can read your health data such as steps, heart rate, sleep, and workouts on your behalf.";
-"NSHealthUpdateUsageDescription" = "Puck uses HealthKit write access so the AI agent can log health data such as steps, weight, and water intake on your behalf.";
-"NSContactsUsageDescription" = "Puck uses contacts access so the AI agent can search, view, and manage your contacts on your behalf.";
-"NSAppleMusicUsageDescription" = "Puck uses media library access so the AI agent can search your music library and control playback on your behalf.";
+"NSLocationWhenInUseUsageDescription" = "Puck looks up where you are when an answer needs it, such as the weather, places nearby or a reminder at a place. The position goes to your server and the model it uses.";
+"NSCalendarsUsageDescription" = "Puck looks up your appointments, finds free time and adds or changes events when you ask for it. Your server receives what it asks for.";
+"NSCalendarsFullAccessUsageDescription" = "Puck looks up your appointments, finds free time and adds or changes events when you ask for it. Your server receives what it asks for.";
+"NSRemindersUsageDescription" = "Puck looks up your reminders and adds, changes or completes them when you ask for it. Your server receives what it asks for.";
+"NSRemindersFullAccessUsageDescription" = "Puck looks up your reminders and adds, changes or completes them when you ask for it. Your server receives what it asks for.";
+"NSCameraUsageDescription" = "Puck uses the camera for photos you take to send in the chat.";
+"NSPhotoLibraryUsageDescription" = "Puck attaches pictures you choose, and looks for photos and opens them when you ask about them. Those it opens go to your server and the model it uses.";
+"NSPhotoLibraryAddUsageDescription" = "Puck saves pictures and videos to your photo library when you ask for it.";
+"NSHealthShareUsageDescription" = "Puck reads health data such as steps, heart rate, sleep and workouts when you ask about it. What it reads goes to your server and the model it uses.";
+"NSHealthUpdateUsageDescription" = "Puck records health data such as weight, water or a workout when you ask for it.";
 "NSMicrophoneUsageDescription" = "Puck uses the microphone to record voice messages while you speak them, for calls with Puck, and for voice-to-text input in chat.";
-"NSSpeechRecognitionUsageDescription" = "Puck uses speech recognition to convert your voice into text messages.";
-"NSHomeKitUsageDescription" = "Puck uses HomeKit access so the AI agent can query and control your smart home accessories on your behalf.";
-"NSAlarmKitUsageDescription" = "Puck uses AlarmKit so the AI agent can set alarms and timers on your behalf.";
-"NSLocalNetworkUsageDescription" = "Puck uses the local network for calls with Puck, for the debug server and so the AI agent can reach services running on your own network."; /* Puck: the app has no VM; the sentence matches Info.plist */
+"NSSpeechRecognitionUsageDescription" = "Puck turns what you say into text for the message field.";
+"NSHomeKitUsageDescription" = "Puck looks up the accessories and scenes in your home and switches them when you ask for it.";
+"NSAlarmKitUsageDescription" = "Puck sets alarms and timers when you ask for it.";
+"NSLocalNetworkUsageDescription" = "Puck uses the local network for calls with Puck and to reach a server or model in your own network.";
 
 /* Puck: the keys Info.plist declares but this file lacked, so the prompt is in the person's language */
-"NFCReaderUsageDescription" = "Puck uses NFC so the AI agent can read and write NFC tags on your behalf.";
-"NSBluetoothAlwaysUsageDescription" = "Puck uses Bluetooth so the AI agent can scan for, connect to, and communicate with nearby BLE devices on your behalf.";
-"NSBluetoothPeripheralUsageDescription" = "Puck uses Bluetooth so the AI agent can scan for, connect to, and communicate with nearby BLE devices on your behalf.";
-"NSFaceIDUsageDescription" = "Puck uses Face ID to approve saved logins and to protect locked chat sessions, so that only you can do that.";
+"NSFaceIDUsageDescription" = "Puck uses Face ID so that only you can approve saved logins, buying and deleting for good, and open locked chats.";

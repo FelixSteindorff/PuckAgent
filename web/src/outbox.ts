@@ -7,7 +7,7 @@
  */
 import { AuthError, RequestError, type MessageState } from "./api";
 import { UNSENT_KEY } from "./drafts";
-import type { TimelineEvent } from "./types";
+import type { ReplyTo, TimelineEvent } from "./types";
 import { readStorage, writeStorage } from "./util";
 
 export interface Unsent {
@@ -21,6 +21,8 @@ export interface Unsent {
   /** the one file is what the person said, so long; there are no other words */
   voice?: boolean;
   seconds?: number;
+  /** what it answers (replying.ts) */
+  reply_to?: ReplyTo;
   at: number;
   /** it may have reached the server, so it is asked about before it goes out again */
   tried?: boolean;

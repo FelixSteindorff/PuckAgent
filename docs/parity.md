@@ -7,6 +7,11 @@ does, unless the platform itself forbids it (the computer does not build a mini-
 phone does; iOS does not let an app drive another). This page is the ledger: what each client
 has, what is platform-specific by design, and what is still open for a decision.
 
+The column *Desktop* and the notes on it describe the former desktop app, which is gone with Puck 1.2.0;
+its files under `harness/` are in the tag [`v1.1.0`](https://github.com/FelixSteindorff/PuckAgent/tree/v1.1.0/harness). The [desktop app](desktop.md)
+of today shows the web app, so the column *Web* is the one for it. The iPhone leaves the thinking to the
+server as well since 1.1.0.
+
 Legend: **✓** done · **◐** partial (what is missing is in the note) · **—** not on this client ·
 **n/a** platform-specific, not meant to be.
 
@@ -85,12 +90,12 @@ actual allowance comes from `spend` in `/v1/me`. A pause is a separate relay set
 
 | Feature | Android | iOS | Desktop | Web |
 |---|---|---|---|---|
-| Connectors catalogue (75 remote MCP servers, sign in) | ✓ 0.1.32 *(5)* | ✓ 0.1.33 *(6)* | ✓ | — *(7)* |
-| Services without dynamic registration (GitHub, Slack, Discord, …) ask for an OAuth client id | ✓ 0.1.33 | ✓ 0.1.33 | ✓ 0.1.33 | — *(7)* |
-| MCP servers by hand (URL / command) | ✓ *Your own servers* under Connectors 0.1.33 | ✓ *Your own servers* under Connectors 0.1.33 | ✓ (harness) | ✓ |
-| Connections shared across the account's devices (the profile's `connectors`; never a credential) | ✓ 0.1.34 | ✓ 0.1.34 | ✓ 0.1.34 | ✓ 0.1.34 *(18)* |
+| Connectors catalogue (75 remote MCP servers, sign in) | ✓ 0.1.32 *(5)* | the server's | ✓ | — *(7)* |
+| Services without dynamic registration (GitHub, Slack, Discord, …) ask for an OAuth client id | ✓ 0.1.33 | the server's | ✓ 0.1.33 | — *(7)* |
+| MCP servers by hand (URL / command) | ✓ *Your own servers* under Connectors 0.1.33 | the server's | ✓ (harness) | ✓ |
+| Connections shared across the account's devices (the profile's `connectors`; never a credential) | ✓ 0.1.34 | gone in 1.2.0 | ✓ 0.1.34 | ✓ 0.1.34 *(18)* |
 | Chat apps: Feishu · DingTalk · WeCom · Telegram answer as the agent (pairing codes, allowlists, deliver here) | — *(22)* | — *(22)* | ✓ 0.1.34 the web screen | ✓ 0.1.34 *Settings → Chat apps* |
-| Skills | ✓ upstream | ✓ upstream | — *(8)* | ✓ |
+| Skills | ✓ upstream | the server's; the phone's own page is gone in 1.2.0 | — *(8)* | ✓ |
 | Coding agents (Cursor, Codex, Claude Code on the computers; DeepSeek Harness too, read by the desktop app since 1.0.4 and by the runtime since 1.0.5) | ✓ | ✓ 0.1.34 over the hub *(9)* | ✓ *Settings → Coding agents*, this computer first; announces and serves `coding.*` *(8)* | ✓ |
 | Devices of the account, remote control, rename, forget | ✓ | ◐ list, Reach sheet 0.1.33 | ✓ | ✓ |
 | Hub, outbound: the model reaches the account's other devices (`devices`, `device_*`, `delegate`, `@<device>`) | ✓ *Computers*, the reach offload | ◐ the Reach sheet by hand and `@device` to the hub; since round 9 also a tap on an online device in the account's Devices list, as on Android; no tool in the model's hands *(29)* | ✓ `reach.ts` | ✓ the runtime's `tools/devices.py` |
@@ -98,12 +103,12 @@ actual allowance comes from `spend` in `/v1/me`. A pause is a separate relay set
 | A new conversation bound to one selected computer, with saved context, reconnect recovery and exact Stop | ✓ 1.0.10 | ✓ 1.0.10 | ✓ 1.0.10 | n/a, the runtime is a target rather than a routed client |
 | Online devices in the leading @ picker, above files | ✓ names, icons and qualified IDs for duplicates | ✓ #506 | Not audited here | Not audited here |
 | Hub, inbound: the device answers the others (shell · files · open · screen · notify · task) | ✓ `HubActions` | ◐ `info`, `open`, `notify`, `task` and `stop`; no remote screen capture, shell or files *(10)* | ✓ `actions.ts` | ✓ the runtime; a browser tab is not a device |
-| Hands: the device's own screen as a hand | ✓ Android 14+ supports a separate background display for compatible apps after wireless pairing (1.0.10) | ◐ [Experimental iPhone Hands](ios-hands-experimental.md) requires WebDriverAgent and is off by default *(10)* | ✓ Linux X11 (Wayland *(21)*); macOS one window while the person keeps the mouse, per-app grants, glow and capsule out of the shots *(19)*; Windows to be tried *(31)* | n/a |
+| Hands: the device's own screen as a hand | ✓ Android 14+ supports a separate background display for compatible apps after wireless pairing (1.0.10) | n/a *(10)* | ✓ Linux X11 (Wayland *(21)*); macOS one window while the person keeps the mouse, per-app grants, glow and capsule out of the shots *(19)*; Windows to be tried *(31)* | n/a |
 | Report a problem: one tap opens a GitHub issue | ✓ Settings → Account | ✓ About → *Report an issue* | ✓ the corner menu; under the shell a screenshot goes to Downloads and the issue opens filled in | ✓ Settings → Feedback |
 | Installed and latest version, side by side (`nanomuse.cn/dl/index.json` first, GitHub second, a day's cache) | ✓ 0.1.35 Settings → Version | ✓ 0.1.35 Settings → Version | ✓ 0.1.35 About, Settings row | ✓ 0.1.35 Settings |
 | A black capture is an error with the fix (Screen Recording, Wayland), never a picture | n/a | n/a | ✓ 0.1.33 | n/a |
 | macOS permissions read back live; *Open System Settings* after an ask; Screen Recording relaunch notice | n/a | n/a | ✓ 0.1.33; 0.1.35: one row to switch on, *Try it* rows, a restart dialog when Screen Recording flips on; since 0.1.38 the row is *nanoMuse Computer Use*, the helper app *(26)* | n/a |
-| Mini-Linux sandbox on the device | ✓ | ✓ upstream (iSH) | n/a (the runtime's own sandbox) | n/a |
+| Mini-Linux sandbox on the device | ✓ | gone in 1.2.0 | n/a (the runtime's own sandbox) | n/a |
 
 ## Face, rooms, look
 
@@ -129,7 +134,7 @@ actual allowance comes from `spend` in `/v1/me`. A pause is a separate relay set
 | Widgets | ✓ upstream | ✓ upstream | n/a | n/a |
 | Voice in: dictate into the composer | ✓ upstream | ✓ upstream | ◐ Web Speech where the shell has it; otherwise the Dictation page says what to use *(36)* | ◐ the browser's Web Speech *(36)* |
 | Voice out: the reply read aloud | ✓ system voice requires an Android TTS engine, or choose a provider voice | ✓ upstream | — *(36)* | — *(36)* |
-| Export: the chats and the agent's data as a file; the face card shared | ✓ `ChatExporter`, the share sheet | ✓ backup export, the share sheet | ✓ *Download your agent data* on the Memory page (a zip in Downloads) | ✓ the face card, and *Download your agent data* under Data controls, a zip from `GET /api/data/export` *(37)* |
+| Export: the chats and the agent's data as a file; the face card shared | ✓ `ChatExporter`, the share sheet | ✓ a side chat as a text file, the backup, the share sheet | ✓ *Download your agent data* on the Memory page (a zip in Downloads) | ✓ the face card, and *Download your agent data* under Data controls, a zip from `GET /api/data/export` *(37)* |
 | UI language | ✓ 17 locales | ✓ 9 locales, Settings → Appearance → Language | ◐ en · zh · ja · de, the harness's General → Language row *(38)* | ✓ auto · en · zh-CN · ja · de under Settings *(38)* |
 
 ## Open for a decision (the "next-next" list)
@@ -149,7 +154,7 @@ notes above; a settled item keeps its number and says how it went.
    first moment.
 4. **iOS · First run.** Done in 0.1.34 (`NanoMuseFirstRun.swift`, the Android `needed / stage`
    logic). Shown to anyone without a Cloud account, so a person upgrading who only ever used their
-   own key sees it once; *All settings* skips it.
+   own key sees it once.
 5. **Android · OAuth connectors need a device test.** Discovery, dynamic client registration, PKCE
    and the token written into the entry's `Authorization` header compile and follow the desktop's
    flow line by line, but no connector was signed into on a device before 0.1.32 (no emulator on
@@ -169,10 +174,9 @@ notes above; a settled item keeps its number and says how it went.
    announces and answers the `coding.*` hub actions itself (`src/coding.ts`), so a phone sees a
    computer with only the desktop app as a coding computer too.
 9. **iOS · Coding agents.** Done in 0.1.34 (`NanoMuseCoding.swift`, the hub's `coding.*`).
-10. **iPhone screen control.** To use the local `iphone_hands` tool, set up WebDriverAgent
-    and turn on *iPhone Hands (Experimental)* in Settings → Hands. The screen model picker
-    stays disabled. While nanoMuse is open, the iPhone can accept a `task` from another device
-    on the account. It still declines `screen` requests over the hub.
+10. **iPhone screen control.** iOS does not let an app operate another. The experiment with
+    WebDriverAgent (*iPhone Hands*) went with 1.2.0. The iPhone declines `task` and
+    `screen` requests over the hub: the server does the thinking.
 11. **iOS · The Muse shell.** Done in 0.1.33 on the iPhone; in 0.1.34 Feed and Goals are real
     (`NanoMuseScheduler.swift`: foreground catch-up, `BGAppRefreshTask`, a local notification at
     the set time), the iPad runs the shell too, the shell and header switches are in the nanoMuse
@@ -195,7 +199,7 @@ notes above; a settled item keeps its number and says how it went.
     /api/holds`, `/done`; `hold` events; the agent waits up to ten minutes and looks again). The
     desktop's stage shows *Your turn* with *Done*, and *I'll take it*; the web's browser viewer can be
     driven (*Take over*, click, type, scroll, URL, *Done*). On iPhone, `hand_over` opens the
-    built-in browser (1.0.11). It does not require experimental iPhone Hands.
+    built-in browser (1.0.11).
 17. **Desktop · approvals outside the window.** Settled in 0.1.34: the live stage carries
     *Allow once / Always in <app> / Deny*, and a small always-on-top capsule shows the same card
     when the main window is not in front. Left to check on a Mac: the capsule's `showInactive`
@@ -262,7 +266,7 @@ notes above; a settled item keeps its number and says how it went.
 26. **Desktop · macOS permissions.** Re-audited in 0.1.35: TCC attributes the bundled runtime to
     the responsible process, so only *nanoMuse Desktop* has to be switched on (the words say so
     now; the runtime no longer appears as a second entry to hunt for). Since 0.1.38 the two grants
-    belong to the helper app *nanoMuse Computer Use* instead ([desktop.md](desktop.md#macos-permissions)). Left to try on a Mac: the
+    belong to the helper app *nanoMuse Computer Use* instead ([as of 1.1.0](https://github.com/FelixSteindorff/PuckAgent/blob/v1.1.0/docs/desktop.md#macos-permissions)). Left to try on a Mac: the
     *Try it* rows after a fresh grant, the restart dialog when Screen Recording flips on, the
     capsule's `showInactive` (17), window mode's AX-less clicks and Retina mapping (19), the
     face click after 0.1.36's change (no drag region under the face at all; the face below the
@@ -291,7 +295,7 @@ notes above; a settled item keeps its number and says how it went.
     their next push or pull (a `409`), not at once; on iOS a pulled message that arrives late sits
     after the local ones (the OpenMinis store appends). `@<device name>` runs a turn on another
     device (computers whenever online, phones while the app is open); on iOS the mention goes to
-    the hub directly (no `delegate` tool there) and the iPhone answers `task` calls itself.
+    the hub directly (no `delegate` tool there). The iPhone takes no `task` calls itself: ask the server.
 30. **iOS · composer, bubbles, header.** Settled in 0.1.36 after the phone: the one-row pill,
     flat grey bubbles for the person, a floating translucent header. Left: on iOS 16–18 the
     transcript starts below the header's edge rather than scrolling under it (the UIKit list
@@ -388,9 +392,8 @@ notes above; a settled item keeps its number and says how it went.
 
 ## Keeping this true
 
-- The desktop's connectors catalogue is the source (`harness/dsh-nanomuse/src/connectors-catalogue.ts`);
-  `node scripts/connectors-json.mjs` writes the Android asset and the iPhone's bundled copy,
-  `--check` (in the harness workflow) fails when either is stale.
+- The connectors catalogue is `scripts/connectors-catalogue.ts`; `node scripts/connectors-json.mjs`
+  writes the server's and Android's copies, `--check` (in the test workflow) fails when one is stale.
 - The own-key provider catalogue is `nanomuse/llm/providers.json`; `node scripts/providers-json.mjs`
   writes the desktop's, the relay's and the phones' copies and `--check` fails when one is stale.
   A new provider, a changed endpoint or a capability lands there and nowhere else.

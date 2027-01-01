@@ -462,10 +462,6 @@ extension BackupImporter {
             )
             if applied { written += 1 } else { skipped += 1 }
         }
-        // The resolver reads rules through a process-wide cache, so a restore
-        // that only touched SQLite would not affect the next request until the
-        // app restarted.
-        await ProviderConfigStore.shared.reloadThinkingRuleCache()
         logger.info("[Restore] thinking rules: \(written) applied, \(skipped) skipped (local newer or unchanged)")
         return (written, skipped)
     }

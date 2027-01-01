@@ -28,10 +28,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate { // nanoMuse: a res
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        // [T-ios-scene-create-watchdog-corelocation] Never perform synchronous
-        // CLBackgroundActivitySession XPC during didFinishLaunching; orphan
-        // retraction is handled post-launch in BackgroundKeepAliveManager.
-
         // [T-notification-tap-vs-launch-session] The UNUserNotificationCenter
         // delegate must be in place BEFORE didFinishLaunching returns, or iOS
         // never delivers a cold-launch notification tap to didReceive — the
@@ -106,9 +102,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate { // nanoMuse: a res
 
     func applicationWillTerminate(_ application: UIApplication) {
         CrashReporter.shared.onWillTerminate()
-        // [T-ios-bgactivitysession-leak] Retract the background location session
-        // + Live Activity on a clean exit so the system location indicator
-        // doesn't stay pinned to the Dynamic Island after the app is gone.
+        // nanoMuse: the Live Activity goes with the app; there is no location session any more.
         MainActor.assumeIsolated {
             BackgroundKeepAliveManager.shared.prepareForTermination()
         }
@@ -125,7 +119,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate { // nanoMuse: a res
 ///     is invoked while the scene is already attached.
 ///
 /// Both paths forward to `QuickActionRouter.shared.handle`, which
-/// bumps `newChatTrigger` (subscribed by ContentView via @ObservedObject)
+/// bumps `newChatTrigger` (subscribed by NanoMuseHomeView via @ObservedObject)
 /// and also posts `.newChatRequested` as a redundancy.
 final class SceneDelegate: NSObject, UIWindowSceneDelegate {
 
@@ -141,7 +135,7 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
     ) {
         if let item = connectionOptions.shortcutItem {
             logger.info("scene willConnectTo: cold-launch shortcut type=\(item.type)")
-            // Bump synchronously on the main actor. ContentView's
+            // Bump synchronously on the main actor. NanoMuseHomeView's
             // `.onAppear` belt-and-braces will route any unconsumed
             // trigger as soon as it mounts.
             Task { @MainActor in

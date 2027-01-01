@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- nanoMuse Computer Use.app — build.sh fills __VERSION__ and __MIN__. LSUIElement keeps the
      helper out of the Dock and the ⌘-Tab switcher; the bundle identifier is what the Screen
-     Recording and Accessibility panes remember (docs/desktop.md "macOS permissions"). -->
+     Recording and Accessibility panes remember (docs/desktop.md "macOS permissions" in the tag v1.1.0). -->
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key>

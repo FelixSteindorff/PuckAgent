@@ -1,5 +1,7 @@
 # 使用自己的 key {#换成自己的-key}
 
+> 本页提到 Puck 桌面版，或把桌面版当作带有自己设置和智能体的应用时，指的是以前的桌面应用，最后一版是 1.1.0。现在的[桌面应用](desktop.md)显示你服务器的网页应用，适用网页版的说明。
+
 Puck 免费，但调用模型需要付费。服务器可以为账号提供模型，运营者也可以为此设一个上限。没有这种模型或上限用完时，可以直接使用模型服务商的 key（调用服务所需的密钥），或在 App 中登录已经付费的 ChatGPT、Claude、Kimi 等套餐。
 
 所有客户端共用一份服务商目录，标明各家的能力：对话、屏幕操作（模型根据截图决定如何操作）、图片生成（用于形象工作室）、视频生成（用于形象短视频）。如果当前没有配置支持某功能的服务商，界面会暂不提供该功能，并说明哪些服务商支持它，其他功能照常使用。
@@ -180,7 +182,7 @@ export NANOMUSE_GEMINI_OAUTH_CLIENT_SECRET="your-client-secret"
 nanomuse gemini login
 ```
 
-完成后在 `config.toml` 中设置 `[llm] provider = "gemini_oauth"`，或运行 `nanomuse gemini proxy` 为桌面端提供本机回环 OpenAI 兼容入口。自行编译 Android 时可在 `android/src/android/app/provider-customization.properties` 填写 `GEMINI_OAUTH_CLIENT_ID` 与 `GEMINI_OAUTH_CLIENT_SECRET`，iOS 可在 `Info.plist` 填写 `GeminiOAuthClientID` 与 `GeminiOAuthClientSecret`；公开构建默认留空并隐藏该 OAuth 入口。
+完成后在 `config.toml` 中设置 `[llm] provider = "gemini_oauth"`，或运行 `nanomuse gemini proxy` 为桌面端提供本机回环 OpenAI 兼容入口。自行编译 Android 时可在 `android/src/android/app/provider-customization.properties` 填写 `GEMINI_OAUTH_CLIENT_ID` 与 `GEMINI_OAUTH_CLIENT_SECRET`；公开构建默认留空并隐藏该 OAuth 入口。
 
 ## 无法连接服务商时 {#when-the-provider-cannot-be-reached}
 
@@ -190,7 +192,7 @@ nanomuse gemini login
 
 **设置 → 网络 → 自有服务商的 HTTP 代理**。 Android 可填主机、端口（iPhone 自己不向服务商发送请求，由服务器发送），以及可选用户名、密码，默认关闭，只保存在本机。它只代理自有服务商和 ChatGPT 套餐请求，不代理 Puck Server、你的电脑或局域网。「测试」会按当前代理访问一次 `https://chatgpt.com/`，报告是否成功及毫秒耗时。
 
-其他客户端也在保存 key 的位置提供代理设置：Android 的服务商表单；桌面版的 设置 → Puck Server → 网络，填写 `http://host:port` 或 `socks5://host:port`。桌面代理在下次启动时应用到 Host 进程，下方提供「立即重启」，自有 key、ChatGPT 登录、手的运行时及 App 其他外部请求都会走此代理，Cloud 始终直连，见 [desktop.md](desktop.md)。网页自有 key 表单提供「代理」，运行时在 `config.toml` 中设置 `[llm] proxy`，见 [configuration.md](configuration.md#llm)。
+其他客户端也在保存 key 的位置提供代理设置：Android 的服务商表单；网页自有 key 表单提供「代理」，运行时在 `config.toml` 中设置 `[llm] proxy`，见 [configuration.md](configuration.md#llm)。
 
 ## 本机模型 {#local-models}
 

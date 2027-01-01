@@ -12,8 +12,7 @@
 //  The shape is kept here before anything travels: `data` is a flat object of short codes
 //  (`[A-Za-z0-9_.:/ -]`, 120 characters at most), numbers and booleans; a string that looks
 //  like prose is left out, never cut, which is how the promise that no message travels here is
-//  kept on the phone and not only at the relay. Each event may name the turn it is about by the
-//  id the record knows it by (NanoMuseProvenance.turnRef) and the conversation.
+//  kept on the phone and not only at the relay.
 //  Android: cloud/ClientEvents.kt; desktop: src/events.ts.
 //
 
@@ -64,11 +63,10 @@ enum NanoMuseClientEvents {
     /// How many events are waiting.
     static var pending: Int { locked { queue.count } }
 
-    /// One event: `kind` in dotted lower case, `data` cleaned to the shape above, the turn it is
-    /// about (`turn`, when the record has named it) and its `conversation`. Queued now, judged
-    /// (signed in or not) when the batch goes.
-    static func add(kind: String, data: [String: Any?], turn: NanoMuseProvenance.TurnRef? = nil, conversation: String? = nil) {
-        guard let event = event(kind: kind, data: data, turn: turn, conversation: conversation) else { return }
+    /// One event: `kind` in dotted lower case, `data` cleaned to the shape above. Queued now,
+    /// judged (signed in or not) when the batch goes.
+    static func add(kind: String, data: [String: Any?]) {
+        guard let event = event(kind: kind, data: data) else { return }
         lock.lock()
         if queue.count >= queueMax {
             queue.removeFirst()
@@ -85,14 +83,8 @@ enum NanoMuseClientEvents {
         lock.unlock()
     }
 
-    /// An event about the session's latest turn: the record's id and the conversation looked up for it.
-    static func add(session: String?, kind: String, data: [String: Any?]) {
-        let sid = (session ?? "").isEmpty ? nil : session
-        add(kind: kind, data: data, turn: sid.flatMap { NanoMuseProvenance.turnRef(session: $0) }, conversation: sid.flatMap { NanoMuseProvenance.conversationOf(session: $0) })
-    }
-
     /// The event as it travels, or nil for one the relay would drop (so it is not sent at all).
-    static func event(kind: String, data: [String: Any?], turn: NanoMuseProvenance.TurnRef? = nil, conversation: String? = nil, now: Date = Date()) -> [String: Any]? {
+    static func event(kind: String, data: [String: Any?], now: Date = Date()) -> [String: Any]? {
         let k = kind.trimmingCharacters(in: .whitespaces)
         guard isKind(k) else { return nil }
         var clean: [String: Any] = [:]
@@ -115,13 +107,7 @@ enum NanoMuseClientEvents {
                 continue
             }
         }
-        var e: [String: Any] = ["kind": k, "ts": Int(now.timeIntervalSince1970), "data": clean]
-        if let turn {
-            e["turn"] = turn.id
-            if turn.own { e["source"] = "own" }
-        }
-        if let conversation, !conversation.isEmpty { e["conversation"] = String(conversation.prefix(96)) }
-        return e
+        return ["kind": k, "ts": Int(now.timeIntervalSince1970), "data": clean]
     }
 
     /// Sends what is waiting, a batch at a time, off the main thread.
@@ -189,32 +175,14 @@ enum NanoMuseClientEvents {
 
     // MARK: The kinds, as docs/cloud.md lists them
 
-    /// The permission check's word on an `apple-*` command: what the setting said, what was decided.
-    static func sentinelDecision(session: String?, data: [String: Any?]) { add(session: session, kind: "sentinel.decision", data: data) }
-
-    /// How the person answered a permission sheet, or that nobody did.
-    static func approvalResult(session: String?, data: [String: Any?]) { add(session: session, kind: "approval.result", data: data) }
-
-    /// A turn that ended short: `aborted` (Stop), `error`, `abandoned`.
-    static func turnEnded(session: String?, ended: String) {
-        add(session: session, kind: "turn.ended", data: ["ended": ended, "turn_no": turnNo(session)])
-    }
+    /// A turn that ended short: `aborted` (Stop), `error`.
+    static func turnEnded(ended: String) { add(kind: "turn.ended", data: ["ended": ended]) }
 
     /// Why a reply was stopped, in the person's one word, or `skipped`.
-    static func turnStopped(session: String?, reason: String) {
-        add(session: session, kind: "turn.stopped", data: ["reason": reason, "turn_no": turnNo(session)])
-    }
+    static func turnStopped(reason: String) { add(kind: "turn.stopped", data: ["reason": reason]) }
 
     /// A thumb up or down on a reply (`none` takes it back), with a reason when one was given.
-    static func turnFeedback(session: String?, vote: String, reason: String?, turnNo no: Int? = nil) {
-        add(session: session, kind: "turn.feedback", data: ["vote": vote, "reason": reason, "turn_no": no ?? turnNo(session)])
-    }
-
-    private static func turnNo(_ session: String?) -> Int? {
-        guard let session, !session.isEmpty else { return nil }
-        let n = NanoMuseProvenance.turnNo(session: session)
-        return n > 0 ? n : nil
-    }
+    static func turnFeedback(vote: String, reason: String?) { add(kind: "turn.feedback", data: ["vote": vote, "reason": reason]) }
 
     // MARK: Shapes
 

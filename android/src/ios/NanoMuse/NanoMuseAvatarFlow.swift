@@ -187,8 +187,6 @@ final class NanoMuseAvatarFlow: ObservableObject {
         }
         guard let desc = NanoMuseAvatarIntent.parseRequest(text) else { return false }
         self.vm = vm
-        // The first conversation's "what should I call you?" is not answered by this.
-        if NanoMuseFirstConversation.shared.isBound(to: session) { NanoMuseFirstConversation.shared.dismissChooser() }
         if studio.isBusy {
             vm.nmLocalTurn(user: text, assistant: AppLocalized("Give me a moment. I'm still drawing the last one."))
             return true

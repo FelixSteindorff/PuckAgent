@@ -147,12 +147,8 @@ private struct UserBubbleSurface: ViewModifier {
                         .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
                         .foregroundStyle(ChatColors.secondaryText.opacity(0.5))
                 )
-        } else if NanoMuseShellPrefs.shell { // nanoMuse: Muse's user pill: a light blue, a deep one in the dark, 18 pt, no glass
+        } else { // nanoMuse: Muse's user pill: a light blue, a deep one in the dark, 18 pt, no glass
             content.background(shape.fill(NanoMuseTones.ink)) // nanoMuse:
-        } else if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: shape)
-        } else {
-            content.background(shape.fill(ChatColors.userBubble))
         }
     }
 }
@@ -171,7 +167,6 @@ struct ChatMessageRow: View {
     @ObservedObject var message: ChatMessage
     /// Only the actively streaming message needs vm access (for typing indicator & stop button).
     let isActiveMessage: Bool
-    var commandStartTime: Date?
     var onStop: (() -> Void)?
     var onRetry: (() -> Void)?
     var onEdit: (() -> Void)?
@@ -179,8 +174,6 @@ struct ChatMessageRow: View {
     /// after it. Only set for non-queued user bubbles when idle.
     var onDeleteFrom: (() -> Void)?
     var onWithdraw: (() -> Void)?
-    var autoRetryAttempt: Int = 0
-    var autoRetryCountdown: Int = 0
     var canResume: Bool = false
     var onResume: (() -> Void)?
     var onCompact: (() -> Void)?
@@ -195,17 +188,10 @@ struct ChatMessageRow: View {
     /// Triggers AIChatViewModel.revertCompact(). Wired from AIChatView so the
     /// row + sheet stay free of view-model imports.
     var onRevertCompact: (() -> Void)?
-    var browserPool: BrowserTabPool?
     var toolSnapshots: [ToolSnapshotItem] = []
-    @State private var showUsage = false
     @State private var showCompactSummary = false
     /// [T-ios-delete-from-message] Confirmation gate for the suffix delete.
     @State private var showDeleteFromConfirm = false
-    /// Two-phase token usage reveal: space expands first, then content fades in.
-    @State private var usageContentVisible = false
-    /// Row frame in window coordinates — used to gate token-usage tap to bottom zone.
-    @State private var rowFrameInWindow: CGRect = .zero
-    private let usageTapLogger = AppLogger(category: "UsageTap")
     /// ID of the block currently highlighted after a copy action.
     @State private var highlightedBlockId: UUID?
     /// The tool block whose detail sheet is currently presented.
@@ -378,6 +364,7 @@ struct ChatMessageRow: View {
             Spacer(minLength: 60)
 
             VStack(alignment: .trailing, spacing: 6) {
+                if let about = message.nmReplyTo { PuckReplyLine(about: about) } // nanoMuse: what it answers
                 // User-attached files above the text bubble
                 if !message.attachments.isEmpty {
                     UserAttachmentList(attachments: message.attachments)
@@ -396,7 +383,7 @@ struct ChatMessageRow: View {
                         Text(userDisplayText)
                             .font(.system(size: FontSettings.shared.scaledMessage(16.5)))
                             // nanoMuse: the pill's own text colour; a queued line keeps upstream's grey
-                            .foregroundStyle(message.isQueued ? ChatColors.secondaryText : (NanoMuseShellPrefs.shell ? NanoMuseTones.onInk : ChatColors.primaryText)) // nanoMuse:
+                            .foregroundStyle(message.isQueued ? ChatColors.secondaryText : NanoMuseTones.onInk) // nanoMuse:
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .modifier(UserBubbleSurface(isQueued: message.isQueued))
@@ -432,6 +419,7 @@ struct ChatMessageRow: View {
                 } label: {
                     Label("Copy", systemImage: "doc.on.doc")
                 }
+                PuckReplyItem(about: PuckReplies.about(message)) // nanoMuse:
                 if let onCopyScreenshot {
                     Button {
                         onCopyScreenshot()
@@ -496,54 +484,15 @@ struct ChatMessageRow: View {
 
     private var assistantRow: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Assistant label
-            if !NanoMuseShellPrefs.shell { // nanoMuse: in the Muse shell the grey bubble is the agent's; no label over it
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [Color(red: 0.72, green: 0.69, blue: 0.59),
-                                     Color(red: 0.6, green: 0.6, blue: 0.55)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                AssistantSoulName()
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(ChatColors.primaryText)
-            }
-            .padding(.top, 4)
-            } // nanoMuse:
+            // nanoMuse: no label: the grey bubble is the agent's
 
             ForEach(message.blocks) { block in
                 AssistantBlockView(
                     block: block,
                     message: message,
                     isActiveMessage: isActiveMessage,
-                    commandStartTime: commandStartTime,
                     onStop: onStop,
-                    onTapBlank: message.usage != nil ? { windowPoint in
-                        // Only respond to taps in the bottom 100pt of the message row
-                        let bottomZoneTop = rowFrameInWindow.maxY - 100
-                        let inZone = windowPoint.y >= bottomZoneTop
-                        usageTapLogger.debug("[usageTap] windowPt=\(String(format: "%.0f,%.0f", windowPoint.x, windowPoint.y)) rowBottom=\(String(format: "%.0f", rowFrameInWindow.maxY)) zoneTop=\(String(format: "%.0f", bottomZoneTop)) inZone=\(inZone) showUsage=\(showUsage)")
-                        guard inZone else { return }
-
-                        if showUsage {
-                            withAnimation(.easeInOut(duration: 0.15)) { usageContentVisible = false }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                showUsage = false
-                            }
-                        } else {
-                            showUsage = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                                withAnimation(.easeInOut(duration: 0.2)) { usageContentVisible = true }
-                            }
-                        }
-                    } : nil,
                     onCopyScreenshot: onCopyScreenshot,
-                    browserPool: browserPool,
                     toolSnapshots: toolSnapshots,
                     highlightedBlockId: $highlightedBlockId,
                     detailBlock: $detailBlock
@@ -554,14 +503,9 @@ struct ChatMessageRow: View {
 
             // Typing indicator — "request out, nothing back yet", evaluated per
             // ROUND. See `ChatMessage.shouldShowTypingIndicator`.
-            if isActiveMessage && (message.shouldShowTypingIndicator || autoRetryAttempt > 0) {
+            if isActiveMessage && message.shouldShowTypingIndicator {
                 TypingIndicator()
-                NanoMuseWaitLine(
-                    onCancel: onStop,
-                    retryAttempt: autoRetryAttempt,
-                    retryMax: AIChatViewModel.retryDelays.count,
-                    retryCountdown: autoRetryCountdown
-                ) // nanoMuse: under the dots, how long this step has waited and how many are ahead at the relay
+                NanoMuseWaitLine(onCancel: onStop) // nanoMuse: under the dots, how long this step has waited
             }
 
             // Inline error + retry
@@ -579,16 +523,9 @@ struct ChatMessageRow: View {
                 resumeBanner
             }
 
-            // Token usage — two-phase reveal: space expands first, then content fades in
-            if message.streamInterruptCount > 0 || showUsage {
+            if message.streamInterruptCount > 0 {
                 HStack(spacing: 6) {
-                    if message.streamInterruptCount > 0 {
-                        streamInterruptBadge(message.streamInterruptCount)
-                    }
-                    if showUsage, let usage = message.usage {
-                        usageCapsule(usage)
-                            .opacity(usageContentVisible ? 1 : 0)
-                    }
+                    streamInterruptBadge(message.streamInterruptCount)
                     Spacer()
                 }
             }
@@ -596,15 +533,6 @@ struct ChatMessageRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
-        // [T-ios-geometry-observer-crash] THE crasher from the v1.8b13 IPS:
-        // onChange(of: geo.frame(in: .global)) wrote state inside the
-        // geometry-observer path and tripped the async renderer
-        // (ViewGraphGeometryObservers.needsUpdate SIGTRAP). onGeometryChange
-        // measures the same row bounds the background GeometryReader did,
-        // and its initial fire covers the old onAppear seed.
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { rowFrameInWindow = $0 }
         .background {
             // Context menu on the background layer so it only fires on
             // blank areas — UITextView link taps in the foreground take priority.
@@ -674,24 +602,8 @@ struct ChatMessageRow: View {
         .sheet(item: $detailBlock) { block in
             ToolLiveSheet(toolBlocks: message.blocks.filter { $0.toolStatus != nil },
                           initialIdx: message.blocks.filter({ $0.toolStatus != nil }).firstIndex(where: { $0.id == block.id }) ?? 0,
-                          toolSnapshots: toolSnapshots, browserPool: browserPool)
+                          toolSnapshots: toolSnapshots)
         }
-    }
-
-    @ViewBuilder
-    private func usageCapsule(_ usage: TokenUsage) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: "speedometer")
-                .font(.system(size: 9))
-            Text(usageSummary(usage))
-                .font(.system(size: 10, design: .monospaced))
-        }
-        .foregroundStyle(ChatColors.tertiaryText)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(ChatColors.userBubble.opacity(0.6))
-        .clipShape(Capsule())
-        .transition(.opacity.combined(with: .scale(scale: 0.8)))
     }
 
     @ViewBuilder
@@ -709,39 +621,11 @@ struct ChatMessageRow: View {
         .clipShape(Capsule())
     }
 
-    private func usageSummary(_ u: TokenUsage) -> String {
-        var parts: [String] = []
-        if u.latestContextTokens > 0 {
-            parts.append("ctx:\(formatTokenCount(u.latestContextTokens))")
-        }
-        parts.append("in:\(formatTokenCount(u.inputTokens))")
-        parts.append("out:\(formatTokenCount(u.outputTokens))")
-        if u.cacheReadTokens > 0 {
-            parts.append("cache:\(formatTokenCount(u.cacheReadTokens))")
-        }
-        if u.cacheCreationTokens > 0 {
-            parts.append("+cache:\(formatTokenCount(u.cacheCreationTokens))")
-        }
-        return parts.joined(separator: " ")
-    }
-
-    private func formatTokenCount(_ count: Int) -> String {
-        if count >= 1000 {
-            let k = Double(count) / 1000.0
-            return k.truncatingRemainder(dividingBy: 1) == 0
-                ? "\(Int(k))k"
-                : String(format: "%.1fk", k)
-        }
-        return "\(count)"
-    }
-
     @ViewBuilder
     private func inlineError(_ error: String) -> some View {
         // nanoMuse: tap banner or Details to view and copy the full error instead of 2-line truncation
         NanoMuseInlineErrorBanner( // nanoMuse:
             error: error, // nanoMuse:
-            autoRetryAttempt: autoRetryAttempt, // nanoMuse:
-            autoRetryCountdown: autoRetryCountdown, // nanoMuse:
             onRetry: onRetry // nanoMuse:
         ) // nanoMuse:
     }
@@ -787,5 +671,3 @@ struct ChatMessageRow: View {
     // copy per view is what let the four call sites drift apart in the first
     // place.
 }
-
-

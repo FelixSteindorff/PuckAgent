@@ -18,7 +18,7 @@ cd PuckAgent
 sudo bash server/install.sh
 ```
 
-Das Skript fragt nach E-Mail-Adresse, Modell und, falls vorhanden, einer Domain. Am Ende nennt es den Link zur Web-App und die Serveradresse für die Apps.
+Das Skript fragt nach E-Mail-Adresse, Modell und, falls vorhanden, einer Domain. Für eine veröffentlichte Version lädt es fertige Images, für x64 und arm64; sonst baut es sie auf deinem Rechner. Am Ende nennt es den Link zur Web-App und die Serveradresse für die Apps.
 
 ## Mail und Kalender
 
@@ -26,8 +26,10 @@ In der Web-App unter Einstellungen, Verbindungen. Mail und Kalender brauchen Adr
 
 ## Apps
 
-- Linux: ein Fenster für die Web-App. Ab 1.1.0 liegt es auf der [Seite der Veröffentlichung](https://github.com/FelixSteindorff/PuckAgent/releases/latest) als `.deb`, `.rpm` und Archiv für x64 ([Installation](../desktop-thin.md#packages)). `release/linux-preview.sh` baut die App aus diesem Projekt und richtet sie für dich ein.
+- Linux: ein Fenster für die Web-App. Ab 1.1.0 liegt es auf der [Seite der Veröffentlichung](https://github.com/FelixSteindorff/PuckAgent/releases/latest) als `.deb`, `.rpm` und Archiv für x64 ([Installation](../desktop.md#packages)). `release/linux-preview.sh` baut die App aus diesem Projekt und richtet sie für dich ein.
 - iPhone: selbst bauen mit Xcode und eigenem Apple-Entwicklerkonto, siehe [release/README.md](../../release/README.md).
+- Android: Der Code ist da, wird bisher aber nur automatisch gebaut und ist auf keinem echten Gerät ausprobiert.
+- Windows und macOS: noch keine App. Die Web-App läuft dort im Browser.
 
 In jeder App zuerst die Serveradresse eintragen, dann mit E-Mail-Adresse und Code anmelden.
 

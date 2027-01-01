@@ -27,6 +27,7 @@ jobs:
       python: ${{ steps.filter.outputs.python }}
       mac_helper: ${{ steps.filter.outputs.mac_helper }}
       web: ${{ steps.filter.outputs.web }}
+      desktop: ${{ steps.filter.outputs.desktop }}
       relay: ${{ steps.filter.outputs.relay }}
       tresor: ${{ steps.filter.outputs.tresor }}
       voice: ${{ steps.filter.outputs.voice }}
@@ -48,11 +49,25 @@ jobs:
               - "pyproject.toml"
               - "Dockerfile"
               - ".dockerignore"
+              - "*/Dockerfile" # what a ready server image is made of (tests/test_server_images.py)
+              - "server/**"
+              - "release/**"
+              - ".github/workflows/release.yml"
+              - ".github/workflows/ci.yml"
+            desktop:
+              - "harness/desktop/**"
               - ".github/workflows/ci.yml"
             web:
               - "web/**"
               - "nanomuse/server/static/**"
               - "nanomuse/llm/providers.json" # bundled into the console (web/src/providers.ts)
+              - "nanomuse/connectors.json"
+              - "nanomuse/skills/builtin/skill-creator/SKILL.md"
+              - "scripts/*.mjs"
+              - "scripts/connectors-catalogue.ts"
+              - "cloud/nanomuse_cloud/providers.json"
+              - "android/src/android/app/src/main/assets/nanomuse/*"
+              - "android/src/ios/NanoMuse/Resources/*.json"
               - ".github/workflows/ci.yml"
             tresor:
               - "tresor/**"
@@ -91,8 +106,7 @@ jobs:
       - name: Version and build agree everywhere
         run: python3 scripts/version.py --check
       # Every npm lock file in the repository, on every pull request, whatever it touched:
-      # a private mirror's host must never land in one. harness.yml repeats it for tag builds
-      # and pages.yml for the site; pnpm-lock.yaml records integrity hashes, not URLs.
+      # a private mirror's host must never land in one.
       - name: Lock files resolve against the public registry only
         run: |
           if grep -HoE '"resolved": "https?://[^/]+' web/package-lock.json harness/desktop/package-lock.json website/package-lock.json cloud/console/package-lock.json | grep -v 'registry.npmjs.org'; then
@@ -348,6 +362,11 @@ jobs:
       - name: Type-check and build
         run: npm run build
         working-directory: web
+      - name: The copies of the connectors, the providers and the authoring guide are current
+        run: |
+          node scripts/connectors-json.mjs --check
+          node scripts/providers-json.mjs --check
+          node scripts/bundled-skills.mjs --check
       - name: Built app is committed
         # a dependency bump changes the bundle by definition; the rebuild lands right after
         # the merge (see CONTRIBUTING.md, "Releasing")
@@ -358,6 +377,29 @@ jobs:
             git status --porcelain nanomuse/server/static
             exit 1
           fi
+
+  # Its packages are built, installed and opened by release.yml.
+  desktop:
+    name: desktop app
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true' || github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    defaults:
+      run:
+        working-directory: harness/desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: harness/desktop/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
 
   docker:
     name: docker build

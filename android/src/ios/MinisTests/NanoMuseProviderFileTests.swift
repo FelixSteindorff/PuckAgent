@@ -1,7 +1,7 @@
 import XCTest
 @testable import Minis
 
-/// No provider comes from a file, none is asked for its models, and nothing of the proxy stays.
+/// No provider comes from a file, and nothing of the proxy stays.
 @MainActor
 final class NanoMuseProviderFileTests: XCTestCase {
     private func file(_ text: String, _ name: String = "a.json") throws -> URL {
@@ -22,33 +22,6 @@ final class NanoMuseProviderFileTests: XCTestCase {
         for other in [#"{"name": "x"}"#, "[1, 2]", "providerType credentialType", "", #"{"providerType": "x"}"#] {
             XCTAssertFalse(NanoMuseProviderFile.holds(try file(other)), other)
         }
-    }
-
-    private final class Watch: URLProtocol {
-        nonisolated(unsafe) static var asked: [String] = []
-        override class func canInit(with request: URLRequest) -> Bool {
-            guard request.url?.host == "provider.example.invalid" else { return false }
-            asked.append(request.url?.absoluteString ?? "")
-            return true
-        }
-        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-        override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)) }
-        override func stopLoading() {}
-    }
-
-    func testNoProviderIsAskedForItsModels() async throws {
-        URLProtocol.registerClass(Watch.self)
-        defer { URLProtocol.unregisterClass(Watch.self) }
-        Watch.asked = []
-        let inst = ProviderInstance(id: UUID().uuidString, label: "x", providerType: .openAI, credentialType: .apiKey,
-                                    customBaseURL: "https://provider.example.invalid/v1")
-        ProviderKeychainHelper.saveAPIKey("sk-x", instanceId: inst.id)
-        defer { ProviderKeychainHelper.deleteAPIKey(instanceId: inst.id) }
-        _ = try? await ProviderConfigStore.fetchModelsForInstance(inst, forceRefresh: true)
-        XCTAssertFalse(Watch.asked.isEmpty, "this test sees such a request")
-        Watch.asked = []
-        await ProviderConfigStore.shared.refreshModels(for: inst)
-        XCTAssertEqual(Watch.asked, [])
     }
 
     func testNothingOfTheProxyStays() throws {

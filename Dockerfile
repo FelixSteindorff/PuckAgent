@@ -8,17 +8,22 @@
 # window on a virtual screen; `-e NANOMUSE_BROWSER_HEADLESS=1` on `docker run` runs it headless:
 #   docker build --build-arg WITH_BROWSER=1 -t nanomuse:browser .
 #
+# Two steps. `puck` is everything but the browser itself: this is what release/images.sh publishes,
+# because the browser is Google's Chrome, which we may not pass on. The last step fetches it on the
+# machine that runs it. READY names a published image to start from instead of building the first.
+ARG READY=puck
+
 # Node runs the small programs some connectors are made of (nanomuse/connectors.py)
 FROM node:24-slim AS node
 
-FROM python:3.12-slim
+FROM python:3.12-slim AS puck
 LABEL org.opencontainers.image.licenses="GPL-3.0-or-later" \
       org.opencontainers.image.source="https://github.com/FelixSteindorff/PuckAgent"
 
 # Override for a regional PyPI mirror, e.g.
 #   docker build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple .
 ARG PIP_INDEX_URL=https://pypi.org/simple
-# 1 = bundle Chromium for the browser tool
+# 1 = the browser tool, with what its browser needs
 ARG WITH_BROWSER=0
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -49,6 +54,7 @@ RUN useradd --create-home --uid 1000 muse \
  && chown -R muse:muse /data /workspace /app/config
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/LICENSE /usr/share/doc/nodejs/copyright
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && npm --version
 
@@ -64,8 +70,7 @@ RUN if [ "$WITH_BROWSER" = "1" ]; then \
       apt-get update \
       && apt-get install -y --no-install-recommends libatomic1 xvfb \
       && pip install --no-cache-dir ".[browser,channels]" \
-      && playwright install --with-deps chromium \
-      && chmod -R a+rX /ms-playwright \
+      && playwright install-deps chromium \
       && install -d -m 1777 /tmp/.X11-unix \
       && rm -rf /var/lib/apt/lists/*; \
     else \
@@ -76,8 +81,6 @@ RUN if [ "$WITH_BROWSER" = "1" ]; then \
  && ln -s /workspace /app/workspace \
  && install -o muse -g muse -m 644 config/config.example.toml config/config.toml
 
-# the browser tool is on in the browser image ("1"); anything else leaves config.toml alone
-ENV NANOMUSE_BROWSER_ENABLED=${WITH_BROWSER}
 # the ordinary browser with a window, on a virtual screen; 1 = headless, which takes less memory
 ENV NANOMUSE_BROWSER_HEADLESS=0
 
@@ -93,3 +96,13 @@ HEALTHCHECK --interval=30s --timeout=5s CMD python -I -c "import urllib.request,
 ENTRYPOINT ["tini", "--", "python", "-I", "-u", "-B", "-m", "nanomuse.launch"]
 # The phone app. Override with `chat`, `run "..."`, `daemon`, ...
 CMD ["serve", "--host", "0.0.0.0", "--no-qr"]
+
+FROM ${READY}
+ARG WITH_BROWSER=0
+USER root
+RUN if [ "$WITH_BROWSER" = "1" ]; then \
+      playwright install chromium && chmod -R a+rX /ms-playwright; \
+    fi
+# the browser tool is on in the browser image ("1"); anything else leaves config.toml alone
+ENV NANOMUSE_BROWSER_ENABLED=${WITH_BROWSER}
+USER muse

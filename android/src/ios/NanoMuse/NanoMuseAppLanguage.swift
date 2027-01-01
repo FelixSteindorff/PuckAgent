@@ -4,10 +4,6 @@ import Foundation
 enum NanoMuseAppLanguage {
     static let preferenceKey = "appLanguage"
 
-    enum WriteError: Error {
-        case unsupportedLanguage
-    }
-
     static func availableLocalizations(in bundle: Bundle = .main) -> [String] {
         bundle.localizations.filter { bundle.path(forResource: $0, ofType: "lproj") != nil }
     }
@@ -68,23 +64,4 @@ enum NanoMuseAppLanguage {
         }
     }
 
-    @MainActor
-    static func write(
-        _ raw: String,
-        defaults: UserDefaults,
-        localizations: [String],
-        prepareForRemount: () -> Void,
-        setLanguage: (String?) -> Void
-    ) throws {
-        guard let code = normalizedCode(raw, localizations: localizations) else {
-            throw WriteError.unsupportedLanguage
-        }
-        if (defaults.string(forKey: preferenceKey) ?? "") != code {
-            prepareForRemount()
-        }
-        // Also reconcile the bundle when the saved code is unchanged: older config writes
-        // persisted the preference without updating AppLocalized's bundle in this process.
-        setLanguage(code.isEmpty ? nil : code)
-        defaults.set(code, forKey: preferenceKey)
-    }
 }

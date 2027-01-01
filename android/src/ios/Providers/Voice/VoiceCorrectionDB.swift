@@ -376,50 +376,6 @@ actor VoiceCorrectionDB {
         }
     }
 
-    /// Negative feedback (design §3.2 closed loop, §15.3.4): the correction we proposed
-    /// was rejected. Never write a *positive* row here for an accepted AI suggestion —
-    /// that would feed the model's own output back as fresh evidence and inflate
-    /// confidence in an echo chamber (design §15.3.4).
-    func recordNegativeFeedback(phoneticKey: String, correctedTerm: String, locale: String) {
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        let sel = """
-            SELECT id, frequency, negative_feedback_count, confidence
-            FROM confusion_dictionary
-            WHERE original_phonetic_key = ? AND corrected_term = ? AND locale = ?
-            LIMIT 1
-        """
-        var id: String?
-        var frequency: Int32 = 0
-        var negative: Int32 = 0
-        var oldConfidence: Double = 0
-        if sqlite3_prepare_v2(db, sel, -1, &stmt, nil) == SQLITE_OK {
-            sqlite3_bind_text(stmt, 1, phoneticKey, -1, Self.SQLITE_TRANSIENT)
-            sqlite3_bind_text(stmt, 2, correctedTerm, -1, Self.SQLITE_TRANSIENT)
-            sqlite3_bind_text(stmt, 3, locale, -1, Self.SQLITE_TRANSIENT)
-            if sqlite3_step(stmt) == SQLITE_ROW {
-                id = sqlite3_column_text(stmt, 0).map { String(cString: $0) }
-                frequency = sqlite3_column_int(stmt, 1)
-                negative = sqlite3_column_int(stmt, 2)
-                oldConfidence = sqlite3_column_double(stmt, 3)
-            }
-        }
-        sqlite3_finalize(stmt)
-        guard let id else { return }
-
-        let newNegative = negative + 1
-        let newConfidence = Self.confidence(frequency: frequency, negative: newNegative)
-        var u: OpaquePointer?
-        if sqlite3_prepare_v2(db, "UPDATE confusion_dictionary SET negative_feedback_count = ?, confidence = ? WHERE id = ?", -1, &u, nil) == SQLITE_OK {
-            sqlite3_bind_int(u, 1, newNegative)
-            sqlite3_bind_double(u, 2, newConfidence)
-            sqlite3_bind_text(u, 3, id, -1, Self.SQLITE_TRANSIENT)
-            sqlite3_step(u)
-        }
-        sqlite3_finalize(u)
-        logger.info("[VoiceCorrection][Feedback] reverted correctedLen=\(correctedTerm.count) negativeFeedbackCount=\(newNegative)(was \(negative)) confidence=\(String(format: "%.2f", newConfidence))(was \(String(format: "%.2f", oldConfidence)))")
-    }
-
     /// confidence = frequency / (frequency + negative * 2) — design §3.2.
     /// Negative feedback is weighted 2× because a *disproven* rule is far more costly
     /// (it actively corrupts the user's text) than a merely unconfirmed one.
@@ -429,95 +385,6 @@ actor VoiceCorrectionDB {
         let denominator = f + n * 2.0
         guard denominator > 0 else { return 0.5 }
         return f / denominator
-    }
-
-    // MARK: - Retrieval (critical path — design §12.4)
-
-    /// Batch lookup for many phonetic keys in ONE statement (design §12.4-rule-2):
-    /// a 30-token transcript must not become 30 round-trips. Archived and
-    /// low-confidence rows are excluded in SQL, not in Swift, so the index does the work.
-    func lookupConfusion(phoneticKeys: [String], locale: String, minConfidence: Double, limit: Int) -> [ConfusionRow] {
-        guard let db, !phoneticKeys.isEmpty else { return [] }
-        let placeholders = Array(repeating: "?", count: phoneticKeys.count).joined(separator: ",")
-        let sql = """
-            SELECT id, original_phonetic_key, original_variants, corrected_term, locale,
-                   frequency, negative_feedback_count, confidence, last_seen
-            FROM confusion_dictionary
-            WHERE original_phonetic_key IN (\(placeholders))
-              AND locale = ?
-              AND archived_at IS NULL
-              AND confidence >= ?
-            ORDER BY confidence DESC, frequency DESC
-            LIMIT ?
-        """
-        var rows: [ConfusionRow] = []
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-            sqlite3_finalize(stmt); return []
-        }
-        var idx: Int32 = 1
-        for key in phoneticKeys {
-            sqlite3_bind_text(stmt, idx, key, -1, Self.SQLITE_TRANSIENT); idx += 1
-        }
-        sqlite3_bind_text(stmt, idx, locale, -1, Self.SQLITE_TRANSIENT); idx += 1
-        sqlite3_bind_double(stmt, idx, minConfidence); idx += 1
-        sqlite3_bind_int(stmt, idx, Int32(limit))
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            rows.append(ConfusionRow(
-                id: sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? "",
-                phoneticKey: sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? "",
-                variants: Self.decodeVariants(sqlite3_column_text(stmt, 2).map { String(cString: $0) } ?? "[]"),
-                correctedTerm: sqlite3_column_text(stmt, 3).map { String(cString: $0) } ?? "",
-                locale: sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? "",
-                frequency: Int(sqlite3_column_int(stmt, 5)),
-                negativeFeedbackCount: Int(sqlite3_column_int(stmt, 6)),
-                confidence: sqlite3_column_double(stmt, 7),
-                lastSeen: sqlite3_column_double(stmt, 8)))
-        }
-        sqlite3_finalize(stmt)
-        return rows
-    }
-
-    func lookupVocabulary(phoneticKeys: [String], locale: String, limit: Int) -> [VocabularyRow] {
-        guard let db, !phoneticKeys.isEmpty else { return [] }
-        let placeholders = Array(repeating: "?", count: phoneticKeys.count).joined(separator: ",")
-        let sql = """
-            SELECT id, term, phonetic_key, locale, pos_tag, frequency, distinct_days,
-                   background_rank, last_seen, source
-            FROM typed_vocabulary
-            WHERE phonetic_key IN (\(placeholders))
-              AND locale = ?
-              AND archived_at IS NULL
-            ORDER BY frequency DESC
-            LIMIT ?
-        """
-        var rows: [VocabularyRow] = []
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-            sqlite3_finalize(stmt); return []
-        }
-        var idx: Int32 = 1
-        for key in phoneticKeys {
-            sqlite3_bind_text(stmt, idx, key, -1, Self.SQLITE_TRANSIENT); idx += 1
-        }
-        sqlite3_bind_text(stmt, idx, locale, -1, Self.SQLITE_TRANSIENT); idx += 1
-        sqlite3_bind_int(stmt, idx, Int32(limit))
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            let rank = sqlite3_column_type(stmt, 7) == SQLITE_NULL ? nil : Int(sqlite3_column_int(stmt, 7))
-            rows.append(VocabularyRow(
-                id: sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? "",
-                term: sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? "",
-                phoneticKey: sqlite3_column_text(stmt, 2).map { String(cString: $0) } ?? "",
-                locale: sqlite3_column_text(stmt, 3).map { String(cString: $0) } ?? "",
-                posTag: sqlite3_column_text(stmt, 4).map { String(cString: $0) },
-                frequency: Int(sqlite3_column_int(stmt, 5)),
-                distinctDays: Int(sqlite3_column_int(stmt, 6)),
-                backgroundRank: rank,
-                lastSeen: sqlite3_column_double(stmt, 8),
-                source: sqlite3_column_text(stmt, 9).map { String(cString: $0) } ?? "typed"))
-        }
-        sqlite3_finalize(stmt)
-        return rows
     }
 
     // MARK: - Typed vocabulary write
@@ -602,75 +469,6 @@ actor VoiceCorrectionDB {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
         return f.string(from: Date(timeIntervalSince1970: timestamp))
-    }
-
-    static func todayKey() -> String { dayKey(from: Date().timeIntervalSince1970) }
-
-    // MARK: - Meta (cursors, timestamps)
-
-    func metaValue(_ key: String) -> String? {
-        guard let db else { return nil }
-        var stmt: OpaquePointer?
-        var value: String?
-        if sqlite3_prepare_v2(db, "SELECT value FROM correction_meta WHERE key = ? LIMIT 1", -1, &stmt, nil) == SQLITE_OK {
-            sqlite3_bind_text(stmt, 1, key, -1, Self.SQLITE_TRANSIENT)
-            if sqlite3_step(stmt) == SQLITE_ROW {
-                value = sqlite3_column_text(stmt, 0).map { String(cString: $0) }
-            }
-        }
-        sqlite3_finalize(stmt)
-        return value
-    }
-
-    func setMetaValue(_ key: String, _ value: String) {
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, "INSERT INTO correction_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", -1, &stmt, nil) == SQLITE_OK {
-            sqlite3_bind_text(stmt, 1, key, -1, Self.SQLITE_TRANSIENT)
-            sqlite3_bind_text(stmt, 2, value, -1, Self.SQLITE_TRANSIENT)
-            sqlite3_step(stmt)
-        }
-        sqlite3_finalize(stmt)
-    }
-
-    // MARK: - Metrics (design §10.2d)
-
-    /// One row per completed correction attempt. Accepted/reverted outcomes here are
-    /// what `debug.voiceCorrection.metrics` reports — and, per §15.3.4, accepting an AI
-    /// suggestion writes ONLY here, never back into confusion_dictionary.
-    func recordCorrectionEvent(original: String, corrected: String, outcome: String, sourceSummary: String?) {
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        let ins = """
-            INSERT INTO correction_events (id, created_at, original, corrected, outcome, source_summary)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """
-        if sqlite3_prepare_v2(db, ins, -1, &stmt, nil) == SQLITE_OK {
-            sqlite3_bind_text(stmt, 1, UUID().uuidString, -1, Self.SQLITE_TRANSIENT)
-            sqlite3_bind_double(stmt, 2, Date().timeIntervalSince1970)
-            sqlite3_bind_text(stmt, 3, original, -1, Self.SQLITE_TRANSIENT)
-            sqlite3_bind_text(stmt, 4, corrected, -1, Self.SQLITE_TRANSIENT)
-            sqlite3_bind_text(stmt, 5, outcome, -1, Self.SQLITE_TRANSIENT)
-            if let sourceSummary { sqlite3_bind_text(stmt, 6, sourceSummary, -1, Self.SQLITE_TRANSIENT) } else { sqlite3_bind_null(stmt, 6) }
-            sqlite3_step(stmt)
-        }
-        sqlite3_finalize(stmt)
-    }
-
-    func correctionEventCounts(sinceDays: Int) -> [String: Int] {
-        guard let db else { return [:] }
-        let cutoff = Date().timeIntervalSince1970 - Double(sinceDays) * 86_400
-        var counts: [String: Int] = [:]
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, "SELECT outcome, COUNT(*) FROM correction_events WHERE created_at >= ? GROUP BY outcome", -1, &stmt, nil) == SQLITE_OK {
-            sqlite3_bind_double(stmt, 1, cutoff)
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                let outcome = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? "unknown"
-                counts[outcome] = Int(sqlite3_column_int(stmt, 1))
-            }
-        }
-        sqlite3_finalize(stmt)
-        return counts
     }
 
     // MARK: - Debug / admin surface (design §10)
@@ -768,18 +566,6 @@ actor VoiceCorrectionDB {
         return count
     }
 
-    func userVersion() -> Int32 {
-        guard let db else { return -1 }
-        var stmt: OpaquePointer?
-        var v: Int32 = -1
-        if sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &stmt, nil) == SQLITE_OK,
-           sqlite3_step(stmt) == SQLITE_ROW {
-            v = sqlite3_column_int(stmt, 0)
-        }
-        sqlite3_finalize(stmt)
-        return v
-    }
-
     /// Whitelisted truncation for `debug.voiceCorrection.clearTable` and the user-facing
     /// "clear learning data" action (design §7).
     @discardableResult
@@ -791,8 +577,6 @@ actor VoiceCorrectionDB {
         logger.info("[VoiceCorrection][Cleanup] clearTable table=\(table) ok=\(rc == SQLITE_OK)")
         return rc == SQLITE_OK
     }
-
-    func dbPath() -> String { dbURL.path }
 
     // MARK: - Helpers
 

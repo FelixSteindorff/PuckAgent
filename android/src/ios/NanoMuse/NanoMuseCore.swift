@@ -83,37 +83,6 @@ enum NanoMuseFences {
         return text.contains(prefix)
     }
 
-    /// Every block of `kind`, in order, as raw text.
-    static func blocks(_ kind: String, in text: String?) -> [String] {
-        guard let text, text.contains("```nanomuse-\(kind)") else { return [] }
-        let pattern = "```nanomuse-\(NSRegularExpression.escapedPattern(for: kind))[ \\t]*\\r?\\n([\\s\\S]*?)```"
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        let ns = text as NSString
-        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
-            guard match.numberOfRanges > 1 else { return nil }
-            return ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-    }
-
-    /// The last block of `kind` as a JSON object, or nil.
-    static func lastObject(_ kind: String, in text: String?) -> [String: Any]? {
-        for raw in blocks(kind, in: text).reversed() {
-            if let data = raw.data(using: .utf8),
-               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-                return object
-            }
-        }
-        return nil
-    }
-
-    /// Every block of `kind` as JSON objects, in order (bad ones skipped).
-    static func objects(_ kind: String, in text: String?) -> [[String: Any]] {
-        blocks(kind, in: text).compactMap { raw in
-            guard let data = raw.data(using: .utf8) else { return nil }
-            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        }
-    }
-
     /// A block as the agent writes it.
     static func fence(_ kind: String, _ object: [String: Any]) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
@@ -201,31 +170,6 @@ enum NanoMuseSessionAddenda {
     static func remove(session: String, tag: String) {
         var map = all()
         map[session]?.removeAll { $0.tag == tag }
-        save(map)
-    }
-
-    static func has(session: String, tag: String) -> Bool {
-        all()[session]?.contains { $0.tag == tag } ?? false
-    }
-
-    /// What goes under the system prompt for this session, or nil.
-    static func forPrompt(session: String) -> String? {
-        let list = all()[session] ?? []
-        guard !list.isEmpty else { return nil }
-        return list.map(\.text).joined(separator: "\n\n")
-    }
-
-    /// A turn finished: count it down; entries at zero go.
-    static func onTurnFinished(session: String) {
-        var map = all()
-        guard var list = map[session] else { return }
-        list = list.compactMap { entry in
-            guard let turns = entry.turns else { return entry }
-            var next = entry
-            next.turns = turns - 1
-            return turns - 1 <= 0 ? nil : next
-        }
-        map[session] = list
         save(map)
     }
 

@@ -18,7 +18,6 @@ extension Notification.Name {
 /// Supported URLs (all aliases match the Android side):
 ///   minis://share
 ///   minis://views/alarm
-///   minis://open_terminal[?init_command=…]
 ///   minis://open?session=<sid>&path=<scope-prefixed-path>  (openminis.app launcher round-trip)
 ///   minis://session/<id>      (legacy singular alias)
 ///   minis://sessions/<id>     (canonical — matches minis-sessions-cli)
@@ -28,7 +27,7 @@ extension Notification.Name {
 ///   minis://settings/usage                      (alias: usage-stats, usage_stats)
 ///   minis://settings/skills
 ///   minis://settings/memory
-///   minis://settings/storage
+///   minis://settings/storage                    (alias: rootfs, mirrors)
 ///   minis://settings/mount-external             (alias: mount_external, mounts, mounted-folders, mounted_folders)
 ///   minis://settings/shared-folders             (alias: shared_folders)
 ///   minis://settings/logs
@@ -36,8 +35,7 @@ extension Notification.Name {
 ///   minis://settings/background
 ///   minis://settings/about
 ///   minis://settings/permissions
-///   minis://settings/environments[?create_key=…&create_value=…&create_note=…]
-///   minis://settings/rootfs                     (alias: mirrors, rootfs-management, rootfs_management)
+///   minis://settings/environments              (alias: mcp-servers)
 ///
 /// Unknown settings paths fall back to the Settings home rather than
 /// failing — same as Android — so an LLM-generated link can never
@@ -65,11 +63,6 @@ enum DeepLinkRouter {
             if url.path == "/alarm" {
                 coord.showAlarmList = true
             }
-
-        case "open_terminal":
-            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            coord.terminalInitCommand = components?.queryItems?.first(where: { $0.name == "init_command" })?.value
-            coord.showTerminal = true
 
         case "open":
             handleWebAppLauncherReturn(url: url)
@@ -111,19 +104,12 @@ enum DeepLinkRouter {
             coord.pendingSettingsTarget = .home
             return
         }
-        let arg = segments.count > 1 ? segments[1] : nil
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
 
         switch head {
         // nanoMuse: providers and models are the server's; a link to the phone's own opens its page
         case "models", "providers", "model-groups", "model_groups":
             coord.pendingSettingsTarget = .models
-
-        case "usage", "usage-stats", "usage_stats":
-            coord.pendingSettingsTarget = .usage
-
-        case "skills":
-            coord.pendingSettingsTarget = .skills
 
         // [T-ios-assistant-header-open-soul] Previously fell through to the
         // `default` branch and landed on Settings home, even though the Soul
@@ -132,19 +118,14 @@ enum DeepLinkRouter {
         case "soul":
             coord.pendingSettingsTarget = .soul
 
-        // [T-mcp-oauth-deeplink] minis://settings/mcp-servers/<serverId> —
-        // jump straight to the server's edit form (Authorize button). The
-        // AUTH_REQUIRED error from minis-mcp-cli embeds this link. Server
-        // names may be percent-encoded; url.path already decodes them.
-        case "mcp-servers", "mcp_servers", "mcp":
-            coord.pendingSettingsTarget = (arg?.isEmpty == false)
-                ? .mcpServerDetail(serverId: arg!)
-                : .mcpIntegrations
+        // nanoMuse: old variables and connections; new ones are the server's
+        case "environments", "mcp-servers", "mcp_servers", "mcp":
+            coord.pendingSettingsTarget = .oldSecrets
 
         case "memory":
             coord.pendingSettingsTarget = .memory
 
-        case "storage":
+        case "storage", "rootfs", "rootfs-management", "rootfs_management", "mirrors": // nanoMuse: the old Linux is a row there
             coord.pendingSettingsTarget = .storage
 
         case "mount-external", "mount_external", "mounts",
@@ -155,11 +136,6 @@ enum DeepLinkRouter {
             coord.pendingSettingsTarget = .sharedFolders
 
         case "logs":
-            // Optional ?tab=… selects the segmented control on the
-            // Logs screen. Currently recognized: "logs" (default),
-            // "config-audit". Unknown values fall back to the default.
-            coord.pendingLogsTab = components?.queryItems?
-                .first(where: { $0.name == "tab" })?.value
             coord.pendingSettingsTarget = .logs
 
         case "appearance":
@@ -178,28 +154,6 @@ enum DeepLinkRouter {
 
         case "permissions":
             coord.pendingSettingsTarget = .permissions
-
-        case "environments":
-            // `create_key` is the only required param. Missing
-            // `create_value`/`create_note` default to empty so a link
-            // like `…?create_key=GH_TOKEN&create_value=` (present-but-
-            // empty) still opens the prefilled form. Without
-            // `create_key`, plain navigation to the env vars list.
-            let key = components?.queryItems?.first(where: { $0.name == "create_key" })?.value
-            if let key, !key.isEmpty {
-                let value = components?.queryItems?.first(where: { $0.name == "create_value" })?.value ?? ""
-                let note = components?.queryItems?.first(where: { $0.name == "create_note" })?.value ?? ""
-                coord.pendingEnvVarCreate = .init(key: key, value: value, note: note)
-            }
-            coord.pendingSettingsTarget = .environments
-
-        case "rootfs", "rootfs-management", "rootfs_management",
-             "mirrors":
-            // RootfsManagementView lives in its own sheet on iOS, not
-            // inside the SettingsSheet stack. Mirrors live as a section
-            // inside it, so /mirrors and /rootfs route to the same
-            // destination, matching the Android implementation.
-            coord.pendingRootfsManagement = true
 
         default:
             // Unknown path → land on Settings home instead of failing,

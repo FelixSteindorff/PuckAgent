@@ -27,10 +27,11 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 from urllib.parse import urlsplit
 
-from nanomuse import __version__, fence, prompts, release
+from nanomuse import __version__, fence, prompts, release, replies
 from nanomuse.agent import Incoming, MuseAgent
 from nanomuse.agent.calling import Calling
 from nanomuse.agent.journal import journal_of
+from nanomuse.agent.quote import MESSAGE, Quote
 from nanomuse.app import NanoMuseApp
 from nanomuse.avatar import AvatarStudio
 from nanomuse.background import spawn
@@ -72,7 +73,14 @@ from nanomuse.reminders import EXTRA_RUN, Reminder
 from nanomuse.schema import Attachment, Message, Role, ToolResult
 from nanomuse.sentinel.captcha import CaptchaRefused
 from nanomuse.sentinel.gate import Late
-from nanomuse.server import ask_note, feed_day, firstrun, ideas_context, preparations, stories
+from nanomuse.server import (
+    ask_note,
+    feed_day,
+    firstrun,
+    ideas_context,
+    preparations,
+    stories,
+)
 from nanomuse.server.arrivals import Arrivals
 from nanomuse.server.call_link import CallLink
 from nanomuse.server.calls import Calls
@@ -1380,6 +1388,26 @@ class MuseService:
                 thread.inbox.put_nowait(item)
         return True
 
+    def stop_run(self, thread_id: str, since: str) -> bool:
+        """Stop for one run, known by when it began (``at`` of its row in the tasks). False when
+        that run is over: what runs in the chat by now goes on, and so does what was written
+        behind it. Questions from before this run stay open."""
+        thread = self.threads.get(thread_id)
+        if thread is None or not thread.busy or thread.running_since != since:
+            return False
+        if thread.device:
+            spawn(self.hub.stop_remote(thread), "stopping the remote run")
+            return True
+        self.calls.stopped(thread_id)
+        for ev in list(thread.timeline.tail(50)):
+            if ev.get("type") not in ("approval", "question") or ev.get("status") != "pending":
+                continue
+            if str(ev.get("ts") or "") >= since:
+                self.ui.patch(thread_id, ev["id"], status="expired")
+        thread.quietly = False
+        self._cancel_run(thread)
+        return True
+
     def _cancel_run(self, thread: Thread) -> None:
         if thread.stopping or thread.worker is None:
             return
@@ -1535,6 +1563,7 @@ class MuseService:
         via: str = "",
         voice: bool = False,
         seconds: float = 0.0,
+        reply_to: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """:meth:`send` for a message that has an id of its own: the same id again answers
         with the first one's event and runs nothing. The message is on the disk before this
@@ -1542,7 +1571,8 @@ class MuseService:
         cannot come in between."""
         known = self.sent(mid)
         mid = mid.strip().lower()
-        same = digest(thread_id, text, files or [], via)
+        reply_to = replies.clean(reply_to)
+        same = digest(thread_id, text, files or [], via, reply_to)
         if known["state"] == "accepted":
             receipt = self.sent_messages.get(mid)
             if receipt is not None and receipt.digest != same:
@@ -1560,6 +1590,7 @@ class MuseService:
             mid=mid,
             voice=voice,
             seconds=seconds,
+            reply_to=reply_to,
         )
         thread.timeline.checkpoint()
         self.sent_messages.add(mid, Receipt(thread_id, str(event["id"]), same))
@@ -1580,6 +1611,7 @@ class MuseService:
         mid: str = "",
         voice: bool = False,
         seconds: float = 0.0,
+        reply_to: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Queue a message for a thread. Returns the timeline event that was created.
 
@@ -1596,7 +1628,9 @@ class MuseService:
         the sync may have brought it here before. ``mid`` alone is the id the web app gave a
         message written here (:meth:`send_once`); it is this device's to put on the relay.
         ``voice``: the one file is a recording the person made just now, ``seconds`` long. Its
-        words are the message and follow (:mod:`nanomuse.server.voice`)."""
+        words are the message and follow (:mod:`nanomuse.server.voice`).
+        ``reply_to`` (``kind`` ``message`` or ``post``, and ``id``) is what the person answers
+        with it (:mod:`nanomuse.replies`)."""
         if self.hub.turns.owns_input(thread_id):
             raise ValueError(
                 "This device conversation has an active remote turn; wait for its reply"
@@ -1606,8 +1640,11 @@ class MuseService:
         attachments = [self.attachment(path) for path in files or []]
         if not text and not attachments:
             raise ValueError("empty message")
-        once = self.cloud_once() if via == "cloud" and not voice else None
+        reply_to = replies.clean(reply_to)
         thread = self.threads.get(thread_id) or self._make_thread(thread_id, thread_id)
+        if reply_to is not None and thread.device:
+            raise ValueError("a message for another device cannot be a reply")
+        once = self.cloud_once() if via == "cloud" and not voice else None
         thread.updated_at = now_iso()
         if language:
             # remembered on the conversation: a chat addressed to another device passes it on
@@ -1615,7 +1652,7 @@ class MuseService:
         if voice:
             if text:
                 raise ValueError("a voice message has no other words")
-            return self.voice.take(thread, attachments, language, seconds, origin, mid)
+            return self.voice.take(thread, attachments, language, seconds, origin, mid, reply_to)
         if thread.device:
             # a chat addressed to another device: the text runs there, not here
             if thread.busy:
@@ -1628,6 +1665,7 @@ class MuseService:
             )
             self.hub.run_remote(thread, text)
             return event
+        about: Quote | None = None
         if source in ("user", "device"):
             # A crash can land between saving an unsolicited question to the timeline
             # and adding it to the model's history. Restore the turn before its answer.
@@ -1649,6 +1687,11 @@ class MuseService:
             event_data: dict[str, Any] = {"type": "user", "text": text, "thread": thread_id}
             if mid:
                 event_data["mid"] = mid
+            if reply_to is not None:
+                about = replies.look_up(self, thread, reply_to)
+                event_data["reply_to"] = about.shown()
+            else:
+                about = replies.in_text(self, text)
             if attachments:
                 event_data["files"] = [a.model_dump() for a in attachments]
             if once is not None:
@@ -1686,13 +1729,18 @@ class MuseService:
             self.bus.publish({"kind": "thread", "thread": thread.meta()})
             # the person's words reach the account's other devices now (C8), not after the turn
             self.sync.message_sent(thread)
-            if not attachments and self.ui.answer_question(thread_id, text):
-                return event
+            if self.ui.has_pending_question(thread_id):
+                if not replies.answers_question(self, thread, about):
+                    self.ui.leave_question(thread_id)
+                elif not attachments:
+                    self.ui.answer_question(thread_id, text)
+                    return event
             # nanoMuse: a request for a new look (or the pick among four candidates) is the
             # studio's, not the agent's — the card in the chat takes it from here; a picture
             # attached to the request is the reference the candidates are drawn from
             if (
                 source == "user"
+                and (about is None or about.kind == MESSAGE)
                 and all(a.kind == "image" for a in attachments)
                 and self.avatar.intercept(thread_id, text, [a.path for a in attachments])
             ):
@@ -1722,9 +1770,10 @@ class MuseService:
             incoming = Incoming(text, attachments, language, delivery=delivery, run=run, task=task)
         else:
             incoming = text
-        if via == "internet":
+        if via == "internet" or about is not None:
             incoming = Incoming(incoming) if isinstance(incoming, str) else incoming
-            incoming.once = True
+            incoming.once = via == "internet"
+            incoming.about = about
         if calling := self.calls.mode(thread_id):
             incoming = Incoming(incoming) if isinstance(incoming, str) else incoming
             if self.calls.goes_beside(incoming):
@@ -1747,25 +1796,35 @@ class MuseService:
         words: str,
         language: str,
         once: bool = False,
+        reply_to: dict[str, Any] | None = None,
     ) -> None:
         """The words of a voice message are there: from here on it goes the way of a written
-        one (:meth:`send`). The recording stays outside: the model gets the words alone."""
+        one (:meth:`send`). The recording stays outside: the model gets the words alone.
+        ``reply_to`` is what the app sent with it, when that says more than the chat keeps."""
         self.sync.message_sent(thread)
         mid = str(event.get("mid") or "") if event.get("via_device") else ""
+        wanted = reply_to or event.get("reply_to")
+        about = replies.look_up(self, thread, wanted) if wanted else None
         if self.ui.has_pending_question(thread.id):
-            self.app.sentinel.spoken_answer(thread.id, words)
-            self.ui.answer_question(thread.id, words)
-            return
-        if self.avatar.intercept(thread.id, words, []):
+            if replies.answers_question(self, thread, about):
+                self.app.sentinel.spoken_answer(thread.id, words)
+                self.ui.answer_question(thread.id, words)
+                return
+            self.ui.leave_question(thread.id)
+        if (about is None or about.kind == MESSAGE) and self.avatar.intercept(thread.id, words, []):
             if firstrun.bound_to(self.firstrun.state, thread.id):
                 self.dismiss_first_chooser()
             self.hub.chats.voice_over(mid, {"state": "completed", "text": ""})
             return
         call = self.calls.mode(thread.id)
-        incoming = Incoming(words, [], language, mid=mid, spoken=True, call=call)
+        incoming = Incoming(words, [], language, mid=mid, spoken=True, call=call, about=about)
         incoming.once = once
         thread.inbox.put_nowait(incoming)
         self._ensure_worker(thread)
+
+    def quoted(self, thread: Thread, wanted: dict[str, Any] | None) -> dict[str, Any] | None:
+        """What stands with a reply in the chat."""
+        return replies.look_up(self, thread, wanted).shown() if wanted else None
 
     def say_on_call(self, thread: Thread, text: str, language: str, call: Calling) -> bool:
         """What the person said on a call: a message of theirs, that names no address, since the
@@ -2129,6 +2188,7 @@ class MuseService:
                         spoken=incoming.spoken,
                         call=incoming.call,
                         relayed=incoming.relayed,
+                        about=incoming.about,
                     )
                     quiet, final = (
                         prompts.split_quiet(final or "") if purpose else (False, final or "")
@@ -4450,11 +4510,13 @@ class MuseService:
         fresh: list[str] = []
         for post in [*self.feed_posts()["posts"], *self.sync.feed.posts()]:
             pid = str(post.get("id") or "")
-            if post.get("private"):
+            private = bool(post.get("private") or post.get("knew"))
+            if private and not self.discovery.connects():
                 continue  # what a private source said is no topic to look for elsewhere
             if post.get("liked") and pid and pid not in done and pid not in fresh:
                 fresh.append(pid)
-                events.append(InterestEvent("liked", liked_note(str(post.get("title") or ""))))
+                note = liked_note(str(post.get("title") or ""))
+                events.append(InterestEvent("liked", note, private=private))
         events.sort(key=lambda e: e.at or now_iso())
         return events, [*done, *fresh][-1000:]
 
@@ -4482,8 +4544,10 @@ class MuseService:
             touched = await learn(book, llm, events)
         store.set_meta("interests_learned_at", started)
         store.set_meta("interests_liked", json.dumps(liked))
+        private = book.from_private()
         for i in touched:
-            self.app.docs.note_memory(*interest_lines(i.item.content, i.level))
+            if i.item.id not in private:
+                self.app.docs.note_memory(*interest_lines(i.item.content, i.level))
         if touched:
             self.bus.publish({"kind": "memory"})
         return [i.to_dict() for i in touched]
@@ -4794,10 +4858,13 @@ class MuseService:
         area: str = "research",
         origin: str = "",
         private: bool = False,
+        knew: bool = False,
     ) -> dict[str, Any] | None:
         """One post the agent writes as it works; ``None`` when its title is there already.
         ``origin`` names a writer of its own, outside any chat. ``private``: it was written
-        knowing what a private source said, so no run that may search the web is told of it."""
+        knowing what a private source said, so no run that may search the web is told of it,
+        but for the Feed's rounds at *Independent*. ``knew``: the round had only been told such
+        headlines; rounds of another level are not told of it."""
         post = _feed_post({"title": title, "body": body, "area": area})
         data = self.feed_posts()
         if post is None or any(
@@ -4813,6 +4880,8 @@ class MuseService:
             post["pictures"] = seen
         if private:
             post["private"] = True
+        elif knew:
+            post["knew"] = True
         self._save_feed(data)
         if not origin:
             self._posted.add(current_thread.get())
@@ -4848,7 +4917,9 @@ class MuseService:
             if known
             else ""
         )
-        if cares := self.app.interests.section() if self.app.interests is not None else "":
+        book = self.app.interests
+        # as with the posts themselves: a goal is told nothing that came from a private one
+        if cares := book.section(without=book.from_private()) if book is not None else "":
             note += f"\nWhat the user cares about, most important first (data):\n{cares}\n"
         posts = [*self.feed_posts()["posts"], *self.sync.feed.posts()]
         posts = [p for p in posts if p.get("liked") and not p.get("private")]

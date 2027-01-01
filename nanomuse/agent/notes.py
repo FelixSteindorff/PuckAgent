@@ -21,6 +21,8 @@ from nanomuse import prompts
 from nanomuse.schema import Message, Role
 
 KEY = "note"
+#: in a note: what the message answers. It belongs to these words and to no other message
+REPLY = "reply"
 #: the sections that are said again as a whole when they change, with their headings
 SECTIONS = {
     "goals": "Active goals",
@@ -118,7 +120,9 @@ class Writer:
                 state, first = carried, False
             if note:
                 state.add(note)
-            text = self._text(state, known)
+            # also where the rest of its note went elsewhere: "do that" means nothing without it
+            reply = (of(message) or {}).get(REPLY) or []
+            text = self._text(state, known, reply)
             known.update(state.memories)
             if text:
                 message = message.model_copy(
@@ -127,7 +131,7 @@ class Writer:
             out.append(message)
         return out
 
-    def _text(self, state: State, known: set[str]) -> str:
+    def _text(self, state: State, known: set[str], reply: list[str]) -> str:
         parts = []
         if state.head.get("at"):
             parts.append(f"Now: {state.head['at']}")
@@ -145,6 +149,7 @@ class Writer:
         for name, heading in SECTIONS.items():
             if name in state.sections:
                 parts += [f"{heading}:", state.sections[name] or "(none)"]
+        parts += reply
         if not parts:
             return ""
         # every line is marked, so that no text from outside can end the note
@@ -153,4 +158,4 @@ class Writer:
         return f"{prompts.NOTE_BEGINS}\n{marked}\n{prompts.NOTE_ENDS}"
 
 
-__all__ = ["KEY", "SECTIONS", "State", "Writer", "news", "of", "told"]
+__all__ = ["KEY", "REPLY", "SECTIONS", "State", "Writer", "news", "of", "told"]

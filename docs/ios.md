@@ -61,9 +61,18 @@ lends the server its own data. There is no switch and no local answer in its pla
   Answered on another device, its notification goes. The switch *Answer in the notification* is
   under **Settings → Background & notifications**. What has yet to be tried on real devices:
   [notifications-approvals.md](notifications-approvals.md#to-try-on-a-real-iphone-and-watch).
+- **The first conversation.** *Start* at the end of the setup begins it on the server, the same one the
+  web app has ([web.md](web.md#the-first-run-and-the-chat-s-opening)). The empty main chat shows a greeting
+  and asks for a name that is still missing, yours or the agent's; VoiceOver reads it once. Two names for
+  the agent stand as buttons over the message field, and you can write one of your own. When there is a
+  conversation already, or both names are known, nothing is asked (`NanoMuseFirstConversation.swift`).
+- **Notifications are asked about once**, on the page of the setup. *Skip* counts as well; the switch is under
+  **Settings → Background & notifications**. When the server cannot notify at that moment, the app tries
+  again by itself later.
 - **The iPhone's own data.** Photos, location, health, HomeKit, calendar, reminders, weather, maps,
   clipboard, alarms and notifications, one command at a time, without the built-in Linux and with
-  the permissions you gave Puck in iOS. This needs Puck to be open; closed, the server says so.
+  the permissions you gave Puck in iOS. The first time, iOS asks, and the command waits up to 30 seconds
+  for your answer. This needs Puck to be open; closed, the server says so.
 - **Tasks, Ideas, Library, Feed.** The same content as in the web app and the desktop app, because
   the server keeps it. Under Tasks, *Now* starts with *Waiting for you*; the tab's name says how
   many wait, and an approval answered on one device is gone on the others. *Not interested* puts an
@@ -71,7 +80,8 @@ lends the server its own data. There is no switch and no local answer in its pla
   still has *Files on this iPhone*. With VoiceOver each entry is one element with its actions in the
   rotor, and the sections are headings.
 - **The Feed's next look.** Above the posts stands when your server looks for new finds next, or why
-  it does not, and *Look now* starts a look. The post about your day says *Your day* first. New posts
+  it does not, and *Look now* starts a look and says under it how that ended. When Puck does not know yet what interests
+  you, *What the feed is about* stands there. The post about your day says *Your day* first. New posts
   come in while the Feed is open: VoiceOver says how many after what it is reading, and stays where it
   is. In the Feed settings you choose the server's proactivity, with a sentence for each level on how
   often it looks. All of this needs a server that offers it; with an older one, or without a server,
@@ -166,13 +176,18 @@ lends the server its own data. There is no switch and no local answer in its pla
   keychain (`NanoMuseInstallation.swift`), so your own older messages are not shown as another
   iPhone's after a new installation. A backup restored on another phone does not bring it along:
   that is another device.
-- **What stays on the iPhone.** Sign-ins made only in the iPhone app (a ChatGPT or other subscription, OAuth
-  connections), models at an address only the phone reaches, and tool servers that are commands
-  in its Linux. Set those up on the server: a model provider under **Settings → Models**. A tool server with a web address can be shared with *On all your devices*.
+- **What an earlier version left on the iPhone.** Environment variables and tool connections of the
+  agent that ran here, with their keys and sign-ins, are used by nothing any more. They stay until you
+  delete them: *Settings → Old variables and connections*, shown while there is something. A value is
+  hidden until you tap *Show* or *Copy*, VoiceOver does not read it by itself, and a copy leaves the
+  clipboard after five minutes. Deleting changes nothing on the server. Signing out takes along what had
+  come to this iPhone through the account (`PuckOldSecrets.swift`). Set up what you still need on the
+  server, under **Connectors**; model providers under **Models**.
 
-The local agent loop is still in the app and not in use. What only that loop used, a
-chat's own model, thinking intensity, compacting and token count, is out of the chat's menu and
-its `/` commands; *Settings → Models* decides who answers.
+The iPhone has no agent loop of its own: every message goes to your server, and so does every
+shortcut and routine. What only that loop used, a chat's own model, thinking intensity,
+compacting and token count, is gone with it; *Settings → Models* decides who answers. A chat an
+older version compacted keeps its line and all its messages.
 
 ## Models, dictation and reading aloud
 
@@ -192,45 +207,92 @@ the same way.
 
 *Settings → Puck Server* keeps the sign-in, the sync and the account. Renaming a chat by hand stays;
 the title is otherwise written by the server. Suggested folder names, a new title on request,
-compacting by hand, the correction of dictation by a model and the command `minis-model-use` are
-gone. Dictation uses Apple's recognition and reading aloud a voice of this iPhone; which of
-Apple's voices reads is still chosen here. What was stored for the old functions is not deleted.
+compacting by hand, the correction of dictation by a model, its word lists and the command
+`minis-model-use` are gone. Dictation uses Apple's recognition and reading aloud a voice of this iPhone; which of
+Apple's voices reads is still chosen here, on the page the waveform symbol opens (`NanoMuse/PuckVoicePicker.swift`), and can be tried there. What was stored for the old functions is not deleted.
 
 ## Where it lives
 
 `android/` is the whole OpenMinis repository as a `git subtree`, not just the Android app. The
-iOS half was deleted when the project started and is now restored **inside that subtree**, at
-`android/src/ios`, together with the iOS dependency scripts under `android/deps/` and the
-`android/deps/ish` submodule (the ARM64 iSH fork). Putting it back where upstream keeps it, rather
-than in a second subtree, is what keeps `git subtree pull` working for both platforms at once.
+iOS half is at `android/src/ios`, where upstream keeps it. Since 1.2.0 it no longer follows upstream: what
+served the agent on the phone is gone, so a pull brings nothing for the iPhone by itself. Look through
+upstream's changes by hand and take over what fits. `python scripts/gone.py` says what a pull brought back.
 
 ```
 android/src/ios/                 the Xcode project: Minis.xcodeproj, app, extensions, tests
 android/src/ios/NanoMuse/        ours: Puck Server client and screens (a synchronized folder
                                  of the Minis target; drop a .swift file in, it is compiled)
 android/src/ios/fastlane/        the TestFlight lane
-android/deps/build_lame.sh       LAME → FFmpeg → iSH → Alpine rootfs → rclone, in that order
-android/deps/build_ffmpeg.sh
-android/deps/build_ish.sh
-android/deps/prepare_alpine_rootfs.sh
-android/deps/build_rclone_ios.sh
+android/deps/build_rclone_ios.sh rclone, for backups to other places
 scripts/rebrand.py               the `ios()` step: ids, names, versions, strings, links, colours
 scripts/puck_icons.py            the two alternate app icons, the launch mark and the previews
-.github/workflows/ios-testflight.yml
+release/ios-archive.sh            the archive for TestFlight (release/README.md)
 ```
 
 The rules of [CONTRIBUTING.md](../CONTRIBUTING.md) apply unchanged: new code in new files (here:
 the `NanoMuse/` folder), an edit inside an upstream Swift file carries a `// Puck:` comment,
 and rebranding is the script, never a hand edit.
 
+## The app lock
+
+*Settings → Lock the app and chats* asks for Face ID, Touch ID or the device passcode when the app
+is opened, and has the time after which it locks again. The menu of a chat in the drawer locks that
+one ([Side chats in the drawer](#side-chats-in-the-drawer)). The lock keeps others out of what is on this iPhone and confirms nothing: buying and deleting for good
+have their own check, *Settings → Confirm buying and deleting*.
+
+## Side chats in the drawer
+
+The drawer's search finds what was said and what a chat is called, in the main chat and in the side
+chats. A new phone gets only the newest 300 messages of the account; the older ones stay on the
+server. The search reads those too, keeps them in memory only, and marks a chat that is not on the
+iPhone yet with *On the server*. Opening one brings all of it onto the iPhone. It opens at its end,
+not at the words found. Without a connection, or with *Also sync side chats* off, a line under the
+results says what was not searched.
+
+Hold a side chat, or use VoiceOver's actions on it, for *Lock chat*, *Export as text*, renaming and
+deleting. A locked chat stands in the drawer only as *Locked chat* with its date. It is left out of
+the search and cannot be exported before it is unlocked. The export is one text file for the share
+sheet: who wrote, when, the words and the names of the files. Messages that are only on the server
+are fetched first; if that fails, the file says so on its second line (`PuckChatSearch.swift`).
+
+The menu of the main chat has *Export as text* too. A chat that was locked in an earlier version can have
+become the main one: then, and only then, the menu also has *Remove the lock*.
+
+## The old Linux on the iPhone
+
+Earlier versions had a small Linux system on the iPhone (iSH with Alpine), a terminal for it and
+commands the agent on the phone called there. Puck runs on your server now, so the system, the
+terminal and the command `minis-config` are gone. An update deletes nothing of it: it stays in the
+app's folder `Documents/alpine-rootfs`.
+
+*Settings → Storage* has a row for it while it is there. Puck looks only into the personal folders `/root`,
+`/home` and `/var/minis`. With files of your own there, the row is called *Files from the old Linux* and shows their size.
+Its page has two actions:
+
+- *Copy to the Files app* puts a copy into the folder `Linux` in the Files app under Puck, or
+  `Linux 2` when that name is taken. The originals stay. The folder appears once everything is in
+  it; without enough room, or cancelled, there is none. Links are left out, wherever they lead,
+  and the page says how many files were. The copies are part of the app's backups from then on, keys
+  and passwords among them too. Your server cannot read that folder; Puck sees a file when you attach it.
+- *Delete the old Linux* removes the whole system with everything in it, after asking.
+
+When nothing of your own was found in those folders, the row is called *The old Linux* and only offers
+to delete it. Files of yours can still be elsewhere in it: the page says which folders were searched, and the
+question before deleting always says that everything in it goes (`PuckOldLinux.swift`).
+
+## The browser in a chat
+
+*Open Browser* in the menu of a chat opens a browser on the phone for you, with up to three tabs for
+each chat. Puck does not use it: its own browser runs on the server. Downloads land among the files of
+the chat. The gear opens *Browser Settings*: whether the browser introduces itself like an iPhone, like
+a computer or with a text of your own, and the websites that keep cookies. They can be deleted one by
+one or all together, which signs you out there; copies of cookies an earlier version kept for its agent
+go too (`Agent/BrowserUse/BrowserManagementView.swift`).
+
 ## Interface language
 
 Choose **Settings → Appearance → Language** to set the iPhone app's interface language.
-An approved `minis-config` change to `appearance.language` also applies immediately and
-persists across restarts. It accepts the app's supported language codes and regional aliases
-such as `zh-CN` (saved as `zh-Hans`), `zh-TW` (`zh-Hant`) and `en-US` (`en`). An empty string
-follows the system language. Unsupported codes are rejected without changing the current
-selection. Supported aliases saved by older builds are normalized on the next launch.
+A regional name an older build saved, such as `zh-CN`, is read as the language it stands for.
 This setting controls the interface; it does not force the language of model replies.
 
 ## Chat images
@@ -239,7 +301,7 @@ Chat checks the format of a photo when sending or syncing it. If the app resizes
 
 ## Thinking intensity
 
-The iPhone does not offer this setting any more: the server answers, with the model and the thinking set there. The picker is still in the code for the phone's own agent loop, which is not in use.
+The iPhone does not offer this setting any more: the server answers, with the model and the thinking set there.
 
 ## Clearing synced conversations
 
@@ -276,8 +338,6 @@ Current service announcements appear above the main chat. Tap a notice to read i
 
 A question on the phone has two answers, *Yes* and *No*, and says what a yes covers. A question of the server's can also be put off with *Later*. The "always" answers of earlier versions are gone. A kind of data you had limited on this phone stays limited and is listed until you lift it; everything else is decided in the iOS settings, under Puck.
 
-[Experimental iPhone Hands](ios-hands-experimental.md) asks before sensitive or ambiguous actions.
-
 The app checks its configured relay on launch and when returning to the foreground, at most once every 15 minutes. The Announcements page also has a refresh button. Notices use Chinese for a Chinese interface and English otherwise. They contain plain text and optional HTTPS links that open only when tapped. They stay outside conversation history and model context, disappear after expiry, and are hidden while the app is locked. A failed check does not interrupt chats.
 
 ## What is Puck here
@@ -300,8 +360,8 @@ Applied by `python scripts/rebrand.py` (idempotent; run after every upstream pul
   `.FileProvider`), the app group `group.io.github.nanomuse.app`, the iCloud container
   `iCloud.io.github.nanomuse.app`, the background-task, UTType and URL-scheme ids that carry the
   bundle id. Unlike Android there is no source-package constraint on iOS, so the whole family
-  moves. The URL schemes the system knows the app by are `nanomuse` (the share extension opens
-  `nanomuse://share`) and `nanomuse-mcp`, so a phone that also has OpenMinis installed never has
+  moves. The URL scheme the system knows the app by is `nanomuse` (the share extension opens
+  `nanomuse://share`), so a phone that also has OpenMinis installed never has
   two apps claiming one scheme. Inside the app, links stay `minis://…`: that is upstream's
   contract with its own sandbox, the system prompt and the model; a `nanomuse://` link arriving
   from the system is read as its `minis://` form (`NanoMuse/NanoMuseOwnScheme.swift`), and a
@@ -321,39 +381,23 @@ Applied by `python scripts/rebrand.py` (idempotent; run after every upstream pul
 
 Ours, in `NanoMuse/`:
 
-- **Cache-stable agent instructions.** The system prompt keeps its fixed tool and safety guidance
-  in a stable prefix, then appends model capabilities, skills and MCP metadata, memory,
-  `USER.md` and conversation steering, and finally the current time, language and available-model
-  count as a deterministic volatile suffix. A memory write or hourly time refresh no longer
-  invalidates the static instructions for providers that support prefix caching; fallback models
-  rebuild the same layout.
-- **Puck Server.** *Providers* opens with a "Puck Server" row: an
-  e-mail address, a code, and the relay ([cloud.md](cloud.md)) is an ordinary OpenAI-compatible
-  provider in the app, with a model group of its own that becomes the default when there is none.
-  Same wire format and the same rules as the Android client (`io.github.nanomuse.cloud`): one
-  instance per relay, nothing of the user's own replaced, a 401 on refresh removes the provider
-  (and keeps the account's data aside, Contract C12 below).
+- **Puck Server.** An e-mail address and a code sign this iPhone in to the relay ([cloud.md](cloud.md)).
+  The account is stored the way a provider was, one per relay, and is never one the chat talks to:
+  a 401 on refresh removes it (and keeps the account's data aside, Contract C12 below).
   Any build can point at another relay (*Use a different server*, below). Since 0.1.32 the page is the whole account: the
   password as the other way in, how much of the operator's limit is used with a link to *Models*
   when it runs low, usage by kind and by model, the devices
   holding a key, the timeline, deletion, the same sections as the phone's `CloudAccountScreen`.
-- **The agent's steps, the status line.** *Settings → Chat → Steps* keeps the tool capsules out of
+- **The agent's steps, the status line.** *Settings → Appearance* keeps the tool capsules out of
   finished messages unless asked for; the typing line reads *〈name〉 is on it*, not *is thinking*.
-  Both are one-line edits in upstream's `AssistantBlockView` / `ContentView`, marked `// Puck:`.
-- **The wait under the dots (1.0.8; `NanoMuseStreamStatus.swift`).** While a step has no first
-  token, `NanoMuseWaitLine` under the typing line says nothing for ten seconds, then *Waiting for
-  the model, 15 s so far* with *Cancel* (the chat's stop); when Puck Server has said the request is
-  waiting for one of its provider slots (relay 0.31's `nanomuse: {phase, ahead}` chunks,
-  [cloud.md](cloud.md#protocol)), *3 ahead of you* or *You are next* instead. One marked line in
-  each OpenAI provider's SSE loop hands the field over; one in `ChatMessageViews` draws the line.
-- **The prompt budget (1.0.8; `NanoMuseContextBudget.swift`, `NanoMusePromptDiet.swift`).** The
-  compaction line is 32k tokens on every window from 64k up (upstream's tiers put it 20k short of
-  the window), old big tool results go to disk from 28k, and the `browser_use` schema is worded
-  densely with every action and parameter kept; the Android page has the figures behind it. The
-  three call sites in `AIChatViewModel` are marked; the policy's own tiers and tests are untouched.
+  Both are one-line edits in upstream's `AssistantBlockView`, marked `// Puck:`.
+- **The wait under the dots** (`NanoMuseWaitLine.swift`). While a step has nothing to show yet, the
+  line under the typing dots says nothing for ten seconds, then *Waiting for the model, 15 s so
+  far* with *Cancel* (the chat's stop).
 - **The Muse shell (0.1.33; iPad too since 0.1.34).** `NanoMuseRoot` replaces upstream's
-  `ContentView` at the root; *Settings → Puck* has the two switches (*Muse home*, *Face and
-  name in the chat header*), and the OpenMinis layout stays one tap away in the drawer. The chat's
+  `ContentView` at the root. Since Puck 1.2.0 that one, the classic chat list with its own list
+  of settings, is out of the app: whoever had *Muse home* switched off sees the normal pages after
+  the update. *Settings → Appearance* has the switch *Face and name in the chat header*. The chat's
   navigation title becomes **face · name · status line** (`NanoMuseHeader.swift`): the status
   reads *waiting for you* while a question or an approval is up, then the running tool's
   `tool_title` (the model's own words for the step, *打开携程网站*), then *writing the reply*,
@@ -409,54 +453,29 @@ Ours, in `NanoMuse/`:
 - **Feed (0.1.34)** (`NanoMuseFeed.swift`, Android `feed/`): a daily routine writes a few short
   posts from the memory, the diary and the goals into `feed/<day>/<n>.md` with front matter; the
   ` ```nanomuse-feed ` fence is how the model hands them over. The Feed room shows them by day, a day's newest batch first,
-  *Discuss* opens a side chat on the post. The server writes the feed now; the iPhone no longer writes posts itself. **Ideas** gained *Create routine* (scheduled at the idea's time, the
+  *Reply* and *Discuss in a new side chat* make the next message an answer to the post ([Replies](#replies)). The server writes the feed now; the iPhone no longer writes posts itself. **Ideas** gained *Create routine* (scheduled at the idea's time, the
   editor opens) and *Start goal* beside *Send to chat*.
 - **First run and settings (0.1.34)** (`NanoMuseFirstRun.swift`, `NanoMuseSettings.swift`,
   `NanoMuseCoding.swift`, `NanoMuseSystemFiles.swift`): the pages of the first run
   (welcome → sign in → a password once for a fresh account → notifications → meet
-  〈name〉), and the first conversation afterwards (the
-  opening lines, "what should I call you?", the name chooser from the model's ` ```nanomuse-naming `
-  block, GLOBAL.md and SOUL.md written). *Settings → Puck*: the account, **Coding agents**
+  〈name〉). *Settings → Puck*: the account, **Coding agents**
   (Cursor / Codex / Claude Code sessions on the computers of the account over the hub's
   `coding.*` actions, a message to any of them), **Scheduled tasks**, **System files** (SOUL,
   GLOBAL, the diary, the feed's instruction, the routines' schedule, *Import memory* from another
-  assistant), Connectors, Data controls, the two shell switches, *Show the welcome again*.
-- **Connections across devices (0.1.34)** (`NanoMuseSharedConnectors` in
-  `NanoMuseConnectors.swift`): the profile's `connectors` list says which device connected what
-  (id, label, address without the query string, how it signs in, enabled, when, the device) and
-  never a token; this phone puts its own entries, reads the others' back, and the Connectors page
-  lists them under *On your other devices*: *Connected on 〈device〉. Sign in here to use it on
-  this phone*. The ways-on card in the account follows the region: Bailian first in mainland
-  China, *Sign in with OpenRouter* first elsewhere.
+  assistant), Connectors, Data controls, the two shell switches.
 - **Connectors** (`NanoMuseServerConnectors.swift`): the page lists the server's catalogue, the
   services at home included, and connects them **for the server** (`connector.` calls in
   [hub.md](hub.md)). The vendor's sign-in page opens in the app and comes back to
   `http://localhost:54546` on the phone, which hands the address on; the token never reaches the
-  phone. Slack takes only https addresses and is connected in the web app. The two entries below
-  describe the phone's own connections of 0.1, which the app no longer offers.
-- **Connectors of 0.1** (`NanoMuseConnectors.swift`): the desktop's catalogue from the bundled
-  `connectors.json` (`node scripts/connectors-json.mjs` keeps it current, `--check` in CI), the
-  MCP authorization flow (initialize → 401 → protected-resource metadata → authorization-server
-  metadata → RFC 7591 registration → upstream's `MCPOAuthController`), key / open / auto services,
-  and the client-id ask with the callback address to copy for services that register no
-  clients. The Settings row that was *MCP Integrations* is **Connectors**; *Your own servers* at
-  its end is upstream's MCP page.
+  phone. Slack takes only https addresses and is connected in the web app.
 - **Data controls** (`NanoMuseDataControls.swift`): what the relay's record holds of the account
   (turns, pictures, how long this relay keeps a turn; relay 0.29), the
   privacy page and one deletion with a confirmation that removes it. From 1.0.7 the phone takes part in the
-  record itself ([cloud.md](cloud.md#the-record)): its chat requests to the account carry
-  `X-NanoMuse-Device` and `X-NanoMuse-Conversation` (`NanoMuseCloudHeaders.swift`), and the face's clips travel with the
+  record itself ([cloud.md](cloud.md#the-record)): the face's clips travel with the
   face through the profile's `clips` (`NanoMuseProfile.swift`: a clip drawn here is put up for
   the other devices, theirs land in the motion folder, so a face is animated once per account).
-  **Where a call sits, and what happened around it** (relay 0.31; `NanoMuseProvenance.swift`,
-  `NanoMuseClientEvents.swift`, `NanoMuseFeedback.swift`, `NanoMuseGateEvents.swift`): a chat
-  request to the account also says who started the turn (`X-NanoMuse-Run`: you, a routine, the
-  feed, a goal's check, a task another device asked for through the hub), the turn's number as
-  the chat counts it, the call's number within the turn and `X-NanoMuse-Platform: ios`; a turn on
-  a key of your own goes up with the same fields ([cloud.md](cloud.md#provenance)). The agent
-  loop's provider is wrapped once more for this, and the headless runs (`NanoMuseHeadless.run`)
-  name their kind, so a typed message, a retry, a routine's prompt and a hub task all say the
-  same. While signed in, the phone also sends short records of what happened around a turn
+  **What happened around a turn** (relay 0.31; `NanoMuseClientEvents.swift`, `NanoMuseFeedback.swift`,
+  `NanoMuseGateEvents.swift`): while signed in, the phone sends short records
   (`POST /v1/events`): what the permission check decided on each `apple-*` command and how its
   sheet was answered, a turn stopped by hand or ended in an error, and the two thumbs under the
   newest reply and the one question after a Stop (*Why did you stop it?*, five one-word answers
@@ -484,36 +503,16 @@ Ours, in `NanoMuse/`:
   connect to the server*, *A server with the specified hostname could not be found*, a TLS or
   timeout line) or OpenAI's *region not supported* shows a card instead of the red banner: what
   happened, what helps (a VPN, another provider with a key
-  of your own), *Try again*, the raw line behind *Details*. `LLMError` appends the failing host
-  as `[host: …]` to a network error so the card can name it; the 401/403/429 whose bodies
-  `mapHTTPError` drops are kept for a few seconds by `NanoMuseReachSignal` and written into the
-  message as a canonical `nm_reach:` line by `friendlyErrorMessage`: an expired ChatGPT
-  sign-in reads *Sign in again*, a spent plan window *The ChatGPT plan has nothing left for now*
-  with OpenAI's sentence and the reset time. The same kinds, lines and rules as Android's
-  `ProviderReach`.
-- **When the relay refuses a turn** (`NanoMuseRelayRefusal.swift`,
-  `NanoMuseRelayRefusalCard.swift`): every refusal Puck Server sends is one plain sentence in
-  the phone's language and the button that fits, never a status code, the relay's JSON or
-  upstream's *Rate limited*. `NanoMuseReachSignal` hands each non-2xx reply of a model call to
-  `NanoMuseRelaySignal` first (the same existing `// Puck:` spot in `mapHTTPError`, nothing
-  new in upstream's files); a reply with `type: nanomuse_cloud` or one of the relay's codes (or a
-  bare 413 / 401 / 5xx from the relay's host) becomes a canonical `nm_relay:` line in the
-  message, which `NanoMuseProviderReachCard` draws as the refusal card. The sentence is
-  `NanoMuseCloud.describe`'s, the same the sign-in and account pages use, in all nine locales:
-  `413 too_large` → *That message is too large for the model. Shorten it, leave out some
-  attachments, or start a new chat.* with *New chat*; `400 content_rejected` (the provider's
-  content check declined the words; also a provider's own `DataInspectionFailed` on a key of
-  one's own) → *The model provider's content check declined this request. Try different words,
-  or start a new chat if it keeps happening: the words it objects to can be earlier in the
-  conversation.* with *New chat* and *Try again*, and the compaction's split-retry
-  (`isSegmentRetryableError`) leaves it alone, since the same words come back refused however
-  small the request; an error the relay puts inside a stream (`data: {"error": …}` on a 200)
-  now ends the turn with its card instead of an empty reply (a `// Puck:` spot in
-  `OpenAIProvider`'s stream loop); `401 bad_key` / `account_deleted` → *Sign
-  in*; `403 not_invited` / `account_disabled` / `signup_closed` → *Open Settings*; `429
-  too_many_in_flight` / `locked` / `rate_limited` and `provider_busy` (with the wait from
-  `retry_after`) → *Try again*; `404 model_not_offered` → *Open Settings*; `503 service_paused`,
-  `sync_paused`, `hub_paused` and any 5xx or empty answer → *Try again*.
+  of your own), *Try again*, the raw line behind *Details*. The phone calls no provider any more,
+  so these cards belong to chats from before 1.2.0: the failed turn's line (`nm_reach:`) is stored
+  with the message, and an expired ChatGPT sign-in still reads *Sign in again*, a spent plan window
+  *The ChatGPT plan has nothing left for now* with OpenAI's sentence and the reset time. The same
+  kinds and lines as Android's `ProviderReach`.
+- **When the relay refused a turn** (`NanoMuseRelayRefusal.swift`,
+  `NanoMuseRelayRefusalCard.swift`): also from before 1.2.0, a refusal of Puck Server is stored as an
+  `nm_relay:` line, and the card shows one plain sentence in the phone's language and the button
+  that fits, never a status code or the relay's JSON. The sentence is `NanoMuseCloud.describe`'s,
+  the same the sign-in and account pages use, in all nine locales.
 - **The allowance in the chat** (`NanoMuseAllowance.swift`, `NanoMuseAllowanceCard.swift`): at
   80 % of the limit (`spend.warn` from `/v1/me`) one line sits above the composer in
   `NanoMuseChatCardsHost`, how much of the limit is used, once per limit (a raised one says it
@@ -524,13 +523,15 @@ Ours, in `NanoMuse/`:
   *Settings → Models* and kept on the server ([own-key.md](own-key.md)).
 - **No provider is asked from the phone** (`NanoMuseProviderFile.swift`,
   `NanoMuseOldProviders.swift`, `NanoMuseProxyRemains.swift`): the server asks the providers for
-  their models, so `refreshModels` in `ProviderConfigStore` reads only the list of the person's own
-  server, and the HTTP proxy for such requests is gone. Its address, user name and password are
+  their models. The clients for Anthropic, OpenAI, Gemini, OpenRouter, xAI and Kimi, their sign-ins and
+  the pages for them are gone from the app, and so is the HTTP proxy for such requests. Its address, user name and password are
   deleted at every launch. A file with a provider's settings, shared to Puck or opened with it, is
   not taken over: the app says that providers are set up under *Models* and offers to open the
   page; the file goes neither into the chat nor into the app's storage. Providers in a restored
   backup are handed to the server as an earlier version's were, now or when it can be reached
   again: what the server has is not overwritten, and what was removed there does not come back.
+  A key in this iPhone's keychain is deleted only together with its provider, when you delete that
+  under *Old providers on this iPhone*.
 - **The phone's chrome (0.1.35)** (`NanoMuseChrome.swift`, `NanoMuseAppearance.swift`, Android
   `ui/chat/MuseHeader.kt` and `ui/settings`): the Muse header (the face disc, the name pill with
   the live status line under it, round drawer and ••• buttons) on the chat and on Feed, Ideas,
@@ -543,8 +544,9 @@ Ours, in `NanoMuse/`:
   `onChange` on iOS 16, the app's deployment target. *New Chat* in the ••• menu, ⌘N, the
   *Context Full* alert and the refusal cards all post upstream's `.newChatRequested`;
   `NanoMuseHomeView` answers it with a fresh draft side chat, the same as the drawer's new chat
-  button, since upstream's `ContentView` is not on screen in this layout (1.0.2 had no listener
-  there, so the entry did nothing, #392).
+  button (1.0.2 had no listener there, so the entry did nothing, #392). Since Puck 1.2.0 it also
+  answers the menu under the app's icon on the Home Screen (*New Chat*, and one that listens or
+  opens the camera) and *Move to…* over something shared, which only the classic list did.
 - **Motion clips (0.1.35)** (`NanoMuseAvatarMotion.swift`; Android `avatar/VideoGen.kt`, `avatar/AvatarMotion.kt`): a drawn
   face gets four short clips (idle, working, waiting, happy), since Puck 1.1.0 made by the
   server with the video model chosen on the page *Models*, kept per
@@ -596,7 +598,7 @@ Ours, in `NanoMuse/`:
   (now the end of the text), swipe-to-send on texts estimated longer than six lines, and hardware
   arrow / Tab navigation of the popups on iOS 16 (iOS 17+ has them via `onKeyPress`). Return on a
   hardware keyboard sends, Shift+Return breaks the line, the on-screen Return follows *Settings →
-  Appearance → Return sends*; dictation still ends in *Back to typing*.
+  Appearance → Return Key*; dictation still ends in *Back to typing*.
 - **The launch screen (0.1.38)** (`NanoMuse/NanoMuseLaunch.storyboard`,
   `NanoMuse/NanoMuseLaunch.xcassets`): the mark on the system background, no words, light and
   dark. Upstream's storyboard stays in the tree; `scripts/rebrand.py` points
@@ -656,7 +658,8 @@ Ours, in `NanoMuse/`:
   routines and face leave the phone (its sync table too, so a later sign-in never tombstones
   them on its other devices); on, they are put aside under `MinisConfig/nanomuse/accounts/<hash>/`
   and come back with the account. Signing in as another account goes through the same path.
-  *Delete the account* removes all of it with no question. A key the relay refuses on a refresh
+  *Delete the account* removes all of it from the phone and the account from the relay. What your own
+  server keeps stays there; the question before it says so and where to delete it. A key the relay refuses on a refresh
   (`401 bad_key`: revoked from another device, a relay reset) takes the *keep* path instead:
   the data goes aside, the key goes, and the sign-in form says *Your sign-in on this phone was
   ended. Sign in again to continue; your chats are kept on this device until then* until the
@@ -678,9 +681,7 @@ Ours, in `NanoMuse/`:
   it was last seen and a tap on an online one opens the main chat with `@〈name〉 ` in the
   composer (the Reach sheet's *Ask this device*). `NanoMuseRoot` draws nothing until it knows
   whether the setup is due, so a fresh install never shows the shell for a frame before the
-  welcome page. The first conversation's fourth line no longer says the messages go *only* to
-  the   model: signed in, the main conversation also follows the person to their other devices,
-  and *Data controls* switches that off, the same words on Android, in every language.
+  welcome page.
 - **The audit's second pass (round 10)** (`NanoMuseHub.swift`, `NanoMuseDevicesSection.swift`,
   `NanoMuseScheduler.swift`, `NanoMuseSync.swift`, `NanoMuseAccountData.swift`): the hub client
   reads the relay's close codes ([hub.md](hub.md)): 4001 and 4002 end the attempts until a new
@@ -694,10 +695,7 @@ Ours, in `NanoMuse/`:
   when the file is there but cannot be read (the phone locked, the app woken in the background)
   the store waits for the next call rather than starting empty and writing that over every
   account's table.
-- **The audit's third pass (round 11)** (`NanoMuseHubTasks.swift`, `NanoMuseHub.swift`): a
-  `stop` from another device finds the run by the task frame's id (`stop {call}`, what the
-  desktop sends) as well as by conversation, only the device that asked may stop it, and the
-  task then answers `cancelled` as [hub.md](hub.md) says. A relay `error` frame about one frame
+- **The audit's third pass (round 11)** (`NanoMuseHub.swift`): a relay `error` frame about one frame
   (`too_large`, `rate_limited`, `bad_frame`) while the socket stays open is logged and the
   Devices row keeps saying *Connected* instead of showing the relay's sentence until the next
   reconnect. The header's name and status lines (`NanoMuseNamePill`, `NanoMuseHeaderTitle`) and
@@ -709,29 +707,25 @@ Ours, in `NanoMuse/`:
 - **The audit's strings and layout pass (round 10)** (`NanoMuseChrome.swift`,
   `NanoMuseFirstRun.swift`, `NanoMuseProviderReachCard.swift`, `NanoMuseSystemFiles.swift`,
   `*.lproj/InfoPlist.strings`, `Localizable.xcstrings`): `NanoMuseFlowLayout`, a wrapping row
-  (iOS 16 `Layout`), holds the name chips of the first conversation and the buttons under the
-  provider card, so four names or *Try again · Add a key of your own* fit an iPhone SE and a large text size instead of being cut off at the
+  (iOS 16 `Layout`), holds the buttons under the
+  provider card, so *Try again · Add a key of your own* fit an iPhone SE and a large text size instead of being cut off at the
   right edge; a setup page's fine print is one paragraph with *Learn more* at its end. The
   permission prompts for NFC, Bluetooth and Face ID are in all nine languages (they fell back
-  to the English `Info.plist` text), and the local-network prompt describes this app, not a
+  to the English `Info.plist` text; since 1.2.0 the app asks for neither NFC nor Bluetooth), and the local-network prompt describes this app, not a
   virtual machine. In 简体中文 the relay is *Puck Server* everywhere, as the Settings row
   that the sentences point to is named (it was *Puck Server* or *Puck 云端* in 16 places).
   HEARTBEAT.md renders each routine's cadence with the Routines list's words (*Daily · 08:00*,
   *Checks every 6 hours*) instead of English *daily*, *once*, *every 6 h*; the memory import
   prompt follows an in-app language change.
-- **The audit's follow-ups (round 11)** (`Localizable.xcstrings`, `NanoMuseVendorSheet.swift`,
-  `NanoMuseFeed.swift`, `NanoMuseAppearance.swift`, the `// Puck:` spots of
-  `OpenAIProvider.swift`, `MinisTests/NanoMuseCopyTests.swift`): no sentence a person reads
+- **The audit's follow-ups (round 11)** (`Localizable.xcstrings`,
+  `NanoMuseFeed.swift`, `NanoMuseAppearance.swift`, `MinisTests/NanoMuseCopyTests.swift`): no sentence a person reads
   carries a dash any more, in any of the nine languages: 73 keys were rewritten as two
   sentences, a comma, a colon or a middle dot (*Before we start, what should I call you?*,
   *Sign in · free*, *Done. My new look is on.*), the rows of HEARTBEAT.md and the diagnostics
   report with them, and ten keys nothing referenced were dropped; upstream OpenMinis keys are
   not ours and stay. 繁體中文 says *Puck Server* as the other languages do, Russian says
   *Эл. почта*. `NanoMuseCopyTests` reads the catalogue and the `NanoMuse/` sources on the Mac
-  and fails on a dash, an exclamation mark or a translated relay name in our keys. The vendor
-  sheet tries a pasted key against the provider's model list before keeping it: a 401 or 403
-  leaves the phone as it was and says so under the field, where before upstream's fallback
-  seeded a catalogue list and the sheet closed as if the key were right. `Retry-After` from a
+  and fails on a dash, an exclamation mark or a translated relay name in our keys. `Retry-After` from a
   plan's 429 reaches the reach card, so *Resets in …* shows for a ChatGPT or Claude plan. A
   post's detail rows are a `Grid` whose label column takes the longest label; the avatar size
   is a menu, not five segments.
@@ -758,12 +752,6 @@ Ours, in `NanoMuse/`:
   instead of upstream's *Chat* (闲聊), and the account page's usage rows say 对话 for the chat
   kind (`models.slot.chat`, Android's `nm_usage_kind_chat`). `NanoMuseCopyTests` fails on
   "agent" in a Chinese value, 代理 where the English says agent, 中转 and 双手.
-- **The third audit: tasks from other devices (1.0.x)** (`NanoMuseHubTasks.swift`,
-  `MinisTests/NanoMuseHubTasksTests.swift`): a `task` frame carries the asking device's screen
-  language (`language`, [hub.md](hub.md)); the iPhone's Puck is now told to answer in it, where
-  before it went by the text alone, so a person typing `@iPhone` on an English desktop about a
-  Chinese page gets the answer in English. `NanoMuseHubTasks.prompt` is pure and tested. The
-  phone's own `@device` mentions have sent the tag since 1.0.0.
 - **The bottom bar is a floating pill** (`NanoMuseShell.swift` → `NanoMuseBottomBar`,
   `NanoMuseTones.tabIndicator` / `tabIndicatorGlyph` in `NanoMuseFaces.swift`; Android's
   `MuseBottomBar`, #329 by @Ichiro786): the five tabs sit in a `Capsule` 12 pt above the bottom
@@ -880,6 +868,23 @@ Ours, in `NanoMuse/`:
   sent was shown as it came. The Library's and the account page's segmented pickers and the •••
   menus of a goal, a routine and a feed post carry a VoiceOver label.
 
+## Replies
+
+A message can answer another message of the chat or a post of the Feed (`PuckReply.swift`).
+
+- **On a message**: *Reply*, right after *Copy* in VoiceOver's actions, and in the menu of a long press.
+  The keyboard opens, and the message field says in its name what is answered: *Message, Reply to Puck:
+  "…"*. The same line stands above the field; the button there is *Do not send as a reply*, and the text
+  you wrote stays.
+- **On a post**: *Reply* goes to the main chat. VoiceOver says so when you were in a side chat before. A
+  text you had begun there stays. *Discuss in a new side chat* opens one, named after the post. Nothing
+  is sent before you send it. *Saved posts* have *Reply* too.
+- **A sent reply** says first what it answered, then your words. *Copy* gives your words only.
+- **A voice message** can be a reply: choose *Reply*, then record.
+- **Puck gets the words of what you answer** from the server's own copy; what counts as an answer to an
+  open question is in [app.md](app.md#replies). A server from before 1.2.0 does not know replies: the
+  app says that the server is too old, and the message is kept for *Retry*.
+
 ## Voice messages
 
 A voice message is a recording whose words your server recognises; what happens to it there, how long
@@ -958,11 +963,10 @@ where the call loses a real other side and finds it again.
 
 ## Reply voices
 
-With *System Voice (Auto)* selected for Voice Output, the chat's system read-aloud uses
-the Chinese or English voice chosen in *Background & notifications*, according to the reply's
-language. A concrete System voice explicitly selected for Voice Output takes priority over
-those language preferences. Only the active output entry chooses the voice: a later, inactive
-member of the default Voice Output group cannot replace Auto.
+The phone's own voices are listed on the page the waveform symbol opens, and each can be tried there.
+*System Voice (Auto)* reads with the voice for the language of the text. One you choose reads every
+answer and stays chosen after a restart. A model that speaks is chosen for all devices under
+*Settings → Models*.
 
 ## Voice prompts from the Action Button
 
@@ -993,10 +997,6 @@ deployment target is iOS 16), the intent's own strings in `Localizable.xcstrings
 
 ## Crash and exit diagnostics
 
-Missing Claude sign-in customization now returns a provider error instead of terminating
-the app. API-key requests do not require that customization. The check also covers
-background title generation and warmup requests, whose model can differ from the main chat.
-
 Reports in **Settings → Logs** distinguish a leftover launch marker from a MetricKit
 diagnostic. A marker means that no clean-exit callback removed it; it does not prove a
 crash, SIGKILL, watchdog termination or memory failure. Its phase and memory values are
@@ -1014,21 +1014,16 @@ matching build's symbols; for a SIGKILL, inspect its
 ## Building on a Mac
 
 Requirements are upstream's, in [android/BUILDING.md](../android/BUILDING.md): a recent Xcode
-(the project is on the iOS 26 SDK), Homebrew `ninja meson llvm lld libarchive pkg-config`, Go 1.25
-for rclone.
+(the project is on the iOS 26 SDK) and Go 1.25 for rclone.
 
 ```bash
 git clone --recurse-submodules https://github.com/FelixSteindorff/PuckAgent.git && cd PuckAgent/android
-./deps/build_lame.sh && ./deps/build_ffmpeg.sh          # FFmpeg links against LAME: this order
-./deps/build_ish.sh && ./deps/prepare_alpine_rootfs.sh  # the sandbox kernel and its rootfs
 ./deps/build_rclone_ios.sh                              # Rclone.xcframework
-cp src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
 open src/ios/Minis.xcodeproj
 ```
 
 Pick the **Minis** scheme, set your team under *Signing & Capabilities* (the project ships with an
-empty `DEVELOPMENT_TEAM`), build for a device: the native libraries are device-only, so the
-simulator does not link; see the troubleshooting section of BUILDING.md.
+empty `DEVELOPMENT_TEAM`), and build.
 
 One rule of the chat screen, learnt from build 9 of 0.1.38: **nothing new goes on the end of
 `AIChatView.body`'s modifier chain.** The body is one expression of some sixty chained
@@ -1103,10 +1098,10 @@ Set up on 2026-10-03, all of it under the account holder's developer account (te
    `io.github.nanomuse.app`, a SKU. Automatic signing registers identifiers, but the app record
    itself is created once, by hand. If the bundle id is not offered in the list, register it first
    under *Certificates, Identifiers & Profiles → Identifiers*.
-2. **Capabilities on the identifier.** The entitlements ask for App Groups, iCloud (CloudKit),
-   HealthKit (with clinical records), HomeKit, NFC tag reading, time-sensitive notifications and WeatherKit. Automatic signing
+2. **Capabilities on the identifier.** The entitlements ask for App Groups,
+   HealthKit (with clinical records), HomeKit, push notifications, time-sensitive notifications and WeatherKit. Automatic signing
    turns most of these on by itself; if the first archive fails on a capability, enable it on the
-   identifier by hand, and create the iCloud container `iCloud.io.github.nanomuse.app` and the
+   identifier by hand, and create the
    app group `group.io.github.nanomuse.app` there. WeatherKit also has to be enabled on the
    *Services* tab of the identifier.
    The App Store Connect API has no type for time-sensitive notifications, so an API key cannot turn
@@ -1181,11 +1176,8 @@ when a warning is reported in a file under `NanoMuse/` (upstream's files are not
 so the zero-warnings rule above is checked, not just asked for.
 
 The job also executes cross-device approval grant logic as a standalone Swift program and uses
-`build-for-testing` to compile its XCTest for an iOS 16 or later device target. It cannot run
-that XCTest in Simulator yet: the bundled iSH and FFmpeg frameworks contain device-only slices,
-so the app cannot link into a Simulator test host. Simulator XCTest becomes required when those
-dependencies provide Simulator slices. The standalone check remains executable on Linux and
-macOS in the meantime.
+`build-for-testing` to compile its XCTest for an iOS 16 or later device target. The standalone
+check runs on Linux and macOS.
 
 The strings catalogue has a check of its own that runs on every pull request, on Linux:
 `tests/test_ios_strings.py` parses `Localizable.xcstrings` with every key pair in hand and fails
@@ -1195,8 +1187,7 @@ without a word, Xcode included, so the translations that ship would depend on wh
 ### Running it
 
 *Actions → iOS · TestFlight → Run workflow*, or push a tag `ios-<anything>`. The job builds the
-native dependencies (cached on the scripts and the iSH revision; the first run takes about an
-hour, later ones a few minutes plus the archive), archives with `fastlane beta`
+native dependencies (cached on the script and the rclone sources), archives with `fastlane beta`
 (`android/src/ios/fastlane/Fastfile`), uploads, and attaches the `.ipa` and the dSYMs to the run.
 The build number is the workflow run number, so every upload is newer than the last; the version
 is `MARKETING_VERSION` from the project. `ITSAppUsesNonExemptEncryption` is already `false` in the
@@ -1215,13 +1206,6 @@ not enough, a covered button is in it too.
 
 <!-- puck-brand: on -->
 
-## Connector OAuth sign-in {#connector-oauth}
-
-**Asana** uses MCP v2. In **Settings → Connectors → Asana**, sign in again if you used the old connector. Create an [Asana MCP app](https://developers.asana.com/docs/integrating-with-asanas-mcp-server), allow your workspace and register the exact callback address shown on this phone. Enter both its client ID and secret. Custom server addresses stay as entered.
-
-Token exchange and refresh request JSON responses. An OAuth error is treated as a failed sign-in even when the server returns HTTP 200. Failure messages show a fixed error code, without the provider response body or credentials. Invalid refresh responses leave the saved tokens unchanged.
-
-For `incorrect_client_credentials` or `invalid_client`, check the OAuth app client ID and, if the provider requires one, its client secret. For `redirect_uri_mismatch`, compare the provider registration with the callback address shown in the app. For `bad_verification_code` or `invalid_grant`, start sign-in again. A client secret is not required for every connector. GitHub documents its [JSON response negotiation](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) and [token error codes](https://docs.github.com/en/apps/oauth-apps/maintaining-oauth-apps/troubleshooting-oauth-app-access-token-request-errors).
 
 ## What follows
 
@@ -1233,12 +1217,12 @@ what became of it here:
 | Android (`io.github.nanomuse.*`) | On iOS |
 |---|---|
 | `cloud`: relay client, sign-in, account | Done: `NanoMuse/NanoMuseCloud*.swift`, `NanoMuseAccount*.swift` (0.1.32: password, the limit, usage, sessions, timeline, delete) |
-| `ui.onboarding`: the first run with *Sign in · free* | Done (0.1.34): `NanoMuseFirstRun.swift`, the first conversation included; 0.1.35 the Notifications page; no Hands page on iOS |
+| `ui.onboarding`: the first run with *Sign in · free* | Done (0.1.34): `NanoMuseFirstRun.swift`; 0.1.35 the Notifications page; no Hands page on iOS |
 | `community.StarPrompt`, `community.Nudges`: the star asks from the relay's policy | Not in Puck: nobody is asked for a star |
 | `community.UpdateCheck`, the Version row | Done (0.1.35): `NanoMuseUpdateCheck.swift` (installed and latest, `releases/latest/download/index.json` then GitHub) |
 | `avatar.VideoGen`, `avatar.AvatarMotion`: the motion clips | Done (0.1.35): `NanoMuseAvatarMotion.swift`; since Puck 1.1.0 the server makes them |
 | `nm.show_steps`: the agent's steps, on by default since 0.1.37 | 0.1.32: `NanoMuseSteps.swift`; finished messages keep to the conversation, including after the main chat is reset or restored on launch; a running one shows its steps |
-| `connectors`: the catalogue, `SharedConnectors` | Done: `NanoMuseConnectors.swift` (0.1.33 the catalogue, 0.1.34 the other devices' entries) |
+| `connectors`: the catalogue, `SharedConnectors` | The server's: `NanoMuseServerConnectors.swift` shows its catalogue and connects for it. Since 1.2.0 the phone has no connections of its own and shares none |
 | `ui.home`, `ui.chat`, `ui.settings`, `ui.profile`: the shell, header, agent page | Done: `NanoMuseShell.swift`, `NanoMuseHeader.swift`, `NanoMuseAgentPage.swift`, `NanoMuseSettings.swift`; 0.1.35 the Muse header on every room, the settings as Muse cards (`NanoMuseChrome.swift`, `NanoMuseAppearance.swift`) |
 | `avatar`: the drawn face, the chat-driven change, the studio | Done (0.1.34): `NanoMuseAvatarFlow.swift`, `NanoMuseAvatarStudio.swift`; since Puck 1.1.0 the server draws |
 | `goals`, `feed`, the scheduler | Done (0.1.34) as far as iOS allows: foreground catch-up, `BGAppRefreshTask`, local notifications. No alarm-exact runs while the app is asleep; the copy says so |

@@ -35,7 +35,7 @@ struct NanoMuseVoiceBubble: View {
         return note.mid.isEmpty || NanoMuseServerChat.shared.hearing(note.mid) ? AppLocalized("Being turned into words…") : ""
     }
 
-    private var ink: Color { NanoMuseShellPrefs.shell ? NanoMuseTones.onInk : ChatColors.primaryText }
+    private var ink: Color { NanoMuseTones.onInk }
 
     var body: some View {
         let line = Self.line(note)

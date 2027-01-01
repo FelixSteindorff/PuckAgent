@@ -34,9 +34,9 @@ extension AIChatViewModel {
         // guard would skip it — and without re-arming, the deferred iCloud-sync
         // reload would be stranded forever. The next isProcessing→false drain
         // (line ~198) replays it. Mirrors the post-await guard below.
-        guard !isProcessing, !isCompacting, !isTruncatingForRetry else {
+        guard !isProcessing, !isTruncatingForRetry else {
             self.pendingSyncReloadOnIdle = true
-            logger.info("[ReloadTrace] skip+rearm reason=\(reason) sid=\(sessionId.prefix(8)) isProcessing=\(self.isProcessing) isCompacting=\(self.isCompacting) isTruncatingForRetry=\(self.isTruncatingForRetry)")
+            logger.info("[ReloadTrace] skip+rearm reason=\(reason) sid=\(sessionId.prefix(8)) isProcessing=\(self.isProcessing) isTruncatingForRetry=\(self.isTruncatingForRetry)")
             return
         }
         // [T-ios-defer-icloud-sync-after-stop] During the post-stop grace window
@@ -82,9 +82,9 @@ extension AIChatViewModel {
         // assistant to attach the error to, so it falls back to
         // `vm.errorMessage`). Punt to the idle-drain path which will
         // pick this up after `isProcessing` returns to false.
-        if isProcessing || isCompacting {
+        if isProcessing {
             self.pendingSyncReloadOnIdle = true
-            logger.info("[ReloadTrace] DEFER-AFTER-AWAIT reason=\(reason) sid=\(sessionId.prefix(8)) isProcessing=\(self.isProcessing) isCompacting=\(self.isCompacting) — race detected after loadMessages await, will reload on idle")
+            logger.info("[ReloadTrace] DEFER-AFTER-AWAIT reason=\(reason) sid=\(sessionId.prefix(8)) isProcessing=\(self.isProcessing) — race detected after loadMessages await, will reload on idle")
             return
         }
         let lastDbSortOrder = dbMessages.last?.sortOrder ?? 0
@@ -170,16 +170,6 @@ extension AIChatViewModel {
         logger.info("[ReloadTrace] loadSession() → spinner ON sid=\(sessionId.prefix(8)) callerStack=\(stack)")
 
         Self.activeSessionId = sessionId
-        // [T-ios-session-unread-badge] Opening the session reads its new message,
-        // so clear the transient red "unread" dot. Only `.unread` is removed; the
-        // `.paused` entry (a different concern) is left to its canResume-driven
-        // lifecycle below.
-        SessionBadgeStore.shared.remove(.unread, for: sessionId)
-        // [T-session-paused-badge-active-false-positive] No clear-on-open here:
-        // merely opening an interrupted session doesn't resolve it. The PAUSED
-        // badge is driven by `canResume` (AIChatViewModel's canResume didSet) —
-        // the interrupted-loop detection later in this method sets canResume,
-        // which raises/keeps the badge; resolving (Resume / new turn) clears it.
         isLoadingSession = true
         defer {
             isLoadingSession = false
@@ -187,53 +177,21 @@ extension AIChatViewModel {
             NanoMuseServerChat.shared.loaded(self) // nanoMuse: an answer still on its way goes on where it was
         }
 
-        // Loop detector state is per-runtime; reload of a session clears it.
-        toolLoopDetector.reset()
-
         // Load persisted memory-write toggle
         memoryEnabled = await ChatStore.shared.getMemoryEnabled(sessionId: sessionId)
         // [T-memory-enabled-new-session-bug DIAG] confirm loadSession set
         // vm.memoryEnabled from the DB/global default, and which session.
         AppLogger(category: "MemDiag").info("[MemDiag] loadSession sid=\(sessionId.prefix(8)) → vm.memoryEnabled=\(self.memoryEnabled)")
 
-        // Clear stale compact/pending state from previous lifecycle
-        skipCompactCheck = false
-        if isCompacting {
-            compactTask?.cancel()
-            compactTask = nil
-            isCompacting = false
-        }
-        if showCompactBeforeSendPrompt {
-            showCompactBeforeSendPrompt = false
-            pendingSendText = nil
-            pendingSendAttachments = []
-        }
-
         let loadStart = CFAbsoluteTimeGetCurrent()
 
         // Phase 1: Load raw messages from DB
         let dbStart = CFAbsoluteTimeGetCurrent()
-        let rawMessages: [RawMessage]
-        if let remoteDeviceId {
-            rawMessages = await ChatStore.shared.loadRemoteMessages(sessionId: sessionId, deviceId: remoteDeviceId)
-        } else {
-            rawMessages = await ChatStore.shared.loadMessages(sessionId: sessionId)
-        }
+        let rawMessages = await ChatStore.shared.loadMessages(sessionId: sessionId)
         let dbElapsed = (CFAbsoluteTimeGetCurrent() - dbStart) * 1000
         // Track the highest sortOrder and count so iCloud sync reload triggers for new or removed messages.
         lastKnownDbSortOrder = rawMessages.last?.sortOrder ?? 0
         lastKnownDbCount = rawMessages.count
-        // [T-ios-token-usage-reload-per-iteration] Zero the session token
-        // accumulators BEFORE the empty-session early return below, so switching
-        // this vm from a non-empty session to an empty one doesn't leave the old
-        // session's totals stranded in the sheet. Rebuilt from rawMessages further
-        // down for non-empty sessions. loadSession can run repeatedly for one vm
-        // (reopen, sync catch-up), and these are never zeroed elsewhere — without
-        // this a reopened session would double-count on each reload.
-        sessionInputTokens = 0
-        sessionOutputTokens = 0
-        sessionCacheReadTokens = 0
-        sessionCacheWriteTokens = 0
         guard !rawMessages.isEmpty else {
             logger.info("[SessionLoad] \(sessionId) — empty session, DB query took \(String(format: "%.1f", dbElapsed))ms")
             // Still mount minis even for empty sessions so /var/minis works in terminal
@@ -384,6 +342,7 @@ extension AIChatViewModel {
             msg.lastSourceSortOrder = raw.sortOrder
             msg.nmFromDevice = NanoMuseSync.shared.fromDevice(mid: raw.id) // nanoMuse: C8 caption
             msg.nmRoutine = NanoMuseRoutineWakes.shared.wake(mid: raw.id) // nanoMuse: a row a routine sent
+            (msg.nmRow, msg.nmReplyTo) = (raw.id, NanoMuseSync.shared.replyTo(raw.id)) // nanoMuse: what it answers
             loadedUIMessages.append(msg)
         }
 
@@ -428,14 +387,13 @@ extension AIChatViewModel {
         // Phase 2.5 (Phase B): Apply compact marker if present.
         //
         // New model: marker.firstKeptMessageId is the authoritative boundary. agentHistory
-        // is NOT trimmed — it stays full and summary injection is moved to effectiveAgentHistory()
-        // at inference time. Here we only:
+        // is NOT trimmed, it stays full. Here we only:
         //   1. Locate the UI boundary for the divider
         //   2. Gray all UI messages before the divider
         //
         // Fallback chain for legacy markers (no firstKeptMessageId):
         //   firstKeptMessageId → boundaryMessageId → firstKeptSortOrder
-        let compactMarker = remoteDeviceId == nil ? await ChatStore.shared.latestCompactMarker(sessionId: sessionId) : nil
+        let compactMarker = await ChatStore.shared.latestCompactMarker(sessionId: sessionId)
         self.cachedLatestMarker = compactMarker
         if let marker = compactMarker {
             logger.info("[Compact] ━━━ Phase 2.5: restore (Phase B id-first) ━━━")
@@ -585,16 +543,14 @@ extension AIChatViewModel {
                     // Self-heal: recompute anchor by marker.createdAt — the
                     // last raw message that predates the marker is the natural
                     // replacement for the orphaned lcmId. On success, rewrite
-                    // the marker and upgrade to v2 so subsequent loads /
-                    // effectiveAgentHistory() resolve through the corrected id
-                    // without recomputing. Avoids the marker-position drift
+                    // the marker and upgrade to v2 so subsequent loads
+                    // resolve through the corrected id without recomputing. Avoids the marker-position drift
                     // bug where indexOfNthFromLastUserText slides forward as
                     // new messages arrive.
                     //
                     // Anchor candidate is filtered to raw rows whose id is
                     // present as a dbMessageId in agentHistory — otherwise the
-                    // rewrite would be cosmetic (effectiveAgentHistory still
-                    // can't resolve the new lcmId and stays in degraded mode).
+                    // rewrite would be cosmetic.
                     let historyDbIds = Set(loadedHistory.compactMap { $0.dbMessageId })
                     let healAnchor = Self.anchorByCreatedAt(in: rawMessages, markerCreatedAt: marker.createdAt, historyDbIds: historyDbIds)
                     let healUIIdx = healAnchor.flatMap { Self.uiIndexForAnchorRaw($0, in: loadedUIMessages) }
@@ -652,27 +608,7 @@ extension AIChatViewModel {
         // UI never sees messages without their corresponding snapshot data.
         agentHistory = loadedHistory
 
-        // [T-ios-unread-dot-reappears] Opening the session means the user has
-        // now seen every completed assistant turn in it, so align the unread
-        // badge baseline to the current assistant-turn count. Without this, a
-        // late/duplicate endBackgroundProcessing() after read (baseline still
-        // at its -1 init) would see turns > -1 and re-badge with no new content.
-        lastBadgedAssistantTurnCount = loadedHistory.reduce(0) { $0 + ($1.role == .assistant ? 1 : 0) }
-
         let phase25Elapsed = (CFAbsoluteTimeGetCurrent() - phase2aStart) * 1000 - phase2aElapsed
-        let phase2sigStart = CFAbsoluteTimeGetCurrent()
-
-        // Restore Gemini thought signatures from persisted tool calls
-        pendingThoughtSignatures = [:]
-        for raw in rawMessages {
-            for part in raw.parts {
-                if case .toolUse(let tu) = part, let sig = tu.thoughtSignature {
-                    pendingThoughtSignatures[tu.toolUseId] = ToolCallMetadata(thoughtSignature: sig)
-                }
-            }
-        }
-
-        let phase2sigElapsed = (CFAbsoluteTimeGetCurrent() - phase2sigStart) * 1000
 
         // Phase 2b: Pre-cache NSAttributedString for all completed text blocks.
         // This ensures the first sizeThatFits call returns the correct height,
@@ -684,11 +620,10 @@ extension AIChatViewModel {
             }
         }
 
-        let phase2bElapsed = (CFAbsoluteTimeGetCurrent() - buildStart) * 1000 - phase2aElapsed - phase25Elapsed - phase2sigElapsed
+        let phase2bElapsed = (CFAbsoluteTimeGetCurrent() - buildStart) * 1000 - phase2aElapsed - phase25Elapsed
         let buildElapsed = (CFAbsoluteTimeGetCurrent() - buildStart) * 1000
-        let restoredEstimate = estimateContextTokens()
-        logger.info("[SessionLoad] \(sessionId) — Phase 2 build messages: \(String(format: "%.1f", buildElapsed))ms (\(loadedUIMessages.count) UI messages, \(loadedHistory.count) history entries, estimated ~\(restoredEstimate) context tokens)")
-        logger.info("[SessionLoad] \(sessionId) — Phase 2 breakdown: [2a iterate: \(String(format: "%.1f", phase2aElapsed)) | 2.5 compact: \(String(format: "%.1f", phase25Elapsed)) | 2sig thoughts: \(String(format: "%.1f", phase2sigElapsed)) | 2b attrStr: \(String(format: "%.1f", phase2bElapsed))]ms")
+        logger.info("[SessionLoad] \(sessionId) — Phase 2 build messages: \(String(format: "%.1f", buildElapsed))ms (\(loadedUIMessages.count) UI messages, \(loadedHistory.count) history entries)")
+        logger.info("[SessionLoad] \(sessionId) — Phase 2 breakdown: [2a iterate: \(String(format: "%.1f", phase2aElapsed)) | 2.5 compact: \(String(format: "%.1f", phase25Elapsed)) | 2b attrStr: \(String(format: "%.1f", phase2bElapsed))]ms")
 
         // Phase 3: Extract tool snapshots
         let snapshotStart = CFAbsoluteTimeGetCurrent()
@@ -753,28 +688,6 @@ extension AIChatViewModel {
             logger.info("[BlocksLost] POST-ASSIGN lastAssistant totalBlocks=\(lastAssistant.blocks.count) lastTextLen=\(lastTextBlock?.content.count ?? -1) lastRawSO=\(lastRawSO) lastRawTextLen=\(lastRawTextLen) sid=\(sessionId.prefix(8))")
         }
 
-        // [T-ios-token-usage-reload-per-iteration] Rebuild the session token
-        // accumulators from EVERY persisted assistant turn (rawMessages), not
-        // the merged UI messages. One agent loop persists a separate assistant
-        // row per iteration (each with its own tokenUsage), but the UI build
-        // above MERGES those iterations into a single ChatMessage and OVERWRITES
-        // `.usage` with only the last iteration's value (see the merge at
-        // `assistant.usage = usage`). Summing loadedUIMessages therefore counted
-        // just the final iteration of each turn — e.g. a 30-iteration session
-        // whose per-turn cache_read is ~46k reported only ~tens of k instead of
-        // the billed cumulative total. The Token Usage sheet uses billing
-        // semantics (every iteration is charged), so sum the raw per-iteration
-        // usage. Runtime totals were already correct via the per-iteration `+=`.
-        // (Accumulators were already zeroed above, before the empty-session guard.)
-        for raw in rawMessages where raw.role == .assistant {
-            if let u = raw.tokenUsage {
-                sessionInputTokens += u.inputTokens
-                sessionOutputTokens += u.outputTokens
-                sessionCacheReadTokens += u.cacheReadTokens
-                sessionCacheWriteTokens += u.cacheCreationTokens
-            }
-        }
-
         let snapshotElapsed = (CFAbsoluteTimeGetCurrent() - snapshotStart) * 1000
         logger.info("[SessionLoad] \(sessionId) — Phase 3 tool snapshots: \(String(format: "%.1f", snapshotElapsed))ms (\(loadedSnapshots.count) snapshots)")
 
@@ -786,38 +699,6 @@ extension AIChatViewModel {
         mountMinis(for: sessionId)
         let mountElapsed = (CFAbsoluteTimeGetCurrent() - mountStart) * 1000
         logger.info("🔍MOUNT loadSession Phase4 done in \(String(format: "%.1f", mountElapsed))ms")
-
-        // If the session already has a title, skip further generation attempts.
-        // Also cache `session.modelId` so resolveCurrentEntry can fall back to
-        // the session's persisted model when no in-memory binding exists
-        // (e.g. iCloud-synced sessions where SessionModelBinding doesn't carry
-        // across devices). Without this, compact / title gen silently jumps
-        // to the global default group, running on a different model than the
-        // one the chat header is showing.
-        if let session = await ChatStore.shared.getSession(sessionId) {
-            if session.title != nil {
-                titleGenAttempts = 3 // max out so no more attempts
-            }
-            cachedSessionModelId = session.modelId
-        }
-
-        // iCloud-synced sessions never went through ensureSession() on this
-        // device, so createInitialBinding() was never called and the local
-        // store has no SessionModelBinding for them. Without a binding, the
-        // resolver falls into step 2 (cachedSessionModelId lookup), which can
-        // pick an entry that lives outside the default group — observed bug:
-        // synced session routes to Anthropic(wsvn63) whose OAuth token is
-        // org-blocked, even though Default Model group's only sonnet-4-6
-        // member is Anthropic(53) (and that's what the UI subtitle showed).
-        //
-        // Build the binding the same way ensureSession does, so that loading
-        // a synced session converges to the exact same state as creating a
-        // local one: a group-bound binding pointing into the default primary
-        // group. If the cached modelId matches a specific member of the
-        // default group, route the binding to THAT member (so synced session
-        // sticks to the user-visible model). Otherwise fall back to the
-        // group's normal resolve (first available member).
-        ensureSessionBindingFromDefaults(sessionId: sessionId)
 
         // Detect interrupted agent loop:
         // Case A: last history entry is user with all toolResult parts → tools completed, next model call never happened
@@ -908,15 +789,6 @@ extension AIChatViewModel {
             if SessionActivityTracker.shared.isActive(sessionId) {
                 logger.info("[SessionLoad] \(sessionId.prefix(8)) — tail looks interrupted but tracker says active, skipping canResume=true")
             } else if !canResume {
-                // [T-ios-group-pause-badge-restamp] This is a RE-DETECTION of an
-                // interruption that already happened (possibly days ago) — the
-                // persisted tail still looks unfinished. It is not a new entry
-                // into the paused state, so the badge must keep its original
-                // entry timestamp; otherwise merely opening or cold-start
-                // scanning an old chat resets the group card's 24h freshness
-                // window and a long-stale pause flags its group forever.
-                isRedetectingInterruptedTail = true
-                defer { isRedetectingInterruptedTail = false }
                 canResume = true
                 if let lastAssistant = messages.last, lastAssistant.role == .assistant {
                     self.committedBlockCount = lastAssistant.blocks.count
@@ -1023,8 +895,7 @@ extension AIChatViewModel {
             }
 
             // [T-tool-duration-restore] Restore the capsule's execution time from
-            // the persisted snapshot. The live path stores it on the block
-            // (AIChatViewModel+ConcurrentTools), and ToolSnapshot.duration is
+            // the persisted snapshot. ToolSnapshot.duration is
             // persisted (ChatStore), but reload never copied it back — so the
             // capsule's "耗时" vanished after a session reload. Seed it here, on
             // the same finalize pass that sets status, so it survives reload.
@@ -1056,8 +927,7 @@ extension AIChatViewModel {
         // A draft VM initializes memoryEnabled = true and never runs
         // loadSession() (it's a fresh session, not a load), so without this
         // the in-memory flag stays true even when the DB row (and the global
-        // toggle) say false — the agent loop then injected GLOBAL.md/daily and
-        // registered memory_get/memory_write despite the toggle being off.
+        // toggle) say false.
         // Read it back through getMemoryEnabled so this single source of truth
         // (DB row, which createSession wrote from the global default) drives
         // the flag.
@@ -1084,22 +954,10 @@ extension AIChatViewModel {
                 SessionActivityTracker.shared.setInactive(did, source: src + " (migrate off draftId)")
             }
         }
-        // [T-first-msg-thinking-level-clobber] The user may have set a temporary
-        // per-session thinking level before ever sending (a new, not-yet-
-        // persisted session). Flush it into the session config NOW, and remember
-        // whether it wrote a real override — createInitialBinding below seeds the
-        // group's default thinking level, which would otherwise overwrite the
-        // user's pick on the very first send.
-        let userSetThinkingLevel = flushPendingThinkingLevel()
         // Cache this draft VM now that it has a session ID
         ViewModelCache.shared.cacheDraft(self, sessionId: session.id)
         logger.info("🔑DRAFT [vm=\(self.vmInstanceId)] ensureSession CREATED sessionId=\(session.id) draftId=\(self.draftId ?? "nil")")
         mountMinis(for: session.id)
-
-        // Create initial session binding from default group → last-used → latest
-        // provider + latest text model. See createInitialBinding doc for the
-        // 3-tier fallback chain.
-        await createInitialBinding(for: session.id, preserveThinkingLevel: userSetThinkingLevel)
 
         // Notify sidebar to replace placeholder with the real session.
         // Include draftId so the receiver can verify this came from the active draft.
@@ -1108,283 +966,6 @@ extension AIChatViewModel {
         NotificationCenter.default.post(name: .sessionDidCreate, object: session.id, userInfo: userInfo)
 
         return session.id
-    }
-
-    /// Ensure a SessionModelBinding exists for an already-persisted session
-    /// (typically one loaded via iCloud sync). Idempotent: returns immediately
-    /// if a binding is already present in the store. When building a new
-    /// binding, prefer routing to the default group's member that matches the
-    /// session's cached modelId — that way "open a synced session" converges
-    /// to exactly the same routing as "switch model and re-pick the same one"
-    /// (which is the user-observed workaround for the OAuth-routing bug).
-    func ensureSessionBindingFromDefaults(sessionId: String) {
-        let store = ProviderConfigStore.shared
-        guard store.binding(for: sessionId) == nil else { return }
-        guard let groupId = store.defaultPrimaryGroupId,
-              let group = store.group(for: groupId) else {
-            logger.info("🔀ENSURE binding skip: no default primary group for session=\(sessionId)")
-            return
-        }
-
-        // Prefer a group member whose model.id matches the session's cached
-        // modelId — this is the "synced session sticks to its model" path.
-        // Fall back to the group's normal resolve if no match (rare: the
-        // model the synced session used isn't in this device's default
-        // group anymore).
-        var resolvedEntryId: String? = nil
-        if !cachedSessionModelId.isEmpty {
-            for eid in group.memberEntryIds {
-                guard let entry = store.entry(for: eid), !entry.isHidden,
-                      entry.model.id == cachedSessionModelId else { continue }
-                // [T-disabled-provider-via-group-ios] Don't stick to the cached
-                // model if its provider instance has been disabled (or lost its
-                // credential). Skipping it here lets the fallback below pick an
-                // available member instead of binding to a disabled provider —
-                // matching ModelGroupRouter.availableEntryIds (GitHub #34 / #563).
-                guard let instance = store.instance(for: entry.providerInstanceId),
-                      instance.isEnabled, instance.hasAnyCredential else { continue }
-                resolvedEntryId = eid
-                break
-            }
-        }
-        if resolvedEntryId == nil {
-            resolvedEntryId = ModelGroupRouter.resolve(group: group, sessionId: sessionId, store: store)
-        }
-        guard let entryId = resolvedEntryId else {
-            logger.info("🔀ENSURE binding skip: no resolvable entry in default group for session=\(sessionId)")
-            return
-        }
-
-        let primarySource = SessionModelSource.group(groupId: groupId, resolvedEntryId: entryId)
-
-        var subSource: SessionModelSource? = nil
-        if let subGroupId = store.defaultSubGroupId,
-           let subGroup = store.group(for: subGroupId),
-           let subEntryId = ModelGroupRouter.resolve(group: subGroup, sessionId: sessionId, store: store) {
-            subSource = .group(groupId: subGroupId, resolvedEntryId: subEntryId)
-        }
-
-        let binding = SessionModelBinding(
-            sessionId: sessionId,
-            primarySource: primarySource,
-            subModelSource: subSource
-        )
-        store.setBinding(binding, for: sessionId)
-        applyGroupSessionDefaults(group: group, sessionId: sessionId)
-        logger.info("🔀ENSURE binding created for synced session=\(sessionId): group=\(groupId) entry=\(entryId) (cachedModelId=\(self.cachedSessionModelId))")
-    }
-
-    /// Create a SessionModelBinding for a newly created session.
-    ///
-    /// [T-newchat-default-model-fallback-ios] Three-tier fallback chain so a
-    /// fresh session always lands on a sensible, working model entry even
-    /// when the user hasn't configured a default group yet (or the configured
-    /// default group is empty):
-    ///
-    ///   1. **Default group** — if `defaultPrimaryGroupId` is set AND the
-    ///      group resolves to at least one available (enabled + credentialed,
-    ///      non-hidden) member, use it. Existing behaviour — unchanged.
-    ///   2. **Last-used model** — read the most recently updated session via
-    ///      `ChatStore.listSessions()` (skipping the one we just created and
-    ///      any whose modelId no longer maps to a usable entry on this
-    ///      device). Bind to that entry as `.directEntry(...)`. Implicit
-    ///      "last-used" — no separate persistence column needed because the
-    ///      session row's `modelId` already records the user's choice.
-    ///   3. **Latest provider + latest text model** — when no usable
-    ///      precedent session exists (clean install with one provider just
-    ///      added), pick the newest enabled+credentialed `ProviderInstance`
-    ///      (last in `store.instances`), then within that instance pick the
-    ///      newest non-hidden text-output model (last in its `modelEntries`
-    ///      filter). Image / audio / video output models are excluded so
-    ///      "send a message" works out of the box.
-    ///
-    /// Every decision point logs under `[NewSessionDefault]` so a no-binding
-    /// regression can be diagnosed from the daily log alone.
-    /// - Parameter preserveThinkingLevel: when true, a per-session thinking
-    ///   level the user already set (flushed just before this call) is kept —
-    ///   the bound group's default thinking level is NOT seeded over it.
-    ///   [T-first-msg-thinking-level-clobber]
-    private func createInitialBinding(for sessionId: String, preserveThinkingLevel: Bool = false) async {
-        let store = ProviderConfigStore.shared
-
-        // Tier 0 — explicit group from long-press FAB.
-        let overrideGroupId = initialGroupId
-        // Tier 1 — default group (current behaviour).
-        if let groupId = overrideGroupId ?? store.defaultPrimaryGroupId,
-           let group = store.group(for: groupId),
-           let entryId = ModelGroupRouter.resolve(group: group, sessionId: sessionId, store: store) {
-            let primarySource = SessionModelSource.group(groupId: groupId, resolvedEntryId: entryId)
-
-            // Resolve sub source
-            var subSource: SessionModelSource? = nil
-            if let subGroupId = store.defaultSubGroupId,
-               let subGroup = store.group(for: subGroupId),
-               let subEntryId = ModelGroupRouter.resolve(group: subGroup, sessionId: sessionId, store: store) {
-                subSource = .group(groupId: subGroupId, resolvedEntryId: subEntryId)
-            }
-
-            let binding = SessionModelBinding(
-                sessionId: sessionId,
-                primarySource: primarySource,
-                subModelSource: subSource
-            )
-            store.setBinding(binding, for: sessionId)
-
-            // Apply group session defaults (thinking level + context limit).
-            // [T-first-msg-thinking-level-clobber] Skip the thinking-level seed
-            // when the user already picked one for this session pre-send.
-            applyGroupSessionDefaults(group: group, sessionId: sessionId,
-                                      preserveThinkingLevel: preserveThinkingLevel)
-
-            // Fix session model_id to match the actually resolved model (not the hardcoded default)
-            if let entry = store.entry(for: entryId) {
-                Task { await ChatStore.shared.updateSessionModelId(sessionId, modelId: entry.model.id) }
-                let tierTag = overrideGroupId != nil ? "tier=0 longpress-group" : "tier=1 default-group"
-                logger.info("[NewSessionDefault] \(tierTag) sid=\(sessionId.prefix(8)) groupId=\(groupId.prefix(8)) entry=\(entryId.prefix(8)) modelId=\(entry.model.id)")
-            } else {
-                let tierTag = overrideGroupId != nil ? "tier=0 longpress-group" : "tier=1 default-group"
-                logger.info("[NewSessionDefault] \(tierTag) sid=\(sessionId.prefix(8)) groupId=\(groupId.prefix(8)) entry=\(entryId.prefix(8)) (entry missing in store)")
-            }
-            return
-        }
-
-        logger.info("[NewSessionDefault] tier=1 default-group MISS sid=\(sessionId.prefix(8)) defaultGroupId=\(store.defaultPrimaryGroupId?.prefix(8) ?? "nil") — falling through to tier=2 last-used")
-
-        // Tier 2 — last-used model: walk recent sessions, take the first
-        // whose modelId still maps to a usable entry on this device. Skip
-        // the freshly-created session we're binding for.
-        if let entry = await Self.resolveLastUsedEntry(excludingSessionId: sessionId, store: store) {
-            let source = SessionModelSource.directEntry(modelEntryId: entry.id)
-            let binding = SessionModelBinding(
-                sessionId: sessionId,
-                primarySource: source,
-                subModelSource: nil
-            )
-            store.setBinding(binding, for: sessionId)
-            Task { await ChatStore.shared.updateSessionModelId(sessionId, modelId: entry.model.id) }
-            logger.info("[NewSessionDefault] tier=2 last-used sid=\(sessionId.prefix(8)) entry=\(entry.id.prefix(8)) modelId=\(entry.model.id) provider=\(entry.providerInstanceId.prefix(8))")
-            return
-        }
-
-        logger.info("[NewSessionDefault] tier=2 last-used MISS sid=\(sessionId.prefix(8)) — no recent session whose modelId still resolves to a usable entry; falling through to tier=3 latest-provider")
-
-        // Tier 3 — latest provider + latest text-output model.
-        if let entry = Self.resolveLatestProviderTextEntry(store: store) {
-            let source = SessionModelSource.directEntry(modelEntryId: entry.id)
-            let binding = SessionModelBinding(
-                sessionId: sessionId,
-                primarySource: source,
-                subModelSource: nil
-            )
-            store.setBinding(binding, for: sessionId)
-            Task { await ChatStore.shared.updateSessionModelId(sessionId, modelId: entry.model.id) }
-            logger.info("[NewSessionDefault] tier=3 latest-provider sid=\(sessionId.prefix(8)) entry=\(entry.id.prefix(8)) modelId=\(entry.model.id) provider=\(entry.providerInstanceId.prefix(8))")
-            return
-        }
-
-        logger.warning("[NewSessionDefault] tier=3 latest-provider MISS sid=\(sessionId.prefix(8)) — no enabled+credentialed provider with a usable text model; session left without binding (resolveCurrentEntry will fall back to global config)")
-    }
-
-    /// [T-newchat-default-model-fallback-ios] Tier-2 helper: scan the most
-    /// recent sessions and return the first ModelEntry on this device that
-    /// matches one of their stored `modelId`s and is currently usable
-    /// (enabled instance + credential + not hidden).
-    ///
-    /// Scans up to 20 sessions — far past the typical "last 1-2" the
-    /// fallback usually finds, but cheap and bounded for the edge case
-    /// where the few most-recent sessions all used a model the user has
-    /// since removed.
-    private static func resolveLastUsedEntry(excludingSessionId: String, store: ProviderConfigStore) async -> ModelEntry? {
-        let recents = await ChatStore.shared.listSessions()
-        let scanLimit = 20
-        var scanned = 0
-        for session in recents {
-            if scanned >= scanLimit { break }
-            if session.id == excludingSessionId { continue }
-            let mid = session.modelId
-            scanned += 1
-            // Find ALL entries on this device matching the recorded modelId,
-            // then prefer one whose instance is currently usable.
-            let candidates = store.modelEntries.filter { entry in
-                entry.model.id == mid && !entry.isHidden
-            }
-            if candidates.isEmpty { continue }
-            if let usable = candidates.first(where: { entry in
-                guard let inst = store.instance(for: entry.providerInstanceId) else { return false }
-                return inst.isEnabled && inst.hasAnyCredential
-            }) {
-                logger.info("[NewSessionDefault] last-used scan: sourceSession=\(session.id.prefix(8)) modelId=\(mid) → entry=\(usable.id.prefix(8)) provider=\(usable.providerInstanceId.prefix(8)) (scanned=\(scanned))")
-                return usable
-            }
-            // Match existed but isn't usable on this device — keep scanning
-            // earlier sessions rather than binding to a disabled provider.
-            logger.info("[NewSessionDefault] last-used scan: sourceSession=\(session.id.prefix(8)) modelId=\(mid) matched \(candidates.count) entries but none usable (instance disabled or no credential) — continuing scan")
-        }
-        logger.info("[NewSessionDefault] last-used scan: exhausted (scanned=\(scanned)/\(recents.count)) — no usable match")
-        return nil
-    }
-
-    /// [T-newchat-default-model-fallback-ios] Tier-3 helper: pick the newest
-    /// enabled+credentialed provider instance and within it the newest
-    /// non-hidden text-output model entry.
-    ///
-    /// "Newest" = last position in the in-memory array (instances/entries
-    /// are appended on add, so the tail is the most recent addition).
-    /// Text-output is determined by `modalityOverride`: an entry is treated
-    /// as text-capable unless its modalityOverride is explicitly one of the
-    /// pure non-text output modalities (imageOutput / audioOutput /
-    /// videoOutput) — same logic as the picker's `nonTextOutputLabel`. A
-    /// nil modalityOverride is assumed text-capable, matching the picker.
-    private static func resolveLatestProviderTextEntry(store: ProviderConfigStore) -> ModelEntry? {
-        // Walk providers newest-first.
-        for instance in store.instances.reversed() {
-            guard instance.isEnabled, instance.hasAnyCredential else {
-                logger.info("[NewSessionDefault] latest-provider scan: skip instance=\(instance.label) (enabled=\(instance.isEnabled) hasCredential=\(instance.hasAnyCredential))")
-                continue
-            }
-            let entries = store.modelEntries.filter { e in
-                e.providerInstanceId == instance.id && !e.isHidden && isTextOutputModel(e.model)
-            }
-            guard let chosen = entries.last else {
-                logger.info("[NewSessionDefault] latest-provider scan: instance=\(instance.label) has no usable text-output entries")
-                continue
-            }
-            logger.info("[NewSessionDefault] latest-provider scan: picked instance=\(instance.label) entry=\(chosen.id.prefix(8)) modelId=\(chosen.model.id) (textEntriesInInstance=\(entries.count))")
-            return chosen
-        }
-        return nil
-    }
-
-    /// [T-newchat-default-model-fallback-ios] True when `model` produces text
-    /// output — i.e. NOT a pure image / audio / video generation model. Used
-    /// by the tier-3 fallback to exclude `gpt-image-2`, TTS models, etc.
-    /// from auto-selection on a fresh install. nil modalityOverride = assume
-    /// text (most models don't override, and historically text-output is the
-    /// default for chat models).
-    static func isTextOutputModel(_ model: LLMModel) -> Bool { // nanoMuse: shared with tool-free public source reviews.
-        guard let modality = model.modalityOverride else { return true }
-        if modality.contains(.imageOutput) { return false }
-        if modality.contains(.audioOutput) { return false }
-        if modality.contains(.videoOutput) { return false }
-        return true
-    }
-
-    /// Apply a ModelGroup's session defaults (thinking level) to the given session.
-    /// The group's context limit is no longer mirrored here — effectiveContextWindow
-    /// reads it live from the bound group on every capacity check, so it stays
-    /// current when the group (or the model's context window) is edited mid-session.
-    /// - Parameter preserveThinkingLevel: when true, the caller has already
-    ///   written a user-chosen thinking level for this session, so don't seed
-    ///   the group default over it. [T-first-msg-thinking-level-clobber]
-    private func applyGroupSessionDefaults(group: ModelGroup, sessionId: String,
-                                           preserveThinkingLevel: Bool = false) {
-        let store = ProviderConfigStore.shared
-        // Apply default thinking level (unless the user set one pre-send).
-        if !preserveThinkingLevel, let thinkLevel = group.defaultThinkingLevel {
-            var cfg = store.inferenceConfig(for: sessionId) ?? SessionInferenceConfig()
-            cfg.thinkingLevel = thinkLevel
-            store.setInferenceConfig(cfg, for: sessionId)
-        }
     }
 
     /// Persist an AgentMessage to the database as a RawMessage.
@@ -1470,427 +1051,6 @@ extension AIChatViewModel {
         return raw
     }
 
-    /// Phase B: Return the LLM-facing view of agentHistory.
-    ///
-    /// If there is a cached latest compact marker, return:
-    ///   [summary] + agentHistory[firstKeptIdx...]
-    /// where firstKeptIdx is the position of the message whose dbMessageId
-    /// matches marker.firstKeptMessageId.
-    ///
-    /// If the marker can't be resolved (stale / missing id), fall back to returning
-    /// the full agentHistory — safer to over-inform the LLM than to under-inform.
-    ///
-    /// This is the single entry point all LLM context builders must go through.
-    /// [T-ios-empty-after-toolresult-reminder] True when the most recent
-    /// message in the effective (about-to-be-sent) history ends with a tool
-    /// result — i.e. the model owes us a follow-up (new tool call or a text
-    /// answer). Used to decide whether an empty server response warrants the
-    /// one-shot reminder retry.
-    func lastEffectiveMessageIsToolResult() -> Bool {
-        guard let last = effectiveAgentHistoryUncounted().last else { return false }
-        return last.parts.contains { if case .toolResult = $0 { return true }; return false }
-    }
-
-    /// [T-ios-empty-after-toolresult-reminder] Returns the effective history
-    /// with a `<system-reminder>` appended to the LAST tool result's text
-    /// content, nudging the model to actually produce output after a tool
-    /// result. In-flight only — never persisted, so the DB / reload path is
-    /// unchanged; the reminder exists solely on the single retry request.
-    func historyWithEmptyToolResultReminder() -> [AgentMessage] {
-        var history = effectiveAgentHistory()
-        guard let lastIdx = history.indices.last else { return history }
-        let reminder = "\n\n<system-reminder>The previous response was empty. A tool result was just provided and you MUST continue: respond with the next tool call(s) if more work is needed, or a final text answer for the user. Do not return an empty response.</system-reminder>"
-        // Append to the last text-bearing tool result part; fall back to the
-        // last tool result of any kind.
-        var parts = history[lastIdx].parts
-        if let partIdx = parts.indices.last(where: {
-            if case .toolResult = parts[$0] { return true }; return false
-        }) {
-            if case let .toolResult(id, name, content, isError, imageData, imageMimeType, pageURL, imageLinuxPath) = parts[partIdx] {
-                parts[partIdx] = .toolResult(
-                    id: id, name: name, content: content + reminder, isError: isError,
-                    imageData: imageData, imageMimeType: imageMimeType,
-                    pageURL: pageURL, imageLinuxPath: imageLinuxPath
-                )
-                history[lastIdx] = AgentMessage(
-                    role: history[lastIdx].role,
-                    parts: parts,
-                    isInterrupted: history[lastIdx].isInterrupted,
-                    reasoningContent: history[lastIdx].reasoningContent,
-                    reasoningEcho: history[lastIdx].reasoningEcho,
-                    dbMessageId: history[lastIdx].dbMessageId
-                )
-            }
-        }
-        return history
-    }
-
-    func effectiveAgentHistory() -> [AgentMessage] {
-        let result = Self.dropOrphanedToolParts(effectiveAgentHistoryUncounted(), logger: logger)
-        // One-line breadcrumb on every inference call so a "summary-only"
-        // regression is visible in logs without scraping agent traces.
-        logger.info("[Compact] effectiveAgentHistory: returning \(result.count) msg(s) from agentHistory.count=\(self.agentHistory.count) markerId=\(self.cachedLatestMarker?.id.prefix(8) ?? "nil")")
-        return result
-    }
-
-    /// [T-ios-compact-orphan-toolcall] Last line of defence before a history
-    /// slice becomes a provider request: every `toolResult`
-    /// (function_call_output) must have a matching `toolUse` (function_call)
-    /// somewhere in the same slice, and vice versa. An unmatched pair is a hard
-    /// 400 on OpenAI-compatible APIs —
-    ///     No tool call found for function call output with call_id …
-    /// — and, because the slice is recomputed deterministically, it repeats on
-    /// every retry and every fallback model, wedging the conversation until the
-    /// user clears the session.
-    ///
-    /// Any orphan reaching here is a bug upstream (the walk-back boundary and
-    /// the preAnchor prune are both supposed to preserve pairing), so this
-    /// logs loudly rather than silently papering over it. Recovery mirrors the
-    /// long-standing pass `runAgentLoop` runs over the FULL `agentHistory`
-    /// (AIChatViewModel ~4556) — that one cannot help here because compaction
-    /// slices the history *after* it runs, which is precisely how this orphan
-    /// is born:
-    ///
-    ///   * orphaned function_call_output → drop it. Its call is gone from the
-    ///     slice, and nothing can reconstruct it.
-    ///   * orphaned function_call → synthesise an error tool_result rather than
-    ///     deleting the call. Deleting would silently discard the assistant's
-    ///     own reasoning; the placeholder keeps the turn intact and tells the
-    ///     model that round failed. Same wording/shape as the existing pass.
-    ///
-    /// Messages emptied by the drop are removed, since a parts-less message is
-    /// itself invalid on several providers.
-    static func dropOrphanedToolParts(_ history: [AgentMessage], logger: AppLogger) -> [AgentMessage] {
-        var toolUseIds: Set<String> = []
-        var toolResultIds: Set<String> = []
-        for msg in history {
-            for part in msg.parts {
-                switch part {
-                case .toolUse(let id, _, _): toolUseIds.insert(id)
-                case .toolResult(let id, _, _, _, _, _, _, _): toolResultIds.insert(id)
-                default: break
-                }
-            }
-        }
-        let orphanedResults = toolResultIds.subtracting(toolUseIds)
-        var orphanedUses = toolUseIds.subtracting(toolResultIds)
-
-        // [T-ios-compact-orphan-toolcall] IN-FLIGHT EXEMPTION. The tool_uses in
-        // the FINAL assistant message are not orphans when the loop is still
-        // between "model asked for tools" and "results appended" — agentHistory
-        // legitimately looks unpaired for the whole of that window
-        // (AIChatViewModel appends the assistant turn ~5263 and its tool results
-        // only ~5569). `keepAliveHistory = effectiveAgentHistory()` snapshots
-        // inside exactly that gap, so without this exemption a cache-warmup
-        // request would carry fabricated "Tool execution was interrupted"
-        // results for tools that were about to run normally — poisoning the
-        // cached prefix and, worse, telling the model its tools had failed.
-        // Trailing unanswered calls need no repair anyway: a request ending on
-        // an assistant tool_use is exactly what the API expects mid-round.
-        if let last = history.last, last.role == .assistant {
-            for part in last.parts {
-                if case .toolUse(let id, _, _) = part { orphanedUses.remove(id) }
-            }
-        }
-
-        guard !orphanedResults.isEmpty || !orphanedUses.isEmpty else { return history }
-
-        logger.warning("[CompactDiag] orphan tool parts in OUTGOING history — repairing. orphanedOutputs=\(orphanedResults.count) [\(orphanedResults.sorted().prefix(3).joined(separator: ","))] orphanedCalls=\(orphanedUses.count) [\(orphanedUses.sorted().prefix(3).joined(separator: ","))] historyCount=\(history.count)")
-
-        var cleaned: [AgentMessage] = []
-        cleaned.reserveCapacity(history.count)
-        for var msg in history {
-            let kept = msg.parts.filter { part in
-                if case .toolResult(let id, _, _, _, _, _, _, _) = part {
-                    return !orphanedResults.contains(id)
-                }
-                return true
-            }
-            if kept.isEmpty { continue }
-            msg.parts = kept
-            cleaned.append(msg)
-
-            // Follow an assistant turn holding orphaned calls with the
-            // placeholder results it never got, so the pair is complete.
-            guard msg.role == .assistant else { continue }
-            let unanswered = kept.compactMap { part -> (String, String)? in
-                if case .toolUse(let id, let name, _) = part, orphanedUses.contains(id) {
-                    return (id, name)
-                }
-                return nil
-            }
-            if !unanswered.isEmpty {
-                cleaned.append(AgentMessage(
-                    role: .user,
-                    parts: unanswered.map { id, name in
-                        AgentContentPart.toolResult(
-                            id: id, name: name,
-                            content: "Tool execution was interrupted by an unexpected error.",
-                            isError: true
-                        )
-                    }
-                ))
-            }
-        }
-        return cleaned
-    }
-
-    func effectiveAgentHistoryUncounted() -> [AgentMessage] {
-        guard let marker = cachedLatestMarker else { return agentHistory }
-
-        // ─── v2 markers (id-only model) ────────────────────────────────
-        //
-        // Marker semantics:
-        //   anchorMessageId (= lastCompactedMessageId in DB) = "this marker
-        //   covers everything from session start (or the previous marker's
-        //   anchor + 1) up to and including this message. summary is the
-        //   compressed form of that range."
-        //
-        // What we send to the model, in chronological order:
-        //   1. Last `compactKeepRecentUserTurns` user-text turns BEFORE the
-        //      anchor (inclusive of anchor) — gives the model a few real
-        //      messages of warm-up context immediately preceding the summary.
-        //   2. The summary itself, injected as a `<context-summary>` text
-        //      part PREPENDED to the first user message AFTER the anchor.
-        //      This keeps strict role alternation (user → assistant → ...)
-        //      intact without inserting a synthetic standalone user turn.
-        //   3. All messages strictly after the anchor (with the first user
-        //      already mutated above).
-        //
-        // Effect on the wire:
-        //   [m_priorN..m_anchor]        (real history, last N turns)
-        //   [first_post_anchor_user with summary as part-0]
-        //   [m_post_anchor_rest]
-        //   [the new user input the caller is about to append]
-        if marker.version >= 2 {
-            guard let anchorId = marker.lastCompactedMessageId,
-                  let anchorIdx = agentHistory.lastIndex(where: { $0.dbMessageId == anchorId }) else {
-                // Anchor unresolvable → degrade safely. Don't emit a
-                // standalone summary message (creates the empty-context loop
-                // when paired with hot tools). Fall back to full history;
-                // the user can `revertCompact` if the marker is corrupt.
-                logger.warning("[Compact] effectiveAgentHistory v2: anchorId=\(marker.lastCompactedMessageId?.prefix(8) ?? "nil") not in agentHistory(count=\(self.agentHistory.count)) — degrading to full history (no summary)")
-                return agentHistory
-            }
-
-            // Step 1: walk back from anchor collecting user-text turns. Stop
-            // when EITHER we've collected N user-text turns OR including the
-            // next turn would push preAnchor over 100 messages. Decisions
-            // happen only at user-message boundaries so we never split a
-            // user/assistant/tool round in half (which would orphan a
-            // tool_use with no matching tool_result).
-            //
-            // priorIdx is always set to a `user` message — that's what the
-            // API requires for the first message in a request.
-            let preAnchorCap = 100
-            let walkBack = walkBackUserTurnsBounded(
-                anchorIdx: anchorIdx,
-                maxUserTextTurns: Self.compactKeepRecentUserTurns,
-                maxMessages: preAnchorCap
-            )
-            let priorIdxResolved: Int? = walkBack.priorIdx
-            let priorIdx = walkBack.priorIdx ?? (anchorIdx + 1)  // empty preAnchor sentinel
-            if walkBack.stopReason != "userTextTargetMet" {
-                logger.info("[CompactDiag] eAH v2 walkBack stopped: reason=\(walkBack.stopReason) priorIdx=\(priorIdx) userTextTurnsFound=\(walkBack.userTextTurnsFound) preAnchorMsgs=\(walkBack.messageCount)")
-            }
-
-            let summaryText = Self.compactSummaryWrappedText(marker.summary)
-
-            // Step 2 & 3: inject summary into the first POST-anchor user
-            //             message (or, if there isn't one, append a
-            //             standalone user message — safe because no later
-            //             user follows it).
-            //
-            // PRE-ANCHOR PRUNE (tool-heavy session fix):
-            // The walk-back-3-user-text strategy pulls in everything between
-            // the 3rd-last and last user-text turn — in a heavy tool-call
-            // session that can be 200+ messages of tool_result / tool_use,
-            // tens of thousands of tokens that the summary already covers.
-            // Drop any tool_result > 1000 chars in the preAnchor slice and
-            // strip the matching tool_use part (same id) from the assistant
-            // message so the model never sees a dangling tool_use/result.
-            let preAnchorRaw: [AgentMessage] = (priorIdx <= anchorIdx) ? Array(agentHistory[priorIdx...anchorIdx]) : []
-            var droppedToolIds: Set<String> = []
-            var droppedCount = 0
-            for msg in preAnchorRaw {
-                for part in msg.parts {
-                    if case .toolResult(let id, _, let content, _, _, _, _, _) = part,
-                       content.count > 1000 {
-                        droppedToolIds.insert(id)
-                        droppedCount += 1
-                    }
-                }
-            }
-            var preAnchorPruned: [AgentMessage] = []
-            preAnchorPruned.reserveCapacity(preAnchorRaw.count)
-            for var msg in preAnchorRaw {
-                // Filter parts: drop the large toolResult AND its paired toolUse.
-                let kept = msg.parts.filter { part in
-                    switch part {
-                    case .toolUse(let id, _, _):
-                        return !droppedToolIds.contains(id)
-                    case .toolResult(let id, _, _, _, _, _, _, _):
-                        return !droppedToolIds.contains(id)
-                    default:
-                        return true
-                    }
-                }
-                if kept.isEmpty { continue }  // skip empty shells
-                msg.parts = kept
-                preAnchorPruned.append(msg)
-            }
-            if droppedCount > 0 {
-                logger.info("[CompactDiag] eAH v2 preAnchor prune: dropped \(droppedCount) toolResult(>1kc) + paired toolUse, \(preAnchorRaw.count - preAnchorPruned.count) messages emptied; pruned slice=\(preAnchorPruned.count)")
-            }
-
-            // ROLE ALIGNMENT: the API requires the first message to be `user`.
-            // After clamp (100-cap may land on assistant) and after prune
-            // (the head user may have been emptied), peel any leading non-user
-            // messages so preAnchor starts on a user turn. If everything got
-            // peeled, preAnchor is empty — that's fine; summary will be
-            // injected into the first postAnchor user instead.
-            while let first = preAnchorPruned.first, first.role != .user {
-                preAnchorPruned.removeFirst()
-            }
-
-            var result: [AgentMessage] = []
-            result.append(contentsOf: preAnchorPruned)
-
-            let postAnchor = (anchorIdx + 1) < agentHistory.count
-                ? Array(agentHistory[(anchorIdx + 1)...])
-                : []
-
-            // DIAG: explain how the slice was sized — uses post-prune /
-            // post-alignment counts so the log reflects what actually reaches
-            // the model, not the raw walk-back range.
-            let preAnchorCountSent = preAnchorPruned.count
-            let postAnchorCount = postAnchor.count
-            let priorIdxSource = priorIdxResolved == nil ? "fallback=0(<\(Self.compactKeepRecentUserTurns) user-text turns before anchor)" : "userTextWalkBack(N=\(Self.compactKeepRecentUserTurns))"
-            let preAnchorRawCount = max(0, anchorIdx - priorIdx + 1)
-            logger.info("[CompactDiag] eAH v2 slice: priorIdx=\(priorIdx) anchorIdx=\(anchorIdx) agentHistory.count=\(self.agentHistory.count) → preAnchorRaw=\(preAnchorRawCount) preAnchorSent=\(preAnchorCountSent) postAnchor=\(postAnchorCount) summaryChars=\(marker.summary.count) priorIdxSource=\(priorIdxSource) markerId=\(marker.id.prefix(8))")
-            // Show the post-prune / post-alignment preAnchor absolute indices,
-            // not the raw walk-back range. This way "what is actually sent"
-            // matches what the log shows.
-            let preAnchorTags = preAnchorPruned.map { msg -> String in
-                let dbId = msg.dbMessageId?.prefix(8) ?? "----"
-                return "\(msg.role.rawValue)/db=\(dbId)"
-            }
-            let postAnchorTags = postAnchor.enumerated().map { (off, m) -> String in
-                "\(anchorIdx + 1 + off):\(m.role.rawValue)"
-            }
-            logger.info("[CompactDiag] eAH v2 layout: preAnchorSent=[\(preAnchorTags.joined(separator: ","))] | SUMMARY injected into first postAnchor user | postAnchorAbsIdx=[\(postAnchorTags.joined(separator: ","))]")
-
-            if let firstUserOffset = postAnchor.firstIndex(where: { $0.role == .user }) {
-                // Splice: copy prefix as-is, mutate the first user, copy rest.
-                if firstUserOffset > 0 {
-                    result.append(contentsOf: postAnchor[0..<firstUserOffset])
-                }
-                var injected = postAnchor[firstUserOffset]
-                injected.parts.insert(.text(summaryText), at: 0)
-                result.append(injected)
-                if firstUserOffset + 1 < postAnchor.count {
-                    result.append(contentsOf: postAnchor[(firstUserOffset + 1)...])
-                }
-            } else {
-                // No user message after anchor — append everything, then a
-                // standalone summary user turn at the end. The new user input
-                // about to be added by the caller will follow it as the last
-                // user, but two user turns at the tail will be merged by the
-                // existing mergeConsecutiveSameRole pass downstream. (Rare:
-                // only happens when compact ran but no new user prompt exists
-                // yet.)
-                result.append(contentsOf: postAnchor)
-                result.append(AgentMessage(role: .user, parts: [.text(summaryText)]))
-            }
-
-            return result
-        }
-
-        // ─── v1 (legacy) markers ───────────────────────────────────────
-        // Resolve boundary with same priority as Phase 2.5 restore.
-        if let fkmId = marker.firstKeptMessageId ?? marker.boundaryMessageId,
-           let keepStart = agentHistory.firstIndex(where: { $0.dbMessageId == fkmId }) {
-            let summaryMsg = Self.summaryAsAgentMessage(marker.summary)
-            var result: [AgentMessage] = [summaryMsg]
-            result.append(contentsOf: agentHistory[keepStart...])
-            return result
-        }
-        // compactAll marker (nil firstKeptMessageId): summary + (anchor user
-        // turns kept by compact) + (any post-compact new messages). The kept
-        // tail is bounded by lastCompactedMessageId — everything strictly AFTER
-        // it in agentHistory is "kept anchor + new messages".
-        //
-        // ⚠️ Defensive lcm resolution: lastCompactedMessageId can fail to map
-        // back into agentHistory in real sessions:
-        //   - The compacted boundary message may have been appended without its
-        //     DB id written back yet (persistAgentMessage races the next agent
-        //     iteration), so the marker was written with `nil` lcmId.
-        //   - View-model rebuild from DB (Phase 2.5 restore) reorders or drops
-        //     transient agentHistory entries, leaving the lcm dbMessageId
-        //     unfindable on the next inference call.
-        // Both used to silently degrade to `[summaryMsg]` (a single message
-        // with no tool_use_id context); the model would then hot-loop calling
-        // memory_get to "recover state" — see the M-Team session bug. Recompute
-        // the anchor from the tail when lcm resolution fails so the model still
-        // has the recent conversation as context.
-        if marker.firstKeptMessageId == nil && marker.boundaryMessageId == nil {
-            let summaryMsg = Self.summaryAsAgentMessage(marker.summary)
-            var result: [AgentMessage] = [summaryMsg]
-
-            // Normal path: lcmId resolves in agentHistory. Append everything
-            // strictly after it = (anchor user turns kept by compact) + (new
-            // messages added since compact).
-            if let lcmId = marker.lastCompactedMessageId,
-               let lcmIdx = agentHistory.lastIndex(where: { $0.dbMessageId == lcmId }) {
-                if lcmIdx + 1 < agentHistory.count {
-                    result.append(contentsOf: agentHistory[(lcmIdx + 1)...])
-                }
-                return result
-            }
-
-            // Degraded path: lcmId is nil OR not in agentHistory. Recompute
-            // anchor by walking back N user-text turns — same rule compactBefore
-            // uses to *write* the kept tail, so behavior matches the user's
-            // mental model ("compact left the last N turns alone").
-
-            // Diagnostic dump: which msg ids actually exist in agentHistory
-            // around the boundary, vs what the marker expects to find. Prints
-            // last 5 entries' dbMessageId + role + a short content preview so
-            // we can spot whether the lcm is just the wrong id, or whether
-            // entries near the boundary lost their dbMessageId entirely.
-            let withDbId = agentHistory.filter { $0.dbMessageId != nil }.count
-            let tailSlice = agentHistory.suffix(5).enumerated().map { (offset, m) -> String in
-                let absoluteIdx = agentHistory.count - 5 + offset
-                let preview: String = m.parts.first.map { part -> String in
-                    switch part {
-                    case .text(let t):                 return "text(\(t.prefix(40)))"
-                    case .toolUse(_, let name, _):     return "tool_use(\(name))"
-                    case .toolResult(let id, _, _, _, _, _, _, _): return "tool_result(id=\(id.prefix(8)))"
-                    case .imageData:                   return "imageData"
-                    }
-                } ?? "(empty)"
-                return "[\(absoluteIdx)] role=\(m.role) dbId=\(m.dbMessageId?.prefix(8) ?? "nil") \(preview)"
-            }.joined(separator: " | ")
-            logger.warning("[Compact] effectiveAgentHistory DIAG: marker.id=\(marker.id.prefix(8)) marker.lcmId=\(marker.lastCompactedMessageId?.prefix(8) ?? "nil") agentHistory.count=\(self.agentHistory.count) entriesWithDbId=\(withDbId) tail5=\(tailSlice)")
-
-            if let nthIdx = indexOfNthFromLastUserText(Self.compactKeepRecentUserTurns) {
-                result.append(contentsOf: agentHistory[nthIdx...])
-                logger.warning("[Compact] effectiveAgentHistory: lcmId=\(marker.lastCompactedMessageId?.prefix(8) ?? "nil") not in agentHistory(count=\(self.agentHistory.count)); falling back to last \(Self.compactKeepRecentUserTurns) user turns (anchorIdx=\(nthIdx), kept=\(self.agentHistory.count - nthIdx))")
-            } else {
-                // Not even N user-text turns available — append full history
-                // rather than risk the empty-context loop.
-                result.append(contentsOf: agentHistory)
-                logger.warning("[Compact] effectiveAgentHistory: lcmId unresolved AND <\(Self.compactKeepRecentUserTurns) user turns in agentHistory(count=\(self.agentHistory.count)); falling back to full history")
-            }
-            return result
-        }
-        // Stale / legacy marker with only sortOrder info. agentHistory entries
-        // don't carry sort_order directly, so give up on marker filtering and
-        // return full history.
-        logger.warning("[Compact] effectiveAgentHistory: marker id=\(marker.id.prefix(8)) unresolvable in agentHistory — returning full history")
-        return agentHistory
-    }
-
     /// Persist an agent message to DB. Returns the assigned DB row id on success,
     /// or nil if buildRawMessage fails (e.g. no sessionId yet).
     ///
@@ -1913,69 +1073,6 @@ extension AIChatViewModel {
         lastKnownDbSortOrder += 1
         lastKnownDbCount += 1
         return raw.id
-    }
-
-    /// [T-error-persist-ios] Persist (or clear, when `error == nil`) the device-local
-    /// error string for the CURRENT assistant turn, so the indicator survives session
-    /// reload / app restart. The error lives on the UI ChatMessage, but the DB row is
-    /// keyed by the last assistant agentHistory entry's `dbMessageId` (the same id the
-    /// persist path wrote). No-op until that turn has been persisted (dbMessageId set)
-    /// — the row doesn't exist yet, and the eventual INSERT carries error_info itself
-    /// only if set on RawMessage; for the common "set error after persist" ordering
-    /// this UPDATE is what writes it. iCloud is untouched (error_info is device-local).
-    ///
-    /// [T-ios-error-banner-lost] When no assistant row has been persisted yet,
-    /// this used to give up and return — which is exactly the case that loses
-    /// the error. A request that fails EARLY (bad API key, refused connection,
-    /// provider 4xx before any content) never reaches the point where the
-    /// assistant turn is written, so there was no row to hang error_info on and
-    /// the banner existed only in memory. Switching sessions or backgrounding
-    /// the app destroys the per-session @StateObject view model, and with it the
-    /// only copy of the error: the user comes back to a chat that looks like
-    /// nothing happened.
-    ///
-    /// So when the assistant row is missing, write a minimal one now, purely to
-    /// carry the error. It is a real assistant row with empty content, which is
-    /// what the reload path already renders errors from (a user row cannot show
-    /// one — `ChatMessageRow` only draws `inlineError` for the assistant), and
-    /// it matches the in-memory shape the send path already uses for the
-    /// context-exhausted case (`ChatMessage(role: .assistant, content: "")` with
-    /// `.error` set).
-    func persistErrorInfo(_ error: String?) async {
-        if let dbId = agentHistory.last(where: { $0.role == .assistant && $0.dbMessageId != nil })?.dbMessageId {
-            let ok = await ChatStore.shared.updateMessageErrorInfo(messageId: dbId, errorInfo: error)
-            logger.info("[ErrorPersist] wrote error_info to msg=\(dbId.prefix(8)) cleared=\(error == nil) ok=\(ok)")
-            return
-        }
-
-        // Clearing is a no-op when there is nothing persisted: an absent row
-        // already means "no error", and creating one to record its absence
-        // would put an empty assistant bubble in the transcript.
-        guard let error else {
-            logger.info("[ErrorPersist] skip clear — no persisted assistant row")
-            return
-        }
-
-        // Only for a real session. A draft has no session id yet, so there is
-        // nothing to reload into and nothing to lose.
-        guard sessionId != nil else {
-            logger.info("[ErrorPersist] skip — no sessionId (draft)")
-            return
-        }
-
-        let carrier = AgentMessage(role: .assistant, parts: [])
-        guard let newId = await persistAgentMessage(carrier) else {
-            logger.warning("[ErrorPersist] failed to persist error-carrier assistant row")
-            return
-        }
-        // Record the id so a later clear (retry succeeding) can find this row
-        // instead of orphaning it — the same link `retry()` walks.
-        var stamped = carrier
-        stamped.dbMessageId = newId
-        agentHistory.append(stamped)
-
-        let ok = await ChatStore.shared.updateMessageErrorInfo(messageId: newId, errorInfo: error)
-        logger.info("[ErrorPersist] created carrier row msg=\(newId.prefix(8)) for early failure ok=\(ok)")
     }
 
 }

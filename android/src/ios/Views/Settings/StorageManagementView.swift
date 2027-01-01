@@ -10,7 +10,6 @@ class StorageManagementViewModel: ObservableObject {
         var totalSize: Int64 { minisSize }
     }
 
-    @Published var shellContainerSize: Int64 = 0
     @Published var chatDatabaseSize: Int64 = 0
     @Published var sessions: [SessionStorage] = []
     @Published var isLoading = true
@@ -37,11 +36,6 @@ class StorageManagementViewModel: ObservableObject {
             guard let self else { return }
 
             let libraryURL = self.fm.urls(for: .libraryDirectory, in: .userDomainMask).first!
-            let documentsURL = self.fm.urls(for: .documentDirectory, in: .userDomainMask).first!
-
-            // Shell container
-            let rootfsURL = documentsURL.appendingPathComponent("alpine-rootfs", isDirectory: true)
-            let shellSize = self.directorySize(at: rootfsURL)
 
             // Chat database
             let dbURL = libraryURL.appendingPathComponent("MinisChat/minis.db")
@@ -76,7 +70,6 @@ class StorageManagementViewModel: ObservableObject {
             }.sorted { $0.totalSize > $1.totalSize }
 
             await MainActor.run {
-                self.shellContainerSize = shellSize
                 self.chatDatabaseSize = dbSize
                 self.sessions = sorted
                 self.isLoading = false
@@ -115,11 +108,11 @@ struct StorageManagementView: View {
     var body: some View {
         List {
             Section("Overview") {
-                storageRow(icon: "terminal", color: .gray, label: "Shell Container", value: vm.format(vm.shellContainerSize))
                 storageRow(icon: "cylinder", color: .blue, label: "Chat Database", value: vm.format(vm.chatDatabaseSize))
                 storageRow(icon: "doc", color: .indigo, label: "Session Files", value: vm.format(vm.totalSessionSize))
             }
 
+            PuckOldLinuxSection() // nanoMuse: what an earlier version left
             Section("Sessions") {
                 if vm.isLoading {
                     HStack {

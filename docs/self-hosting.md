@@ -70,18 +70,7 @@ No app has a server built in: each asks for the address of yours. The devices of
 
 - **Android** (0.1.38). *Use a different server* under the sign-in form takes the relay's address; *Check* asks its `/healthz` and shows the version, *Use this server* keeps the address across launches. `https://` is required outside your own network; plain `http://` is accepted for a private address (`10.x`, `172.16-31.x`, `192.168.x`, `localhost`, a `.local` or `.ts.net` name). Settings → Account shows the server with *Change*, which signs the phone out first ([android.md](android.md)).
 - **iPhone / iPad.** The same link on the sign-in sheet, with the same rules.
-- **Puck Desktop.** The relay is the `baseURL` of the plugin's cloud row. Add this to `cordis.patch.yml` in the desktop's profile, `~/.nanomuse/desktop/profiles/nanomuse/` (`%USERPROFILE%\.nanomuse\desktop\profiles\nanomuse\` on Windows; `NANOMUSE_DESKTOP_HOME` moves it), and restart the app:
-
-  ```yaml
-  - id: nanomuse-cloud
-    name: dsh-nanomuse/cloud
-    config:
-      baseURL: https://cloud.example.com
-      deviceName: ''
-      statePath: ''
-  ```
-
-  Setting `NANOMUSE_CLOUD_URL=https://cloud.example.com` in the environment the app starts in does the same without editing the file ([desktop.md](desktop.md)).
+- **The desktop app** asks at its first start for the address of the server with the web app ([desktop.md](desktop.md)), not for the relay's.
 - **The terminal runtime and the hosted web app** (`nanomuse …`, the root `docker-compose.yml`): `NANOMUSE_CLOUD_BASE_URL=https://cloud.example.com` in the environment or `.env`, or `[cloud] base_url` in `config/config.toml` ([configuration.md](configuration.md)).
 - **The web console** is the relay's own `/app` (`https://<your domain>/app/`) and needs no pointing.
 
@@ -134,7 +123,7 @@ The relay keeps hashed and encrypted identifiers, per-request counts and prices,
 
 ## 3. A runtime of your own, for the web app
 
-The phone and the desktop carry their own agent. The web app does not; it talks to the Python runtime. You can run that runtime on a machine of your own, in Docker, and open the web app on it from any browser:
+The Android app carries its own agent. The web app and the iPhone do not; they talk to the Python runtime. You can run that runtime on a machine of your own, in Docker, and open the web app on it from any browser:
 
 ```bash
 cp .env.example .env && $EDITOR .env      # a model key, NANOMUSE_SERVER_TOKEN; NANOMUSE_CLOUD_BASE_URL for your own relay

@@ -35,8 +35,7 @@ struct NanoMuseCloudAccount: Codable, Equatable, Sendable {
     var grantCny: Double? = nil
     var leftCny: Double? = nil
     /// `contribute.record.on` of `/v1/me` (relay 0.29): the relay keeps the account's turns in
-    /// full, and turns on the person's own key are sent up to join them (NanoMuseOwnTurns).
-    /// nil until the first `/v1/me` answer, or from an older relay: nothing is sent.
+    /// full. nil until the first `/v1/me` answer, or from an older relay.
     var recordOn: Bool? = nil
 
     var remaining: Int64 { max(granted - used, 0) }
@@ -308,19 +307,6 @@ enum NanoMuseCloud {
 
     // MARK: - Streams through the relay
 
-    /// How long the chat waits for the next event of a model stream before it gives the turn
-    /// up as stalled and sends it again (`AIChatViewModel+SSEStream`). The app's own figure is
-    /// 120 s. Through the relay it is 300 s: the relay holds a request while the model is busy
-    /// (a place in its queue, then the first token) and gives the provider up itself after
-    /// 180 s with an error the app shows, so a 120 s watchdog only cut the slow turns off and
-    /// put them at the back of the queue again. The desktop allows a stream the same 300 s.
-    nonisolated static func streamStallTimeout(for provider: any AgentProvider) -> TimeInterval {
-        guard let openAI = provider as? OpenAIAgentProvider,
-              let base = openAI.provider.customBaseURL.flatMap(normalizedRelay) else { return 120 }
-        let custom = UserDefaults.standard.string(forKey: relayPreference).flatMap(normalizedRelay)
-        return base == (custom ?? defaultBase) ? 300 : 120
-    }
-
     /// Memoized Keychain sign-in probe keyed by `(instanceId, authRevision)` so SwiftUI
     /// body passes never perform synchronous Keychain XPC repeatedly.
     private static var signedInCache: (instanceId: String, authRevision: UInt, value: Bool)?
@@ -420,7 +406,7 @@ enum NanoMuseCloud {
         return key
     }
 
-    /// A sign-in reply → the provider instance, its models, a default group, the cached account.
+    /// A sign-in reply → the provider instance, the cached account.
     private static func adopt(_ reply: [String: Any], from base: String) async throws -> Account {
         guard !Task.isCancelled, base == baseURL else { throw CancellationError() }
         guard let apiKey = reply["api_key"] as? String, !apiKey.isEmpty else {
@@ -445,7 +431,7 @@ enum NanoMuseCloud {
             ProviderKeychainHelper.saveAPIKey(apiKey, instanceId: existing.id)
             // C12: the relay's key is this phone's alone, never in iCloud Keychain; upstream's
             // helper writes a synchronizable item, so it is rewritten device-only at once,
-            // before the model fetch below gives iCloud time to pick it up.
+            // before iCloud has time to pick it up.
             NanoMuseAccountData.saveRelayKey(apiKey, instanceId: existing.id)
             inst = existing
         } else {
@@ -456,7 +442,6 @@ enum NanoMuseCloud {
                 customBaseURL: base,
                 appendV1Suffix: true
             )
-            // Key first: addInstance fetches the model list on its own right away.
             ProviderKeychainHelper.saveAPIKey(apiKey, instanceId: fresh.id)
             NanoMuseAccountData.saveRelayKey(apiKey, instanceId: fresh.id) // C12, as above
             store.addInstance(fresh)
@@ -468,12 +453,6 @@ enum NanoMuseCloud {
         // A sign-in that created the account owes the first run a password page (NanoMuseFirstRun).
         if (reply["created"] as? Bool) == true { UserDefaults.standard.set(true, forKey: Keys.fresh) }
         if let region = reply["region"] as? String, !region.isEmpty { UserDefaults.standard.set(region, forKey: "nanomuse.relay.region") }
-
-        // The models the relay serves — the same `/v1/models` call every provider gets; the
-        // relay includes modalities so a picture model is recognised as one.
-        await store.refreshModels(for: inst)
-        let menu = reply["models"] as? [[String: Any]] ?? []
-        provisionDefaults(store: store, instance: inst, models: menu)
 
         let parsed = parseAccount(reply)
         account = parsed
@@ -666,44 +645,6 @@ enum NanoMuseCloud {
     }
 
     // MARK: - Internals
-
-    /// After the key: a default group if the user has none. Nothing of the user's own is
-    /// replaced — someone who already has a key and a group keeps them and gets the relay as
-    /// one more provider.
-    private static func provisionDefaults(store: ProviderConfigStore, instance: ProviderInstance, models: [[String: Any]]) {
-        // Contract C4: the chat opens on the model the relay recommends *for chat*
-        // (`recommended_for: ["chat"]`), never on a hands-only one.
-        let recommendedChat = NanoMuseModelMenu.recommendedChat(models)?["id"] as? String
-        let pictureIds = Set(models.filter { drawsOnly($0) }.compactMap { $0["id"] as? String })
-
-        let entries = store.entries(for: instance.id).filter { !$0.isHidden }
-        let chatEntry = entries.first(where: { $0.model.id == recommendedChat })
-            ?? entries.first(where: { !pictureIds.contains($0.model.id) })
-        guard let chatEntry else { return }
-        // Ours already, with the recommended model or with the person's own choice (a member
-        // who swapped the recommended model for another must not get a second group with the
-        // old one back on signing in again).
-        let already = store.modelGroups.contains { $0.memberEntryIds.contains(chatEntry.id) || ($0.name == label && !$0.memberEntryIds.isEmpty) }
-        if !already {
-            let group = ModelGroup(name: label, memberEntryIds: [chatEntry.id])
-            store.addGroup(group)
-            if store.defaultPrimaryGroupId == nil {
-                store.defaultPrimaryGroupId = group.id
-            }
-        }
-        // The default group must be one that can answer.
-        let def = store.modelGroups.first { $0.id == store.defaultPrimaryGroupId }
-        if def == nil || def?.memberEntryIds.isEmpty == true {
-            store.defaultPrimaryGroupId = (store.modelGroups.first { $0.memberEntryIds.contains(chatEntry.id) }
-                ?? store.modelGroups.first { $0.name == label && !$0.memberEntryIds.isEmpty })?.id
-        }
-    }
-
-    private static func drawsOnly(_ model: [String: Any]) -> Bool {
-        let arch = model["architecture"] as? [String: Any]
-        let outputs = arch?["output_modalities"] as? [String] ?? []
-        return outputs.contains("image") && !outputs.contains("text")
-    }
 
     static func parseAccount(_ reply: [String: Any]) -> Account {
         let account = reply["account"] as? [String: Any] ?? [:]
@@ -960,23 +901,6 @@ enum NanoMuseCloud {
         let copy = folder.appendingPathComponent(name)
         try FileManager.default.moveItem(at: file, to: copy)
         return copy
-    }
-
-    /// The MCP servers this relay hands to the account's phones (`GET /v1/me/connectors`).
-    static func accountConnectors() async throws -> [String: Any] {
-        guard let key = apiKey, !key.isEmpty else {
-            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
-        }
-        return try await call("GET", "/v1/me/connectors?kind=phone", body: nil, token: key)
-    }
-
-    /// Share an MCP server with every device of the account, or stop it (`/v1/me/connectors/{name}`).
-    static func changeConnector(_ method: String, _ name: String, body: [String: Any]?) async throws -> [String: Any] {
-        guard let key = apiKey, !key.isEmpty else {
-            throw CloudError(code: "bad_key", message: "Not signed in", status: 401)
-        }
-        return try await call(method, "/v1/me/connectors/\(name)", body: body, token: key,
-                              extraHeaders: ["X-NanoMuse-Device": NanoMuseHub.shared.deviceId])
     }
 
     /// Upsert one synced living document (`PUT /v1/me/docs/{name}`).

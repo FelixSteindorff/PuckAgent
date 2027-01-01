@@ -117,6 +117,8 @@ final class NanoMuseSync: ObservableObject {
         var pictures: [String: [String]] = [:]
         /// Answer id → the model that gave it and the one that was asked, when those are two (PuckStandIn).
         var stoodIn: [String: [String: String]]?
+        /// Message id → what it answers (PuckReply).
+        var replies: [String: PuckReplyTo]?
 
         init(account: String = "") {
             self.account = account
@@ -140,6 +142,7 @@ final class NanoMuseSync: ObservableObject {
             votes = try c.decodeIfPresent(NanoMuseReplyVotes.self, forKey: .votes) ?? NanoMuseReplyVotes()
             pictures = try c.decodeIfPresent([String: [String]].self, forKey: .pictures) ?? [:]
             stoodIn = try c.decodeIfPresent([String: [String: String]].self, forKey: .stoodIn)
+            replies = try c.decodeIfPresent([String: PuckReplyTo].self, forKey: .replies)
         }
     }
 
@@ -195,9 +198,6 @@ final class NanoMuseSync: ObservableObject {
     /// 401: nothing more until the account changes.
     private var haltedAccount: String?
     private var observers: [NSObjectProtocol] = []
-    /// C9: the presence this phone owes the relay once the next push has gone through —
-    /// session id → working. `true` after the user line, `false` after the turn's end.
-    private var workingToSend: [String: Bool] = [:]
     /// A callback from an earlier account or sync setting must not update the new table.
     private var generation = 0
 
@@ -276,7 +276,7 @@ final class NanoMuseSync: ObservableObject {
         kind == "main" || sideChats
     }
 
-    private var active: Bool {
+    var active: Bool {
         !clearing && NanoMuseCloud.isSignedIn && enabled && haltedAccount != accountKey
     }
 
@@ -336,7 +336,6 @@ final class NanoMuseSync: ObservableObject {
             generation += 1
             store = Store(account: account)
             NanoMuseFeedback.shared.show([:])
-            workingToSend = [:]
             pushDebounce?.cancel()
         }
         guard let data = try? JSONEncoder().encode(tables) else { return }
@@ -367,7 +366,6 @@ final class NanoMuseSync: ObservableObject {
         if accountKey.isEmpty {
             // signed out: what the relay said about the account's conversations is forgotten and
             // the lists show everything on the phone again; the table waits for an account
-            workingToSend = [:]
             NanoMusePresence.shared.reset()
             revision += 1
             NotificationCenter.default.post(name: .sessionDidUpdate, object: nil)
@@ -415,7 +413,6 @@ final class NanoMuseSync: ObservableObject {
         tables.current = key
         tables.stores[key] = next
         save()
-        workingToSend = [:]
         generation += 1
         if haltedAccount != key { haltedAccount = nil }
         NanoMusePresence.shared.reset()
@@ -488,7 +485,6 @@ final class NanoMuseSync: ObservableObject {
     /// A turn finished in `session` (the real id, or a draft id that is not a session yet).
     func turnFinished(session: String) {
         guard !session.hasPrefix(NanoMuseMainChat.draftPrefix) else { return }
-        if active, !NanoMuseServerChat.thinks { workingToSend[session] = false } // C9: "working: false" follows the turn's last push
         schedulePush()
         // Texts that arrived while this chat was busy go in once the activity tracker has let go.
         if !store.deferred.isEmpty {
@@ -497,16 +493,6 @@ final class NanoMuseSync: ObservableObject {
                 await self.flushDeferred()
             }
         }
-    }
-
-    /// C8: the person's line goes up when it is sent, not when the turn ends. Called by the view
-    /// model right after the user row is written; the turn's assistant text follows at the end.
-    func userMessageSent(session: String) {
-        guard active, !session.hasPrefix(NanoMuseMainChat.draftPrefix) else { return }
-        workingToSend[session] = true // C9: "working: true" follows the push of this line
-        pushDebounce?.cancel()
-        pushDebounce = nil
-        push()
     }
 
     /// The person's line is stored and the account's server works on it: the line goes up for the
@@ -556,16 +542,6 @@ final class NanoMuseSync: ObservableObject {
             save()
         }
         return true
-    }
-
-    /// C9: the presence owed after a push that went through — one POST per session, never retried.
-    private func sendWorking() {
-        let owed = workingToSend
-        workingToSend = [:]
-        for (session, on) in owed {
-            guard let entry = store.entries[session], Self.takes(kind: entry.kind, sideChats: sideChats) else { continue }
-            NanoMusePresence.shared.send(cid: entry.cid, working: on)
-        }
     }
 
     /// The device a pulled text was written on — the bubble's "From {device}" — or nil for this
@@ -749,7 +725,6 @@ final class NanoMuseSync: ObservableObject {
                 try await pushVotes(token: token)
                 guard generation == epoch else { return }
                 lastError = nil
-                sendWorking()
             } catch {
                 if generation == epoch { note(error) }
             }
@@ -788,6 +763,20 @@ final class NanoMuseSync: ObservableObject {
     func stoodIn(_ mid: String) -> [String: String]? {
         if !loaded { load() }
         return store.stoodIn?[mid.lowercased()]
+    }
+
+    func learnReply(_ about: PuckReplyTo?, of mid: String) {
+        guard let about, !mid.isEmpty else { return }
+        load()
+        // What is known here may be more than the relay keeps of it.
+        guard store.replies?[mid.lowercased()] == nil else { return }
+        store.replies = (store.replies ?? [:]).merging([mid.lowercased(): about]) { $1 }
+        save()
+    }
+
+    func replyTo(_ mid: String) -> PuckReplyTo? {
+        if !loaded { load() }
+        return store.replies?[mid.lowercased()]
     }
 
     /// The thumbs, after the texts they belong to. A relay before 0.36 has no such call and takes none.
@@ -903,19 +892,10 @@ final class NanoMuseSync: ObservableObject {
             let local = await ChatStore.shared.loadMessages(sessionId: session.id)
             guard generation == epoch else { return }
             let present = Set(local.map { $0.id.lowercased() })
-            // The first conversation's opening (what the app said on the agent's behalf) is virtual
-            // here — in the message list, never in the database — so the other devices get it
-            // from this table, under stable ids, dated just before the person's first line.
-            let intro = Self.introRecords(for: session, cid: entry.cid)
-            let introMids = Set(intro.compactMap { $0["mid"] as? String })
+            // The scripted opening of an earlier version went up under such ids and was never a row here; it stays there.
             // Texts that were deleted here since the relay got them.
-            for mid in entry.knownMids where !present.contains(mid) && !introMids.contains(mid) {
+            for mid in entry.knownMids where !present.contains(mid) && !mid.hasPrefix("intro-") {
                 messages.append(["mid": mid, "cid": entry.cid, "role": "user", "text": "", "created_at": Int(Date().timeIntervalSince1970), "deleted": true])
-                pending.append((session.id, mid))
-            }
-            for record in intro {
-                guard let mid = record["mid"] as? String, !entry.knownMids.contains(mid) else { continue }
-                messages.append(record)
                 pending.append((session.id, mid))
             }
             var turnMedia: [MediaRef] = []
@@ -1033,24 +1013,6 @@ final class NanoMuseSync: ObservableObject {
         store.entries[session.id]?.joinMain(cidMain, localTitle: session.title ?? "", alreadyMapped: mapped)
         save()
         revision += 1
-    }
-
-    /// The first conversation's scripted opening as relay records, when `session` is where it
-    /// happened: three assistant lines under ids derived from the session (so every push names
-    /// the same ones), dated just before the session began. Empty for any other chat.
-    private static func introRecords(for session: ChatSession, cid: String) -> [[String: Any]] {
-        let flow = NanoMuseFirstConversation.shared
-        guard flow.isBound(to: session.id) else { return [] }
-        let base = Int(session.createdAt.timeIntervalSince1970) - 3
-        return flow.intro().enumerated().map { index, text in
-            [
-                "mid": "intro-\(session.id.lowercased())-\(index)",
-                "cid": cid,
-                "role": "assistant",
-                "text": text,
-                "created_at": base + index,
-            ]
-        }
     }
 
     /// The record for a text (and optional verified media blobs) the relay should have, or nil for what is not synced.
@@ -1173,6 +1135,7 @@ final class NanoMuseSync: ObservableObject {
             "created_at": Int(message.createdAt.timeIntervalSince1970),
         ]
         if !attachments.isEmpty { record["attachments"] = attachments }
+        if message.role == .user, let about = replyTo(message.id) { record["reply_to"] = about.kept }
         return record
     }
 
@@ -1381,6 +1344,44 @@ final class NanoMuseSync: ObservableObject {
         }
     }
 
+    /// Whose history this phone shows, and whether its side chats are part of it.
+    var scope: String { accountKey + (sideChats ? "" : " main") }
+
+    /// A chat deleted on this phone that the relay has not heard of yet.
+    func deletedHere(_ cid: String) -> Bool { store.pendingDeletes.contains(cid) }
+
+    /// One conversation of the relay with everything in it, read by the search (PuckChatSearch).
+    /// Returns the chat it is on this phone.
+    func bring(_ page: [String: Any], of cid: String) async -> String? {
+        for _ in 0..<100 where pulling || pushing { try? await Task.sleep(nanoseconds: 100_000_000) }
+        guard active, !pulling, !pushing else { return nil }
+        load()
+        // Before the first pull the account's main chat is not settled.
+        guard loaded, store.account == accountKey, store.pulled else { return nil }
+        let epoch = generation
+        pulling = true
+        defer {
+            pulling = false
+            if pullAgain { pullAgain = false; pull() }
+        }
+        // This phone's own rows come back too: they may be gone since a new installation.
+        var takesOwn = Set(store.entries.filter { $0.value.cid == cid }.map(\.key))
+        let before = store.entries.first { $0.value.cid == cid }?.key
+        let changed = await apply(changes: page, emptyAtPullStart: &takesOwn)
+        guard generation == epoch else { return nil }
+        let session = store.entries.first { $0.value.cid == cid }?.key
+        if let session, changed {
+            await ChatStore.shared.nmDateByMessages(session)
+            if before == nil, let chat = await ChatStore.shared.getSession(session), generation == epoch {
+                store.entries[session]?.pushedUpdatedAt = Self.localStamp(chat.updatedAt)
+            }
+            NotificationCenter.default.post(name: .cloudSyncDidFetchChanges, object: nil)
+            NotificationCenter.default.post(name: .sessionDidUpdate, object: nil)
+        }
+        save()
+        return session
+    }
+
     /// One page. Returns true when something changed locally.
     private func apply(changes reply: [String: Any], emptyAtPullStart: inout Set<String>) async -> Bool {
         let epoch = generation
@@ -1509,11 +1510,13 @@ final class NanoMuseSync: ObservableObject {
                 store.entries[sessionId]?.knownMids.remove(mid)
                 store.remoteMids.removeValue(forKey: mid)
                 store.pictures.removeValue(forKey: mid)
+                store.replies?.removeValue(forKey: mid)
                 store.deferred.removeAll { $0.mid == mid }
                 changed = true
                 continue
             }
             learnPictures(record["pictures"], of: mid)
+            learnReply(PuckReplyTo(record["reply_to"]), of: mid)
             // A voice message that was spoken here: its words come back from the server.
             let files = record["attachments"] as? [[String: Any]] ?? []
             if files.contains(where: { $0["voice"] as? Bool == true }), let found = await NanoMuseVoiceRows.find(mid), found.row.sessionId == sessionId {
@@ -1613,7 +1616,7 @@ final class NanoMuseSync: ObservableObject {
         // The wire has whole seconds and comes in order: what was written within the second of
         // the row before it would otherwise land above it.
         var written = Date(timeIntervalSince1970: TimeInterval(pending.createdAt))
-        if existing == nil, let last = await ChatStore.shared.loadMessages(sessionId: sessionId).map(\.createdAt).max(),
+        if existing == nil, let last = await ChatStore.shared.nmNewest(sessionId),
            last >= written, last.timeIntervalSince(written) < 1 {
             written = last.addingTimeInterval(0.001)
         }

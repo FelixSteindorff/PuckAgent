@@ -272,6 +272,7 @@ CREATE TABLE IF NOT EXISTS sync_messages (
     feedback_seq  INTEGER NOT NULL DEFAULT 0, -- the account's change counter then; the text keeps its own seq
     stays_here    INTEGER NOT NULL DEFAULT 0, -- no device learns from it or posts it by itself
     pictures      TEXT NOT NULL DEFAULT '[]', -- JSON [address]: what the account's server lets the apps load by itself
+    reply_to      TEXT NOT NULL DEFAULT '',   -- JSON {kind, id, by, title, text}: what a message of the person's answers
     recording_seq INTEGER NOT NULL DEFAULT 0, -- the account's change counter when its recording was deleted; the text stays
     PRIMARY KEY (account_id, mid)
 );
@@ -859,6 +860,8 @@ class Database:
         # 0.41: the pictures of a reply or a post that load by themselves
         add("sync_messages", "pictures", "TEXT NOT NULL DEFAULT '[]'")
         add("sync_feed", "pictures", "TEXT NOT NULL DEFAULT '[]'")
+        # 0.42: what a message answers
+        add("sync_messages", "reply_to", "TEXT NOT NULL DEFAULT ''")
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS sync_messages_recording ON sync_messages(account_id, recording_seq) WHERE recording_seq>0"
         )

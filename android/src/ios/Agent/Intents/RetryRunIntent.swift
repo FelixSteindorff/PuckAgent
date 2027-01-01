@@ -54,11 +54,6 @@ struct RetryRunIntent: AppIntent {
         )
 
         let (vm, isNew) = ViewModelCache.shared.getOrCreate(for: session.id)
-        // [T-shortcut-duplicate-completion-notification] See SendPromptIntent.
-        // Note this deliberately does NOT set `sessionSource = "shortcut"`: this
-        // session may have been created by hand in the app, and that tag also
-        // drives near-capacity auto-compaction.
-        vm.suppressGeneralCompletionNotification = true
         if isNew {
             await vm.loadSession()
         }

@@ -90,7 +90,7 @@ struct NanoMuseServerTask: Decodable, Identifiable, Equatable {
         switch act {
         case .allow, .decline: return ["op": "approval_decide", "id": id, "approved": act == .allow]
         case .usePlan, .keepPlan: return ["op": "proposal_decide", "id": id, "approved": act == .usePlan]
-        case .stop: return ["op": "task_stop", "thread": thread ?? ""]
+        case .stop: return ["op": "task_stop", "thread": thread ?? "", "at": at ?? ""]
         case .runNow: return ["op": "routine_run", "id": routine_id ?? ""]
         case .pause, .resume: return ["op": "routine_change", "id": routine_id ?? "", "paused": act == .pause]
         case .delete: return ["op": "routine_delete", "id": routine_id ?? ""]
@@ -158,6 +158,8 @@ struct NanoMuseServerRoomsData: Decodable {
     var posts = NanoMuseLenientList<Post>()
     /// The look around for new finds; nil from a server that does not have one yet.
     var feed: NanoMuseFeedLook?
+    /// The first conversation; nil from a server that does not offer it to a phone.
+    var firstrun: NanoMuseFirstConversation?
     /// Since when the password vault waits for an answer; 0 when it does not, nil without a vault.
     var vault_waits: Int?
     /// Buying and deleting for good take Face ID, a passkey or a PIN.
@@ -309,6 +311,7 @@ final class NanoMuseServerRooms: ObservableObject {
 
     static func words(_ error: Error) -> String {
         if let cloud = error as? NanoMuseCloudError, cloud.code == "gone" {
+            if cloud.refusal?.reason == "over" { return AppLocalized("This task is already over.") }
             return AppLocalized("This has been answered already, perhaps on another device.")
         }
         return error.localizedDescription
@@ -974,6 +977,7 @@ struct NanoMuseSaveAction: ViewModifier {
 }
 
 struct NanoMuseSavedPostsSheet: View {
+    var onReply: (PuckReplyTo) -> Void = { _ in }
     @ObservedObject private var rooms = NanoMuseServerRooms.shared
     @Environment(\.dismiss) private var dismiss
     @State private var failure: String?
@@ -993,14 +997,17 @@ struct NanoMuseSavedPostsSheet: View {
                             Text(post.title).font(.body.weight(.semibold))
                             NanoMuseInlineMarkdown(text: post.body).font(.subheadline)
                             PuckPostPictures(text: post.body, known: post.pictures).font(.subheadline)
-                            Button(AppLocalized("Remove")) { remove(post) }.buttonStyle(.bordered)
+                            HStack {
+                                Button(AppLocalized("Reply")) { reply(post) }.buttonStyle(.bordered)
+                                Button(AppLocalized("Remove")) { remove(post) }.buttonStyle(.bordered)
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
                         .background(NanoMuseTones.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(Text([post.title, NanoMuseSpoken.plain(post.body)].joined(separator: ", ")))
-                        .nanoMuseRotorActions((turn >= 0 ? PuckPostPictures.actions(post.body, post.pictures) : []) + PuckLinks.actions(PuckFeed.links(post.body), speaker: post.title) + [NanoMuseMessageAction(title: AppLocalized("Remove"), run: { remove(post) })])
+                        .nanoMuseRotorActions((turn >= 0 ? PuckPostPictures.actions(post.body, post.pictures) : []) + PuckLinks.actions(PuckFeed.links(post.body), speaker: post.title) + [NanoMuseMessageAction(title: AppLocalized("Reply"), run: { reply(post) }), NanoMuseMessageAction(title: AppLocalized("Remove"), run: { remove(post) })])
                     }
                 }
                 .padding(16)
@@ -1017,6 +1024,8 @@ struct NanoMuseSavedPostsSheet: View {
             .modifier(NanoMuseFailureAlert(failure: $failure))
         }
     }
+
+    private func reply(_ post: NanoMuseServerRoomsData.Post) { onReply(PuckReplyTo(post: post.id, title: post.title, text: post.body)) }
 
     private func remove(_ post: NanoMuseServerRoomsData.Post) {
         NanoMuseServerRooms.run(["op": "post_save", "id": post.id, "on": false], said: AppLocalized("Removed from the saved posts")) { failure = $0 }

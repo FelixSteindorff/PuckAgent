@@ -4,7 +4,7 @@
 //
 // Standalone (`swift RestoreSymlinkContainmentTests.swift`) because the
 // MinisTests target has a pre-existing compile break — same rationale and
-// directory as CJKPaginationThresholdTests / InLoopCompactOrderTests.
+// directory as CJKPaginationThresholdTests.
 //
 // `isContained` below is copied VERBATIM from
 // BackupImporter+Categories.swift so this pins the shipped logic, not a

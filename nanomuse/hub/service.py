@@ -855,7 +855,7 @@ class HubService:
             try:
                 ok = self.svc.decide(
                     approval_id,
-                    bool(call.args.get("allow")),
+                    call.args.get("allow") is True,
                     reason,
                     user_entered=bool(reason),
                     on=call.sender_name,
@@ -1324,7 +1324,7 @@ class HubService:
         return thread
 
     def run_remote(self, thread: Thread, text: str) -> None:
-        thread.busy = True
+        thread.busy, thread.running_since = True, now_iso()
         self.svc.bus.publish({"kind": "thread", "thread": thread.meta()})
         task = asyncio.create_task(self._run_remote(thread, text), name=f"remote-{thread.id}")
         self._tasks.add(task)
@@ -1336,7 +1336,7 @@ class HubService:
         device_id = thread.device or ""
         name = thread.device_name or device_id
         if not thread.busy:
-            thread.busy = True
+            thread.busy, thread.running_since = True, now_iso()
             self.svc.bus.publish({"kind": "thread", "thread": thread.meta()})
         ui.set_status("working", f"Asking {name}…", tid)
         tool_events: dict[str, str] = {}
@@ -1480,7 +1480,7 @@ class HubService:
                 ):
                     ui.patch(tid, cid, status="expired")
                     self.remote_approvals.pop(cid, None)
-            thread.busy = False
+            thread.busy, thread.running_since = False, ""
             thread.updated_at = now_iso()
             ui.set_status("idle", "", tid)
             self.svc.bus.publish({"kind": "thread", "thread": thread.meta()})

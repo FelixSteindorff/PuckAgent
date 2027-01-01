@@ -222,7 +222,7 @@ struct MountDetailView: View {
         } header: {
             Text("Name")
         } footer: {
-            Text("Becomes the folder name under /var/minis/mounts/")
+            Text("The folder has this name in Browse Chat Files.") // nanoMuse:
         }
     }
 
@@ -232,7 +232,7 @@ struct MountDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Allow writes")
                     Text(allowWrite
-                         ? AppLocalized("AI, shell, and Files browser can modify files in this mount.")
+                         ? AppLocalized("Puck can change files in this folder.") // nanoMuse:
                          : AppLocalized("This mount is exposed as read-only to protect it from accidental edits."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -241,7 +241,7 @@ struct MountDetailView: View {
         } header: {
             Text("Permissions")
         } footer: {
-            Text("When off, the iSH shell and AI tools cannot create, edit, or delete files in this mount.")
+            Text("When off, Puck cannot create, change or delete files in this folder.") // nanoMuse:
         }
     }
 

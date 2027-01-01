@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Puck is an open-source personal agent on a server of one's own, shown on every device a person owns: a phone app (Android and iOS, built on OpenMinis), a desktop app (a DeepSeek Harness plugin in an Electron shell), a Python runtime for the hands, a web console, and the relay that signs people in and lets their devices talk. It is built on [nanoMuse](https://github.com/nano-muse/nanoMuse), which is merged regularly; the Python package, the commands and the folders keep its name. Contributions go to [FelixSteindorff/PuckAgent](https://github.com/FelixSteindorff/PuckAgent); an improvement that is not about Puck alone can be reported to nanoMuse as well. Everything is GPL-3.0-or-later; read [CONTRIBUTING.md](CONTRIBUTING.md) first and [docs/architecture.md](docs/architecture.md) before touching the runtime.
+Puck is an open-source personal agent on a server of one's own, shown on every device a person owns: a phone app (Android and iOS, built on OpenMinis), a desktop app (an Electron window for the web app), the Python runtime that thinks, a web console, and the relay that signs people in and lets their devices talk. It is built on [nanoMuse](https://github.com/nano-muse/nanoMuse), which is merged regularly; the Python package, the commands and the folders keep its name. Contributions go to [FelixSteindorff/PuckAgent](https://github.com/FelixSteindorff/PuckAgent); an improvement that is not about Puck alone can be reported to nanoMuse as well. Everything is GPL-3.0-or-later; read [CONTRIBUTING.md](CONTRIBUTING.md) first and [docs/architecture.md](docs/architecture.md) before touching the runtime.
 
 ## Repository layout
 
@@ -10,8 +10,7 @@ cloud/                  Puck Server, the relay: FastAPI + SQLite; sign-in, model
 tresor/                 the guard in front of a password manager, an optional container beside the server; see its README
 voice/                  the sound of a call (WebRTC, speech detection), an optional container beside the server: docs/voice.md
 web/                    the web console (Vite + React); `npm run build` writes nanomuse/server/static/, which is committed
-harness/dsh-nanomuse/   the desktop app proper: a DeepSeek Harness plugin (TypeScript, React client, i18n in src/client/locales.ts)
-harness/desktop/        the Electron shell around dsh + the plugin; ships the Python runtime for the hands; src/thin/ is the thin app (docs/desktop-thin.md)
+harness/desktop/        the desktop app: an Electron window for the web app, and the helper (src/thin/); docs/desktop.md
 android/                OpenMinis 1.13 subtree (GPL-3.0); do not restructure
 android/src/android     the Android app; ours lives in io.github.nanomuse.* and res/values*/nm_strings.xml
 android/src/ios         the iOS app; ours lives in NanoMuse/ (Swift), strings in Localizable.xcstrings
@@ -46,14 +45,12 @@ cd voice && pip install -e ".[dev]" && ruff check . && ruff format --check . && 
 # Web console (web/); the built app under nanomuse/server/static/ is committed; rebuild and commit it
 cd web && npm ci && npm run check && npm run build
 
-# Desktop plugin (harness/dsh-nanomuse/)
-cd harness/dsh-nanomuse && pnpm install --frozen-lockfile && pnpm build && pnpm typecheck && pnpm test
-# from the repository root (the scripts live in scripts/, not in the plugin)
-node scripts/connectors-json.mjs --check        # the phones' copies of the connectors catalogue are current
+# Generated copies, from the repository root
+node scripts/connectors-json.mjs --check        # the server's and Android's copies of the connectors catalogue are current
 node scripts/providers-json.mjs --check         # the clients' copies of the provider catalogue are current
 python scripts/reasons_json.py --check          # the iPhone's copy of the web app's words for Puck's questions (a test too)
 
-# Desktop shell (harness/desktop/)
+# Desktop app (harness/desktop/)
 cd harness/desktop && npm ci && npm run typecheck && npm test
 
 # Android (android/src/android); JDK 21, NDK r27c; natives first: bash scripts/android/build-natives.sh
@@ -69,14 +66,14 @@ cd website && npm ci && npm run docs:build       # also the dead-link check; `np
 
 ## Conventions
 
-- **Two trees, two sets of rules.** `android/` is an upstream subtree we must keep pullable: new code in new files (`io.github.nanomuse.*`, `NanoMuse/*.swift`); an edit inside an upstream file carries a `// nanoMuse:` comment, one change per spot; never rename the Kotlin package, the Gradle namespace or the sandbox paths. Rebranding is `scripts/rebrand.py` (plus `gen-android-icons.py`, `gen-ios-icons.py`), idempotent; fix the script, not the miss. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Two trees, two sets of rules.** `android/` is an upstream subtree we must keep pullable: new code in new files (`io.github.nanomuse.*`, `NanoMuse/*.swift`); an edit inside an upstream file carries a `// nanoMuse:` comment, one change per spot; never rename the Kotlin package, the Gradle namespace or the sandbox paths. Rebranding is `scripts/rebrand.py` (plus `puck_icons.py` for the icons), idempotent; fix the script, not the miss. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Our Android strings** live in `res/values*/nm_strings.xml` with `nm_` keys; upstream's `strings.xml` stays theirs.
-- **Generated files are regenerated, not edited.** The connectors catalogue is `harness/dsh-nanomuse/src/connectors-catalogue.ts`; `node scripts/connectors-json.mjs` writes the phones' `connectors.json` and CI runs `--check`. The own-key provider catalogue is `nanomuse/llm/providers.json` (ids, base URLs, key pages, capabilities, defaults, verified against the vendors' docs); `node scripts/providers-json.mjs` writes the desktop's and the phones' `providers.json` and CI runs `--check`. Keep `ideas.{en,zh,ja}.json` identical in `harness/dsh-nanomuse/assets/`, `web/src/ideas/`, Android's `app/src/main/assets/nanomuse/` and iPhone's `NanoMuse/Resources/` (`tests/fences.test.mjs` and `ideas.test.ts` check); `ideas.de.json` is the same in all but Android. The web build writes `nanomuse/server/static/`; commit it with the change.
+- **Generated files are regenerated, not edited.** The connectors catalogue is `scripts/connectors-catalogue.ts`; `node scripts/connectors-json.mjs` writes the server's and Android's `connectors.json` and CI runs `--check`. The own-key provider catalogue is `nanomuse/llm/providers.json` (ids, base URLs, key pages, capabilities, defaults, verified against the vendors' docs); `node scripts/providers-json.mjs` writes the phones' `providers.json` and CI runs `--check`. Keep `ideas.{en,zh,ja}.json` identical in `web/src/ideas/`, Android's `app/src/main/assets/nanomuse/` and iPhone's `NanoMuse/Resources/` (`ideas.test.ts` checks); `ideas.de.json` is the same in all but Android. The web build writes `nanomuse/server/static/`; commit it with the change.
 - **Lock files resolve against the public registry only.** After any `npm install`, every `resolved` URL in the lock file must point at `https://registry.npmjs.org/`; CI greps for anything else. A private mirror's host never lands in the repository.
-- **Every string in every locale.** A user-visible string is added in English first, then 简体中文, then every other locale the file already has: `nm_strings.xml` per `values-*`, `Localizable.xcstrings`, `locales.ts` (`en`, `zh`, `ja`, `de`), `web/src/i18n/` (`zh-CN.ts`, `ja.ts`, `de.ts`), the relay's console and e-mail templates. Never assume a +86 number, a Chinese app or Beijing time; a sign-in screen asks for an e-mail address and offers a phone number only where the relay sends SMS (`sign_in` in `/v1/config`), saying then that codes reach mainland-China numbers only.
+- **Every string in every locale.** A user-visible string is added in English first, then 简体中文, then every other locale the file already has: `nm_strings.xml` per `values-*`, `Localizable.xcstrings`, `web/src/i18n/` (`zh-CN.ts`, `ja.ts`, `de.ts`), the relay's console and e-mail templates. Never assume a +86 number, a Chinese app or Beijing time; a sign-in screen asks for an e-mail address and offers a phone number only where the relay sends SMS (`sign_in` in `/v1/config`), saying then that codes reach mainland-China numbers only.
 - **Voice.** Plain, specific, human sentences; say what a thing does. No marketing words, no exclamation marks, no superlatives. No em or en dashes in new text: commas, colons and full stops instead (a dash stays where it is data: a number range in a table, code). Chinese copy is written as Chinese, not word for word from the English, follows the same rule, avoids 颠覆, 王炸, 保姆级, 一键 and 赋能, and uses the terms of the [glossary in CONTRIBUTING.md](CONTRIBUTING.md#translating-the-docs) (非营利, never 非盈利; `Puck Server` is never translated). Never copy Meta's UI text verbatim; describe the same behaviour in our words.
 - **Facts come from the repository.** Every feature, number and provider count in a README, a page or a release note must be verifiable in the code or a catalogue; a shipped feature is never called a demo or coming soon; copy about the avatar does not say how many pictures or poses it has.
-- **Two READMEs move together:** `README.md` and the short German `docs/readme/PUCK_de.md`. nanoMuse's own pages (its README in nine languages, its site and film, its groups) are not kept here; `scripts/puck_brand.py` removes them again after a merge.
+- **Two READMEs move together:** `README.md` and the short German `docs/readme/PUCK_de.md`. nanoMuse's own pages (its README in nine languages, its site and film, its groups) are not kept here; `scripts/gone.py` names what a merge brought back and removes it with `--remove`.
 - **Docs accompany code.** A change that alters what a person sees or does updates the page under `docs/` in the same change, and adds a line to the topmost version, *in progress*, in `CHANGELOG.md` (past tense, concrete, user-facing).
 - **One source for version and build:** `nanomuse/version.json`. `scripts/version.py` writes every other place that names them, and CI runs its `--check`; never edit one by hand. `build` goes up with every delivery and is never set back; the relay's own number (`cloud/`) is its protocol's version and moves only with it. How a delivery and a release go: [release/README.md](release/README.md).
 - **Commits** follow Conventional Commits (`feat(android): …`, `fix(relay): …`), carry a DCO sign-off (`git commit -s`), and are merged by rebase or merge commit, never squash.
@@ -89,15 +86,15 @@ cd website && npm ci && npm run docs:build       # also the dead-link check; `np
 
 The three protocols are documented and versioned; change the doc in the same change as the code, and keep old clients working for one release.
 
-- **Hub frames**: devices of one account talking through the relay (`/v1/hub`): [docs/hub.md](docs/hub.md); implementations in `nanomuse/hub/`, `harness/dsh-nanomuse/src/hub.ts`, the phones' `Hub*` files.
+- **Hub frames**: devices of one account talking through the relay (`/v1/hub`): [docs/hub.md](docs/hub.md); implementations in `nanomuse/hub/`, the phones' `Hub*` files.
 - **Conversation sync and accounts**: [docs/cloud.md](docs/cloud.md); the relay's own README is [cloud/README.md](cloud/README.md).
 - **The operator**: how the hands see a screen and act on it, phone and computer alike: [docs/gui.md](docs/gui.md).
 
 ## Platform notes
 
-- **iOS** targets iOS 16; use the `.nmOnChange(of:)` helper, not the two-parameter `onChange` (iOS 17+). The device build treats warnings in `NanoMuse/` as failures. Xcode and TestFlight details: [docs/ios.md](docs/ios.md).
+- **iOS** no longer follows upstream since 1.2.0: take over by hand what fits. It targets iOS 16; use the `.nmOnChange(of:)` helper, not the two-parameter `onChange` (iOS 17+). The device build treats warnings in `NanoMuse/` as failures. Xcode and TestFlight details: [docs/ios.md](docs/ios.md).
 - **Android** builds with JDK 21, SDK CMake 3.22.1, NDK r27c, Go 1.25+; phone features are tested on real arm64 hardware (the emulator cannot run the APK).
-- **Desktop** is a dsh plugin: profile overlays in `cordis.patch.yml`, the relay URL in the plugin's `config.baseURL`; [docs/desktop.md](docs/desktop.md). The Electron shell and the plugin carry the same version.
+- **Desktop** shows the web app of the address entered at its first start, so a change for it is mostly one in `web/`; [docs/desktop.md](docs/desktop.md), plan in [docs/desktop-thin.md](docs/desktop-thin.md).
 - **CI** uses Node 22 for every JavaScript job; keep `engines` and lock files compatible with it even when you develop on a newer Node.
 
 ## Writing a release

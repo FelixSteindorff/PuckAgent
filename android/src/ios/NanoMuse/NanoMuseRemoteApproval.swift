@@ -111,7 +111,6 @@ final class NanoMuseRemoteApprovals: ObservableObject {
         let timeout: Int
         /// For a computer's own question: the scheduled task asking, and the app it acts in.
         var schedule: Schedule? = nil
-        var localHands = false
         /// A run of the server's that this phone did not start (PuckServerApprovals): it can wait.
         var fromServer = false
         /// `task` when one yes covers this kind of step for the whole task.
@@ -276,43 +275,6 @@ final class NanoMuseRemoteApprovals: ObservableObject {
         }
     }
 
-    /// Local confirmation for an experimental on-device iPhone Hands step.
-    func askLocalHandsApproval(preview: String, reason: String, risk: Risk, critical: Bool) async -> Bool {
-        let id = "ios-hands|\(UUID().uuidString)"
-        let request = Request(
-            id: id,
-            deviceId: "local-iphone",
-            deviceName: AppLocalized("This iPhone"),
-            sessionId: "",
-            risk: risk,
-            wireRisk: risk.rawValue,
-            preview: preview,
-            reason: reason,
-            grantTarget: nil,
-            timeout: 120,
-            localHands: true
-        )
-        queue.append(request)
-        timers[id] = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 120 * 1_000_000_000)
-            guard !Task.isCancelled else { return }
-            self?.resolve(id, .timeout)
-        }
-        let decision = await withTaskCancellationHandler {
-            await withCheckedContinuation { (cont: CheckedContinuation<Decision, Never>) in
-                waiters[id] = cont
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.resolve(id, .elsewhere) }
-        }
-        queue.removeAll { $0.id == id }
-        guard !Task.isCancelled else { return false }
-        switch decision {
-        case .once: return true
-        case .deny, .timeout, .elsewhere, .later, .confirmed: return false
-        }
-    }
-
     /// The sheet for a question the server waits for (PuckServerApprovals sends the answer).
     func mirror(_ request: Request) async -> Decision {
         let id = request.id
@@ -365,7 +327,7 @@ final class NanoMuseRemoteApprovals: ObservableObject {
 
     /// End only remote prompts when their socket closes. Local Hands prompts stay active.
     func withdrawHubRequests() {
-        for request in queue where !request.localHands && !request.fromServer {
+        for request in queue where !request.fromServer {
             resolve(request.id, .elsewhere)
         }
     }

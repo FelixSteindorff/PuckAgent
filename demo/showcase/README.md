@@ -424,8 +424,8 @@ modes so rollback hard links remain untouched. The first pass after upgrading th
 hashes existing files and records their identities in a hidden manifest. A normal pass
 does not download unchanged files. Staging requires enough free space for the changed files.
 `www/dl/latest` points at the newest tag, `www/dl/index.json` lists what is there, older tags are
-removed. `www/dl/win` is the Windows desktop's update feed (the URL in
-`harness/desktop/electron-builder.yml`): it points at the newest kept tag whose folder holds the
+removed. `www/dl/win` is the update feed of nanoMuse's Windows desktop (the app with the
+URL is not in this repository any more): it points at the newest kept tag whose folder holds the
 whole set electron-updater reads, `latest.yml`, the installer it names and that installer's
 `.blockmap`, with the installer's SHA-512 the one `latest.yml` promises; while a release's Windows
 build is still running, or its installer did not arrive whole, the feed stays on the previous
@@ -439,7 +439,7 @@ When replacing installers under an existing version, build all desktop platforms
 intended commit with the workflow's `release_tag` input empty. Keep the tag where it is. Record
 the build commit and workflow run with the replacement, and retain the previous files until
 verification finishes. Check the Windows set with
-`node scripts/update-feed-check.mjs --dist=<candidate-directory>` from `harness/desktop`, and
+`scripts/update-feed-check.mjs --dist=<candidate-directory>` from nanoMuse's `harness/desktop`, and
 generate `SHA256SUMS-desktop.txt` over the complete installer and metadata set, excluding the
 checksum file itself. Upload the installers and blockmap first, then `latest.yml` and the
 checksum list. GitHub asset uploads are separate operations; the mirror retains its old set

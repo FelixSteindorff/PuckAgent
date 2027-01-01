@@ -179,6 +179,39 @@ def test_the_same_message_twice_runs_once(server) -> None:
     assert changed["ok"] is False and changed["error"] == "conflict"
 
 
+def test_a_phones_reply_keeps_what_it_answers(server) -> None:
+    client, service, llm, relay = server
+    llm.script += [LLMResponse(content="first"), LLMResponse(content="more")]
+    args = message("hello")
+    ask(relay, "chat.send", args)
+    first = done(relay, args)["mid"]
+    about = {"kind": "message", "id": first}
+    reply = message("say more", reply_to=about)
+    assert ask(relay, "chat.reply", reply)["body"]["state"] == "accepted"
+    assert done(relay, reply)["text"] == "more"
+    mine = bubbles(service)[-1]
+    assert mine["reply_to"] == {**about, "by": "puck", "text": "first"}
+    assert "> first" in str(llm.calls[1]["messages"][-1].content)
+    # the same id about something else is another message
+    other = ask(relay, "chat.reply", {**reply, "reply_to": {**about, "id": args["mid"]}})
+    assert other["error"] == "conflict"
+    for wrong in (None, {"kind": "mail", "id": "x"}):
+        refused = ask(relay, "chat.reply", message("say more", reply_to=wrong))
+        assert refused["error"] == "usage"
+    # a reply written on another device, brought by the sync alone, reaches the model with it
+    store = client.sync_store
+    store.add_conversation(MAIN, kind="main", title="Main")
+    mid = store.add_message(MAIN, "user", "that one was good")
+    store.msgs[mid]["reply_to"] = {**about, "by": "puck", "text": "first"}
+    client.portal.call(service.sync.pull)
+    llm.script.append(LLMResponse(content="good"))
+    args = message("thanks")
+    ask(relay, "chat.send", args)
+    done(relay, args)
+    came = [m for m in llm.calls[-1]["messages"] if "that one was good" in str(m.content)]
+    assert len(came) == 1 and "> first" in str(came[0].content)
+
+
 @pytest.mark.parametrize("sync_first", [True, False])
 def test_the_sync_and_the_call_bring_one_message(server, sync_first: bool) -> None:
     client, service, llm, relay = server

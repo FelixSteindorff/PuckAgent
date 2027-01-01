@@ -96,7 +96,8 @@ class PhoneData(_DeviceTool):
     name: str = "phone_data"
     description: str = (
         "Ask the user's iPhone for its own data, or change it there: photos, location, health, "
-        "HomeKit, calendar, reminders, weather, maps, clipboard, alarms, notifications, device. "
+        "HomeKit, calendar, reminders, weather, maps, clipboard, alarms, Puck's own notifications "
+        "there (not those of other apps), device. "
         "One `area` and one `command` per call; the answer is JSON. `command` is a word and "
         "options, for example: photos `list --days 7 --limit 10`, then "
         "`export --id <id> --size medium` to look at one (medium is enough to see it, original "

@@ -21,6 +21,9 @@ struct FaceIDProtectionSettingsView: View {
 
     var body: some View {
         Form {
+            // nanoMuse: not to be taken for the other thing Face ID does here
+            Section { Text(AppLocalized("This keeps others out of the app and out of single chats on this iPhone. It confirms nothing: buying and deleting for good have their own check, under Confirm buying and deleting.")) } // nanoMuse:
+
             // MARK: - App Lock
             Section {
                 Toggle(isOn: $appLockEnabled) {
@@ -73,7 +76,7 @@ struct FaceIDProtectionSettingsView: View {
                 Toggle(isOn: $enabled) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Lock Sessions")
-                        Text("Long-press a session in the list to lock it.")
+                        Text(AppLocalized("Lock a chat in the side menu: touch and hold it there, or take the action with VoiceOver.")) // nanoMuse:
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
@@ -134,7 +137,7 @@ struct FaceIDProtectionSettingsView: View {
                 }
             }
         }
-        .navigationTitle("\(BiometricAuth.biometryDisplayName) Protection")
+        .navigationTitle(AppLocalized("Lock the app and chats")) // nanoMuse:
         .navigationBarTitleDisplayMode(.inline)
     }
 }

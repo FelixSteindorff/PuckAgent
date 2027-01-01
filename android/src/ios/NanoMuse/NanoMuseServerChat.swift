@@ -22,9 +22,6 @@ import UIKit
 final class NanoMuseServerChat {
     static let shared = NanoMuseServerChat()
 
-    /// Where a message is answered. The agent loop of the phone is still in the tree, but no
-    /// path of the chat leads to it any more.
-    nonisolated static var thinks: Bool { true }
     /// The hub action that makes a device the account's server.
     nonisolated static let action = "chat.send"
 
@@ -104,11 +101,12 @@ final class NanoMuseServerChat {
 
     /// Written while an answer is under way: it goes to the server at once, which takes it into
     /// the running work (or as the answer to its question).
-    func interject(_ text: String, attachments: [InputAttachment], in vm: AIChatViewModel) {
+    func interject(_ text: String, attachments: [InputAttachment], about: PuckReplyTo? = nil, in vm: AIChatViewModel) {
         guard let session = vm.sessionId else { return }
         let stopsBefore = stops(session)
         let line = ChatMessage(role: .user, content: text)
         line.inputAttachments = attachments
+        line.nmReplyTo = about
         replies[session]?.split()
         vm.messages.append(line)
         vm.scrollToBottomSignal.send()
@@ -128,6 +126,8 @@ final class NanoMuseServerChat {
             let before = vm.agentHistory.count
             await vm.nmRecord([AgentMessage(role: .user, parts: parts)])
             guard vm.agentHistory.count > before, let id = vm.agentHistory[before...].last(where: { $0.role == .user })?.dbMessageId else { return }
+            line.nmRow = id
+            NanoMuseSync.shared.learnReply(about, of: id)
             await enter(row: id, again: false, stops: stopsBefore)
             NanoMuseSync.shared.messageWritten(session: session)
             guard outbox.message(id.lowercased()) != nil else { return } // stopped before it was ready
@@ -163,6 +163,7 @@ final class NanoMuseServerChat {
 
         let line = ChatMessage(role: .user, content: "")
         line.nmVoice = note
+        line.nmReplyTo = PuckReplies.shared.take(session)
         replies[session]?.split()
         vm.messages.append(line)
         vm.scrollToBottomSignal.send()
@@ -171,11 +172,14 @@ final class NanoMuseServerChat {
         await vm.nmRecord([AgentMessage(role: .user, parts: [.text(note.row)])])
         guard vm.agentHistory.count > before, let id = vm.agentHistory[before...].last(where: { $0.role == .user })?.dbMessageId else {
             vm.messages.removeAll { $0 === line }
+            if let about = line.nmReplyTo { PuckReplies.shared.set(about, in: session) }
             try? FileManager.default.removeItem(at: to)
             throw NanoMuseVoiceNotStored()
         }
         note.mid = id.lowercased()
         line.nmVoice = note
+        line.nmRow = id
+        NanoMuseSync.shared.learnReply(line.nmReplyTo, of: id)
         await enter(row: id, again: false, stops: stopsBefore)
         guard outbox.message(note.mid) != nil else { return } // stopped before it was ready
         // From here on it goes its way without the recorder waiting for it.
@@ -466,10 +470,12 @@ final class NanoMuseServerChat {
         ]
         if !files.isEmpty { args["attachments"] = files }
         if message.internet == true { args["via"] = "internet" }
+        // Under a name of its own: an older server refuses it instead of running words without what they refer to.
+        if let about = message.replyTo { args["reply_to"] = about.asked }
         // Leaving the app right after *Send* must not leave the message behind.
         let time = UIApplication.shared.beginBackgroundTask(withName: "puck-send")
         defer { UIApplication.shared.endBackgroundTask(time) }
-        let state = try await call(server, "chat.send", args, timeout: 120, reply: reply)
+        let state = try await call(server, message.replyTo == nil ? Self.action : "chat.reply", args, timeout: 120, reply: reply)
         if state["state"] as? String == "accepted" { change(message.mid) { $0.stage = .accepted } }
         return state
     }
@@ -644,7 +650,7 @@ final class NanoMuseServerChat {
         var message = NanoMuseServerOutbox.Message(
             mid: mid, account: account, session: row.sessionId, text: text,
             files: paths.map { NanoMuseServerOutbox.File(name: ($0 as NSString).lastPathComponent, path: $0) },
-            language: NanoMuseLocale.tag, createdAt: row.createdAt
+            language: NanoMuseLocale.tag, createdAt: row.createdAt, replyTo: NanoMuseSync.shared.replyTo(mid)
         )
         if let voice {
             message.files = [NanoMuseServerOutbox.File(name: voice.name, path: voice.path, sha256: voice.sha.isEmpty ? nil : voice.sha,

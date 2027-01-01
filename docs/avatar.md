@@ -1,5 +1,7 @@
 # The avatar studio
 
+> Where this page names Puck Desktop, or the desktop as a place with settings or an agent of its own, it means the former desktop app, the last of which is 1.1.0. The [desktop app](desktop.md) of today shows the web app of your server, so what is said of the web app goes for it.
+
 The agent's face is the bundled dragon until you ask for another; inspiration cards do
 not change that default. On the phone since
 0.1.20 and, from 0.1.23, on the web app and the desktop through the runtime

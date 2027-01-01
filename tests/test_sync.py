@@ -5,6 +5,7 @@ conversation, tombstones, the switch — and the ``@<device>`` mention in the co
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import subprocess
 import sys
@@ -2063,3 +2064,36 @@ def test_a_pause_ends_what_stays_on_the_other_devices_too(synced) -> None:
     assert "slow trains" in told and "green tea" in told and "no longer have it" in told
     learned = sorted(e.text for e in service._interest_events("")[0])
     assert learned == sorted([*said, "Which tea then?"])
+
+
+async def test_a_lost_answer_and_a_restart_send_nothing_twice(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The relay took the message, its answer never came, and the server starts again."""
+    relay = FakeSyncRelay()
+    take = relay.push
+
+    async def lose_the_answer(*args: Any) -> dict[str, Any]:
+        await take(*args)
+        raise CloudError(0, "offline", "the answer was lost")
+
+    service = _signed_in(settings, monkeypatch)
+    service.sync.client = relay  # type: ignore[assignment]
+    service.threads[MAIN_THREAD].timeline.add({"type": "user", "text": "only once"})
+    monkeypatch.setattr(relay, "push", lose_the_answer)
+    with contextlib.suppress(CloudError):
+        await service.sync.push()
+    sent = set(relay.msgs)
+    assert len(sent) == 1
+    await service.stop()
+
+    monkeypatch.setattr(relay, "push", take)
+    again = _signed_in(settings, monkeypatch)
+    again.sync.client = relay  # type: ignore[assignment]
+    try:
+        assert (await again.sync.push())["pushed"] == 1
+        assert set(relay.msgs) == sent
+        assert len(relay.pushes) == 2
+        assert relay.pushes[0]["messages"][0]["cid"] == relay.pushes[1]["messages"][0]["cid"]
+    finally:
+        await again.stop()

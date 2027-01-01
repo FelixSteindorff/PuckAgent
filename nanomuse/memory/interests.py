@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS interest_signals (
 );
 CREATE INDEX IF NOT EXISTS interest_signals_memory ON interest_signals (memory_id);
 CREATE TABLE IF NOT EXISTS interest_levels (memory_id TEXT PRIMARY KEY, level INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS interest_private (memory_id TEXT PRIMARY KEY);
 """
 
 LEARN_PROMPT = """You keep the list of what one person is interested in, for their personal agent. Below are the interests known so far and new events: what the person wrote, and what they liked or disliked. Say which interest each event is evidence for.
@@ -114,6 +115,8 @@ class Event:
     kind: str
     text: str
     at: str = ""
+    #: it may hold what a private source said
+    private: bool = False
 
 
 def _when(value: str) -> datetime | None:
@@ -155,6 +158,10 @@ def score_of(signals: list[Signal], now: datetime | None = None) -> float:
 def level_of(score: float) -> int:
     """2 to 5. Only the person says 1. One reaction carries an interest for a half-life."""
     return 5 if score >= 5 else 4 if score >= 2.5 else 3 if score >= 0.5 else 2
+
+
+def _theirs(interest: Interest) -> bool:
+    return interest.chosen and interest.level > 1
 
 
 class Interests:
@@ -201,18 +208,29 @@ class Interests:
 
     def only_from_posts(self, public: Collection[str]) -> set[str]:
         """The ids of interests nothing speaks for but liked Feed posts, none of them among the
-        ``public`` headlines: the topic may say what a private post said. One the person ranked
-        themselves is theirs."""
+        ``public`` headlines: the topic may say what a private post said. So may one whose words
+        came from a private post (:meth:`from_private`), whatever speaks for it since. One the
+        person ranked themselves is theirs."""
         known = {liked_note(title) for title in public}
-        return {
+        return self.from_private() | {
             i.item.id
             for i in self.ranked()
             if i.signals
-            and not (i.chosen and i.level > 1)
+            and not _theirs(i)
             and all(
                 s.kind == "liked" and " / " not in s.note and s.note not in known for s in i.signals
             )
         }
+
+    def from_private(self) -> set[str]:
+        """The ids of interests first worded from a private Feed post, but for those the person
+        ranked themselves."""
+        marked = {r["memory_id"] for r in self.conn.execute("SELECT * FROM interest_private")}
+        return {i.item.id for i in self.ranked() if i.item.id in marked and not _theirs(i)}
+
+    def mark_private(self, memory_id: str) -> None:
+        with self.conn:
+            self.conn.execute("INSERT OR IGNORE INTO interest_private VALUES (?)", (memory_id,))
 
     def levels(self, limit: int = 12) -> list[list[Any]]:
         """``[id, level]`` of what the notes to the model speak of, what to leave alone too."""
@@ -312,10 +330,26 @@ def carry_over(conn: sqlite3.Connection, old: list[str], new: str) -> None:
             "ON CONFLICT(memory_id) DO UPDATE SET level = MAX(level, excluded.level)",
             (new, memory_id),
         )
+        conn.execute(
+            "INSERT OR IGNORE INTO interest_private SELECT ? FROM interest_private "
+            "WHERE memory_id = ?",
+            (new, memory_id),
+        )
 
 
 async def learn(book: Interests, llm: BaseLLM, events: list[Event]) -> list[Interest]:
-    """One pass over what the person did since the last one; returns the interests it touched."""
+    """One pass over what the person did since the last one; returns the interests it touched.
+    What may be private is looked at by itself, so that its words get into no other topic."""
+    private = [e for e in events if e.private]
+    touched = {
+        i.item.id: i
+        for part in ([e for e in events if not e.private], private)
+        for i in await _learn(book, llm, part)
+    }
+    return list(touched.values())
+
+
+async def _learn(book: Interests, llm: BaseLLM, events: list[Event]) -> list[Interest]:
     from nanomuse.memory.consolidate import _objects
 
     events = [e for e in events if e.kind in WEIGHTS and e.text.strip()][-MAX_EVENTS:]
@@ -348,6 +382,8 @@ async def learn(book: Interests, llm: BaseLLM, events: list[Event]) -> list[Inte
                 continue
             added += match is None
             memory_id = book.note(topic, event.kind, event.text, event.at).item.id
+            if match is None and event.private:
+                book.mark_private(memory_id)
         else:
             continue
         view = book.get(memory_id)

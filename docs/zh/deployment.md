@@ -31,18 +31,9 @@ docker compose up -d daemon                       # advance goals on a timer, no
 
 镜像以非 root 用户运行，并移除了全部 Linux capabilities（进程可获得的额外系统权限）。容器每 30 秒请求一次自身的 `/api/health` 做健康检查，`docker ps` 会显示 *healthy* 或 *unhealthy*。`muse` 和 `daemon` 不启动服务器，因此 compose 配置为它们禁用了这项检查。直接通过 `docker run` 运行 `chat` 或 `daemon` 时，需要加 `--no-healthcheck`。状态数据保存在两处：`nanomuse-data` 卷存放记忆、目标、保险库、审计日志和对话线程；`./workspace` 存放智能体处理的文件。`config/config.toml` 以只读方式挂载。请在 `.env` 中设置 `NANOMUSE_SERVER_TOKEN`，让访问令牌在重启后保持不变，然后在手机上用宿主机地址打开日志打印的 URL。
 
-如果不想克隆仓库，可以直接运行发布镜像。镜像支持 linux/amd64 和 linux/arm64，因此也适用于树莓派和 Apple 芯片的 Mac：
+正式版本提供现成的镜像（`ghcr.io/felixsteindorff/puckagent/app`、`/relay`、`/voice`，支持 x64 和 arm64）。它们供 `server/install.sh` 使用，文件相符时会自动下载，见 [server/README.md](../../server/README.md#ready-images)。本页的方式需要自己构建镜像，步骤见下文。没有挂载 `config.toml` 时，镜像会使用 `config.example.toml` 作为初始配置。此时可以在 `.env` 中通过 `NANOMUSE_LLM_*` 设置模型，也可以在 App 的「模型」页面设置。
 
-```bash
-docker run -d --name muse -p 8787:8787 --env-file .env \
-  -v nanomuse-data:/data -v "$PWD/workspace:/workspace" \
-  ghcr.io/nano-muse/nanomuse:latest
-docker logs muse                          # the URL with the access token
-```
-
-`:latest` 和 `:X.Y.Z` 对应正式发布版本，`:edge` 随 `main` 分支更新。没有挂载 `config.toml` 时，镜像会使用 `config.example.toml` 作为初始配置。此时可以在 `.env` 中通过 `NANOMUSE_LLM_*` 设置模型，也可以在 App 的「连接」页面设置。
-
-**附带浏览器的镜像**。`-browser` 标签包括 `:latest-browser`、`:X.Y.Z-browser`、`:edge-browser`，支持 linux/amd64。它们打包了 Chromium 浏览器和 Playwright 浏览器控制库，并在启动时启用浏览器工具。智能体可以操作网站，你也可以在手机上查看操作过程或接管，见 [App → 浏览器视图](app.md#what-is-on-the-screen)。这类镜像约大 400 MB。镜像通过 `NANOMUSE_BROWSER_ENABLED=1` 开启工具；在其他环境中，只要已安装 Playwright 和 Chromium，这个变量同样有效。浏览器在虚拟屏幕上带窗口运行；设置 `NANOMUSE_BROWSER_HEADLESS=1` 可改为内存占用更少的无头模式，见 [browser.md](browser.md#headless-or-with-a-window)。
+**附带浏览器的镜像**。用 `WITH_BROWSER=1` 构建的镜像包含浏览器和 Playwright 浏览器控制库，并在启动时启用浏览器工具。智能体可以操作网站，你也可以在手机上查看操作过程或接管，见 [App → 浏览器视图](app.md#what-is-on-the-screen)。镜像通过 `NANOMUSE_BROWSER_ENABLED=1` 开启工具；在其他环境中，只要已安装 Playwright 和它的浏览器，这个变量同样有效。浏览器在虚拟屏幕上带窗口运行；设置 `NANOMUSE_BROWSER_HEADLESS=1` 可改为内存占用更少的无头模式，见 [browser.md](browser.md#headless-or-with-a-window)。
 
 Dockerfile 会先安装 Playwright 驱动所需的 `libatomic1`，再运行浏览器安装程序，避免构建因缺少 `libatomic.so.1` 而失败。CI 会构建两种镜像，并以浏览器镜像的普通用户启动 Chromium 进行检查。
 
@@ -102,7 +93,6 @@ muse.example.com {
 ```bash
 git pull --ff-only && uv pip install -e ".[dev]"      # 源码安装
 docker compose build && docker compose up -d app       # Docker，本机构建
-docker pull ghcr.io/nano-muse/nanomuse:latest          # Docker，发布的镜像；拉完重新启动
 ```
 
 同一个次版本内，SQLite、JSONL、JSON 数据格式保持向后兼容。

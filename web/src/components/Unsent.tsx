@@ -3,8 +3,10 @@ import { headingTime } from "../chat-headings";
 import { localDetail, useT } from "../i18n";
 import type { Unsent } from "../outbox";
 import { useStore } from "../store";
+import { setReply } from "../replying";
 import type { AttachmentInfo } from "../types";
 import { spokenLength } from "../voice/words";
+import { ReplyLine } from "./Reply";
 import { focusLost } from "./useLayer";
 
 const baseName = (path: string) => path.split("/").pop() || path;
@@ -57,6 +59,7 @@ function UnsentMessage({ message: m, thread }: { message: Unsent; thread: string
         {t("You, not sent yet")}
         {time ? `, ${time}` : ""}
       </h3>
+      {m.reply_to && <ReplyLine about={m.reply_to} />}
       {m.voice && (
         <span className="bubble-user flex items-center gap-2 rounded-[20px] bg-bubble-user px-4 py-2.5 text-[15px] text-bubble-user-fg opacity-75">
           <Mic size={16} aria-hidden /> {t("Voice message, {length}", { length: spokenLength(t, m.seconds ?? 0) })}
@@ -98,6 +101,7 @@ function UnsentMessage({ message: m, thread }: { message: Unsent; thread: string
                 onClick={() => {
                   // into the field first, off the list after: at no moment is it in neither
                   draft(m.text);
+                  if (m.reply_to) setReply(thread, m.reply_to);
                   if (m.files.length) draftFiles(m.files.map(attachment));
                   dropUnsent(m.mid);
                   toField();

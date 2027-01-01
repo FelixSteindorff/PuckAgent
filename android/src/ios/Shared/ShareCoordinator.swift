@@ -108,7 +108,7 @@ final class ShareCoordinator: ObservableObject {
         let share: PendingShare
         let bufferedAt: Date
         /// [T-share-routes-to-background-session] The session this share is
-        /// FOR. Set by ContentView the moment it decides where the share goes
+        /// FOR. Set by NanoMuseHomeView the moment it decides where the share goes
         /// (always a freshly minted draft id today). `nil` only for a buffer
         /// stored before any routing decision — the cold-launch path, where
         /// the launch flow picks the destination.
@@ -122,7 +122,7 @@ final class ShareCoordinator: ObservableObject {
         var targetSessionId: String?
     }
 
-    /// Written by processPendingShare() in ContentView, consumed once by AIChatView.
+    /// Written by processPendingShare() in NanoMuseHomeView, consumed once by AIChatView.
     private(set) var pendingShareBuffer: PendingShareBuffer?
 
     /// Incremented each time a new buffer is stored. AIChatView observes this to
@@ -159,7 +159,7 @@ final class ShareCoordinator: ObservableObject {
     }
 
     /// [T-share-routes-to-background-session] Name the session this buffered
-    /// share belongs to. Called by ContentView immediately after it decides
+    /// share belongs to. Called by NanoMuseHomeView immediately after it decides
     /// (and requests navigation to) the destination, so the injector can tell
     /// "this share is mine" from "this share is for a chat I am not".
     func setBufferTarget(_ sessionId: String) {
@@ -220,7 +220,7 @@ final class ShareCoordinator: ObservableObject {
 
     /// Move any saved Share Extension payload from SharedContainerStore into
     /// the in-memory buffer and optionally target it at `targetSessionId`.
-    /// Used by NanoMuseHomeView (where upstream ContentView is not mounted).
+    /// Used by NanoMuseHomeView .
     @MainActor
     @discardableResult
     func consumePendingShareFromStore(targetSessionId: String? = nil) -> Bool {

@@ -336,9 +336,7 @@ struct SoulSettingsView: View {
     }
 
     /// Bidirectional Soul sync: push local SOUL.md up and pull the
-    /// latest remote SoulV2 down. Mirrors `ProviderInstancesView`'s
-    /// Force iCloud Sync entry (which uses the same `bidirectionalSync`
-    /// helper). iOS-17 gated because the v2 sync surface is.
+    /// latest remote SoulV2 down. iOS-17 gated because the v2 sync surface is.
     @available(iOS 17.0, *)
     @MainActor
     private func forceSyncSoul() async {

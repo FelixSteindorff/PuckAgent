@@ -445,7 +445,6 @@ enum NanoMuseHeadless {
         } else {
             vm = ViewModelCache.shared.createDraft()
             vm.sessionSource = source
-            vm.suppressGeneralCompletionNotification = true
             let created = await vm.ensureSessionReturningId()
             if let title, !title.isEmpty {
                 await ChatStore.shared.updateSessionTitle(created, title: String(title.prefix(60)))
@@ -465,7 +464,7 @@ enum NanoMuseHeadless {
         vm.inputText = prompt
         vm.send()
         // a send that did not start (the guard in `send`) leaves the next turn the person's
-        if run != nil, !vm.isProcessing, let session = sid { NanoMuseProvenance.disarm(session: session) }
+        if run != nil, !vm.isProcessing, let session = sid { NanoMuseProvenance.turnEnded(session: session) }
         // `send` appends the user row before it suspends: mark it now, so it is drawn as the
         // routine's line from its first frame and remembered under its row id once persisted.
         // A send that did not start (the guard in `send`) leaves no mark and no framing.

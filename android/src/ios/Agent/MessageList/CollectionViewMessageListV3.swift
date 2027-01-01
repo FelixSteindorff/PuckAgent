@@ -336,18 +336,13 @@ private struct BridgedAssistantBlockV3: View {
             block: block,
             message: message,
             isActiveMessage: bridge.isActiveMessage,
-            commandStartTime: bridge.isActiveMessage ? bridge.commandStartTime : nil,
             onStop: bridge.isActiveMessage ? bridge.onStop : nil,
-            onTapBlank: { _ in
-                toggleUsage()
-            },
             onCopyScreenshot: { bridge.onCopyScreenshot?() },
             // [T-selection-menu-minis-tts] Selection-menu TTS: whole-reply
             // replay is suppressed while this reply is still streaming (same
             // rule as the overlay context menu); Read Selection stays available.
             onReadAloud: bridge.isStreaming ? nil : bridge.onReadAloud,
             onSpeakText: bridge.onSpeakText,
-            browserPool: bridge.browserPool,
             toolSnapshots: bridge.toolSnapshots,
             highlightedBlockId: .constant(nil),
             detailBlock: $bridge.detailBlock
@@ -379,6 +374,7 @@ private struct BridgedAssistantBlockV3: View {
                     } label: {
                         Label(AppLocalized("Copy Markdown"), systemImage: "text.quote")
                     }
+                    PuckReplyItem(about: PuckReplies.about(PuckSteps.replies(in: message.blocks).last ?? [])) // nanoMuse:
                     if let onReadAloud = bridge.onReadAloud {
                         Button {
                             onReadAloud()
@@ -424,28 +420,6 @@ private struct BridgedAssistantBlockV3: View {
                 }
         }
     }
-
-    private func toggleUsage() {
-        guard message.usage != nil else { return }
-        if bridge.showUsage {
-            withAnimation(.easeInOut(duration: 0.15)) { bridge.usageContentVisible = false }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                bridge.showUsage = false
-                // The footer cell may have been omitted from the snapshot
-                // (no content at build time). Notify the coordinator so it
-                // re-snapshots and removes the now-empty footer.
-                NotificationCenter.default.post(name: .messageListNeedsResnapshot, object: nil)
-            }
-        } else {
-            bridge.showUsage = true
-            // The footer cell may not exist yet — notify the coordinator to
-            // re-snapshot and insert it.
-            NotificationCenter.default.post(name: .messageListNeedsResnapshot, object: nil)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                withAnimation(.easeInOut(duration: 0.2)) { bridge.usageContentVisible = true }
-            }
-        }
-    }
 }
 
 // nanoMuse: a card in a reply is a stop of its own and offers the steps; words and steps are the message's (PuckReader).
@@ -472,8 +446,6 @@ private struct BridgedAssistantFooterV3: View {
     @ObservedObject var bridge: CellStateBridgeV2
     var maxWidth: CGFloat
 
-    // showUsage and usageContentVisible are on bridge, toggled by double-tap on block cells.
-
     /// [T-ios-typing-indicator-scope] Single source of truth on `ChatMessage`
     /// — see `shouldShowTypingIndicator` for the per-round semantics.
     private var showsTypingIndicator: Bool {
@@ -488,8 +460,8 @@ private struct BridgedAssistantFooterV3: View {
         let showTyping = showsTypingIndicator
         let showError = message.error != nil
         let showResume = bridge.canResume && message.error == nil
-        let showUsageRow = message.streamInterruptCount > 0 || bridge.showUsage
-        return showTyping || showError || showResume || showUsageRow || !PuckStandIn.line(under: message).isEmpty // nanoMuse: who answered instead
+        let showInterrupts = message.streamInterruptCount > 0
+        return showTyping || showError || showResume || showInterrupts || !PuckStandIn.line(under: message).isEmpty // nanoMuse: who answered instead
     }
 
     var body: some View {
@@ -519,16 +491,9 @@ private struct BridgedAssistantFooterV3: View {
                 resumeBanner
             }
 
-            // Token usage
-            if message.streamInterruptCount > 0 || bridge.showUsage {
+            if message.streamInterruptCount > 0 {
                 HStack(spacing: 6) {
-                    if message.streamInterruptCount > 0 {
-                        streamInterruptBadge(message.streamInterruptCount)
-                    }
-                    if bridge.showUsage, let usage = message.usage {
-                        usageCapsule(usage)
-                            .opacity(bridge.usageContentVisible ? 1 : 0)
-                    }
+                    streamInterruptBadge(message.streamInterruptCount)
                     Spacer()
                 }
                 .modifier(PuckSaidElsewhere()) // nanoMuse: counts, no words
@@ -564,6 +529,7 @@ private struct BridgedAssistantFooterV3: View {
                     } label: {
                         Label(AppLocalized("Copy Markdown"), systemImage: "text.quote")
                     }
+                    PuckReplyItem(about: PuckReplies.about(PuckSteps.replies(in: message.blocks).last ?? [])) // nanoMuse:
                     if let onReadAloud = bridge.onReadAloud {
                         Button {
                             onReadAloud()
@@ -614,8 +580,6 @@ private struct BridgedAssistantFooterV3: View {
         // nanoMuse: tap banner or Details to view and copy the full error instead of 2-line truncation
         NanoMuseInlineErrorBanner( // nanoMuse:
             error: error, // nanoMuse:
-            autoRetryAttempt: bridge.autoRetryAttempt, // nanoMuse:
-            autoRetryCountdown: bridge.autoRetryCountdown, // nanoMuse:
             onRetry: bridge.onRetry, // nanoMuse:
             steps: PuckSteps.action(for: message) { bridge.toolSnapshots } // nanoMuse:
         ) // nanoMuse:
@@ -645,18 +609,6 @@ private struct BridgedAssistantFooterV3: View {
     }
 
     @ViewBuilder
-    private func usageCapsule(_ usage: TokenUsage) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: "speedometer").font(.system(size: 9))
-            Text(usageSummary(usage)).font(.system(size: 10, design: .monospaced))
-        }
-        .foregroundStyle(ChatColors.tertiaryText)
-        .padding(.horizontal, 8).padding(.vertical, 3)
-        .background(ChatColors.userBubble.opacity(0.6)).clipShape(Capsule())
-        .transition(.opacity.combined(with: .scale(scale: 0.8)))
-    }
-
-    @ViewBuilder
     private func streamInterruptBadge(_ count: Int) -> some View {
         HStack(spacing: 3) {
             Image(systemName: "arrow.clockwise").font(.system(size: 9, weight: .semibold))
@@ -665,19 +617,6 @@ private struct BridgedAssistantFooterV3: View {
         .foregroundStyle(Color.orange.opacity(0.8))
         .padding(.horizontal, 7).padding(.vertical, 3)
         .background(Color.orange.opacity(0.12)).clipShape(Capsule())
-    }
-
-    private func usageSummary(_ u: TokenUsage) -> String {
-        var parts: [String] = []
-        if u.latestContextTokens > 0 { parts.append("ctx:\(fmtTok(u.latestContextTokens))") }
-        parts.append("in:\(fmtTok(u.inputTokens))")
-        parts.append("out:\(fmtTok(u.outputTokens))")
-        if u.cacheReadTokens > 0 { parts.append("cache:\(fmtTok(u.cacheReadTokens))") }
-        if u.cacheCreationTokens > 0 { parts.append("+cache:\(fmtTok(u.cacheCreationTokens))") }
-        return parts.joined(separator: " ")
-    }
-    private func fmtTok(_ c: Int) -> String {
-        c >= 1000 ? (c >= 10000 ? "\(c/1000)k" : String(format: "%.1fk", Double(c)/1000)) : "\(c)"
     }
 }
 
@@ -692,20 +631,16 @@ private struct BridgedWholeMessageV3: View {
         ChatMessageRow(
             message: message,
             isActiveMessage: false,
-            commandStartTime: nil,
             onStop: nil,
             onRetry: bridge.onRetry,
             onEdit: bridge.onEdit,
             onDeleteFrom: bridge.onDeleteFrom,
             onWithdraw: bridge.onWithdraw,
-            autoRetryAttempt: 0,
-            autoRetryCountdown: 0,
             canResume: false,
             onResume: nil,
             onCompact: bridge.onCompact,
             onCopyScreenshot: bridge.onCopyScreenshot,
             onShowCompactSummary: bridge.onShowCompactSummary,
-            browserPool: nil,
             toolSnapshots: []
         )
         .frame(maxWidth: maxWidth > 0 ? maxWidth : nil)
@@ -1425,8 +1360,7 @@ extension CollectionViewMessageListV3 {
                             id: block.id,
                             block: block,
                             toolBlocks: toolBlocks,
-                            toolSnapshots: bridge.toolSnapshots,
-                            browserPool: bridge.browserPool
+                            toolSnapshots: bridge.toolSnapshots
                         )
                     }
                     // Dismiss is handled by sheetPresenter.onDismiss (set in attach)
@@ -1450,11 +1384,6 @@ extension CollectionViewMessageListV3 {
             // and no cache invalidation, so `SelfSizingCell`'s unbounded height
             // cache would keep reporting the pre-flip height forever.
             //
-            // Compared as a BOOLEAN SHAPE, not by raw value: `autoRetryCountdown`
-            // ticks once a second while only its zero/non-zero transition changes
-            // the rendered height, and invalidating on every tick would re-enter
-            // the hosting graph 30× per retry — exactly what the FB13213926
-            // series exists to avoid.
             // [T-ios-first-block-footer-gap] Compare against the shape recorded
             // on the PREVIOUS call, not one taken from `message` at the top of
             // this one.
@@ -1470,12 +1399,8 @@ extension CollectionViewMessageListV3 {
                 ?? FooterHeightShape(bridge: bridge, message: message)
 
             bridge.isActiveMessage = isActive
-            bridge.commandStartTime = vm.commandStartTime
             bridge.onStop = isActive ? { [weak self] in self?.onStop?() } : nil
-            bridge.browserPool = vm.browserTabPool
             bridge.toolSnapshots = vm.toolSnapshots
-            bridge.autoRetryAttempt = isLast ? vm.autoRetryAttempt : 0
-            bridge.autoRetryCountdown = isLast ? vm.autoRetryCountdown : 0
             // [T-ios-session-status-mismatch] Defense-in-depth: even if vm.canResume
             // is somehow stale-true and vm.isProcessing hasn't flipped yet, do NOT
             // show the "Interrupted — tap Resume" banner while SessionActivityTracker
@@ -1550,7 +1475,7 @@ extension CollectionViewMessageListV3 {
             if message.isCompactedHistory || message.role == .compactDivider || message.role == .systemInfo {
                 bridge.onRetry = nil; bridge.onEdit = nil; bridge.onCompact = nil
                 bridge.onDeleteFrom = nil
-            } else if !vm.isProcessing && !vm.isCompacting {
+            } else if !vm.isProcessing {
                 if message.role == .user {
                     bridge.onRetry = { retryMsg?(message.id) }
                 } else if isLast {
@@ -1599,8 +1524,6 @@ extension CollectionViewMessageListV3 {
         private struct FooterHeightShape: Equatable {
             let isActiveMessage: Bool
             let canResume: Bool
-            let showUsage: Bool
-            let hasRetryRow: Bool
             // [T-ios-first-block-footer-gap] The typing indicator's OTHER
             // input. This shape once tracked only `isActiveMessage`, so when
             // the indicator stopped being drawn the shape still compared EQUAL,
@@ -1619,10 +1542,6 @@ extension CollectionViewMessageListV3 {
             init(bridge: CellStateBridgeV2, message: ChatMessage) {
                 isActiveMessage = bridge.isActiveMessage
                 canResume = bridge.canResume
-                showUsage = bridge.showUsage
-                // Zero/non-zero only — see the note in updateBridge about the
-                // per-second countdown tick.
-                hasRetryRow = bridge.autoRetryAttempt != 0
                 // nanoMuse: was `isActiveMessage && shouldShowTypingIndicator`
                 showsTypingIndicator = bridge.isActiveMessage ? message.nmShowsWorkingLine : false
             }
@@ -1942,11 +1861,10 @@ extension CollectionViewMessageListV3 {
                 .store(in: &subscriptions)
 
             // 5. State changes → bridge updates
-            Publishers.CombineLatest4(
-                vm.$isProcessing, vm.$autoRetryAttempt,
-                vm.$autoRetryCountdown, vm.$canResume
+            Publishers.CombineLatest( // nanoMuse: was CombineLatest4 with the phone's own retries
+                vm.$isProcessing, vm.$canResume
             )
-            .removeDuplicates { a, b in a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 }
+            .removeDuplicates { a, b in a.0 == b.0 && a.1 == b.1 }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
@@ -1959,22 +1877,6 @@ extension CollectionViewMessageListV3 {
             }
             .store(in: &subscriptions)
 
-
-            // 6. Compact finished → reconfigure all cells to update opacity/divider
-            vm.$isCompacting
-                .removeDuplicates()
-                .dropFirst()   // skip initial value — only react to actual true→false transitions
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] isCompacting in
-                    guard let self, !isCompacting else { return }
-                    // Compact just ended — apply snapshot for new divider/removed messages,
-                    // then reconfigure visible cells so opacity updates. Do NOT clear height
-                    // cache — compacted messages retain their measured heights to prevent
-                    // scroll jitter when scrolling back into the compacted zone.
-                    if let msgs = self.vm?.messages { self.applySnapshot(messages: msgs, caller: "bind6-compact") }
-                    self.reconfigureVisibleCells()
-                }
-                .store(in: &subscriptions)
 
             // 7. Font size changes
             NotificationCenter.default.publisher(for: .fontSettingsMessageBaseChanged)
@@ -2653,7 +2555,7 @@ extension CollectionViewMessageListV3 {
                     }
                     // Only emit a footer cell when it will actually render
                     // content. A footer with zero visible content (no typing
-                    // indicator, no error, no resume, no usage) was leaving a
+                    // indicator, no error, no resume) was leaving a
                     // phantom 4pt gap above the next user message. When the
                     // footer IS needed later (e.g. showUsage toggled by
                     // double-tap), the toggle triggers a snapshot refresh
@@ -2663,7 +2565,6 @@ extension CollectionViewMessageListV3 {
                         || message.error != nil
                         || message.streamInterruptCount > 0
                         || !PuckStandIn.line(under: message).isEmpty // nanoMuse:
-                        || (cellBridges[message.id]?.showUsage == true)
                     if needsFooter {
                         newItems.append(.assistantFooter(message.id))
                     }
@@ -2725,9 +2626,8 @@ extension CollectionViewMessageListV3 {
                     // measured height exists), the block-count edge (this hook,
                     // which cleared caches), and `FooterHeightShape` (which never
                     // ran at all — `updateBridge` is driven by
-                    // `CombineLatest4(isProcessing, autoRetryAttempt,
-                    // autoRetryCountdown, canResume)`, and a block arriving moves
-                    // none of those four, so the comparison was dead code for
+                    // `CombineLatest(isProcessing, canResume)`, and a block
+                    // arriving moves neither, so the comparison was dead code for
                     // this transition; that is why `[footer-shape]` logged zero
                     // times in the last capture).
                     //
@@ -3435,11 +3335,12 @@ extension CollectionViewMessageListV3 {
             let attachCount = message.attachments.isEmpty
                 ? message.inputAttachments.count : message.attachments.count
             // nanoMuse: a voice message has its player above the words, or above why there are none
+            let nmReply = PuckReplyLine.takes(message) // nanoMuse: and a reply says above it what it answers
             var nmPlayer: CGFloat = 0
             if let note = message.nmVoice {
                 text = NanoMuseVoiceBubble.line(note)
                 nmPlayer = NanoMuseVoiceBubble.playerHeight + (text.isEmpty ? 0 : NanoMuseVoiceBubble.gap)
-                if text.isEmpty { return nmPlayer + 28 }
+                if text.isEmpty { return nmPlayer + 28 + nmReply }
             }
 
             // [T-ios-user-attach-estimate-mismatch] Attachment tile block, from
@@ -3484,14 +3385,14 @@ extension CollectionViewMessageListV3 {
             guard !text.isEmpty else {
                 // Attachment-only message: return tiles height if any, else nil
                 // so the caller uses the coarse estimate (covers oddball cases).
-                return attachCount > 0 ? attachH : nil
+                return attachCount > 0 ? attachH + nmReply : nil // nanoMuse: nmReply
             }
 
             // `usableTextWidth` is part of the key, so the queued vs sent forms
             // (which differ by the withdraw button's 28pt) can't share a cached
             // measurement — the entry is invalidated implicitly when the queue
             // drains. Stated here because that is load-bearing, not incidental.
-            let key = "\(text.count)|\(Int(usableTextWidth))|\(Int(fontSize))|\(attachCount)|\(text.hashValue)|\(Int(nmPlayer))"
+            let key = "\(text.count)|\(Int(usableTextWidth))|\(Int(fontSize))|\(attachCount)|\(text.hashValue)|\(Int(nmPlayer + nmReply))"
             if let cached = cache[key] {
                 return cached
             }
@@ -3569,7 +3470,7 @@ extension CollectionViewMessageListV3 {
             // bubble it is absorbed silently.
             let rowChrome: CGFloat = 7
             // bubble vertical padding (10*2) + row chrome + attachment block + 1pt safety.
-            let total = textH + 20 + rowChrome + attachH + 1 + nmPlayer // nanoMuse:
+            let total = textH + 20 + rowChrome + attachH + 1 + nmPlayer + nmReply // nanoMuse:
             cache[key] = total
             #if DEBUG
             // [BottomGapDiag][user-bubble-estimate] Cheap trace of what this
@@ -5346,7 +5247,6 @@ private final class ToolSheetPresenter: ObservableObject {
         let block: AssistantBlock
         let toolBlocks: [AssistantBlock]
         let toolSnapshots: [ToolSnapshotItem]
-        let browserPool: BrowserTabPool?
     }
 
     @Published var sheetData: SheetData?
@@ -5379,8 +5279,7 @@ private struct SheetOverlayView: View {
                 ToolLiveSheet(
                     toolBlocks: data.toolBlocks,
                     initialIdx: data.toolBlocks.firstIndex(where: { $0.id == data.block.id }) ?? 0,
-                    toolSnapshots: data.toolSnapshots,
-                    browserPool: data.browserPool
+                    toolSnapshots: data.toolSnapshots
                 )
             }
             .onChange(of: toolPresenter.sheetData?.id) { newVal in

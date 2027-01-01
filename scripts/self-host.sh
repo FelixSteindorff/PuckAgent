@@ -414,8 +414,7 @@ if [ "$RUNTIME" = 1 ]; then
 fi
 say
 say "Point each app at $BASE: on Android and iPhone, tap \"Use a different server\" on the"
-say "sign-in screen; on the desktop, set the plugin's baseURL in cordis.patch.yml; for the"
-say "terminal runtime, export NANOMUSE_CLOUD_BASE_URL=$BASE. The exact steps: docs/self-hosting.md."
+say "sign-in screen; for the terminal runtime, export NANOMUSE_CLOUD_BASE_URL=$BASE. The exact steps: docs/self-hosting.md."
 if [ "$RUNTIME" = 1 ] && [ "$(get NANOMUSE_CLOUD_BASE_URL "$RUNTIME_ENV")" = http://relay:8787 ]; then
   say "The runtime started here already points at this relay (http://relay:8787, the relay's name"
   say "on the network the two containers share): sign in on its page and chat goes through the"

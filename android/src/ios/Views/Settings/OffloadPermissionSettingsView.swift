@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct OffloadPermissionSettingsView: View {
-    @ObservedObject private var configGate = MinisConfigPermissionStore.shared
     @State private var showClearCorrectionConfirm = false
     @State private var correctionDataCleared = false
     // nanoMuse: fixed while the page is open, so a row does not leave under the finger.
@@ -18,16 +17,8 @@ struct OffloadPermissionSettingsView: View {
                 NavigationLink {
                     EnhancedBackgroundSettingsView()
                 } label: {
-                    Label("Background", systemImage: "location.circle.fill")
+                    Label("Background", systemImage: "moon.circle.fill") // nanoMuse: no location any more
                 }
-            }
-
-            Section {
-                Toggle("Allow minis-config", isOn: $configGate.enabled)
-            } header: {
-                Text("Configuration Tool")
-            } footer: {
-                Text("When disabled, the agent cannot read or modify any settings via minis-config. The change history at Logs → Config Changes remains accessible. The agent will receive a permission_denied error and can guide you via deep links instead.")
             }
 
             // nanoMuse: no list per kind of data any more; what was limited here stays limited until taken back.

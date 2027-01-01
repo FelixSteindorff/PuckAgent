@@ -1,7 +1,5 @@
-// The desktop's own log (src/main.ts, log). Every Host line lands in `<home>/desktop.log`
-// — stdout and stderr alike — and the file was appended without ever being looked at
-// again, so a long-lived install grew it without bound. The runtime's own log rotates at
-// 10 MB (nanomuse/logger.py); the desktop log now steps aside at the same mark.
+// The app's own log, `<home>/desktop.log`. The runtime's log rotates at 10 MB
+// (nanomuse/logger.py); this one steps aside at the same mark.
 //
 // Nothing here touches Electron, so `npm test` can run it over a fake home.
 

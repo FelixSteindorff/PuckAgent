@@ -1369,13 +1369,6 @@ struct PastableTextView: UIViewRepresentable {
     /// Receives the caret location (UTF-16 offset) whenever the user moves
     /// the caret or edits the text. Used for `@`-mention detection.
     var onCaretChange: ((Int) -> Void)?
-    /// [T-text-input-correction-source] Fires when the user replaces a
-    /// SELECTED span of already-typed text with new text (before = the
-    /// replaced substring, after = the replacement). The composer's
-    /// analogue of a voice-transcript edit — fed to the same correction
-    /// learner. Not fired for plain insertions (empty selection) or IME
-    /// composition.
-    var onSelectionReplace: ((_ before: String, _ after: String) -> Void)?
     /// Signal from the view model that the caret should programmatically move
     /// to this offset (used after inserting a mention). Nil = no pending move.
     var desiredCaret: Int?
@@ -1807,22 +1800,6 @@ struct PastableTextView: UIViewRepresentable {
         func textView(_ textView: UITextView,
                       shouldChangeTextIn range: NSRange,
                       replacementText text: String) -> Bool {
-            // [T-text-input-correction-source] Passive capture of
-            // select-and-replace edits (the composer analogue of a voice
-            // transcript fix). A non-empty replaced range with non-empty new
-            // text, outside IME composition, is a "the user rewrote this span"
-            // signal. Purely observational — never changes the edit; the
-            // downstream recorder applies the same phonetic-admission + consent
-            // gate as the voice path, so most rewrites are dropped and nothing
-            // is stored without opt-in.
-            if range.length > 0, !text.isEmpty, textView.markedTextRange == nil {
-                let ns = textView.text as NSString
-                if range.location + range.length <= ns.length {
-                    let before = ns.substring(with: range)
-                    parent.onSelectionReplace?(before, text)
-                }
-            }
-
             guard text == "\n" else { return true }
             // Don't hijack Return while an IME composition is active —
             // the Return key is confirming the composition, not submitting.

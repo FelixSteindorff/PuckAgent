@@ -551,13 +551,6 @@ final class LoggingManager: ObservableObject {
         }
     }
 
-    func flushSync() {
-        guard isEnabled else { return }
-        writerQueue.sync { [weak self] in
-            self?.performFsyncLocked()
-        }
-    }
-
     private func performFsyncLocked() {
         guard let handle = logFileHandle else { return }
         do {

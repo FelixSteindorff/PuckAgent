@@ -17,7 +17,6 @@
 #import <CoreLocation/CoreLocation.h>
 #import "NativeOffloadUtils.h"
 #import "Minis-Swift.h"
-#include "kernel/native_offload.h"
 #include <unistd.h>
 
 static NSString *const TOOL_NAME = @"apple-weather";
@@ -103,6 +102,8 @@ static CLLocation *get_location_sync(int argc, char **argv) {
     }
 
     // Get current location
+    CLAuthorizationStatus status = nm_location_consent(); // nanoMuse: waits for the person's answer
+    if (status != kCLAuthorizationStatusAuthorizedWhenInUse && status != kCLAuthorizationStatusAuthorizedAlways) return nil;
     __block NoffWeatherLocationDelegate *delegate = [[NoffWeatherLocationDelegate alloc] init];
 
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -110,24 +111,7 @@ static CLLocation *get_location_sync(int argc, char **argv) {
         manager.delegate = delegate;
         manager.desiredAccuracy = kCLLocationAccuracyKilometer;
 
-        CLAuthorizationStatus status = manager.authorizationStatus;
-        if (status == kCLAuthorizationStatusNotDetermined && !nm_quiet_permissions()) { // nanoMuse: no location sheet.
-            [manager requestWhenInUseAuthorization];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
-                           dispatch_get_main_queue(), ^{
-                [manager requestLocation];
-            });
-        } else if (status == kCLAuthorizationStatusAuthorizedWhenInUse ||
-                   status == kCLAuthorizationStatusAuthorizedAlways) {
-            [manager requestLocation];
-        } else {
-            delegate.error = [NSError errorWithDomain:@"NativeOffload" code:3
-                               userInfo:@{NSLocalizedDescriptionKey:
-                                   @"Location access denied. To grant access, open "
-                                    "Settings > Privacy & Security > Location Services "
-                                    "and enable Minis."}];
-            dispatch_semaphore_signal(delegate.semaphore);
-        }
+        [manager requestLocation]; // nanoMuse: the consent is settled above
     });
 
     dispatch_semaphore_wait(delegate.semaphore,
@@ -266,11 +250,5 @@ static int weather_handler(int argc, char **argv,
 }
 
 void weather_offload_register(void) {
-    int err = native_offload_add_handler("apple-weather", weather_handler);
-    if (err == 0) {
-        noff_ensure_guest_stub("/usr/local/bin/apple-weather");
-        NSLog(@"NativeOffloads: apple-weather handler registered");
-    } else {
-        NSLog(@"NativeOffloads: failed to register apple-weather handler (err=%d)", err);
-    }
+    native_offload_add_handler("apple-weather", weather_handler); // nanoMuse: there is no guest to tell
 }

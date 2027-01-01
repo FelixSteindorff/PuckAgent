@@ -76,7 +76,7 @@ struct AskMinisIntent: AppIntent {
         let sid = vm.sessionId ?? session?.id ?? ""
         logger.info("AskMinis send sid=\(sid.prefix(8)) new=\(session == nil)")
 
-        // Route the (now-open) app to this session. Same event ContentView and
+        // Route the (now-open) app to this session. Same event NanoMuseHomeView and
         // the cold-launch buffer already consume for notification taps / deep
         // links — no new navigation surface.
         if !sid.isEmpty {

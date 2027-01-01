@@ -10,6 +10,24 @@ Runs Puck on one machine: the agent with its web app (`app`) and the relay the p
 
 Puck already runs with a Compose file of your own? [UPGRADE.md](UPGRADE.md) moves it in two steps, with a backup and the way back.
 
+### Ready images
+
+A released version comes with images that GitHub built from it, for x64 and arm64. `install.sh` downloads them instead of building, and says for each service what it does. An image carries the number of the source it was made from, and it is taken only when `image-source.sh` finds the same number for the files in this folder. The name alone is never enough.
+
+Built on your machine as before, with the reason in the output:
+
+- something in the files of that service was changed or added, or the checkout is between two versions, as test builds are
+- the registry, `ghcr.io`, does not answer or has no image for this version or processor
+- the password vault, always: Bitwarden's program comes from Bitwarden ([why](../tresor/README.md#bitwardens-program-source-and-licence))
+- the app without its browser (`PUCK_WITH_BROWSER=0`)
+- a `docker-compose.override.yml` of yours names an image or a build, or you ask for it: `sudo PUCK_BUILD=yes bash server/install.sh`
+
+The browser is Google's Chrome, which nobody else may pass on. It is not in the image: your machine fetches it, about 350 MB, and adds it to the app. A Compose file of your own, used without `install.sh`, is not touched by any of this.
+
+Licences and where the source of everything inside is: `docker run --rm --entrypoint cat puck-relay:<tag> /usr/share/doc/puck/SOURCES.md`.
+
+### Going back
+
 The images carry version and build, `puck-app:1.1.0_18` for example. The ones from before stay until you remove them (`docker image rm`), so going back is: put the old tag into `docker-compose.yml`, then `docker compose up -d --no-build`. Newer data may not fit an older version, so keep a backup.
 
 ## Commands have a user of their own
@@ -55,7 +73,7 @@ Without a domain the connection is plain HTTP. Use that in your own network or o
 
 ## Dependencies
 
-Docker with the compose plugin (installed when missing), a language model with an OpenAI-compatible address, and internet access while building.
+Docker with the compose plugin (installed when missing), a language model with an OpenAI-compatible address, and internet access while installing and updating.
 
 ## Settings
 
@@ -103,8 +121,11 @@ With the password vault: leave out the volume `puck_tresor-data`. Together with 
 
 2026-12-29 on Debian 13 and Ubuntu 26.04: first installation, web app, signing in a second device, chat through the relay, refusal of an unknown address; on Debian also a second run and a restart of the machine. 2026-12-30 on Fedora 45 with SELinux, in a throwaway folder: all three services start, commands run apart, going back and forward again. There also: commands kept out of the home network, over IPv4, IPv6 and names (`tests/image_apart_check.sh`), and the app and the relay started from this folder's Compose file with it on and off. Not tested yet: a domain with HTTPS, mail for the codes, Podman or Docker without root rights with that rule.
 
+2027-01-01 on a fresh Debian 13 with Docker 26.1, on x64 and, emulated, on arm64: ready images from a registry on the same machine, `ghcr.io` itself not yet. First installation, sign-in, the browser with its window, a second run, changed files, a registry that is away. On x64 also an update from 1.1.0, built there, with calls and the vault, and back to it with answers, keys and data kept.
+
 ## CHANGELOG
 
+- 2027-01-01: Ready images for a released version, `image-source.sh`. `PUCK_WITH_BROWSER` is kept on an update.
 - 2026-12-31: Calls, `measure-calls.sh`.
 - 2026-12-30: Commands stay out of the home network in new installations.
 - 2026-12-30: `UPGRADE.md` for installations with a Compose file of their own.

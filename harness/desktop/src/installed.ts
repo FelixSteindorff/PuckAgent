@@ -1,6 +1,6 @@
 /**
  * The Puck that is installed against the one that runs. On Linux an update never stops the running
- * app: a package replaces its files, `release/linux-app.sh` puts the new build into a folder of its
+ * app: a package replaces its files, `release/linux-preview.sh` puts the new build into a folder of its
  * own and turns the `current` link to it. The app stays in the tray, so without this somebody works
  * for days with the old one and believes it is the new one.
  */
@@ -61,7 +61,7 @@ export function otherInstalled(running: Release, execPath: string): Installed | 
   const exec = join(target, basename(execPath));
   const found = readRelease(join(target, "resources"));
   if (found) return releaseId(found) === releaseId(running) ? undefined : { ...found, exec };
-  // an older one chosen with `linux-app.sh --use`: its folder has the number
+  // one from before 1.1.0 has no version.json: its folder has the number
   const named = /^\d+\.\d+\.\d+/.exec(basename(target));
   return target !== dir && named ? { version: named[0], exec } : undefined;
 }

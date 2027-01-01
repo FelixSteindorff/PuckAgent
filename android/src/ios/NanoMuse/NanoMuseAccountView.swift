@@ -233,7 +233,7 @@ struct NanoMuseAccountSections: View {
             ForEach(events.prefix(40)) { e in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(e.kind.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: ".", with: " "))
+                        Text(Self.words(e.kind))
                         if !e.detail.isEmpty {
                             Text(e.detail).font(.caption).foregroundStyle(.secondary)
                         }
@@ -245,6 +245,32 @@ struct NanoMuseAccountSections: View {
             }
         } header: {
             Text(AppLocalized("Account activity"))
+        }
+    }
+
+    /// An event in words; one this app does not know keeps the server's own.
+    nonisolated static func words(_ kind: String) -> String {
+        switch kind {
+        case "account.created": return AppLocalized("Account created")
+        case "sign_in.failed": return AppLocalized("A sign-in attempt failed")
+        case "sign_out": return AppLocalized("Signed out")
+        case "sign_out.all": return AppLocalized("Signed out everywhere")
+        case "password.set": return AppLocalized("Password set")
+        case "password.changed": return AppLocalized("Password changed")
+        case "password.cleared": return AppLocalized("Password removed")
+        case "profile.put": return AppLocalized("Agent's name and look saved")
+        case "profile.clear": return AppLocalized("Agent's name and look cleared")
+        case "sync.deleted": return AppLocalized("Synced chats deleted")
+        case "upstream.error": return AppLocalized("The model provider returned an error")
+        case "budget.refused": return AppLocalized("A request was refused: the usage limit is reached")
+        case "pool.set", "credit.granted", "grant.tokens": return AppLocalized("Usage limit changed")
+        case _ where kind.hasPrefix("sign_in."): return AppLocalized("Signed in")
+        case _ where kind.hasPrefix("docs.put"): return AppLocalized("Notes, goals and routines synced")
+        case _ where kind.hasPrefix("docs.delete"): return AppLocalized("Synced notes deleted")
+        case _ where kind.hasPrefix("providers.") || kind.hasPrefix("connectors.") || kind == "profile.connectors":
+            return AppLocalized("Sharing of providers or tool connections changed")
+        case _ where kind.hasPrefix("sync."): return AppLocalized("Chat sync changed")
+        default: return kind.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: ".", with: " ")
         }
     }
 

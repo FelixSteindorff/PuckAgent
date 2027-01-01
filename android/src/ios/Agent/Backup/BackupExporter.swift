@@ -726,8 +726,8 @@ actor BackupExporter {
         // [T-backup-thinking-rules] User-authored thinking rules live in their
         // OWN table (`provider_thinking_rules`), not in `ProviderConfig`, so
         // serializing the config object above misses them entirely. They carry
-        // the user's custom request-body parameters (`extraBodyToggle` and the
-        // rest of ThinkingWireFormat, opaque in `wire_format_json`), so a
+        // the user's custom request-body parameters (opaque
+        // in `wire_format_json`), so a
         // restore used to silently drop exactly the settings the user had gone
         // out of their way to author.
         //
@@ -774,8 +774,7 @@ actor BackupExporter {
     /// [T-backup-thinking-rules] Write every user-authored thinking rule to
     /// `data/thinking_rules.jsonl`. Returns how many were written.
     ///
-    /// Reads the RAW ROWS rather than `loadThinkingRules`, which returns
-    /// decoded `ThinkingRule` values: the point is to carry the stored
+    /// Reads the RAW ROWS: the point is to carry the stored
     /// representation across unchanged — above all `wire_format_json`, whose
     /// whole design is to be an opaque blob so a new wire-format case needs no
     /// migration. Decoding and re-encoding here would put this file in the

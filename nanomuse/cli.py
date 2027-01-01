@@ -1870,9 +1870,9 @@ def watch_stdio() -> None:
 
 @app.command()
 def mcp(config: ConfigOpt = None) -> None:
-    """Serve this computer's screen and hands over MCP on stdio (for the desktop app).
+    """Serve this computer's screen and hands over MCP on stdio (for another host).
 
-    Another host, such as Puck on DeepSeek Harness (docs/harness.md), connects here. The connectors config.toml turns on (mailbox, calendar, contacts) are served too. Nothing is printed on stdout but the protocol; the hands, gui and connectors sections of the config are read when it exists."""
+    A host that is not our runtime, DeepSeek Harness for example, connects here. The connectors config.toml turns on (mailbox, calendar, contacts) are served too. Nothing is printed on stdout but the protocol; the hands, gui and connectors sections of the config are read when it exists."""
     import sys
 
     from nanomuse.bridge.mcp_server import connector_tools, hands_tools, serve

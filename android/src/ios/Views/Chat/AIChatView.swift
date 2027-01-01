@@ -72,96 +72,15 @@ enum ChatColors {
     static let secondaryBg = Color(UIColor.secondarySystemBackground)
     static let inputIconBg = Color(UIColor.secondarySystemBackground)
     static let inputIconBorder = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.35, alpha: 1) : UIColor(white: 0, alpha: 0) })
-    static let inputBg = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.12, alpha: 1) : .white })
     static let inputBorder = Color(UIColor.separator)
     static let primaryText = Color(UIColor.label)
     static let secondaryText = Color(UIColor.secondaryLabel)
     static let tertiaryText = Color(UIColor.tertiaryLabel)
-    static let userBubble = Color(UIColor.tertiarySystemFill)
     static let toolBg = Color(UIColor.tertiarySystemGroupedBackground)
     static let toolBorder = Color(UIColor.separator).opacity(0.5)
     static let accent = Color(UIColor.label)
     static let sendButton = Color(UIColor.label)
     static let sendButtonDisabled = Color(UIColor.quaternaryLabel)
-}
-
-// MARK: - System Resource Monitor
-
-class SystemResourceMonitor: ObservableObject {
-    @Published var cpuUsage: Double = 0     // 0-100
-    @Published var memUsed: UInt64 = 0      // bytes
-    @Published var memTotal: UInt64 = 0     // bytes
-    private var timer: Timer?
-    private var prevCPUTicks: (user: UInt32, system: UInt32, idle: UInt32, nice: UInt32)?
-
-    func start() {
-        sampleCPU() // prime the previous ticks
-        updateMemory()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.sampleCPU()
-                self?.updateMemory()
-            }
-        }
-    }
-
-    func stop() {
-        timer?.invalidate()
-        timer = nil
-    }
-
-    private func sampleCPU() {
-        var loadInfo = host_cpu_load_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let result = withUnsafeMutablePointer(to: &loadInfo) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
-                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, intPtr, &count)
-            }
-        }
-        guard result == KERN_SUCCESS else { return }
-
-        let cur = (user: loadInfo.cpu_ticks.0, system: loadInfo.cpu_ticks.1, idle: loadInfo.cpu_ticks.2, nice: loadInfo.cpu_ticks.3)
-        if let prev = prevCPUTicks {
-            let userD = Double(cur.user &- prev.user)
-            let sysD = Double(cur.system &- prev.system)
-            let idleD = Double(cur.idle &- prev.idle)
-            let niceD = Double(cur.nice &- prev.nice)
-            let total = userD + sysD + idleD + niceD
-            if total > 0 {
-                cpuUsage = ((userD + sysD + niceD) / total) * 100
-            }
-        }
-        prevCPUTicks = cur
-    }
-
-    private func updateMemory() {
-        // App memory: internal + compressed (excludes external mappings like mmap/IOKit)
-        // This matches Xcode's Memory Gauge more closely than phys_footprint
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &count)
-            }
-        }
-        if result == KERN_SUCCESS {
-            memUsed = UInt64(info.internal) + UInt64(info.compressed)
-        }
-        memTotal = ProcessInfo.processInfo.physicalMemory
-    }
-
-    var formattedCPU: String {
-        String(format: "CPU %2.0f%%", cpuUsage)
-    }
-
-    func formattedMem(compact: Bool = false) -> String {
-        let usedGB = Double(memUsed) / 1_073_741_824
-        if compact {
-            return String(format: "MEM %.1fG", usedGB)
-        }
-        let totalGB = Double(memTotal) / 1_073_741_824
-        return String(format: "MEM %.1f/%.1f GB", usedGB, totalGB)
-    }
 }
 
 // MARK: - Main View
@@ -170,10 +89,7 @@ struct AIChatView: View {
     var sessionId: String? = nil
     /// The draft ID from the parent (e.g. "__new__<UUID>") for notification correlation.
     var draftId: String? = nil
-    /// If non-nil, this is a read-only view of a remote device's session.
-    var remoteDeviceId: String? = nil
     /// Model group to bind when creating a new session (from long-press FAB).
-    var initialGroupId: String? = nil
     @EnvironmentObject var shareCoordinator: ShareCoordinator
     @StateObject private var cached: CachedViewModel
 
@@ -184,7 +100,6 @@ struct AIChatView: View {
     private var vm: AIChatViewModel { cached.vm }
 
     /// Whether this view is in read-only mode (remote session).
-    private var isReadOnly: Bool { remoteDeviceId != nil }
 
     /// Binding to vm.inputText, routed through the stable @StateObject.
     private var inputTextBinding: Binding<String> {
@@ -194,11 +109,9 @@ struct AIChatView: View {
         )
     }
 
-    init(sessionId: String? = nil, draftId: String? = nil, remoteDeviceId: String? = nil, initialGroupId: String? = nil) {
+    init(sessionId: String? = nil, draftId: String? = nil) {
         self.sessionId = sessionId
         self.draftId = draftId
-        self.remoteDeviceId = remoteDeviceId
-        self.initialGroupId = initialGroupId
         // [T-ios-aichatview-eager-cachedvm] Build the CachedViewModel INSIDE the
         // StateObject autoclosure so SwiftUI only constructs it the first time
         // this view's StateObject is created — NOT on every struct re-init.
@@ -218,8 +131,6 @@ struct AIChatView: View {
         _cached = StateObject(wrappedValue: CachedViewModel(sessionId: sessionId))
         AIChatViewModel.onAppearTimestamp = CFAbsoluteTimeGetCurrent()
     }
-    @StateObject private var oauth = ClaudeOAuthManager.shared
-    @StateObject private var geminiOAuth = GeminiOAuthManager.shared
     // Face ID lock state moved into `SessionLockGateOverlay` (separate
     // struct) — keeping the @State / @ObservedObject here pushed the
     // body's generic-type depth past iOS 26's runtime metadata budget
@@ -227,9 +138,7 @@ struct AIChatView: View {
     // `__swift_instantiateConcreteTypeFromMangledNameV2`.
     @StateObject private var speechManager = SpeechRecognitionManager.shared
     @ObservedObject private var mentionIndex = FileMentionIndex.shared
-    @ObservedObject private var configStore = ProviderConfigStore.shared
     @ObservedObject private var fontSettings = FontSettings.shared
-    @ObservedObject private var deepLink = DeepLinkCoordinator.shared
     @Environment(\.dismiss) private var dismiss
     @State private var inputFocused: Bool = false
     @State private var inputHasSelection: Bool = false
@@ -323,16 +232,7 @@ struct AIChatView: View {
     // [T-browser-download-ux-v2] Downloads panel + "Show in Files" locate target.
     @State private var showDownloadsPanel = false
     @State private var locateDownloadTarget: DownloadLocateTarget?
-    /// Total session count snapshot (persisted in DB) — used to decide
-    /// whether to show the New-Chat onboarding directory grid. Only the
-    /// "first-time, no sessions yet" case shows it; returning users with
-    /// any prior chat skip the grid even when starting a new draft.
-    /// Populated lazily on first appearance.
-    @State private var totalSessionCount: Int? = nil
     @State private var showBrowserSheet = false
-    @ObservedObject private var nmBrowserHandOver = NanoMuseBrowserHandOver.shared
-    @State private var showTerminal = false
-    @State private var terminalInitCommand: String?
     @State private var showAttachmentMenu = false
     @State private var isDropTargeted = false
     @State private var showCamera = false
@@ -345,7 +245,6 @@ struct AIChatView: View {
     /// menu while the current session is still streaming: stopping the task is
     /// destructive enough to warrant an explicit confirm.
     @State private var showNewChatStopConfirm = false
-    @State private var showForcePullConfirm = false
     // [inline-voice] Inline voice input mode: the composer's text area becomes a
     // VAD waveform + live transcript when active. Backed by a shared in-memory
     // preference so the voice/text choice carries across sessions (reset on cold
@@ -359,11 +258,6 @@ struct AIChatView: View {
     /// Global read-replies state — observed so the voice-mode "Read replies" toggle
     /// reflects enabled/muted in lockstep with the global voice-output capsule.
     @ObservedObject private var voiceOutput = VoiceOutputState.shared
-    @AppStorage("cloudSync.v2.enabled") private var iCloudSyncEnabled: Bool = false
-    /// [T-codex-fast-mode] Codex Fast Mode toggle ("..." menu, OpenAI OAuth
-    /// only). Same key OpenAIProvider reads at request-build time; @AppStorage
-    /// so the toolbar (menu checkmark + nav bolt badge) re-renders on flip.
-    @AppStorage(OpenAIProvider.fastModeDefaultsKey) private var codexFastModeEnabled: Bool = false
     // Observe the in-app language so the view's body re-runs the moment
     // the user switches it. Without this, parts of the chat surface that
     // hold UIKit-bridged strings (PastableTextView placeholder, etc.)
@@ -373,17 +267,9 @@ struct AIChatView: View {
     // already syncs the placeholder UILabel via its viewWithTag(999) path.
     @AppStorage("appLanguage") private var observedAppLanguage: String = ""
     @AppStorage(NanoMuseVoicePrefs.showVoiceInputKey) private var nmShowVoiceInput: Bool = NanoMuseVoicePrefs.defaultShowVoiceInput // nanoMuse:
-    @State private var isForcePulling = false
-    @State private var forcePullToast: String?
     /// True while unsent share-extension content is in the input bar.
     @State private var hasInjectedShareContent = false
-    @State private var showModelPicker = false
-    @State private var showThinkingLevelSheet = false
-    @State private var showSessionSkills = false
-    @State private var showSessionMCPs = false
     @State private var showSessionMemory = false
-    @State private var showEnhancedCacheAlert = false
-    @State private var showTokenUsage = false
     @State private var providerFileShared = false // nanoMuse: a shared provider file is not taken over
     @State private var screenshotPreview: ChatScreenshotPreview?
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
@@ -445,13 +331,11 @@ struct AIChatView: View {
     /// 4-guard expression independently).
     @ObservedObject private var lockStore = SessionLockStore.shared
     /// Opacity for the fallback capsule highlight (animated 3× pulse on model switch).
-    @State private var fallbackPulseOpacity: Double = 0
 
     /// Snapshot of the current session's title + category, refreshed when the
     /// session updates (e.g. auto-generated title arrives). Nil until first load.
     @State private var titlePillSession: ChatSession?
-    /// Session being edited via the title-pill tap. Drives the SessionEditSheet.
-    @State private var titlePillEditSession: ChatSession?
+    @StateObject private var nmRename = NanoMuseRenamePrompt() // nanoMuse: a tap on the title renames the chat
     /// Default chat title for sessions without a generated title. Sourced
     /// from SOUL.md (`name`), falls back to "nanoMuse". Refreshed on .soulMdChanged.
     @State private var soulName: String = SoulStore.cachedMetadata.name.isEmpty
@@ -459,8 +343,8 @@ struct AIChatView: View {
 
     /// True when any sheet or fullScreenCover is presented (suppress auto-focus to avoid keyboard bugs).
     private var hasOverlayPresented: Bool {
-        showFileBrowser || showBrowserSheet || showTerminal || showCamera
-            || showPhotoPicker || showDocumentPicker || showModelPicker
+        showFileBrowser || showBrowserSheet || showCamera
+            || showPhotoPicker || showDocumentPicker
     }
 
     /// Tracks whether this ChatView is the currently visible screen.
@@ -497,24 +381,6 @@ struct AIChatView: View {
                     // Error banner
                     if let error = vm.errorMessage {
                         errorBanner(error)
-                    }
-                    // Transient notice (e.g. request-level image budget
-                    // elision). Auto-dismisses after ~4s.
-                    if let notice = vm.transientNotice {
-                        Text(notice)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.black.opacity(0.75))
-                            .onAppear {
-                                let captured = notice
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-                                    if vm.transientNotice == captured {
-                                        vm.transientNotice = nil
-                                    }
-                                }
-                            }
                     }
                 }
                 // nanoMuse: upstream's `.overlay(alignment: .bottom) { ZStack … }` is one link of the chain,
@@ -644,7 +510,6 @@ struct AIChatView: View {
                 }
 
             // Full-screen kernel boot overlay
-            kernelBootOverlay
         }
         .background(ChatColors.background)
         .onDrop(of: [.image, .movie, .fileURL, .data], isTargeted: $isDropTargeted) { providers in
@@ -663,7 +528,7 @@ struct AIChatView: View {
         .environment(\.chatSessionId, vm.sessionId)
         // nanoMuse: the Muse header's ••• menu, the composer's expectation around a turn and the C9
         // presence line, as one link (NanoMuseChatHooks) — four links here overflowed the stack in 0.1.38
-        .modifier(NanoMuseChatHooks(vm: vm, processing: vm.isProcessing, composer: nmComposer, readOnly: isReadOnly, perform: { nmPerform($0) }, voice: voiceVM, enterVoice: { nmEnterVoice() })) // nanoMuse:
+        .modifier(NanoMuseChatHooks(vm: vm, processing: vm.isProcessing, composer: nmComposer, perform: { nmPerform($0) }, voice: voiceVM, enterVoice: { nmEnterVoice() })) // nanoMuse:
         .modifier(NavBarStyleModifier(topSafeAreaInset: $topSafeAreaInset, scrolledUp: !vm.messages.isEmpty && !vm.isNearBottom)) // nanoMuse: the side chat's scrim follows the list
         .navigationBarTitleDisplayMode(.inline)
         // [T-ios-navbar-toolbar-host] The ENTIRE toolbar now lives inside an
@@ -693,37 +558,8 @@ struct AIChatView: View {
             })
             .equatable()
         )
-        .sheet(item: $titlePillEditSession) { session in
-            SessionEditSheet(session: session) { newTitle, newCategory in
-                Task {
-                    await ChatStore.shared.updateSessionTitle(session.id, title: newTitle, category: newCategory)
-                    refreshTitlePillSession()
-                }
-                titlePillEditSession = nil
-            }
-        }
-        .alert(AppLocalized("Force Pull Messages"), isPresented: $showForcePullConfirm) {
-            Button(AppLocalized("Pull from iCloud"), role: .destructive) {
-                runForcePull()
-            }
-            Button(AppLocalized("Cancel"), role: .cancel) {}
-        } message: {
-            Text(AppLocalized("This will delete all local messages for this chat and re-download them from iCloud. Local changes that haven't synced yet will be lost. Continue?"))
-        }
+        .nmRenameAlert(nmRename) // nanoMuse:
         .modifier(NanoMuseProviderFileNotice(shown: $providerFileShared)) // nanoMuse: instead of upstream's import
-        .overlay(alignment: .top) {
-            if let msg = forcePullToast {
-                Text(msg)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(Color.accentColor, in: Capsule())
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(response: 0.3), value: forcePullToast)
         // [T-browser-download-ux-v2] Downloads panel opened from the floating
         // download button (mounted next to the scroll buttons, see
         // downloadFloatingButton). Completed rows jump to the file browser
@@ -744,50 +580,6 @@ struct AIChatView: View {
                     )
                 }
             }
-        }
-        .alert("Enhanced Cache", isPresented: $showEnhancedCacheAlert) {
-            Button("Enable") {
-                UserDefaults.standard.set(true, forKey: "enhancedCacheConfirmed")
-                cached.vm.enhancedCacheEnabled = true
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Enhanced cache extends the cache TTL from 5 minutes to 1 hour. Cache writes cost more (2x vs 1.25x base price), but cache reads remain cheap (0.1x). Recommended for long coding sessions where request gaps may exceed 5 minutes.")
-        }
-        .alert(AppLocalized("Context Near Capacity"), isPresented: Binding(get: { vm.showCompactBeforeSendPrompt }, set: { vm.showCompactBeforeSendPrompt = $0 })) {
-            Button(AppLocalized("Compact & Send")) {
-                vm.compactAndSend()
-            }
-            // [T-chat-auto-compact-opt-in] One-tap opt-in: compact now AND
-            // remember (globally, UserDefaults "autoCompactOnThreshold") to
-            // auto-compact without prompting whenever the threshold fires in
-            // future conversations.
-            Button(AppLocalized("Compact & Enable Auto-Compact")) {
-                vm.autoCompactEnabled = true
-                vm.compactAndSend()
-            }
-            Button(AppLocalized("Cancel"), role: .cancel) {
-                vm.cancelCompactBeforeSend()
-            }
-        } message: {
-            Text(AppLocalized("Conversation context is nearly full. Compact the history to free up space before sending. Enabling auto-compact will do this automatically from now on."))
-        }
-        .alert(AppLocalized("Context Full"), isPresented: Binding(get: { vm.showContextExhaustedPrompt }, set: { vm.showContextExhaustedPrompt = $0 })) {
-            Button(AppLocalized("New Session")) {
-                vm.showContextExhaustedPrompt = false
-                vm.cancelCompactBeforeSend()
-                NotificationCenter.default.post(name: .newChatRequested, object: nil)
-            }
-            Button(AppLocalized("Clear Chat"), role: .destructive) {
-                vm.showContextExhaustedPrompt = false
-                vm.cancelCompactBeforeSend()
-                vm.clearChat()
-            }
-            Button(AppLocalized("Cancel"), role: .cancel) {
-                vm.cancelCompactBeforeSend()
-            }
-        } message: {
-            Text(AppLocalized("The conversation context has reached its limit. Start a new session or clear the chat to continue."))
         }
         // [T-new-chat-menu-entry] Streaming guard for the "…" menu's New Chat:
         // confirm → stop the running task, then create; cancel → stay put.
@@ -873,7 +665,7 @@ struct AIChatView: View {
             MinisShareSheet(url: fileURL)
         }
         .sheet(item: $safariURL) { url in
-            MinisLinkPreviewView(url: url, browserPool: vm.browserTabPool, onExpand: { _ in
+            MinisLinkPreviewView(url: url, onExpand: { _ in
                 fullBrowserIsLocal = false
                 let targetURL = url
                 safariURL = nil
@@ -882,34 +674,11 @@ struct AIChatView: View {
                 }
             })
         }
-        // Auto-present the in-app preview when a shell tool's stdout emits
-        // an OSC MinisOpenURL marker (via /usr/local/bin/minis-open).
-        //
-        // Dispatch by scheme:
-        //  - http/https/about: in-chat WKWebView preview. ToolLiveSheet
-        //    observes the same broker and takes priority for web URLs when
-        //    it is on top (broker.toolSheetVisible).
-        //  - minis://...: chat-resource file preview (image/markdown/html/
-        //    pdf/...). Routed through handleMinisURLTap which already
-        //    picks the right sheet by extension. Always dispatched here
-        //    because ToolLiveSheet cannot host fullscreen file previews.
-        //
+        // nanoMuse: opens what PuckLinks offers in the chat.
         // `.dropFirst()` skips the current value that `@Published` delivers
-        // to new subscribers on first attach — without it, a chat view
-        // created after a previous OSC capture would re-present a stale URL.
+        // to new subscribers on first attach.
         .onReceive(MinisOpenURLBroker.shared.$pendingURL.dropFirst().compactMap { $0 }) { url in
-            if MinisOpenURLBroker.isWebScheme(url.scheme) {
-                // Skip when a topmost host wants to present the web preview
-                // itself: ToolLiveSheet (`toolSheetVisible`) or the
-                // full-screen iSH terminal (`terminalVisible`). Otherwise
-                // our sheet fights their presentation and the terminal's
-                // fullScreenCover gets dismissed mid-animation.
-                guard !MinisOpenURLBroker.shared.toolSheetVisible,
-                      !MinisOpenURLBroker.shared.terminalVisible else { return }
-                withAnimation { safariURL = url }
-            } else {
-                _ = handleMinisURLTap(url)
-            }
+            _ = handleMinisURLTap(url)
             MinisOpenURLBroker.shared.consume()
         }
         .sheet(item: $previewHTMLFile) { fileURL in
@@ -937,36 +706,14 @@ struct AIChatView: View {
         }
         .sheet(isPresented: $showFileBrowser) {
             NavigationStack {
-                let base = RootfsManager.shared.dataPath
-                FileBrowserView(rootPath: base, initialPath: base.appendingPathComponent("var/minis"), rootLabel: "/")
+                FileBrowserView(rootPath: PuckPhonePaths.minis, rootLabel: "/var/minis") // nanoMuse: no Linux around it any more
             }
         }
         .sheet(isPresented: $showBrowserSheet) {
-            BrowserSheetView(pool: vm.browserTabPool, isAgentBusy: vm.browserTabPool.isAgentBrowsing, onTakeover: {
-                vm.browserTakeoverActive = true
-            })
-        }
-        .sheet(isPresented: $showModelPicker) { NavigationStack { NanoMuseModelsView() } } // nanoMuse: the models are the server's
-        .sheet(isPresented: $showTokenUsage) {
-            TokenUsageSheet(vm: cached.vm)
-                .presentationDetents([.fraction(0.8), .large])
+            BrowserSheetView(pool: vm.browserTabPool)
         }
         .sheet(item: $screenshotPreview) { preview in
             ChatScreenshotPreviewSheet(image: preview.image)
-        }
-        .sheet(isPresented: $showSessionSkills) {
-            // Pass the real id (nil for a draft) plus an ensure-session closure
-            // so a pre-first-message toggle binds its override to the session
-            // the chat will actually persist under, instead of the "" phantom
-            // key (T-ios-session-skill-override-init-timing).
-            SessionSkillsView(sessionId: vm.sessionId) {
-                await vm.ensureSessionReturningId()
-            }
-        }
-        .sheet(isPresented: $showSessionMCPs) {
-            SessionMCPsView(sessionId: vm.sessionId) {
-                await vm.ensureSessionReturningId()
-            }
         }
         .sheet(isPresented: $showSessionMemory) {
             SessionMemoryView(vm: cached.vm)
@@ -1025,21 +772,6 @@ struct AIChatView: View {
                         userInfo: ["targetId": targetId]
                     )
                 }
-            }
-        }
-        .fullScreenCover(isPresented: $showTerminal) {
-            terminalInitCommand = nil
-        } content: {
-            NavigationStack {
-                ISHTerminalView(sessionId: vm.sessionId, showCloseButton: true, initCommand: terminalInitCommand)
-                    .onAppear {
-                        if let sid = vm.sessionId {
-                            minisLogger.info("🔍MOUNT Terminal onAppear — re-mounting minis for session \(sid)")
-                            vm.mountMinis(for: sid)
-                        } else {
-                            minisLogger.info("🔍MOUNT Terminal onAppear — no sessionId, skipping mount")
-                        }
-                    }
             }
         }
         .fullScreenCover(isPresented: $showCamera, onDismiss: {
@@ -1165,28 +897,10 @@ struct AIChatView: View {
             inputBarHeightDebounce = nil
             AppLogger(category: "InputBarLayout").info("inputBarHeight re-arm seed on appear (was \(inputBarHeight))")
             nmComposer.visible = true // nanoMuse: the composer watch only acts while the chat is on screen
-            if !isReadOnly { nmComposer.expect("the chat appeared") } // nanoMuse: a composer must report a height within a second, or the column is rebuilt
+            nmComposer.expect("the chat appeared") // nanoMuse: a composer must report a height within a second, or the column is rebuilt
             vm.sessionId = sessionId
             vm.draftId = draftId
-            vm.remoteDeviceId = remoteDeviceId
-            vm.initialGroupId = initialGroupId
-            // Snapshot total session count once so the New-Chat onboarding
-            // grid only appears for first-time users (no prior sessions).
-            // [T-ios-session-coldload-listsessions-block] Use the bare
-            // COUNT(*) query, NOT listSessions().count — the latter ran 4
-            // un-indexable parts_json LIKE subqueries per session (~0.5s cold
-            // on a 100k-message DB) and, on the serialized ChatStore actor,
-            // head-of-line-blocked the loadSession() dispatched below, which
-            // was the reported ~3s cold-open stall. The comment used to claim
-            // "single SQLite COUNT" — now the code actually does one.
-            if totalSessionCount == nil {
-                Task.detached(priority: .utility) {
-                    let count = await ChatStore.shared.sessionCount()
-                    await MainActor.run { totalSessionCount = count }
-                }
-            }
             if let sessionId { AIChatViewModel.activeSessionId = sessionId }
-            if !NanoMuseServerChat.thinks { vm.ensureKernelBooted() } // nanoMuse: a chat needs no Linux; the terminal starts it
             if let sessionId {
                 if cached.isNew || (vm.messages.isEmpty && !vm.isLoadingSession) {
                     // Load session if: (a) VM is freshly created, or (b) cache hit but messages
@@ -1234,7 +948,7 @@ struct AIChatView: View {
                     // re-renders on diff. Skip when isProcessing — the
                     // active stream owns messages right now and a reload
                     // would clobber the in-flight assistant turn.
-                    if !vm.isProcessing && !vm.isCompacting {
+                    if !vm.isProcessing {
                         Task { @MainActor in await vm.reloadMessagesFromDB(reason: "AIChatView.onAppear-reuse") }
                     }
                     vm.consumeDeferredSnapshotIfNeeded()
@@ -1469,23 +1183,6 @@ struct AIChatView: View {
                 speechManager.stopRecording()
             }
         }
-        .onChange(of: deepLink.showTerminal) { show in
-            if show {
-                terminalInitCommand = deepLink.terminalInitCommand
-                showTerminal = true
-                deepLink.showTerminal = false
-                deepLink.terminalInitCommand = nil
-            }
-        }
-        .nmOnChange(of: nmBrowserHandOver.pending) { pending in
-            guard let pending, pending.sessionKey == vm.nmSessionKey else { return }
-            nmPresentBrowserForHandOver()
-        }
-        .onAppear {
-            if let pending = nmBrowserHandOver.pending, pending.sessionKey == vm.nmSessionKey {
-                nmPresentBrowserForHandOver()
-            }
-        }
         // [T-ios-voiceover-announce] Announce the end of a turn to VoiceOver.
         // Deliberately a SEPARATE observer from the auto-focus handler below:
         // that one returns early when the auto-focus setting is off, and a
@@ -1538,7 +1235,7 @@ struct AIChatView: View {
                 } else {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                         guard !hasOverlayPresented, isChatViewVisible else { return }
-                        guard !vm.isProcessing, vm.promptQueue.isEmpty else { return }
+                        guard !vm.isProcessing else { return }
                         // Re-check: a retry started during the 1.5s window would
                         // otherwise be focused by this older timer.
                         guard !vm.turnStartedByRetry else { return }
@@ -1787,23 +1484,12 @@ struct AIChatView: View {
         ChatTrailingMenuButton(
             messagesEmpty: vm.messages.isEmpty,
             hasSession: vm.sessionId != nil,
-            isForcePulling: isForcePulling,
-            iCloudSyncEnabled: iCloudSyncEnabled,
             memoryEnabled: vm.memoryEnabled,
             speakEnabled: cached.vm.speakEnabled,
-            showEnhancedCacheToggle: cached.vm.showEnhancedCacheToggle,
-            enhancedCacheEnabled: cached.vm.enhancedCacheEnabled,
-            showFastModeToggle: activeModelSupportsFastMode,
-            fastModeEnabled: codexFastModeEnabled,
             onNewChat: { requestNewChatFromMenu() },
             onClearChat: { showClearChatConfirm = true },
-            onForceSync: { runForceSync() },
-            onForcePull: { showForcePullConfirm = true },
-            onOpenTerminal: { showTerminal = true },
             onOpenBrowser: { showBrowserSheet = true },
             onBrowseFiles: { showFileBrowser = true },
-            onSkills: { showSessionSkills = true },
-            onMCPs: { showSessionMCPs = true },
             onMemories: { showSessionMemory = true },
             setSpeakEnabled: { enabled in
                 cached.vm.speakEnabled = enabled
@@ -1816,35 +1502,9 @@ struct AIChatView: View {
                     cached.vm.stopSpeech()
                 }
             },
-            setEnhancedCache: { newValue in
-                if newValue && !UserDefaults.standard.bool(forKey: "enhancedCacheConfirmed") {
-                    showEnhancedCacheAlert = true
-                } else {
-                    cached.vm.enhancedCacheEnabled = newValue
-                }
-            },
-            // [T-codex-fast-mode] Persisted via @AppStorage; OpenAIProvider
-            // reads the same key at request-build time, so the flip applies
-            // to the very next Codex request.
-            setFastMode: { enabled in codexFastModeEnabled = enabled },
-            onTokenUsage: { showTokenUsage = true },
-            // LastAPIRequestBody + copySessionDataToClipboard are DEBUG-only (the
-            // menu buttons that invoke these closures are #if DEBUG too); guard the
-            // bodies so Release/archive builds — where those symbols are compiled
-            // out — still link. Release keeps the closures as no-ops.
-            onCopyRequests: {
-                #if DEBUG
-                let requests = LastAPIRequestBody.shared.getAll()
-                if requests.isEmpty {
-                    UIPasteboard.general.string = "(no requests captured)"
-                } else {
-                    let all = requests.enumerated().map { idx, req in
-                        req.formatted(index: idx + 1)
-                    }.joined(separator: "\n\n")
-                    UIPasteboard.general.string = all
-                }
-                #endif
-            },
+            // copySessionDataToClipboard is DEBUG-only (the menu button that
+            // invokes this closure is #if DEBUG too); guard the body so
+            // Release/archive builds still link. Release keeps a no-op.
             onCopySessionData: {
                 #if DEBUG
                 copySessionDataToClipboard()
@@ -1858,20 +1518,16 @@ struct AIChatView: View {
         switch action { // nanoMuse:
         case .newChat: requestNewChatFromMenu() // nanoMuse:
         case .clearChat: showClearChatConfirm = true // nanoMuse:
-        case .terminal: vm.ensureKernelBooted(); showTerminal = true // nanoMuse: the Linux system starts here, not with the chat
-        case .browser: nmPresentBrowserForHandOver() // nanoMuse:
+        case .browser: nmPresentBrowser() // nanoMuse:
         case .files: showFileBrowser = true // nanoMuse:
         } // nanoMuse:
     } // nanoMuse:
 
-    private func nmPresentBrowserForHandOver() { // nanoMuse: auto-present browser even if another sheet was open
+    private func nmPresentBrowser() { // nanoMuse: also when another sheet is open
         guard !showBrowserSheet else { return }
-        let hadCompetingSheet = showFileBrowser || showTerminal || showModelPicker || showTokenUsage || showMoveToSheet
+        let hadCompetingSheet = showFileBrowser || showMoveToSheet
         if hadCompetingSheet {
             showFileBrowser = false
-            showTerminal = false
-            showModelPicker = false
-            showTokenUsage = false
             showMoveToSheet = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                 showBrowserSheet = true
@@ -1894,58 +1550,6 @@ struct AIChatView: View {
             showNewChatStopConfirm = true
         } else {
             NotificationCenter.default.post(name: .newChatRequested, object: "menu") // nanoMuse: offer the destination picker
-        }
-    }
-
-    // MARK: - Force Sync / Pull
-
-    private func runForceSync() {
-        guard let sid = vm.sessionId, !isForcePulling else { return }
-        isForcePulling = true
-        forcePullToast = AppLocalized("Marking for upload…")
-        Task {
-            let n = await ChatStore.shared.forceSyncSession(sid)
-            if #available(iOS 17.0, *) {
-                await MainActor.run { SyncCore.shared.scheduleSend(delay: 0.5) }
-            }
-            await MainActor.run {
-                isForcePulling = false
-                forcePullToast = AppLocalized("Marked \(n) records for sync. iCloud is uploading now.")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-                    forcePullToast = nil
-                }
-            }
-        }
-    }
-
-    private func runForcePull() {
-        guard let sid = vm.sessionId, !isForcePulling else { return }
-        isForcePulling = true
-        forcePullToast = AppLocalized("Pulling from iCloud…")
-        Task {
-            let outcome = await ChatStore.shared.forcePullSession(sessionId: sid)
-            // Inbound hydration runs asynchronously after applyPortables
-            // hands batches off to MainActor.processInbound, so wait a
-            // beat before reloading. Two reloads cover the case where
-            // the first one lands mid-batch.
-            try? await Task.sleep(nanoseconds: 800_000_000)
-            await vm.reloadMessagesFromDB(reason: "forcePull-tick1")
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            await vm.reloadMessagesFromDB(reason: "forcePull-tick2")
-            await MainActor.run {
-                isForcePulling = false
-                switch outcome {
-                case .applied(let pulled, let deleted):
-                    forcePullToast = AppLocalized("Pulled \(pulled) records · removed \(deleted) local")
-                case .cloudEmpty:
-                    forcePullToast = AppLocalized("iCloud has no records for this chat — local messages preserved")
-                case .failed(let msg):
-                    forcePullToast = AppLocalized("Force Pull failed: \(msg) — local messages preserved")
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-                    forcePullToast = nil
-                }
-            }
         }
     }
 
@@ -2005,33 +1609,9 @@ struct AIChatView: View {
             navTitle: navTitleKey,
             messagesEmpty: vm.messages.isEmpty,
             hasSession: vm.sessionId != nil,
-            isForcePulling: isForcePulling,
-            iCloudSyncEnabled: iCloudSyncEnabled,
             memoryEnabled: vm.memoryEnabled,
-            speakEnabled: cached.vm.speakEnabled,
-            showEnhancedCacheToggle: cached.vm.showEnhancedCacheToggle,
-            enhancedCacheEnabled: cached.vm.enhancedCacheEnabled,
-            showFastModeToggle: activeModelSupportsFastMode,
-            fastModeEnabled: codexFastModeEnabled
+            speakEnabled: cached.vm.speakEnabled
         )
-    }
-
-    /// [T-codex-fast-mode] True when the session's active model can use Fast
-    /// Mode. Broadened per user request from Codex-OAuth-only to: ANY
-    /// Responses-API provider + a gpt-family model. Concretely the request
-    /// must travel the Responses API path — providerType .openAIResponses
-    /// (any credential/base, e.g. sub2api relays, which pass service_tier
-    /// through), or the genuine Codex OAuth route (.openAI + OAuth + no
-    /// custom base) — and the model id must contain "gpt" (mirrors the
-    /// official fast catalog: gpt-5.6-sol/terra/luna, gpt-5.5, gpt-5.4).
-    private var activeModelSupportsFastMode: Bool {
-        let display = SessionModelDisplay(store: configStore, draftGroupId: vm.initialGroupId)
-        guard let (instance, modelId) = display.resolvedInstanceAndModel(for: vm.sessionId) else { return false }
-        guard modelId.lowercased().contains("gpt") else { return false }
-        if instance.providerType == .openAIResponses { return true }
-        return instance.providerType == .openAI
-            && instance.credentialType == .oauth
-            && (instance.customBaseURL?.isEmpty ?? true)
     }
 
     /// [T-ios-navbar-principal-streaming-stability] Snapshot of everything
@@ -2041,48 +1621,25 @@ struct AIChatView: View {
         #if DEBUG
         NavbarEvalStats.toolbarPass += 1
         #endif
-        let display = SessionModelDisplay(store: configStore, draftGroupId: vm.initialGroupId)
-        let resolved = display.resolvedDetail(for: vm.sessionId)
         let sessionTitle: String? = (titlePillSession?.title?.trimmingCharacters(in: .whitespacesAndNewlines))
             .flatMap { $0.isEmpty ? nil : $0 }
         return NavTitleKey(
             sessionTitle: sessionTitle,
             canEditTitle: titlePillSession != nil,
             soulName: soulName,
-            modelName: display.displayName(for: vm.sessionId),
-            isGroupBound: display.isGroupBound(for: vm.sessionId),
-            showFastBolt: codexFastModeEnabled && activeModelSupportsFastMode,
-            resolvedText: resolved.map { "\($0.providerLabel) · \($0.modelName)" },
-            hasBinding: vm.sessionId != nil && configStore.binding(for: vm.sessionId!) != nil,
-            hasProviders: !configStore.instances.isEmpty,
-            showThinkingBadge: !vm.availableThinkingLevels.isEmpty
-                && (vm.currentThinkingLevel.isEnabled || vm.currentModelSupportsReasoning),
-            thinkingLevelName: vm.currentThinkingLevel.displayName,
-            fallbackTrigger: vm.fallbackTrigger,
-            fallbackPulse: fallbackPulseOpacity,
             titleLocked: titleIsVisuallyLocked
         )
     }
 
     private var titleView: some View {
-        let display = SessionModelDisplay(store: configStore, draftGroupId: vm.initialGroupId)
-        let modelName = display.displayName(for: vm.sessionId)
-        let isGroupBound = display.isGroupBound(for: vm.sessionId)
-        let resolved = display.resolvedDetail(for: vm.sessionId)
-        let hasBinding = vm.sessionId != nil && configStore.binding(for: vm.sessionId!) != nil
-        let hasProviders = !configStore.instances.isEmpty
-
-        let isAuthed = hasBinding || hasProviders
-
         let legacyLayout = !ProcessInfo.processInfo.isiOSAppOnMac && {
             if #available(iOS 26, *) { return false }
             return true
         }()
 
         // Use the current session's title in place of the default name
-        // when one exists (auto-generated or user-renamed). Tap opens the
-        // same SessionEditSheet used from the home screen so users can
-        // rename / re-categorize without leaving the chat. Falls back to
+        // when one exists (auto-generated or user-renamed). Tap
+        // renames the chat. Falls back to
         // the SOUL.md `name` (or "nanoMuse") for draft sessions or before a
         // title has been generated.
         let sessionTitle: String? = (titlePillSession?.title?.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -2128,7 +1685,7 @@ struct AIChatView: View {
         // unchanged and the top-clip fix does not regress.
         return VStack(spacing: legacyLayout ? -3 : -2) {
             Button {
-                if let s = titlePillSession { titlePillEditSession = s }
+                if let s = titlePillSession { nmRename.open(s.id) } // nanoMuse:
             } label: {
                 // [T-navbar-title-size 2026-05-18] iOS 18 and below render
                 // the principal toolbar in a tighter band than iOS 26's
@@ -2184,176 +1741,6 @@ struct AIChatView: View {
             .buttonStyle(.plain)
             .disabled(!canEditTitle)
 
-            if NanoMuseShellPrefs.picksModels { // nanoMuse: which model answers is the server's
-            // [T-navbar-group-provider-gap 2026-07-25] Legacy row gap 1 → -1:
-            // on iOS 16-18 the provider·model line (row 2) sat flush against
-            // the navbar band's bottom edge (field screenshot: group name and
-            // row 2 had a visibly larger gap than row 2 had bottom clearance).
-            // Tightening ONLY the group↔provider gap moves row 2 up inside
-            // the band, giving the last line breathing room from the bottom.
-            // -1 still leaves ~2pt visual space (caption2's descender zone +
-            // the 9pt row's cap headroom); the calibrated title↔group overlap
-            // (outer -3) and the group pill's vertical padding are untouched.
-            // iOS 26 keeps spacing 1 — the liquid-glass band has no crowding.
-            VStack(spacing: legacyLayout ? -1 : 1) {
-                HStack(spacing: 4) {
-                    Button {
-                        showModelPicker = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(isAuthed ? Color.green : Color.orange)
-                                .frame(width: 6, height: 6)
-                            if isGroupBound {
-                                Image(systemName: "square.stack.3d.up")
-                                    .font(.system(size: 8))
-                                    .foregroundStyle(ChatColors.tertiaryText)
-                            }
-                            Text(modelName)
-                                .font(.caption2)
-                                .foregroundStyle(ChatColors.secondaryText)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(ChatColors.tertiaryText)
-                        }
-                        .layoutPriority(-1)
-                    }
-                    .buttonStyle(.plain)
-                    // [T-ios-voiceover-labels] This label is assembled from a
-                    // status dot, an optional group glyph, the model name and a
-                    // chevron. Left alone VoiceOver reads those as disconnected
-                    // fragments ("square stack 3d up", "chevron down"), so
-                    // combine the row into one element and state what it is.
-                    // The connection state and group binding are carried as the
-                    // VALUE rather than folded into the label, so VoiceOver
-                    // keeps them distinguishable from the control's name.
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text("Model", comment: "VoiceOver label for the model picker button"))
-                    .accessibilityValue(Text(
-                        isGroupBound
-                            ? (isAuthed
-                                ? AppLocalized("\(modelName), group, signed in", comment: "VoiceOver value: model picker, group-bound, authenticated")
-                                : AppLocalized("\(modelName), group, not signed in", comment: "VoiceOver value: model picker, group-bound, not authenticated"))
-                            : (isAuthed
-                                ? AppLocalized("\(modelName), signed in", comment: "VoiceOver value: model picker, authenticated")
-                                : AppLocalized("\(modelName), not signed in", comment: "VoiceOver value: model picker, not authenticated"))
-                    ))
-                    .accessibilityHint(Text("Opens the model picker", comment: "VoiceOver hint for the model picker button"))
-                    .accessibilityAddTraits(.isButton)
-                }
-
-                if let detail = resolved {
-                    // Row 2: "provider · model" + the thinking-level badge as a
-                    // SEPARATE tappable sibling (not nested in the model-picker
-                    // Button) so the badge opens ThinkingLevelSheetView while the
-                    // text still opens the model picker — mirroring how row 1's
-                    // model-name Button and badge were laid out. The model name
-                    // truncates first (layoutPriority(-1) + lineLimit(1)); the
-                    // badge keeps its intrinsic size and always shows in full.
-                    HStack(spacing: 4) {
-                        // [T-codex-fast-mode] Circular-background ⚡ badge in
-                        // front of the resolved model line (row 3) while Fast
-                        // Mode is active (Codex OAuth only). User-requested
-                        // placement: this row names the actual model; row 2
-                        // may show a group name instead.
-                        if codexFastModeEnabled && activeModelSupportsFastMode {
-                            // Sized to the row's 9pt text cap height so the
-                            // badge reads as an inline glyph, not a button.
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: 5, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 9, height: 9)
-                                .background(Circle().fill(Color.orange))
-                                // Match the row text's descender clearance so
-                                // the badge centers on the same visual band.
-                                .padding(.bottom, legacyLayout ? 1 : 4)
-                        }
-                        Button {
-                            showModelPicker = true
-                        } label: {
-                            Text("\(detail.providerLabel) · \(detail.modelName)")
-                                .font(.system(size: 9))
-                                .foregroundStyle(ChatColors.secondaryText)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                // [NavTitleClip 2026-05-16] Reserve clearance
-                                // under the resolved-detail line so the final
-                                // glyph descenders ("g","p","y") don't touch
-                                // the navbar's bottom safe-area cutoff on
-                                // iOS 26. 2 → 4pt: 2 wasn't enough when text
-                                // included descenders ("Fake Hang 1" clipped
-                                // the lowered "1" stroke).
-                                // [T-navbar-title-model-gap] Legacy needs only
-                                // 1pt — the 4pt clearance is an iOS 26
-                                // liquid-glass-band requirement; on 16-18 it
-                                // was pure height waste, now traded into the
-                                // title→model gap (see the outer VStack).
-                                .padding(.bottom, legacyLayout ? 1 : 4)
-                                // Force vertical sizing to fit the full
-                                // glyph including descender so the line's
-                                // own frame doesn't crop before the navbar
-                                // gets a chance to lay it out.
-                                .fixedSize(horizontal: false, vertical: true)
-                                .layoutPriority(-1)
-                        }
-                        .buttonStyle(.plain)
-                        // Show the badge whenever thinking is enabled, and ALSO
-                        // when it's Off but the active model supports deep
-                        // thinking — the icon + "Off" pill is then a discoverable
-                        // entry point for turning it on (tap opens the level
-                        // sheet). The Off pill is gated on
-                        // `currentModelSupportsReasoning` so non-reasoning models
-                        // don't grow a dead toggle; an enabled level still shows
-                        // unconditionally (user may have opted in on an
-                        // unknown-capability model).
-                        if !vm.availableThinkingLevels.isEmpty,
-                           vm.currentThinkingLevel.isEnabled || vm.currentModelSupportsReasoning {
-                            thinkingLevelBadge
-                                .fixedSize()
-                                // Match the model-name line's descender
-                                // clearance so the badge sits on the same
-                                // baseline band and isn't clipped at the
-                                // navbar's bottom cutoff.
-                                // [T-navbar-title-model-gap] Match the
-                                // provider text's legacy clearance.
-                                .padding(.bottom, legacyLayout ? 1 : 4)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 8)
-            // [T-navbar-title-model-gap] 3 → 2 on legacy: part of the
-            // height-neutral trade that funds the wider title→model gap.
-            .padding(.vertical, legacyLayout ? 2 : 3)
-            .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.red.opacity(0.35 * fallbackPulseOpacity))
-            )
-            .onChange(of: vm.fallbackTrigger) { _ in
-                // 3× pulse: fade in then out, repeated 3 times
-                fallbackPulseOpacity = 0
-                withAnimation(.easeInOut(duration: 0.35)) {
-                    fallbackPulseOpacity = 1
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    withAnimation(.easeInOut(duration: 0.35)) { fallbackPulseOpacity = 0 }
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                    withAnimation(.easeInOut(duration: 0.35)) { fallbackPulseOpacity = 1 }
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) {
-                    withAnimation(.easeInOut(duration: 0.35)) { fallbackPulseOpacity = 0 }
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                    withAnimation(.easeInOut(duration: 0.35)) { fallbackPulseOpacity = 1 }
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.75) {
-                    withAnimation(.easeInOut(duration: 0.35)) { fallbackPulseOpacity = 0 }
-                }
-            }
-            } // nanoMuse:
         }
         // [T-navbar-title-clip 2026-05-21] Nudge the whole legacy title
         // stack down so the first row clears the status-bar / Dynamic
@@ -2382,46 +1769,6 @@ struct AIChatView: View {
         .blur(radius: titleIsVisuallyLocked ? 8 : 0)
         .allowsHitTesting(!titleIsVisuallyLocked)
         .animation(.easeInOut(duration: 0.15), value: titleIsVisuallyLocked)
-    }
-
-    @ViewBuilder
-    private var thinkingLevelBadge: some View {
-        let level = vm.currentThinkingLevel
-        // Sits on nav-bar row 2 (the 9pt "provider · model" line). Kept a
-        // touch smaller than that text (8pt / 6px icon) so it stays the most
-        // compact label in the title and never larger than the "is thinking…"
-        // intensity pill in the message list.
-        //
-        // Also rendered when the level is Off (reasoning-capable model with
-        // thinking disabled): the pill then reads icon + "Off" as a tap target
-        // for enabling deep thinking. Dim the icon in that state — matches the
-        // 0.4 Off-row convention in ThinkingLevelSheetView.
-        HStack(spacing: 2) {
-            Image("ThinkingIcon")
-                .resizable()
-                .frame(width: 6, height: 6)
-                .opacity(level.isEnabled ? 1.0 : 0.4)
-            Text(level.displayName)
-                .font(.system(size: 8, weight: .medium))
-        }
-        .foregroundStyle(ChatColors.secondaryText)
-        .padding(.horizontal, 4)
-        .padding(.vertical, 1)
-        .background(Capsule().fill(Color.secondary.opacity(0.10)))
-        .onTapGesture {
-            showThinkingLevelSheet = true
-        }
-        .sheet(isPresented: $showThinkingLevelSheet) {
-            ThinkingLevelSheetView(
-                currentLevel: level,
-                availableLevels: vm.availableThinkingLevels,
-                onSelect: { newLevel in
-                    vm.setThinkingLevel(newLevel)
-                    showThinkingLevelSheet = false
-                }
-            )
-            .presentationDetents([.medium])
-        }
     }
 
     /// True when the current session's navbar title must render blurred —
@@ -2457,49 +1804,6 @@ struct AIChatView: View {
                     titlePillSession = next
                 }
             }
-        }
-    }
-
-    // MARK: - Kernel Boot Overlay
-
-    @ViewBuilder
-    private var kernelBootOverlay: some View {
-        switch vm.kernelStatus {
-        case .booting:
-            ZStack {
-                ChatColors.background
-                    .ignoresSafeArea()
-                VStack(spacing: 16) {
-                    // Same three-dot language as SessionLoadingCard — this
-                    // overlay can appear right after the loading card on a
-                    // cold entry, so a system spinner here read as "the old
-                    // 菊花 came back".
-                    LoadingDotsView(dotSize: 9, color: ChatColors.secondaryText)
-                        .frame(height: 20)
-                    Text("Booting Kernel")
-                        .font(.subheadline)
-                        .foregroundStyle(ChatColors.secondaryText)
-                }
-            }
-            .transition(.opacity)
-        case .failed(let msg):
-            ZStack {
-                ChatColors.background
-                    .ignoresSafeArea()
-                VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(.red)
-                    Text(msg)
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 40)
-                }
-            }
-            .transition(.opacity)
-        default:
-            EmptyView()
         }
     }
 
@@ -2611,9 +1915,9 @@ struct AIChatView: View {
                     inputFocused = true
                 },
                 onDeleteFrom: { vm.deleteFromMessage($0) },
-                onWithdraw: { vm.withdrawQueuedMessage($0) },
+                onWithdraw: nil, // nanoMuse: nothing waits here
                 onResume: { vm.resume(); vm.forceScrollToBottom.send() },
-                onStop: { vm.stopCurrentCommand() },
+                onStop: { vm.cancel() }, // nanoMuse: a step is part of the answer the server is writing
                 onCompact: nil, // nanoMuse: the server keeps its own context
                 onRevertCompact: { Task { await vm.revertCompact() } },
                 onForceSync: nil, // nanoMuse: about the whole chat, and there is no iCloud (AppIdentity.usesICloud)
@@ -2644,19 +1948,9 @@ struct AIChatView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { inputFocused = false }
             }
-            // Empty-chat onboarding tip: a single card explaining the
-            // per-session vs cross-session /var/minis/ layout. Only shown
-            // on a true draft (vm.sessionId == nil) — opening an existing
-            // session would otherwise flash the card during the brief
-            // window before its messages load. Returning users with any
-            // prior chat skip the tip even on a fresh draft (so it's a
-            // genuine first-launch hint).
-            if vm.sessionId == nil
-                && vm.messages.isEmpty
-                && !vm.isLoadingSession
-                && (totalSessionCount ?? Int.max) == 0 {
-                EmptyChatDirectoryTimeline(onBrowse: { showFileBrowser = true })
-                    .padding(.horizontal, 24)
+            // nanoMuse: was a card about the folders of the old Linux; now the first conversation's opening
+            if vm.messages.isEmpty && !vm.isLoadingSession {
+                NanoMuseOpening(chat: vm.nmSessionKey).padding(.horizontal, 24)
             }
         }
         .overlay(alignment: .bottom) {
@@ -2692,7 +1986,7 @@ struct AIChatView: View {
                         vm.forceScrollToBottom.send()
                         PuckReaderView.goesToLatest(in: vm) // nanoMuse: the button goes away, VoiceOver goes along
                     } label: {
-                        scrollFloatingButtonLabel("chevron.down", ink: NanoMuseShellPrefs.shell) // nanoMuse: in the shell the scroll-to-latest disc is the chat's ink, as the send disc (Android #331)
+                        scrollFloatingButtonLabel("chevron.down", ink: true) // nanoMuse: the scroll-to-latest disc is the chat's ink, as the send disc (Android #331)
                     }
                     .accessibilityLabel(Text(AppLocalized("Latest message"))) // nanoMuse:
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
@@ -2764,14 +2058,10 @@ struct AIChatView: View {
             .filter { $0.role == .assistant && !$0.isCompactedHistory }
             .flatMap { $0.blocks.filter { $0.toolStatus != nil } }
         if !allToolBlocks.isEmpty {
-            FloatingToolBar(toolBlocks: allToolBlocks, toolSnapshots: vm.toolSnapshots, browserPool: vm.browserTabPool, onBrowserTakeover: {
-                vm.browserTakeoverActive = true
-            }, onTakeoverDone: {
-                vm.resumeFromBrowserTakeover()
-            })
+            FloatingToolBar(toolBlocks: allToolBlocks, toolSnapshots: vm.toolSnapshots)
                 .modifier(PuckStepsBarSilence()) // nanoMuse: with VoiceOver a reply's steps are in its rotor actions
-                .frame(maxWidth: nmPill ? NanoMuseColumn.pillWidth(for: hSizeClass, otherwise: nil) : maxContentWidth) // nanoMuse: in the shell the bar is the composer pill's width
-                .padding(.horizontal, nmPill ? 16 : 12) // nanoMuse: and keeps its 16 pt margins
+                .frame(maxWidth: NanoMuseColumn.pillWidth(for: hSizeClass, otherwise: nil)) // nanoMuse: in the shell the bar is the composer pill's width
+                .padding(.horizontal, 16) // nanoMuse: and keeps its 16 pt margins
                 // [T-ios-geometry-observer-crash] onGeometryChange replaces the
                 // GeometryReader+onAppear+onChange scaffold: writing state from
                 // onChange(of: geo.*) inside the geometry-observer path re-drives
@@ -2821,47 +2111,6 @@ struct AIChatView: View {
         return max(0, maxStack + 10 - 48)
     }
 
-    // MARK: - Fork Banner (Read-Only Mode)
-
-    #if DEBUG
-    private var forkBanner: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack {
-                Image(systemName: "eye")
-                    .foregroundStyle(.secondary)
-                Text("Read-only session from another device")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    guard let sid = sessionId, let devId = remoteDeviceId else { return }
-                    Task {
-                        if let forked = await SessionForkManager.shared.forkSession(
-                            remoteSessionId: sid, remoteDeviceId: devId
-                        ) {
-                            // Navigate to the forked session
-                            NotificationCenter.default.post(
-                                name: .sessionDidCreate,
-                                object: forked.id,
-                                userInfo: ["navigate": true]
-                            )
-                        }
-                    }
-                } label: {
-                    Label("Fork to Continue", systemImage: "arrow.branch")
-                        .font(.subheadline.weight(.medium))
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(.ultraThinMaterial)
-        }
-    }
-    #endif
-
     // MARK: - Input Bar
 
     // MARK: - Drag & Drop Import
@@ -2887,7 +2136,6 @@ struct AIChatView: View {
         if imageGallery != nil { imageGallery = nil }
         if previewVideoFile != nil { previewVideoFile = nil }
         if fullBrowserURL != nil { fullBrowserURL = nil }
-        if showTerminal { showTerminal = false }
         if showCamera { showCamera = false }
     }
 
@@ -2992,15 +2240,6 @@ struct AIChatView: View {
         }
         guard url.scheme == "minis" else { return .systemAction }
 
-        // Terminal deep link: minis://open_terminal?init_command=...
-        if url.host == "open_terminal" {
-            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            let initCmd = comps?.queryItems?.first(where: { $0.name == "init_command" })?.value
-            let dl = DeepLinkCoordinator.shared
-            dl.terminalInitCommand = initCmd
-            dl.showTerminal = true
-            return .handled
-        }
         // View deep links: minis://views/alarm
         if url.host == "views" && url.path == "/alarm" {
             DeepLinkCoordinator.shared.showAlarmList = true
@@ -3399,9 +2638,6 @@ struct AIChatView: View {
         let topPadding: CGFloat = (vm.attachments.isEmpty && vm.loadingVideoCount == 0) ? 16 : 11
         if voiceInputActive {
             return AnyView(
-                // [voice-correction §6] Recent conversation turns, straight from the
-                // already-loaded in-memory list (§12.1 forbids a DB query on this path),
-                // budgeted by CorrectionContextBuilder.
                 InlineVoiceInputView(
                     viewModel: voiceVM,
                     inputText: inputTextBinding,
@@ -3454,9 +2690,6 @@ struct AIChatView: View {
         return AnyView(composerBody(field: field, topPadding: topPadding))
     }
 
-    // nanoMuse: whether the composer is Muse's pill (the shell on) or the OpenMinis bar.
-    private var nmPill: Bool { NanoMuseShellPrefs.shell } // nanoMuse:
-
     // nanoMuse: the shell's floating bottom bar under this chat (0 without the shell, or while the
     // keyboard has it away): the composer column stands this much above the bottom edge.
     @Environment(\.nmBottomOverlay) private var nmBottomOverlay // nanoMuse:
@@ -3490,15 +2723,7 @@ struct AIChatView: View {
                 .frame(maxWidth: maxContentWidth)
             floatingToolPreview
                 .shadow(color: Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0, alpha: 0.25) : UIColor(white: 0, alpha: 0) }), radius: 6, x: 0, y: 4)
-            #if DEBUG
-            if isReadOnly {
-                forkBanner
-            } else {
-                inputBar
-            }
-            #else
             inputBar
-            #endif
         }
         // nanoMuse: the probe tells the watch whether this column is really in a window and how
         // tall it is; a tick on `.id` rebuilds the whole column when it is not (NanoMuseComposerWatch).
@@ -3535,6 +2760,7 @@ struct AIChatView: View {
     // Editing a past message: the exit chip above the row, as Android shows it above the field.
     @ViewBuilder
     private var nmPillRows: some View { // nanoMuse:
+        PuckReplyBar(chat: vm.nmSessionKey) // nanoMuse: what the next message answers
         if voiceInputActive || speechManager.state == .recording { // nanoMuse:
             inputFieldOrWaveform // nanoMuse:
             inputBottomRow // nanoMuse:
@@ -3597,7 +2823,8 @@ struct AIChatView: View {
                 onArrowUp: { handleArrowUp() }, // nanoMuse:
                 onArrowDown: { handleArrowDown() }, // nanoMuse:
                 onTab: { handleTabKey() }, // nanoMuse:
-                onOverflow: { over in inputIsScrollable = over; inputAtScrollBottom = !over } // nanoMuse:
+                onOverflow: { over in inputIsScrollable = over; inputAtScrollBottom = !over }, // nanoMuse:
+                chat: vm.nmSessionKey // nanoMuse:
             ) // nanoMuse:
             // nanoMuse: never below one line (NanoMuseComposerWatch.fieldFloor is the natural one-line height).
             .frame(minHeight: NanoMuseComposerWatch.fieldFloor) // nanoMuse:
@@ -3621,11 +2848,7 @@ struct AIChatView: View {
             hasSelection: $inputHasSelection,
             isScrollable: $inputIsScrollable,
             isAtScrollBottom: $inputAtScrollBottom,
-            // `String(localized:)` with an interpolation extracts the
-            // `%@` form ("Message %@ (@ to mention files)") as the lookup
-            // key in Localizable.xcstrings, so translators get one
-            // parameterized entry per locale instead of one per soul name.
-            placeholder: NanoMuseShellPrefs.shell ? AppLocalized("Message") : AppLocalized("Message \(soulName) (@ to mention files)"), // nanoMuse: Muse's short placeholder in the shell
+            placeholder: AppLocalized("Message"), // nanoMuse:
             onPasteImage: { image in vm.addImageAttachment(image) },
             onPasteFile: { url in vm.addFileAttachment(from: url) },
             onReturnKey: handleReturnKey,
@@ -3633,22 +2856,6 @@ struct AIChatView: View {
             onArrowDown: handleArrowDown,
             onTab: handleTabKey,
             onCaretChange: handleCaretChange,
-            onSelectionReplace: { before, after in
-                // [T-text-input-correction-source] Feed composer select-and-
-                // replace edits into the SAME correction learner as voice
-                // transcript fixes, tagged source=text_input. Fire-and-forget
-                // off the keystroke path (design §12.2). The recorder applies
-                // the phonetic-admission + consent gate, so a plain reword is
-                // dropped and nothing is stored without opt-in. locale "zh" is
-                // the only phonetic normalizer currently active; the composer
-                // has no ASR language context, and a non-normalizable locale
-                // would just be discarded downstream.
-                Task.detached(priority: .utility) {
-                    await VoiceCorrectionRecorder.shared.recordEdit(
-                        before: before, after: after,
-                        locale: "zh", source: "text_input")
-                }
-            },
             desiredCaret: vm.pendingCaret,
             // [T-ipad-composer-resize] Raise the text view's growth cap in
             // lockstep with the dragged frame, otherwise text would scroll at
@@ -3772,19 +2979,6 @@ struct AIChatView: View {
 
     private var inputBar: some View {
         VStack(spacing: 0) {
-            if vm.isSuspended {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .tint(.yellow)
-                    Text("Waiting for other tasks to complete...")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
-                .background(Color.yellow.opacity(0.08))
-            }
-
             VStack(spacing: 5) {
                 // Attachment preview chips — 3 per row
                 if !vm.attachments.isEmpty || vm.loadingVideoCount > 0 {
@@ -3800,16 +2994,7 @@ struct AIChatView: View {
                     .modifier(PuckReadingGroup(priority: PuckReading.attached)) // nanoMuse: VoiceOver, after the field
                 }
 
-                if nmPill { // nanoMuse: Muse's pill in the shell — one row, bare glyphs (Android: nmPill)
-                    nmPillRows // nanoMuse:
-                } else { // nanoMuse: the OpenMinis composer when the shell is off
-                inputFieldOrWaveform
-                    .accessibilitySortPriority(PuckReading.field) // nanoMuse:
-
-                inputBottomRow
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
-                } // nanoMuse:
+                nmPillRows // nanoMuse: Muse's pill, one row, bare glyphs
             }
             .contentShape(RoundedRectangle(cornerRadius: 20))
             .onTapGesture { inputFocused = true }
@@ -3845,9 +3030,9 @@ struct AIChatView: View {
                 }
             }
             .modifier(PuckReadingGroup()) // nanoMuse: the field, what is attached, the buttons
-            .modifier(ComposerSurface(pill: nmPill)) // nanoMuse: the flat grey capsule in the shell
-            .frame(maxWidth: nmPill ? NanoMuseColumn.pillWidth(for: hSizeClass, otherwise: nil) : maxContentWidth) // nanoMuse: in the shell the pill is the column less its margins on an iPad, so its edges meet the bubbles' and the bottom bar is its width
-            .padding(.horizontal, nmPill ? 16 : 12) // nanoMuse: Muse's 16 pt margins
+            .modifier(ComposerSurface()) // nanoMuse: the flat grey capsule in the shell
+            .frame(maxWidth: NanoMuseColumn.pillWidth(for: hSizeClass, otherwise: nil)) // nanoMuse: in the shell the pill is the column less its margins on an iPad, so its edges meet the bubbles' and the bottom bar is its width
+            .padding(.horizontal, 16) // nanoMuse: Muse's 16 pt margins
             .padding(.vertical, 8)
             // [T-ios-geometry-observer-crash] onGeometryChange replaces the
             // GeometryReader scaffold (async-renderer SIGTRAP — see the
@@ -4293,46 +3478,17 @@ struct AIChatView: View {
                     let commands = vm.filteredSlashCommands
                     ForEach(Array(commands.enumerated()), id: \.element.id) { index, cmd in
                         let isSelected = index == vm.slashMenuSelectedIndex
-                        // [T-slash-picker-section-divider] Hairline between
-                        // builtin commands and user-installed Skills so the
-                        // two groups are visually distinct. Fires when this
-                        // row is the first skill row in the list.
-                        if cmd.isSkill && index > 0 && !commands[index - 1].isSkill {
-                            Divider()
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
-                        }
-                        if cmd.id == "thinking" {
-                            let supported = vm.currentModelSupportsReasoning
+                        Button {
+                            vm.executeSlashCommand(cmd)
+                        } label: {
                             SlashCommandRow(
                                 cmd: cmd,
                                 isSelected: isSelected,
-                                memoryEnabled: vm.memoryEnabled,
-                                thinkingLevel: vm.currentThinkingLevel,
-                                thinkingSupported: supported,
-                                availableLevels: vm.availableThinkingLevels,
-                                onSetThinkingLevel: supported ? { level in
-                                    vm.setThinkingLevel(level)
-                                } : nil,
-                                onToggleThinking: supported ? {
-                                    let newLevel: ThinkingLevel = vm.currentThinkingLevel.isEnabled ? .off : .medium
-                                    vm.setThinkingLevel(newLevel)
-                                    vm.dismissSlashMenu()
-                                } : nil
+                                memoryEnabled: vm.memoryEnabled
                             )
-                        } else {
-                            Button {
-                                vm.executeSlashCommand(cmd)
-                            } label: {
-                                SlashCommandRow(
-                                    cmd: cmd,
-                                    isSelected: isSelected,
-                                    memoryEnabled: vm.memoryEnabled
-                                )
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(SlashMenuButtonStyle(isSelected: isSelected))
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(SlashMenuButtonStyle(isSelected: isSelected))
                     }
                 }
             }
@@ -4547,38 +3703,15 @@ struct AIChatView: View {
         let cmd: AIChatViewModel.SlashCommand
         let isSelected: Bool
         let memoryEnabled: Bool
-        var thinkingLevel: ThinkingLevel = .off
-        var thinkingSupported: Bool = true
-        var availableLevels: [ThinkingLevel] = ThinkingLevel.allCases
-        var onSetThinkingLevel: ((ThinkingLevel) -> Void)?
-        var onToggleThinking: (() -> Void)?
 
         var body: some View {
             HStack(spacing: 8) {
-                // Label area — tap to toggle thinking on/off and dismiss
                 HStack(spacing: 8) {
-                    Group {
-                        if cmd.id == "thinking" {
-                            Image("ThinkingIcon")
-                                .resizable()
-                                .frame(width: 16, height: 16)
-                        } else {
-                            Image(systemName: cmd.icon)
-                                .font(.system(size: 14, weight: .medium))
-                        }
-                    }
-                    .foregroundStyle(thinkingIconColor)
-                    .frame(width: 20)
+                    Image(systemName: cmd.icon)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(isSelected ? .white.opacity(0.8) : ChatColors.secondaryText)
+                        .frame(width: 20)
                     VStack(alignment: .leading, spacing: 1) {
-                        let isThinkingActive = cmd.id == "thinking" && thinkingLevel.isEnabled && thinkingSupported
-                        let titleColor: Color = isThinkingActive
-                            ? .blue : (isSelected ? .white : ChatColors.primaryText)
-                        let subtitleText = (cmd.id == "thinking" && !thinkingSupported)
-                            ? AppLocalized("Not supported by current model")
-                            : cmd.subtitle
-                        let subtitleColor: Color = (cmd.id == "thinking" && !thinkingSupported)
-                            ? .secondary
-                            : (isThinkingActive ? .blue.opacity(0.7) : (isSelected ? .white.opacity(0.7) : ChatColors.secondaryText))
                         // [T-slash-picker-product-rules] Title + subtitle
                         // each clamped to a single line. Long skill names
                         // and descriptions used to wrap and pump the row
@@ -4586,20 +3719,17 @@ struct AIChatView: View {
                         // multi-screen picker.
                         Text("/\(cmd.title.lowercased())")
                             .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(titleColor)
+                            .foregroundStyle(isSelected ? .white : ChatColors.primaryText)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        Text(subtitleText)
+                        Text(cmd.subtitle)
                             .font(.system(size: 11))
-                            .foregroundStyle(subtitleColor)
+                            .foregroundStyle(isSelected ? .white.opacity(0.7) : ChatColors.secondaryText)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
                     Spacer()
                 }
-                .contentShape(Rectangle())
-                .allowsHitTesting(cmd.id == "thinking")
-                .onTapGesture { onToggleThinking?() }
                 if cmd.id == "memory" {
                     // [T-ios-voiceover-labels] Status glyph, not a control:
                     // give it the on/off meaning in words instead of letting
@@ -4613,58 +3743,10 @@ struct AIChatView: View {
                                 : AppLocalized("Memory off", comment: "VoiceOver label for the memory status icon when disabled")
                         ))
                 }
-                if cmd.id == "thinking" && thinkingSupported {
-                    thinkingLevelPicker
-                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(minHeight: 44)
-        }
-
-        private var thinkingIconColor: Color {
-            guard cmd.id == "thinking" else {
-                return isSelected ? .white.opacity(0.8) : ChatColors.secondaryText
-            }
-            if !thinkingSupported { return .secondary }
-            return thinkingLevel.isEnabled ? .blue : (isSelected ? .white.opacity(0.8) : ChatColors.secondaryText)
-        }
-
-        private var thinkingLevelPicker: some View {
-            let maxAvailable = availableLevels.last
-            let isClamped = thinkingLevel.isEnabled && maxAvailable != nil && thinkingLevel > (maxAvailable ?? thinkingLevel)
-
-            return HStack(spacing: 0) {
-                ForEach(availableLevels, id: \.self) { level in
-                    let isExactMatch = thinkingLevel == level
-                    let isClampedHighlight = isClamped && level == maxAvailable
-                    let isHighlighted = isExactMatch || isClampedHighlight
-
-                    HStack(spacing: 1) {
-                        Text(level.displayName)
-                            .font(.system(size: 11, weight: isHighlighted ? .bold : .regular))
-                        if isClampedHighlight {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 8, weight: .bold))
-                        }
-                    }
-                    .foregroundStyle(isHighlighted ? .white : .secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-                    .background(
-                        isHighlighted
-                            ? (isClampedHighlight
-                                ? Color.orange.opacity(0.75)
-                                : Color.blue)
-                            : Color.clear
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture { onSetThinkingLevel?(isHighlighted ? .off : level) }
-                    .id(level)
-                }
-            }
-            .background(Color.secondary.opacity(0.12))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
         }
     }
 
@@ -4782,43 +3864,17 @@ struct AIChatView: View {
 /// Filling the shape directly leaves the host layer's `backgroundColor` at
 /// `.clear`, so the snapshot is already rounded. `clipShape` is still applied so
 /// child views (text view, attachment grid) are clipped to the same rect.
-///
-/// `glassEffect(in:)` composites the material into the shape it is given, for
-/// the same reason: it does not set a rectangular layer background, so it
-/// preserves the invariant rather than reintroducing the bug. Verified on device
-/// by long-pressing composer text to raise the edit menu — see the task notes.
-///
-/// The two hand-rolled shadows are dropped on the glass path (Liquid Glass
-/// renders its own edge and shadow; stacking the old ones reads as a dark halo —
-/// the same finding as the FAB conversion). The sub-26 branch keeps the original
-/// fill and BOTH shadows byte-for-byte, including the dark-mode-only top shadow
-/// that lifts the bar off the message list.
 private struct ComposerSurface: ViewModifier {
-    /// nanoMuse: Muse's composer in the shell — a white card with a hairline and a soft shadow.
-    var pill = false // nanoMuse:
-
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: pill ? 26 : 20, style: .continuous) // nanoMuse: 26 for the pill
+        RoundedRectangle(cornerRadius: 26, style: .continuous) // nanoMuse: was 20
     }
 
     func body(content: Content) -> some View {
-        if pill { // nanoMuse:
-            content // nanoMuse:
-                .background(shape.fill(NanoMuseTones.composer)) // nanoMuse:
-                .clipShape(shape) // nanoMuse:
-                .overlay(shape.strokeBorder(NanoMuseTones.hairline, lineWidth: 1)) // nanoMuse:
-                .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 3) // nanoMuse:
-        } else if #available(iOS 26.0, *) {
-            content
-                .glassEffect(.regular, in: shape)
-                .clipShape(shape)
-        } else {
-            content
-                .background(shape.fill(ChatColors.inputBg))
-                .clipShape(shape)
-                .shadow(color: Color.black.opacity(0.12), radius: 8, x: 0, y: 2)
-                .shadow(color: Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0, alpha: 0.5) : UIColor(white: 0, alpha: 0) }), radius: 8, x: 0, y: -4)
-        }
+        content // nanoMuse: a white card with a hairline and a soft shadow
+            .background(shape.fill(NanoMuseTones.composer)) // nanoMuse:
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(NanoMuseTones.hairline, lineWidth: 1)) // nanoMuse:
+            .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 3) // nanoMuse:
     }
 }
 
@@ -4877,50 +3933,39 @@ private struct NavBarStyleModifier: ViewModifier {
     @Environment(\.nmSystemBarScrim) private var systemBarScrim
 
     func body(content: Content) -> some View {
-        // nanoMuse: in the Muse shell the header is a top safe-area inset the list scrolls under,
-        // so the content must keep the container's top inset; the shell takes the lower branch.
-        if #available(iOS 26, *), !NanoMuseShellPrefs.shell { // nanoMuse:
-            // iOS 26: extend content behind nav bar so liquid-glass has
-            // something to show through; the collection view's
-            // contentInsetAdjustmentBehavior = .automatic keeps messages
-            // starting below the bar.
-            content
-                .ignoresSafeArea(.container, edges: .top)
-                .toolbarBackgroundVisibility(.visible, for: .navigationBar)
-        } else {
-            // iOS 16–18: opaque navbar background
-            content
-                // nanoMuse: a side chat pushed from the shell gets the main chat's scrim behind the
-                // system bar (NanoMuseHeaderScrim, docs/design.md): the bar's own background and
-                // its hairline go, and a zero-height inset's background fades the canvas colour
-                // down over the rows, as the Muse header's does. Upstream's bar stays opaque.
-                // The content runs up under the bar as in the iOS 26 branch, so the rows have
-                // somewhere to fade; the bar is UIKit's, so the list's `.automatic` adjustment
-                // keeps the first row below it, as there.
-                .ignoresSafeArea(.container, edges: systemBarScrim ? Edge.Set.top : []) // nanoMuse:
-                .toolbarBackground(systemBarScrim ? Visibility.hidden : Visibility.visible, for: .navigationBar) // nanoMuse:
-                .toolbarBackground(ChatColors.background, for: .navigationBar)
-                .safeAreaInset(edge: .top, spacing: 0) { // nanoMuse:
-                    if systemBarScrim {
-                        Color.clear.frame(height: 0)
-                            .background { NanoMuseHeaderScrim(scrolledUp: scrolledUp).ignoresSafeArea(edges: .top) }
-                    }
+        // nanoMuse: the header is a top safe-area inset the list scrolls under, so the content keeps
+        // the container's top inset.
+        content
+            // nanoMuse: a side chat pushed from the shell gets the main chat's scrim behind the
+            // system bar (NanoMuseHeaderScrim, docs/design.md): the bar's own background and
+            // its hairline go, and a zero-height inset's background fades the canvas colour
+            // down over the rows, as the Muse header's does. Upstream's bar stays opaque.
+            // The content runs up under the bar as in the iOS 26 branch, so the rows have
+            // somewhere to fade; the bar is UIKit's, so the list's `.automatic` adjustment
+            // keeps the first row below it, as there.
+            .ignoresSafeArea(.container, edges: systemBarScrim ? Edge.Set.top : []) // nanoMuse:
+            .toolbarBackground(systemBarScrim ? Visibility.hidden : Visibility.visible, for: .navigationBar) // nanoMuse:
+            .toolbarBackground(ChatColors.background, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) { // nanoMuse:
+                if systemBarScrim {
+                    Color.clear.frame(height: 0)
+                        .background { NanoMuseHeaderScrim(scrolledUp: scrolledUp).ignoresSafeArea(edges: .top) }
                 }
-                .overlay(alignment: .top) {
-                    // [T-ios-geometry-observer-crash] onGeometryChange replaces
-                    // the GeometryReader scaffold (async-renderer SIGTRAP — see
-                    // the floating-bar site). The proxy measures the same
-                    // Color.clear the reader wrapped; ignoresSafeArea/frame
-                    // stay outside it exactly as before, and the action's
-                    // initial fire covers the old onAppear seed.
-                    Color.clear
-                        .onGeometryChange(for: CGFloat.self) { proxy in
-                            proxy.safeAreaInsets.top
-                        } action: { topSafeAreaInset = $0 }
-                        .ignoresSafeArea()
-                        .frame(height: 0)
-                }
-        }
+            }
+            .overlay(alignment: .top) {
+                // [T-ios-geometry-observer-crash] onGeometryChange replaces
+                // the GeometryReader scaffold (async-renderer SIGTRAP — see
+                // the floating-bar site). The proxy measures the same
+                // Color.clear the reader wrapped; ignoresSafeArea/frame
+                // stay outside it exactly as before, and the action's
+                // initial fire covers the old onAppear seed.
+                Color.clear
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.safeAreaInsets.top
+                    } action: { topSafeAreaInset = $0 }
+                    .ignoresSafeArea()
+                    .frame(height: 0)
+            }
     }
 }
 
@@ -4995,21 +4040,6 @@ private struct NavTitleKey: Equatable {
     let sessionTitle: String?
     let canEditTitle: Bool
     let soulName: String
-    let modelName: String
-    let isGroupBound: Bool
-    /// [T-codex-fast-mode] Circular ⚡ badge before the model name while
-    /// Fast Mode is enabled on a Codex OAuth model.
-    let showFastBolt: Bool
-    let resolvedText: String?
-    let hasBinding: Bool
-    let hasProviders: Bool
-    let showThinkingBadge: Bool
-    let thinkingLevelName: String
-    let fallbackTrigger: Int
-    /// The fallback-pulse @State lives on AIChatView but is RENDERED inside
-    /// the gated titleView — each discrete set (6 over ~1.75s) must pierce
-    /// the gate or the red pulse freezes at its first frame.
-    let fallbackPulse: Double
     /// [T-ios-navtitle-blur-stuck-after-unlock] Face ID lock state — the
     /// title's `.blur(radius: titleIsVisuallyLocked ? 8 : 0)` renders inside
     /// the gated toolbar content, so the unlock transition must pierce the
@@ -5026,15 +4056,8 @@ private struct ChatToolbarKey: Equatable {
     let navTitle: NavTitleKey
     let messagesEmpty: Bool
     let hasSession: Bool
-    let isForcePulling: Bool
-    let iCloudSyncEnabled: Bool
     let memoryEnabled: Bool
     let speakEnabled: Bool
-    let showEnhancedCacheToggle: Bool
-    let enhancedCacheEnabled: Bool
-    /// [T-codex-fast-mode] Menu row shown only for Codex OAuth models.
-    let showFastModeToggle: Bool
-    let fastModeEnabled: Bool
 }
 
 /// [T-ios-navbar-toolbar-host] Zero-footprint host that owns the navigation
@@ -5065,27 +4088,12 @@ private struct ChatToolbarHost<Title: View, Trailing: View>: View, Equatable {
                 if l.sessionTitle != r.sessionTitle { diffs.append("sessionTitle") }
                 if l.canEditTitle != r.canEditTitle { diffs.append("canEditTitle") }
                 if l.soulName != r.soulName { diffs.append("soulName") }
-                if l.modelName != r.modelName { diffs.append("modelName") }
-                if l.isGroupBound != r.isGroupBound { diffs.append("isGroupBound") }
-                if l.resolvedText != r.resolvedText { diffs.append("resolvedText") }
-                if l.hasBinding != r.hasBinding { diffs.append("hasBinding") }
-                if l.hasProviders != r.hasProviders { diffs.append("hasProviders") }
-                if l.showThinkingBadge != r.showThinkingBadge { diffs.append("showThinkingBadge") }
-                if l.thinkingLevelName != r.thinkingLevelName { diffs.append("thinkingLevelName") }
-                if l.fallbackTrigger != r.fallbackTrigger { diffs.append("fallbackTrigger") }
-                if l.fallbackPulse != r.fallbackPulse { diffs.append("fallbackPulse") }
                 if l.titleLocked != r.titleLocked { diffs.append("titleLocked") }
             }
             if lhs.key.messagesEmpty != rhs.key.messagesEmpty { diffs.append("messagesEmpty") }
             if lhs.key.hasSession != rhs.key.hasSession { diffs.append("hasSession") }
-            if lhs.key.isForcePulling != rhs.key.isForcePulling { diffs.append("isForcePulling") }
-            if lhs.key.iCloudSyncEnabled != rhs.key.iCloudSyncEnabled { diffs.append("iCloudSyncEnabled") }
             if lhs.key.memoryEnabled != rhs.key.memoryEnabled { diffs.append("memoryEnabled") }
             if lhs.key.speakEnabled != rhs.key.speakEnabled { diffs.append("speakEnabled") }
-            if lhs.key.showEnhancedCacheToggle != rhs.key.showEnhancedCacheToggle { diffs.append("showEnhancedCacheToggle") }
-            if lhs.key.enhancedCacheEnabled != rhs.key.enhancedCacheEnabled { diffs.append("enhancedCacheEnabled") }
-            if lhs.key.showFastModeToggle != rhs.key.showFastModeToggle { diffs.append("showFastModeToggle") }
-            if lhs.key.fastModeEnabled != rhs.key.fastModeEnabled { diffs.append("fastModeEnabled") }
             NavbarEvalStats.logger.info("[NavbarEval] host == FALSE diffs=[\(diffs.joined(separator: ","))]")
         }
         #endif
@@ -5127,185 +4135,7 @@ private struct ChatToolbarHost<Title: View, Trailing: View>: View, Equatable {
 /// ChatTrailingMenu so the call site only swaps the type name. The DEBUG
 /// request-count rows use UIDeferredMenuElement.uncached to stay fresh at
 /// each open, matching the SwiftUI Menu's lazy content read.
-/// [T-ios-navbar-toolbar-host] Native SwiftUI "..." menu, restored. The
-/// UIKit ChatTrailingMenuButton below remains as the proven fallback (it
-/// verifiably stops the mid-stream refresh but loses the system's round
-/// Liquid-Glass chrome); with the toolbar now hosted in the equatable-gated
-/// ChatToolbarHost the ToolbarContent is never rebuilt during streaming, so
-/// the native Menu — and its native appearance — should be stable. Item set
-/// mirrors the UIKit buildMenu exactly (incl. Compact Messages + the divider
-/// between Clear Chat and the iCloud actions from T-chat-menu-compact-entry).
-private struct ChatTrailingMenu: View, Equatable {
-    let messagesEmpty: Bool
-    let hasSession: Bool
-    let isForcePulling: Bool
-    let iCloudSyncEnabled: Bool
-    let memoryEnabled: Bool
-    let speakEnabled: Bool
-    let showEnhancedCacheToggle: Bool
-    let enhancedCacheEnabled: Bool
-    /// [T-codex-fast-mode] Mirrors ChatTrailingMenuButton.
-    let showFastModeToggle: Bool
-    let fastModeEnabled: Bool
-
-    let onNewChat: () -> Void
-    let onClearChat: () -> Void
-    let onForceSync: () -> Void
-    let onForcePull: () -> Void
-    let onOpenTerminal: () -> Void
-    let onOpenBrowser: () -> Void
-    let onBrowseFiles: () -> Void
-    let onSkills: () -> Void
-    let onMCPs: () -> Void
-    let onMemories: () -> Void
-    let setSpeakEnabled: (Bool) -> Void
-    let setEnhancedCache: (Bool) -> Void
-    let setFastMode: (Bool) -> Void
-    let onTokenUsage: () -> Void
-    let onCopyRequests: () -> Void
-    let onCopySessionData: () -> Void
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.messagesEmpty == rhs.messagesEmpty
-            && lhs.hasSession == rhs.hasSession
-            && lhs.isForcePulling == rhs.isForcePulling
-            && lhs.iCloudSyncEnabled == rhs.iCloudSyncEnabled
-            && lhs.memoryEnabled == rhs.memoryEnabled
-            && lhs.speakEnabled == rhs.speakEnabled
-            && lhs.showEnhancedCacheToggle == rhs.showEnhancedCacheToggle
-            && lhs.enhancedCacheEnabled == rhs.enhancedCacheEnabled
-            && lhs.showFastModeToggle == rhs.showFastModeToggle
-            && lhs.fastModeEnabled == rhs.fastModeEnabled
-    }
-
-    var body: some View {
-        #if DEBUG
-        let _ = {
-            NavbarEvalStats.menuEval += 1
-            NavbarEvalStats.logger.info("[NavbarEval] menuEval=\(NavbarEvalStats.menuEval) (toolbarPass=\(NavbarEvalStats.toolbarPass))")
-        }()
-        #endif
-        return Menu {
-            Button { onNewChat() } label: {
-                Label(AppLocalized("New Chat"), systemImage: "square.and.pencil")
-            }
-
-            Divider()
-
-            Button(role: .destructive) { onClearChat() } label: {
-                Label(AppLocalized("Clear Chat"), systemImage: "trash")
-            }
-            .disabled(messagesEmpty)
-
-            Divider()
-
-            // iCloud sync actions: iOS 17+ (v2 sync engine) AND the user's
-            // iCloud Sync toggle on.
-            if #available(iOS 17.0, *), iCloudSyncEnabled, AppIdentity.usesICloud { // nanoMuse: a switch left on does nothing without iCloud
-                Button { onForceSync() } label: {
-                    Label(AppLocalized("Force iCloud Sync"), systemImage: "icloud.and.arrow.up")
-                }
-                .disabled(!hasSession || isForcePulling)
-
-                Button { onForcePull() } label: {
-                    Label(AppLocalized("Force Pull Messages"), systemImage: "icloud.and.arrow.down")
-                }
-                .disabled(!hasSession || isForcePulling)
-
-                Divider()
-            }
-
-            Button { onOpenTerminal() } label: {
-                Label(AppLocalized("Open Terminal"), systemImage: "terminal")
-            }
-
-            Button { onOpenBrowser() } label: {
-                Label(AppLocalized("Open Browser"), systemImage: "globe")
-            }
-
-            Button { onBrowseFiles() } label: {
-                Label(AppLocalized("Browse Chat Files"), systemImage: "folder")
-            }
-
-            Divider()
-
-            Button { onSkills() } label: {
-                Label(AppLocalized("Skills in Session"), systemImage: "puzzlepiece.extension")
-            }
-
-            Button { onMCPs() } label: {
-                Label(AppLocalized("MCPs in Session"), systemImage: "wrench.and.screwdriver")
-            }
-
-            if memoryEnabled {
-                Button { onMemories() } label: {
-                    Label(AppLocalized("Memories in Session"), systemImage: "brain.head.profile")
-                }
-            }
-
-            Toggle(isOn: Binding(
-                get: { speakEnabled },
-                set: { setSpeakEnabled($0) }
-            )) {
-                Label(AppLocalized("Speak Responses"), systemImage: "speaker.wave.2")
-            }
-
-            // [T-codex-fast-mode-menu-group] Model-control toggles in their
-            // own divider-separated section (mirrors the UIKit buildMenu).
-            if showEnhancedCacheToggle || showFastModeToggle {
-                Divider()
-
-                if showEnhancedCacheToggle {
-                    Toggle(isOn: Binding(
-                        get: { enhancedCacheEnabled },
-                        set: { setEnhancedCache($0) }
-                    )) {
-                        Label(AppLocalized("Enhanced Cache"), systemImage: "clock.arrow.circlepath")
-                    }
-                }
-
-                if showFastModeToggle {
-                    Toggle(isOn: Binding(
-                        get: { fastModeEnabled },
-                        set: { setFastMode($0) }
-                    )) {
-                        Label(AppLocalized("Enable Fast Mode"), systemImage: "bolt.fill")
-                    }
-                }
-            }
-
-            Divider()
-
-            Button { onTokenUsage() } label: {
-                Label(AppLocalized("Token Usage"), systemImage: "number")
-            }
-
-            #if DEBUG
-            Divider()
-
-            Button { onCopyRequests() } label: {
-                let n = LastAPIRequestBody.shared.getAll().count
-                Label("Copy Requests (\(n))", systemImage: "arrow.up.doc")
-            }
-
-            Button { onCopySessionData() } label: {
-                Label("Copy Session Data", systemImage: "tray.and.arrow.up")
-            }
-            #endif
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(ChatColors.primaryText)
-        }
-        // [T-ios-voiceover-labels] Matches the label the UIKit ellipsis button
-        // elsewhere in this file already sets, so both read the same.
-        .accessibilityLabel(Text("More options", comment: "VoiceOver label for the overflow menu button"))
-    }
-}
-
-/// [T-ios-navbar-uikit-menu] PROVEN FALLBACK, currently unused: swaps in for
-/// ChatTrailingMenu at the trailingMenu call site if the ChatToolbarHost
-/// approach ever regresses. Verified on-device (2026-07-17) to stop the
+/// Verified on-device (2026-07-17) to stop the
 /// mid-stream menu refresh; its remaining flaw was appearance (no native
 /// round glass chrome — mitigated here by sizeThatFits reporting the
 /// button's intrinsic size so the system container wraps it like a plain
@@ -5313,56 +4143,28 @@ private struct ChatTrailingMenu: View, Equatable {
 private struct ChatTrailingMenuButton: UIViewRepresentable {
     let messagesEmpty: Bool
     let hasSession: Bool
-    let isForcePulling: Bool
-    let iCloudSyncEnabled: Bool
     let memoryEnabled: Bool
     let speakEnabled: Bool
-    let showEnhancedCacheToggle: Bool
-    let enhancedCacheEnabled: Bool
-    /// [T-codex-fast-mode] Shown only when the active model's provider is a
-    /// Codex OAuth instance (OpenAI OAuth, no custom base).
-    let showFastModeToggle: Bool
-    let fastModeEnabled: Bool
 
     let onNewChat: () -> Void
     let onClearChat: () -> Void
-    let onForceSync: () -> Void
-    let onForcePull: () -> Void
-    let onOpenTerminal: () -> Void
     let onOpenBrowser: () -> Void
     let onBrowseFiles: () -> Void
-    let onSkills: () -> Void
-    let onMCPs: () -> Void
     let onMemories: () -> Void
     let setSpeakEnabled: (Bool) -> Void
-    let setEnhancedCache: (Bool) -> Void
-    let setFastMode: (Bool) -> Void
-    let onTokenUsage: () -> Void
-    let onCopyRequests: () -> Void
     let onCopySessionData: () -> Void
 
     /// The displayed-state snapshot — the ONLY trigger for a menu rebuild.
     struct Key: Equatable {
         let messagesEmpty: Bool
         let hasSession: Bool
-        let isForcePulling: Bool
-        let iCloudSyncEnabled: Bool
         let memoryEnabled: Bool
         let speakEnabled: Bool
-        let showEnhancedCacheToggle: Bool
-        let enhancedCacheEnabled: Bool
-        let showFastModeToggle: Bool
-        let fastModeEnabled: Bool
     }
 
     private var key: Key {
         Key(messagesEmpty: messagesEmpty, hasSession: hasSession,
-            isForcePulling: isForcePulling, iCloudSyncEnabled: iCloudSyncEnabled,
-            memoryEnabled: memoryEnabled, speakEnabled: speakEnabled,
-            showEnhancedCacheToggle: showEnhancedCacheToggle,
-            enhancedCacheEnabled: enhancedCacheEnabled,
-            showFastModeToggle: showFastModeToggle,
-            fastModeEnabled: fastModeEnabled)
+            memoryEnabled: memoryEnabled, speakEnabled: speakEnabled)
     }
 
     final class Coordinator {
@@ -5416,44 +4218,21 @@ private struct ChatTrailingMenuButton: UIViewRepresentable {
         ]))
 
         // [T-chat-menu-compact-entry] Compact sits ABOVE Clear Chat in its own
-        // group with the destructive clear; the iCloud actions moved to a
-        // separate inline group so a divider lands between Clear Chat and the
-        // sync rows (user-requested layout).
+        // group with the destructive clear.
         groups.append(UIMenu(options: .displayInline, children: [
             UIAction(title: AppLocalized("Clear Chat"),
                      image: UIImage(systemName: "trash"),
                      attributes: key.messagesEmpty ? [.destructive, .disabled] : [.destructive]) { _ in coordinator.parent.onClearChat() },
         ]))
 
-        // Same gate as before: iOS 17+ (v2 sync engine) AND the user's
-        // iCloud Sync toggle on.
-        if #available(iOS 17.0, *), key.iCloudSyncEnabled, AppIdentity.usesICloud { // nanoMuse: as above
-            let disabled: UIMenuElement.Attributes = (!key.hasSession || key.isForcePulling) ? [.disabled] : []
-            groups.append(UIMenu(options: .displayInline, children: [
-                UIAction(title: AppLocalized("Force iCloud Sync"),
-                         image: UIImage(systemName: "icloud.and.arrow.up"),
-                         attributes: disabled) { _ in coordinator.parent.onForceSync() },
-                UIAction(title: AppLocalized("Force Pull Messages"),
-                         image: UIImage(systemName: "icloud.and.arrow.down"),
-                         attributes: disabled) { _ in coordinator.parent.onForcePull() },
-            ]))
-        }
-
         groups.append(UIMenu(options: .displayInline, children: [
-            UIAction(title: AppLocalized("Open Terminal"),
-                     image: UIImage(systemName: "terminal")) { _ in coordinator.parent.onOpenTerminal() },
             UIAction(title: AppLocalized("Open Browser"),
                      image: UIImage(systemName: "globe")) { _ in coordinator.parent.onOpenBrowser() },
             UIAction(title: AppLocalized("Browse Chat Files"),
                      image: UIImage(systemName: "folder")) { _ in coordinator.parent.onBrowseFiles() },
         ]))
 
-        var sessionGroup: [UIMenuElement] = [
-            UIAction(title: AppLocalized("Skills in Session"),
-                     image: UIImage(systemName: "puzzlepiece.extension")) { _ in coordinator.parent.onSkills() },
-            UIAction(title: AppLocalized("MCPs in Session"),
-                     image: UIImage(systemName: "wrench.and.screwdriver")) { _ in coordinator.parent.onMCPs() },
-        ]
+        var sessionGroup: [UIMenuElement] = []
         if key.memoryEnabled {
             sessionGroup.append(UIAction(title: AppLocalized("Memories in Session"),
                                          image: UIImage(systemName: "brain.head.profile")) { _ in coordinator.parent.onMemories() })
@@ -5465,47 +4244,12 @@ private struct ChatTrailingMenuButton: UIViewRepresentable {
         })
         groups.append(UIMenu(options: .displayInline, children: sessionGroup))
 
-        // [T-codex-fast-mode-menu-group] Model-control toggles (they shape how
-        // the MODEL is invoked, unlike the session-scoped rows above) live in
-        // their own inline group so dividers separate them on both sides.
-        var modelControlGroup: [UIMenuElement] = []
-        if key.showEnhancedCacheToggle {
-            modelControlGroup.append(UIAction(title: AppLocalized("Enhanced Cache"),
-                                              image: UIImage(systemName: "clock.arrow.circlepath"),
-                                              state: key.enhancedCacheEnabled ? .on : .off) { _ in
-                coordinator.parent.setEnhancedCache(!key.enhancedCacheEnabled)
-            })
-        }
-        // [T-codex-fast-mode] Only for Codex OAuth models. Injects
-        // service_tier=priority (the wire value codex_cli_rs sends for its
-        // Fast mode) into Codex requests while enabled; 2x credit burn.
-        if key.showFastModeToggle {
-            modelControlGroup.append(UIAction(title: AppLocalized("Enable Fast Mode"),
-                                              image: UIImage(systemName: "bolt.fill"),
-                                              state: key.fastModeEnabled ? .on : .off) { _ in
-                coordinator.parent.setFastMode(!key.fastModeEnabled)
-            })
-        }
-        if !modelControlGroup.isEmpty {
-            groups.append(UIMenu(options: .displayInline, children: modelControlGroup))
-        }
-
-        var tailGroup: [UIMenuElement] = [
-            UIAction(title: AppLocalized("Token Usage"),
-                     image: UIImage(systemName: "number")) { _ in coordinator.parent.onTokenUsage() },
-        ]
         #if DEBUG
-        tailGroup.append(UIDeferredMenuElement.uncached { completion in
-            let n = LastAPIRequestBody.shared.getAll().count
-            completion([
-                UIAction(title: "Copy Requests (\(n))",
-                         image: UIImage(systemName: "arrow.up.doc")) { _ in coordinator.parent.onCopyRequests() },
-                UIAction(title: "Copy Session Data",
-                         image: UIImage(systemName: "tray.and.arrow.up")) { _ in coordinator.parent.onCopySessionData() },
-            ])
-        })
+        groups.append(UIMenu(options: .displayInline, children: [
+            UIAction(title: "Copy Session Data",
+                     image: UIImage(systemName: "tray.and.arrow.up")) { _ in coordinator.parent.onCopySessionData() },
+        ]))
         #endif
-        groups.append(UIMenu(options: .displayInline, children: tailGroup))
 
         return UIMenu(children: groups)
     }
@@ -5589,6 +4333,7 @@ private struct MoveToSessionSheet: View {
         }
         .task {
             sessions = NanoMuseSync.shared.visible(await ChatStore.shared.listSessions()) // nanoMuse: C12 — another account's chats stay hidden
+                .filter { !SessionLockStore.shared.isVisuallyLocked($0.id) } // nanoMuse: a locked chat shows none of its words here
         }
     }
 
@@ -5604,9 +4349,9 @@ private struct MoveToSessionSheet: View {
         searchTask = Task {
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled else { return }
-            let results = await ChatStore.shared.searchSessions(query: query)
+            let found = await ChatStore.shared.nmFind(query) // nanoMuse:
             if !Task.isCancelled {
-                searchMatchedIds = Set(results.map(\.session.id))
+                searchMatchedIds = Set(sessions.filter { found[$0.id] != nil || $0.title?.range(of: query, options: .caseInsensitive) != nil }.map(\.id)) // nanoMuse:
             }
         }
     }
@@ -6097,180 +4842,6 @@ private struct SelectableTextView: UIViewRepresentable {
     }
 }
 
-// MARK: - Token Usage Sheet
-
-private struct TokenUsageSheet: View {
-    @ObservedObject var vm: AIChatViewModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                let s = vm.sessionTokenStats
-
-                Section("Context") {
-                    StatRow(label: "Context Used", value: formatted(s.context), icon: "text.alignleft")
-                    if let window = vm.currentModelContextWindow {
-                        StatRow(label: "Context Window", value: formatted(window), icon: "arrow.left.and.right")
-                    }
-                    if let maxOut = vm.currentModelMaxOutputTokens {
-                        StatRow(label: "Max Output", value: formatted(maxOut), icon: "arrow.up.to.line")
-                    }
-                }
-
-                if let thinkingInfo = vm.currentModelThinkingInfo {
-                    Section("Thinking") {
-                        StatRow(label: "Thinking", value: thinkingInfo.enabled ? "On" : "Off", icon: "lightbulb", customIcon: Image("ThinkingIcon"))
-                        if thinkingInfo.enabled {
-                            StatRow(label: "Level", value: thinkingInfo.level, icon: "slider.horizontal.3")
-                        }
-                        StatRow(label: "Supported", value: thinkingInfo.supported ? "Yes" : "No", icon: "checkmark.circle")
-                    }
-                }
-
-                Section("Tokens (Session Total)") {
-                    let inputTotal = s.input + s.cacheRead + s.cacheWrite
-                    StatRow(label: "Input (incl. cache)", value: formatted(inputTotal), icon: "arrow.down.circle")
-                    StatRow(label: "Output", value: formatted(s.output), icon: "arrow.up.circle")
-                }
-
-                Section("Cache (Session Total)") {
-                    StatRow(label: "Cache Read", value: formatted(s.cacheRead), icon: "arrow.triangle.2.circlepath")
-                    StatRow(label: "Cache Write", value: formatted(s.cacheWrite), icon: "square.and.arrow.down")
-                    // [T-ios-token-usage-cache-hit-rate] Cache hit rate = cache read
-                    // over total input (incl. cache) — the same denominator as the
-                    // "Input (incl. cache)" row above (input + cacheRead + cacheWrite).
-                    // Shows how much of this session's input was served from cache.
-                    let totalInput = s.input + s.cacheRead + s.cacheWrite
-                    if totalInput > 0 && s.cacheRead > 0 {
-                        let hitRate = Double(s.cacheRead) / Double(totalInput) * 100
-                        StatRow(label: "Cache Hit Rate", value: String(format: "%.1f%%", hitRate), icon: "percent")
-                    }
-                }
-
-                Section("Speed") {
-                    let speed = vm.sessionOutputTokensPerSecond
-                    StatRow(label: "Output Speed", value: speed > 0 ? String(format: "%.1f tok/s", speed) : "—", icon: "speedometer")
-                }
-
-                Section("Agent Loop") {
-                    StatRow(label: "Total Loops", value: "\(s.loopCount)", icon: "repeat")
-                }
-            }
-            .navigationTitle("Session Token Usage")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-    }
-
-    private func formatted(_ n: Int) -> String {
-        if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000) }
-        if n >= 1_000 { return String(format: "%.1fK", Double(n) / 1_000) }
-        return "\(n)"
-    }
-}
-
-private struct StatRow: View {
-    let label: LocalizedStringKey
-    let value: String
-    let icon: String
-    var customIcon: Image?
-
-    var body: some View {
-        HStack {
-            if let customIcon {
-                Label {
-                    Text(label)
-                } icon: {
-                    customIcon
-                        .resizable()
-                        .frame(width: 14, height: 14)
-                }
-            } else {
-                Label(label, systemImage: icon)
-            }
-            Spacer()
-            Text(value)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-        }
-    }
-}
-
-// MARK: - Empty Chat Directory Timeline
-
-/// Onboarding view rendered in the center of a New Chat (no messages yet).
-/// Shows the per-session vs cross-session directory layout under
-/// `/var/minis/` as a 2-column folder grid so the user understands what's
-/// available before typing.
-///
-/// Source-of-truth for the descriptions: AIChatViewModel.swift system-prompt
-/// directory listing (`Shared directory /var/minis/ ...`). Keep them aligned
-/// when either side changes.
-private struct EmptyChatDirectoryTimeline: View {
-    var onBrowse: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "lightbulb")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(ChatColors.secondaryText)
-                Text("Workspace layout")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(ChatColors.secondaryText)
-            }
-            Text("Each chat gets its own **workspace**, **attachments**, **offloads**, and **browser** folders — wiped when the session ends.")
-                .font(.system(size: 12))
-                .foregroundStyle(ChatColors.primaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("All chats share **shared**, **skills**, **memory**, and **mounts** — persistent across sessions.")
-                .font(.system(size: 12))
-                .foregroundStyle(ChatColors.primaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
-                Button(action: onBrowse) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text("Browse Chat Files")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(ChatColors.primaryText)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule().fill(ChatColors.secondaryBg)
-                    )
-                    .overlay(
-                        Capsule().stroke(ChatColors.toolBorder, lineWidth: 0.5)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.top, 2)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: 460, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(ChatColors.secondaryBg.opacity(0.6))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(ChatColors.toolBorder, lineWidth: 0.5)
-        )
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-
 // MARK: - Session Loading Card
 
 /// Three-dot carousel indicator: dots pulse in a staggered wave. The single
@@ -6315,52 +4886,6 @@ private struct SessionLoadingCard: View {
         LoadingDotsView(dotSize: 8)
             .frame(height: 24)
     }
-}
-
-/// [voice-correction §6] Build the conversation context for a correction: the last user
-/// message and the agent reply that followed it.
-///
-/// Reads the in-memory `messages` the chat is already rendering — §12.1 explicitly forbids
-/// a DB query here, since this runs on the correction path. Both halves are truncated by
-/// `ConversationContextTruncator` (500-char soft cap, extended to the next sentence
-/// terminator so a quoted fragment never ends mid-sentence).
-///
-/// This is what lets correction work on a FRESH INSTALL. With both learned tables empty and
-/// no context, the prompt has no evidence at all and the model correctly refuses to change
-/// anything — which is exactly why the suggestion icon never appeared on a new device.
-func voiceCorrectionContext(from messages: [ChatMessage]) -> ConversationContext {
-    // Budgeted builder (2026-07-16): sentence-split + segment + rarity-rank the
-    // recent turns, expanding the message count under a 5k-char budget, instead
-    // of the original "last user + reply, first 500 chars each". §12.1 still
-    // holds — this reads only the in-memory messages the chat is rendering.
-    // Only real conversation turns feed the context. compactDivider and
-    // systemInfo rows would otherwise be classified as "assistant" and leak
-    // UI copy into the rare-terms digest.
-    let source = messages
-        .filter { $0.role == .user || $0.role == .assistant }
-        .map { msg -> CorrectionSourceMessage in
-            // Assistant turns keep their prose in `blocks` (text blocks), not
-            // in `content` — reading only `content` silently dropped every AI
-            // reply from the correction context. `content` can also hold a
-            // stale FRAGMENT alongside full blocks (observed: a 34-char title
-            // while the reply lived in blocks), so for assistant turns the
-            // text blocks are the source of truth and `content` is only the
-            // fallback. Tool/thinking/info blocks stay out — their payloads
-            // are commands and traces, not conversational vocabulary.
-            var text = msg.content
-            if msg.role == .assistant, !msg.blocks.isEmpty {
-                let blockText = msg.blocks
-                    .filter { $0.kind == .text }
-                    .map(\.content)
-                    .joined(separator: "\n")
-                if !blockText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    text = blockText
-                }
-            }
-            return CorrectionSourceMessage(role: msg.role == .user ? .user : .assistant,
-                                           text: TypedVocabularyBuilder.stripAttachmentMarkup(text))
-        }
-    return CorrectionContextBuilder.build(messages: source)
 }
 
 /// [T-browser-download-ux-v2] Sheet item for "Show in Files" from the

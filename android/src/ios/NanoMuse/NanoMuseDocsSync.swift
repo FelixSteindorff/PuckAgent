@@ -64,7 +64,7 @@ final class NanoMuseDocsSync {
         pendingPushes.removeAll()
         unsupported = false
         NanoMuseServerPlan.shared.forget()
-        NanoMuseAccountConnectors.forget()
+        PuckOldSecret.forgetShared()
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: Keys.sinceRev)
         for name in Self.syncedNames {
@@ -90,7 +90,6 @@ final class NanoMuseDocsSync {
             defer { if pulls.finish(for: who) { pull() } }
             guard who == accountKey, NanoMuseCloud.isSignedIn else { return }
             await syncAll(expectedAccount: accountKey)
-            await NanoMuseAccountConnectors.refresh()
         }
     }
 

@@ -414,6 +414,14 @@ side_chats = true
 feed = false
 
 # ------------------------------------------------------------------------------
+# The Feed's own look for new finds (docs/app.md, "New finds in the Feed")
+# ------------------------------------------------------------------------------
+[feed]
+# Input tokens one round may use, as the provider counts them, cached ones included.
+# After that it may only write what it has found. 0: no limit.
+round_tokens = 100000
+
+# ------------------------------------------------------------------------------
 # nanoMuse Cloud: the relay this runtime signs in to (docs/cloud.md)
 # ------------------------------------------------------------------------------
 [cloud]

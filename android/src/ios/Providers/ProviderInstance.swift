@@ -36,8 +36,8 @@ struct ProviderInstance: Identifiable, Codable, Hashable {
     /// allow e.g. Claude Code). Applied to chat/models/responses requests of API-key
     /// and manual-token providers; OAuth providers keep their required client UA.
     var customUserAgent: String?
-    /// [T-ios-azure-openai] Azure OpenAI mode. When true, OpenAIProvider auths
-    /// with the `api-key:` header (not `Authorization: Bearer`) and treats the
+    /// [T-ios-azure-openai] Azure OpenAI mode. When true, the provider is
+    /// asked with the `api-key:` header (not `Authorization: Bearer`) and treats the
     /// custom base URL as an Azure endpoint (the user pastes the full Azure URL
     /// including `?api-version=…`). Orthogonal to the Chat/Responses API-format
     /// choice — both work under Azure. Defaults to false so existing OpenAI /
@@ -137,20 +137,6 @@ struct ProviderInstance: Identifiable, Codable, Hashable {
         return ua
     }
 
-    /// Whether this instance should expose / inject a custom User-Agent.
-    /// Only OpenAI-compatible or Anthropic-compatible endpoints reached through a
-    /// custom base URL (proxy/relay) — official direct connections (no customBaseURL)
-    /// and native Gemini/Antigravity are excluded.
-    var supportsCustomUserAgent: Bool {
-        guard effectiveCustomBaseURL != nil else { return false }
-        switch providerType {
-        case .openAI, .openAIResponses, .openRouter, .xAI, .kimiCode, .anthropic:
-            return true
-        case .gemini, .antigravity, .unsupported:
-            return false
-        }
-    }
-
     // [T-mimo-shadow-voice] The old `isVoiceOnlyProvider` domain-whitelist
     // property has been REMOVED. Classification no longer binds an entire
     // instance to "voice-only" by base-URL substring — that misfiled mixed
@@ -203,19 +189,6 @@ struct ProviderInstance: Identifiable, Codable, Hashable {
         "\(AppIdentity.id).provider.\(id)"
     }
 
-    /// Whether this provider type's image-output models flow through OpenAIProvider
-    /// (and therefore can be routed via /v1/images/generations vs /v1/chat/completions).
-    /// Anthropic / Gemini / Antigravity have their own native image paths and aren't
-    /// affected by `imageEndpointMode`.
-    var supportsImageEndpointSetting: Bool {
-        switch providerType {
-        case .openAI, .openAIResponses, .openRouter, .xAI, .kimiCode:
-            return true
-        default:
-            return false
-        }
-    }
-
     /// [T-empty-key-compat-endpoints] Whether an EMPTY API key is a valid
     /// configuration for this instance. True only for API-key-mode instances
     /// pointing at a third-party OpenAI/Anthropic-compatible endpoint (custom
@@ -237,154 +210,5 @@ struct ProviderInstance: Identifiable, Codable, Hashable {
         default:
             return false
         }
-    }
-
-    /// Whether this instance currently has any usable credential — an API key,
-    /// a manual OAuth token, or a stored per-provider OAuth token (e.g. Claude
-    /// login). Routing layers consult this to skip instances that would
-    /// otherwise fire a no-auth request and produce a confusing 4xx (e.g.
-    /// `OAuth authentication is currently not allowed for this organization`).
-    ///
-    /// Why this method lives here:
-    ///   - The decision is purely a function of the instance + Keychain state,
-    ///     so it belongs on ProviderInstance.
-    ///   - Multiple call sites (group router, single-model resolver, UI
-    ///     subtitle) need exactly the same answer. Centralizing avoids the
-    ///     "router accepts X, factory bails on X" footgun that produced this
-    ///     bug (iCloud-synced OAuth instance with no token still won the
-    ///     fallback race because the router didn't filter on credential).
-    ///
-    /// Synchronous because all Keychain lookups underneath are synchronous;
-    /// safe to call from any thread (no UI / actor side effects).
-    ///
-    /// L2 CACHE (T-new-session-hang-credential-cache): the router calls this
-    /// per group member on every `resolveCurrentEntry`, which SwiftUI body
-    /// re-eval fires ~84-178×/new-session. Each MISS is the expensive path —
-    /// up to 6 synchronous Keychain XPC round-trips (apiKey / oauthString /
-    /// oauthToken, each sync+legacy). Measured on device: a no-credential
-    /// instance is ~6× the cost of a hit and is the main-thread pile-up behind
-    /// the 1057ms hang. So results (INCLUDING negatives — that's the whole
-    /// point) are memoized by instanceId. Invalidated precisely on every
-    /// credential write (`ProviderCredentialCache.invalidate` from
-    /// `notifyAuthChanged`), on OAuth refresh, on Keychain iCloud-sync
-    /// notifications, and wholesale on foreground; a 15s TTL is only a
-    /// defensive backstop, never the primary mechanism.
-    var hasAnyCredential: Bool {
-        ProviderCredentialCache.shared.value(for: id) { self.computeHasAnyCredential() }
-    }
-
-    /// The uncached credential probe. Kept separate so the cache wraps it and
-    /// tests / diagnostics can force a fresh read.
-    func computeHasAnyCredential() -> Bool {
-        // [T-empty-key-compat-endpoints] Third-party compatible endpoint in
-        // API-key mode: configured-by-definition, no Keychain probe needed
-        // (also the cheapest possible path — zero XPC round-trips).
-        if allowsEmptyAPIKey { return true }
-        // API-key path is identical across providers — query first.
-        if ProviderKeychainHelper.loadAPIKey(instanceId: id, caller: "hasAnyCredential")?.isEmpty == false {
-            return true
-        }
-        // Manual OAuth token (user-pasted, used by Anthropic/Gemini/OpenAI to
-        // override the OAuth flow with a bearer string they obtained out of
-        // band) — counts as credential for routing.
-        if ProviderKeychainHelper.loadOAuthString(
-            instanceId: id, account: "manual-oauth-token", caller: "hasAnyCredential"
-        )?.isEmpty == false {
-            return true
-        }
-        // Provider-specific OAuth storage (Claude Code login, Codex login, …).
-        // Mirrors the diagnostic in MinisApp.swift scenePhase=active.
-        switch providerType {
-        case .anthropic:
-            return ProviderKeychainHelper.loadOAuthToken(
-                instanceId: id, as: ClaudeTokenStorage.self, caller: "hasAnyCredential"
-            ) != nil
-        case .gemini:
-            return ProviderKeychainHelper.loadOAuthToken(
-                instanceId: id, as: GeminiTokenStorage.self, caller: "hasAnyCredential"
-            ) != nil
-        case .openAI, .openAIResponses:
-            return ProviderKeychainHelper.loadOAuthToken(
-                instanceId: id, as: CodexTokenStorage.self, caller: "hasAnyCredential"
-            ) != nil
-        case .xAI:
-            return ProviderKeychainHelper.loadOAuthToken(
-                instanceId: id, as: XAITokenStorage.self, caller: "hasAnyCredential"
-            ) != nil
-        case .kimiCode:
-            return ProviderKeychainHelper.loadOAuthToken(
-                instanceId: id, as: KimiTokenStorage.self, caller: "hasAnyCredential"
-            ) != nil
-        case .antigravity, .openRouter, .unsupported:
-            // unsupported = synced from a newer build; no usable credential here.
-            // antigravity stores its token via AntigravityOAuthManager (no
-            // standalone Codable used by the diagnostic); OpenRouter is
-            // API-key only in practice. If a manual token is missing, treat
-            // as no-credential — the router will skip the entry and the
-            // factory's empty-key branch can no longer fire.
-            return false
-        }
-    }
-}
-
-/// L2 credential cache: memoizes `hasAnyCredential` per instanceId, negatives
-/// included. [T-new-session-hang-credential-cache]
-///
-/// `@unchecked Sendable` + a lock because `hasAnyCredential` is documented as
-/// callable from any thread (the router runs on MainActor, but nothing enforces
-/// it). The stored value is a plain Bool + timestamp; the lock only guards the
-/// dictionary.
-///
-/// Invalidation is precise (see `ProviderInstance.hasAnyCredential` doc): callers
-/// hit `invalidate(_:)` / `invalidateAll()` on every credential-affecting event.
-/// The `ttl` is a backstop only — if some future write path forgets to
-/// invalidate, a stale entry self-heals within 15s rather than sticking forever.
-final class ProviderCredentialCache: @unchecked Sendable {
-    static let shared = ProviderCredentialCache()
-
-    /// Backstop TTL. Deliberately far shorter than a single new-session resolve
-    /// storm (which finishes in a few seconds), so within one storm every lookup
-    /// after the first is a cache hit; and short enough that a missed
-    /// invalidation can't wedge routing for long.
-    static let ttl: TimeInterval = 15
-
-    private let lock = NSLock()
-    private var entries: [String: (value: Bool, at: Date)] = [:]
-
-    private init() {}
-
-    /// Return the cached result if fresh, otherwise compute via `probe`, store,
-    /// and return. `probe` runs OUTSIDE the lock (it does Keychain XPC — must not
-    /// serialize concurrent probes for *different* instances behind one lock).
-    func value(for instanceId: String, probe: () -> Bool) -> Bool {
-        let now = Date()
-        lock.lock()
-        if let e = entries[instanceId], now.timeIntervalSince(e.at) < Self.ttl {
-            lock.unlock()
-            return e.value
-        }
-        lock.unlock()
-
-        let fresh = probe()
-
-        lock.lock()
-        entries[instanceId] = (fresh, now)
-        lock.unlock()
-        return fresh
-    }
-
-    /// Drop one instance's cached result — call after any credential write for it.
-    func invalidate(_ instanceId: String) {
-        lock.lock()
-        entries.removeValue(forKey: instanceId)
-        lock.unlock()
-    }
-
-    /// Drop everything — foreground backstop, and the Keychain iCloud-sync hook
-    /// (a sync event carries no instanceId, so the safe move is a full clear).
-    func invalidateAll() {
-        lock.lock()
-        entries.removeAll()
-        lock.unlock()
     }
 }

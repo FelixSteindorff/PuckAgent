@@ -137,7 +137,7 @@ final class NanoMuseHub: ObservableObject {
         case error(String)
     }
 
-    @Published private(set) var connected = false
+    @Published var connected = false // set here, and by tests
     @Published var devices: [HubDevice] = [] // set here, and by tests
     @Published private(set) var state: State = .idle
 
@@ -425,9 +425,6 @@ final class NanoMuseHub: ObservableObject {
         case "providers":
             // Another device of the account updated synced own-key API providers.
             NanoMuseProviderSync.shared.onHubFrame(frame)
-        case "connectors":
-            // Another device of the account shared a tool connection, changed or removed one.
-            if frame["device"] as? String != deviceId { Task { await NanoMuseAccountConnectors.refresh() } }
         case "feed":
             // Another device of the account wrote or removed Feed entries.
             NanoMuseFeedSync.shared.onHubFrame(frame)
@@ -564,25 +561,10 @@ final class NanoMuseHub: ObservableObject {
                     connection()?.refuse(id, hub?.code ?? "failed", hub?.message ?? error.localizedDescription)
                 }
             }
-        case "task" where NanoMuseServerChat.thinks:
-            refuse(id, "not_supported", "the Puck on this iPhone does not work on its own; ask the account's server, which can use this iPhone's data with phone.tool")
         case "task":
-            // "@iPhone …" from another device: this phone's Muse does it (NanoMuseHubTasks).
-            let sender = frame["from"] as? [String: Any] ?? [:]
-            Task { @MainActor in
-                guard connection() != nil else { return }
-                let outcome = await NanoMuseHubTasks.run(callId: id, args: args, from: sender) { body in
-                    connection()?.event(id, body: body)
-                }
-                guard let hub = connection() else { return }
-                switch outcome {
-                case .result(let body): hub.reply(id, body: body)
-                case .failure(let code, let message): hub.refuse(id, code, message)
-                }
-            }
+            refuse(id, "not_supported", "the Puck on this iPhone does not work on its own; ask the account's server, which can use this iPhone's data with phone.tool")
         case "stop":
-            let sender = frame["from"] as? [String: Any] ?? [:]
-            reply(id, body: ["stopped": NanoMuseHubTasks.stop(args: args, from: sender)])
+            reply(id, body: ["stopped": false])
         case "shell", "files", "file.get", "file.put", "approve":
             refuse(id, "not_supported", "Puck on iOS does not do '\(action)' for other devices yet; ask on the phone itself")
         default:
@@ -596,11 +578,6 @@ final class NanoMuseHub: ObservableObject {
 
     private func refuse(_ id: String, _ code: String, _ message: String) {
         send(["type": "result", "id": id, "ok": false, "error": code, "message": message])
-    }
-
-    /// Progress on a call still running (`{"type":"event","id","body"}`, docs/hub.md).
-    private func event(_ id: String, body: [String: Any]) {
-        send(["type": "event", "id": id, "body": body])
     }
 
     private func info() -> [String: Any] {

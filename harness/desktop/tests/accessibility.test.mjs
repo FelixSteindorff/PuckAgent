@@ -27,7 +27,7 @@ test("macOS and Windows say themselves that a screen reader runs", () => {
 });
 
 test("the app sets it before it is ready", () => {
-  const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  const main = readFileSync(new URL("../src/thin/main.ts", import.meta.url), "utf8");
   const at = main.indexOf("readableWindow(app.commandLine)");
   assert.ok(at > 0 && at < main.indexOf("app.whenReady()"));
 });

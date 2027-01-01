@@ -1422,6 +1422,22 @@ def test_task_approval_is_relayed_and_answered_by_the_device(hub_server) -> None
     assert "approval_result" in stages and "tool_result" in stages
 
 
+def test_the_word_false_from_a_device_is_no_yes(hub_server) -> None:
+    client, service, llm, relay = hub_server
+    sign_in(client)
+    wait_for(lambda: client.get("/api/hub").json()["state"] == "connected")
+    llm.script.append(LLMResponse(tool_calls=[tc("shell", command="echo careful")]))
+    llm.script.append(LLMResponse(content="Left it"))
+    relay.call_runtime("task", {"text": "run something", "conversation": "conv-2"}, "t3")
+    approval = relay.next_frame("event")
+    while approval["body"].get("stage") != "approval":
+        approval = relay.next_frame("event")
+    card = approval["body"]["approval_id"]
+    relay.call_runtime("approve", {"approval_id": card, "allow": "false"}, "a1")
+    wait_for(lambda: not client.get("/api/state").json()["pending_approvals"])
+    assert (service.ui.card(card) or {})["status"] == "denied"
+
+
 def test_remote_control_off_refuses_everything_but_info(hub_server) -> None:
     client, _service, _llm, relay = hub_server
     sign_in(client)
@@ -1645,6 +1661,54 @@ def test_device_chat_approval_over_the_websocket_travels_the_hub(hub_server) -> 
     events = client.get(f"/api/threads/{thread['id']}/events").json()["events"]
     assert [e["status"] for e in events if e["type"] == "approval"] == ["approved"]
     assert [e["text"] for e in events if e["type"] == "assistant"] == ["Sent."]
+
+
+def test_the_word_false_is_no_yes_for_a_device(hub_server) -> None:
+    client, service, _llm, relay = hub_server
+    sign_in(client)
+    wait_for(lambda: client.get("/api/hub").json()["state"] == "connected")
+    approved: list[dict[str, Any]] = []
+    task_ids: list[str] = []
+
+    def phone(frame: dict[str, Any]) -> list[dict[str, Any]]:
+        cid, action = frame["id"], frame.get("action")
+        if action == "task":
+            task_ids.append(cid)
+            return [
+                {
+                    "type": "event",
+                    "id": cid,
+                    "body": {"stage": "approval", "approval_id": "ap-ws", "preview": "send it"},
+                }
+            ]
+        if action == "approve":
+            approved.append(frame["args"])
+            return [
+                {"type": "result", "id": cid, "ok": True, "body": {"ok": True}},
+                {"type": "result", "id": task_ids[0], "ok": True, "body": {"text": "Left it."}},
+            ]
+        return _phone_default(frame)
+
+    relay.phone_handler = phone
+    thread = client.post("/api/hub/ask", json={"device": "Pixel", "text": "send it"}).json()[
+        "thread"
+    ]
+    card = wait_for(
+        lambda: [
+            e
+            for e in client.get(f"/api/threads/{thread['id']}/events").json()["events"]
+            if e["type"] == "approval"
+        ]
+    )[0]
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"kind": "auth", "token": "secret-token"})
+        ws.receive_json()  # hello
+        ws.send_json({"kind": "approval", "id": card["id"], "approved": "false"})
+        wait_for(lambda: approved == [{"approval_id": "ap-ws", "allow": False}])
+    wait_for(lambda: not service.threads[thread["id"]].busy)
+    events = client.get(f"/api/threads/{thread['id']}/events").json()["events"]
+    assert [e["status"] for e in events if e["type"] == "approval"] == ["denied"]
+    assert [e["text"] for e in events if e["type"] == "assistant"] == ["Left it."]
 
 
 def test_delegate_tool_asks_the_device_and_passes_the_answer_on(hub_server) -> None:

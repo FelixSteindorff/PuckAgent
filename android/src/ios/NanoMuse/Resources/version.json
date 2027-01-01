@@ -1,10 +1,10 @@
 {
-  "version": "1.1.0",
-  "build": 33,
+  "version": "1.2.0",
+  "build": 36,
   "base": "nanoMuse 1.0.12",
   "builds": {
-    "server": 33,
-    "linux": 33,
-    "ios": 33
+    "server": 36,
+    "linux": 36,
+    "ios": 36
   }
 }

@@ -1,26 +1,20 @@
 /* Info.plist permission strings — Spanish (neutral, for Spain and Latin America) */
 
-"NSLocationWhenInUseUsageDescription" = "Puck usa tu ubicación para registrar dónde se inician las sesiones del agente en tu historial de sesiones.";
-"NSLocationAlwaysAndWhenInUseUsageDescription" = "Puck usa la ubicación en segundo plano para mantener las tareas del agente en ejecución cuando la app está en segundo plano. Los datos de ubicación solo se usan para registrar el historial de conexión de las sesiones.";
-"NSCalendarsUsageDescription" = "Puck usa el acceso al calendario para que el agente de IA pueda consultar tu agenda, comprobar tu disponibilidad y crear eventos en tu nombre.";
-"NSCalendarsFullAccessUsageDescription" = "Puck usa el acceso al calendario para que el agente de IA pueda consultar tu agenda, comprobar tu disponibilidad y crear eventos en tu nombre.";
-"NSRemindersUsageDescription" = "Puck usa el acceso a los recordatorios para que el agente de IA pueda consultarlos y crearlos en tu nombre.";
-"NSRemindersFullAccessUsageDescription" = "Puck usa el acceso a los recordatorios para que el agente de IA pueda consultarlos y crearlos en tu nombre.";
-"NSCameraUsageDescription" = "Puck necesita acceso a la cámara para tomar fotos y usarlas en las conversaciones con la IA.";
-"NSPhotoLibraryUsageDescription" = "Puck necesita acceso a la fototeca para adjuntar imágenes a las conversaciones con la IA.";
-"NSPhotoLibraryAddUsageDescription" = "Puck necesita permiso para guardar videos e imágenes en tu fototeca.";
-"NSHealthShareUsageDescription" = "Puck usa el acceso a HealthKit para que el agente de IA pueda leer tus datos de salud, como pasos, frecuencia cardíaca, sueño y entrenamientos, en tu nombre.";
-"NSHealthUpdateUsageDescription" = "Puck usa el acceso de escritura a HealthKit para que el agente de IA pueda registrar datos de salud, como pasos, peso y consumo de agua, en tu nombre.";
-"NSContactsUsageDescription" = "Puck usa el acceso a los contactos para que el agente de IA pueda buscarlos, verlos y gestionarlos en tu nombre.";
-"NSAppleMusicUsageDescription" = "Puck usa el acceso a la biblioteca multimedia para que el agente de IA pueda buscar en tu biblioteca de música y controlar la reproducción en tu nombre.";
+"NSLocationWhenInUseUsageDescription" = "Puck consulta tu ubicación cuando una respuesta la necesita, por ejemplo para el tiempo, lugares cercanos o un recordatorio en un lugar. Se envía a tu servidor y al modelo que este usa.";
+"NSCalendarsUsageDescription" = "Puck consulta tus citas, busca huecos libres y añade o cambia eventos cuando se lo pides. Tu servidor recibe lo que pregunta.";
+"NSCalendarsFullAccessUsageDescription" = "Puck consulta tus citas, busca huecos libres y añade o cambia eventos cuando se lo pides. Tu servidor recibe lo que pregunta.";
+"NSRemindersUsageDescription" = "Puck consulta tus recordatorios y los añade, cambia o completa cuando se lo pides. Tu servidor recibe lo que pregunta.";
+"NSRemindersFullAccessUsageDescription" = "Puck consulta tus recordatorios y los añade, cambia o completa cuando se lo pides. Tu servidor recibe lo que pregunta.";
+"NSCameraUsageDescription" = "Puck usa la cámara para las fotos que tomas y envías en el chat.";
+"NSPhotoLibraryUsageDescription" = "Puck adjunta las imágenes que eliges, y busca y abre fotos cuando preguntas por ellas. Las que abre se envían a tu servidor y al modelo que este usa.";
+"NSPhotoLibraryAddUsageDescription" = "Puck guarda imágenes y videos en tu fototeca cuando se lo pides.";
+"NSHealthShareUsageDescription" = "Puck lee datos de salud como pasos, frecuencia cardíaca, sueño y entrenamientos cuando preguntas por ellos. Lo que lee se envía a tu servidor y al modelo que este usa.";
+"NSHealthUpdateUsageDescription" = "Puck registra datos de salud como el peso, el agua o un entrenamiento cuando se lo pides.";
 "NSMicrophoneUsageDescription" = "Puck usa el micrófono para grabar mensajes de voz mientras hablas, para las llamadas con Puck y para la entrada de voz a texto en el chat.";
-"NSSpeechRecognitionUsageDescription" = "Puck usa el reconocimiento de voz para convertir tu voz en mensajes de texto.";
-"NSHomeKitUsageDescription" = "Puck usa el acceso a HomeKit para que el agente de IA pueda consultar y controlar los accesorios de tu casa inteligente en tu nombre.";
-"NSAlarmKitUsageDescription" = "Puck usa AlarmKit para que el agente de IA pueda configurar alarmas y temporizadores en tu nombre.";
-"NSLocalNetworkUsageDescription" = "Puck usa la red local para las llamadas con Puck, para el servidor de depuración y para que el agente de IA pueda acceder a los servicios de tu propia red."; /* Puck: the app has no VM; the sentence matches Info.plist */
+"NSSpeechRecognitionUsageDescription" = "Puck convierte lo que dices en texto para el campo de mensaje.";
+"NSHomeKitUsageDescription" = "Puck consulta los accesorios y las escenas de tu casa y los controla cuando se lo pides.";
+"NSAlarmKitUsageDescription" = "Puck pone alarmas y temporizadores cuando se lo pides.";
+"NSLocalNetworkUsageDescription" = "Puck usa la red local para las llamadas con Puck y para acceder a un servidor o modelo en tu propia red.";
 
 /* Puck: the keys Info.plist declares but this file lacked, so the prompt is in the person's language */
-"NFCReaderUsageDescription" = "Puck usa NFC para que el agente de IA pueda leer y escribir etiquetas NFC en tu nombre.";
-"NSBluetoothAlwaysUsageDescription" = "Puck usa Bluetooth para que el agente de IA pueda buscar, conectar y comunicarse con dispositivos BLE cercanos en tu nombre.";
-"NSBluetoothPeripheralUsageDescription" = "Puck usa Bluetooth para que el agente de IA pueda buscar, conectar y comunicarse con dispositivos BLE cercanos en tu nombre.";
-"NSFaceIDUsageDescription" = "Puck usa Face ID para que solo tú puedas aprobar inicios de sesión guardados y ver las sesiones de chat bloqueadas.";
+"NSFaceIDUsageDescription" = "Puck usa Face ID para que solo tú puedas aprobar inicios de sesión guardados, compras y eliminaciones definitivas, y abrir los chats bloqueados.";

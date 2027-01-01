@@ -1,14 +1,13 @@
-"""The desktop app's operator as this runtime's hands.
+"""An operator beside the runtime as its hands.
 
-Puck Desktop (Electron, ``harness/desktop``) runs the mouse, the keyboard and the
-screenshot itself — UI-TARS-desktop's nut.js operator, ported — and offers them to the
-runtime it starts over loopback HTTP: ``NANOMUSE_OPERATOR_URL`` and
-``NANOMUSE_OPERATOR_TOKEN`` in the runtime's environment. The brain stays here (the agent
-loop, the Sentinel, the tools); only the hands move over there. Why: the app is the process
-macOS grants Accessibility and Screen Recording to, Electron knows the display's real
-geometry, and the operator has been run on many desks already.
+An operator runs the mouse, the keyboard and the screenshot itself and offers them to the
+runtime over loopback HTTP: ``NANOMUSE_OPERATOR_URL`` and ``NANOMUSE_OPERATOR_TOKEN`` in the
+runtime's environment. The brain stays here (the agent loop, the Sentinel, the tools). The
+desktop app was one up to 1.1.0, because macOS grants Accessibility and Screen Recording to an
+app; nothing in the repository sets the two variables today. Kept for the hands the desktop
+app is to get (docs/desktop-thin.md, H3).
 
-The contract (``harness/desktop/src/operator-server.ts``), JSON both ways, bearer token:
+The contract, JSON both ways, bearer token:
 
 * ``GET /info`` → ``{available, reason, platform, display: {width, height, scaleFactor}}`` —
   ``display.width/height`` is the space the hands move in (X11 root pixels on Linux,

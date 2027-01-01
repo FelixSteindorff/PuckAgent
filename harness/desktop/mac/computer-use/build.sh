@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Build "nanoMuse Computer Use.app" — the helper that holds the hands' macOS permissions
-# (Sources/main.swift says what it does; docs/desktop.md "macOS permissions" says why).
+# (Sources/main.swift says what it does; docs/desktop.md "macOS permissions" in the tag v1.1.0 says why).
 #
 #   harness/desktop/mac/computer-use/build.sh            → build/nanoMuse Computer Use.app
 #
 # Plain swiftc, no Xcode project: one binary per architecture (arm64 and x86_64, or ARCHS
 # to pick), joined with lipo; the frameworks (AppKit, Network, CoreGraphics, ScreenCaptureKit)
 # come in through the imports; Info.plist and the icon belong to this helper; an ad-hoc
-# signature so the bundle runs at all — scripts/desktop-app/package-mac.sh signs it again
-# with the release identity before the outer app. electron-builder copies the result into
-# nanoMuse.app/Contents/Helpers (electron-builder.yml, mac.extraFiles).
+# signature so the bundle runs at all; whoever ships it signs it again with their own
+# identity (SIGN_IDENTITY). No app carries it at present: it waits for the helper on macOS
+# (docs/desktop-thin.md, stages H3 and P3). The app of Puck 1.1.0 shows how it is used.
 #
 #   COMPUTER_USE_VERSION        override the helper's own bundle version
 #   ARCHS                       "arm64 x86_64" (default) — one of them for a quicker local build

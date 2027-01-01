@@ -2,11 +2,9 @@
 //  NanoMuseChatGlue.swift
 //  nanoMuse
 //
-//  The few places the upstream chat pipeline hands control to nanoMuse —
+//  The few places the upstream chat pipeline hands control to nanoMuse,
 //  one `// nanoMuse:` line each in AIChatViewModel: before a send, after a
-//  turn, while the system prompt is assembled. Everything else lives here.
-//  Android: the same hooks in ChatViewModel for AvatarFlow, GoalFlow,
-//  FeedFlow, FirstConversation and SessionAddenda.
+//  turn. Everything else lives here. Android: the same hooks in ChatViewModel.
 //
 
 import Foundation
@@ -22,7 +20,7 @@ extension Notification.Name {
 /// What the Muse header's ••• menu can ask of the chat under it (the entries
 /// Android's ChatScreen menu has; the shell's own rows stay in the shell).
 enum NanoMuseChatAction: String {
-    case newChat, clearChat, terminal, browser, files
+    case newChat, clearChat, browser, files
 
     static func post(_ action: NanoMuseChatAction, session: String) {
         NotificationCenter.default.post(name: .nanoMuseChatAction, object: session, userInfo: ["action": action.rawValue])
@@ -46,28 +44,18 @@ extension AIChatViewModel {
     /// composer is cleared, nothing is sent); false to carry on as usual.
     func nmInterceptSend(_ text: String) -> Bool {
         guard !text.isEmpty else { return false }
-        if NanoMuseAvatarFlow.shared.handle(text, in: self) { return true }
-        if !NanoMuseServerChat.thinks, NanoMuseFirstConversation.shared.handle(text, in: self) { return true }
+        // What is said about a post is not a wish for the avatar.
+        if PuckReplies.shared.next[nmSessionKey]?.kind != .post, NanoMuseAvatarFlow.shared.handle(text, in: self) { return true }
         // C7: "@Pixel 8 open the calendar" — the task runs on that device, its answer comes back here.
         if NanoMuseDeviceMention.handle(text, in: self) { return true }
         return false
     }
 
-    /// After a turn ended: goals, the feed, the naming flow read the reply; addenda tick; sync pushes.
+    /// After a turn ended: the record hears how, the sync pushes. Goals, the feed and names are read where the answer was written.
     func nmAfterTurn() {
         let key = nmSessionKey
-        let reply = nmLastAssistantText()
         // the record hears a turn that ended in an error (a Stop was told at the Stop); the next turn is the person's again
         NanoMuseFeedback.shared.turnEnded(session: key, errored: messages.last.map { $0.role == .assistant && !($0.error ?? "").isEmpty } ?? false)
-        if NanoMuseServerChat.thinks {
-            // Goals, the feed, names and addenda are read where the answer was written.
-            NanoMuseSync.shared.turnFinished(session: key)
-            return
-        }
-        NanoMuseGoalFlow.afterTurn(session: key, assistantText: reply)
-        NanoMuseFeedFlow.afterTurn(session: key, assistantText: reply)
-        NanoMuseFirstConversation.shared.afterTurn(session: key, assistantText: reply, vm: self)
-        NanoMuseSessionAddenda.onTurnFinished(session: key)
         NanoMuseSync.shared.turnFinished(session: key)
     }
 
@@ -101,41 +89,15 @@ extension AIChatViewModel {
             || messages.contains { $0.nmVoice?.mid == id || $0.blocks.contains { $0.nmMid == id } }
     }
 
-    /// Appended to the system prompt of this session (empty when there is nothing to add).
-    func nmSystemPromptAddenda() -> String {
-        // A draft became a session: carry what was registered under the draft's id.
-        if let draft = draftId, let real = sessionId, draft != real { nmRebind(from: draft, to: real) }
-        let key = nmSessionKey
-        var parts: [String] = []
-        if let safety = NanoMuseSafetyLevel.promptParagraph(isDirectLocalTurn: directLocalAgentTurn != nil) { parts.append(safety) }
-        if let goal = NanoMuseGoalFlow.systemAddendum(session: key) { parts.append(goal) }
-        if let feed = NanoMuseFeedFlow.systemAddendum(session: key, memoryEnabled: memoryEnabled) { parts.append(feed) }
-        if let addenda = NanoMuseSessionAddenda.forPrompt(session: key) { parts.append(addenda) }
-        if let naming = NanoMuseFirstConversation.shared.systemAddendum(session: key) { parts.append(naming) }
-        if let plan = NanoMuseServerPlan.shared.promptFragment { parts.append(plan) }
-        // Last, next to the conversation, where a model weighs it most.
-        if let user = NanoMuseSystemFiles.userPromptFragment() { parts.append(user) }
-        guard !parts.isEmpty else { return "" }
-        return "\n\n" + parts.joined(separator: "\n\n")
-    }
-
     /// A draft became a session: everything keyed on the draft follows it.
     func nmRebind(from draft: String, to real: String) {
         NanoMuseSessionAddenda.rebind(from: draft, to: real)
-        NanoMuseFirstConversation.shared.rebind(from: draft, to: real)
         NanoMuseAvatarFlow.shared.rebind(from: draft, to: real)
         NanoMuseVoiceRecorder.shared.rebind(from: draft, to: real)
+        PuckReplies.shared.rebind(from: draft, to: real)
     }
 
     // MARK: Helpers
-
-    /// The last assistant reply's text, fences included.
-    func nmLastAssistantText() -> String? {
-        guard let msg = messages.last(where: { $0.role == .assistant }) else { return nil }
-        let text = msg.blocks.filter { $0.kind == .text }.map(\.content).joined(separator: "\n")
-        if !text.isEmpty { return text }
-        return msg.content.isEmpty ? nil : msg.content
-    }
 
     /// A line from the person and a line from the agent, in the chat and in the store, with no
     /// model call: what the avatar flow and the naming flow say for themselves.

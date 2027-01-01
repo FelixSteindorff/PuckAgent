@@ -1,26 +1,20 @@
 /* Info.plist permission strings — 繁體中文 */
 
-"NSLocationWhenInUseUsageDescription" = "Puck 使用您的位置信息來記錄 AI 會話的發起地點。";
-"NSLocationAlwaysAndWhenInUseUsageDescription" = "Puck 使用後臺定位來保持 AI 任務在後臺持續運行。位置數據僅用於記錄會話連接歷史。";
-"NSCalendarsUsageDescription" = "Puck 需要訪問日曆，以便 AI 智能體查詢您的日程、檢查空閒時間並代您創建日程。";
-"NSCalendarsFullAccessUsageDescription" = "Puck 需要訪問日曆，以便 AI 智能體查詢您的日程、檢查空閒時間並代您創建日程。";
-"NSRemindersUsageDescription" = "Puck 需要訪問提醒事項，以便 AI 智能體代您查詢和創建提醒。";
-"NSRemindersFullAccessUsageDescription" = "Puck 需要訪問提醒事項，以便 AI 智能體代您查詢和創建提醒。";
-"NSCameraUsageDescription" = "Puck 需要使用相機來拍攝照片用於 AI 對話。";
-"NSPhotoLibraryUsageDescription" = "Puck 需要訪問相冊以將圖片添加到 AI 對話中。";
-"NSPhotoLibraryAddUsageDescription" = "Puck 需要權限來將視頻和圖片保存到您的相冊。";
-"NSHealthShareUsageDescription" = "Puck 需要訪問健康數據，以便 AI 智能體代您讀取步數、心率、睡眠和運動等數據。";
-"NSHealthUpdateUsageDescription" = "Puck 需要寫入健康數據的權限，以便 AI 智能體代您記錄步數、體重和飲水量等數據。";
-"NSContactsUsageDescription" = "Puck 需要訪問通訊錄，以便 AI 智能體代您搜索、查看和管理聯繫人。";
-"NSAppleMusicUsageDescription" = "Puck 需要訪問媒體資料庫，以便 AI 智能體搜索音樂並代您控制播放。";
+"NSLocationWhenInUseUsageDescription" = "當回答需要時，例如天氣、附近的地點或到達某地的提醒，Puck 會查詢你的位置。位置會傳送到你的伺服器和它使用的模型。";
+"NSCalendarsUsageDescription" = "Puck 會查看你的行程、找出空閒時間，並在你要求時加入或修改行程。你的伺服器會收到它所查詢的內容。";
+"NSCalendarsFullAccessUsageDescription" = "Puck 會查看你的行程、找出空閒時間，並在你要求時加入或修改行程。你的伺服器會收到它所查詢的內容。";
+"NSRemindersUsageDescription" = "Puck 會查看你的提醒事項，並在你要求時加入、修改或標示完成。你的伺服器會收到它所查詢的內容。";
+"NSRemindersFullAccessUsageDescription" = "Puck 會查看你的提醒事項，並在你要求時加入、修改或標示完成。你的伺服器會收到它所查詢的內容。";
+"NSCameraUsageDescription" = "Puck 使用相機拍攝你要在聊天中傳送的照片。";
+"NSPhotoLibraryUsageDescription" = "Puck 會附加你選擇的圖片，並在你問到照片時尋找和開啟照片。開啟的照片會傳送到你的伺服器和它使用的模型。";
+"NSPhotoLibraryAddUsageDescription" = "Puck 會在你要求時把圖片和影片儲存到照片圖庫。";
+"NSHealthShareUsageDescription" = "你問到時，Puck 會讀取步數、心率、睡眠和體能訓練等健康資料。讀取的內容會傳送到你的伺服器和它使用的模型。";
+"NSHealthUpdateUsageDescription" = "Puck 會在你要求時記錄體重、飲水或體能訓練等健康資料。";
 "NSMicrophoneUsageDescription" = "Puck 使用麥克風在你說話時錄製語音訊息、與 Puck 通話，並用於語音轉文字輸入。";
-"NSSpeechRecognitionUsageDescription" = "Puck 使用語音識別將您的語音轉換爲文字消息。";
-"NSHomeKitUsageDescription" = "Puck 需要訪問 HomeKit，以便 AI 智能體代您查詢和控制智能家居設備。";
-"NSAlarmKitUsageDescription" = "Puck 使用鬧鐘功能，以便 AI 智能體代您設置鬧鐘和計時器。";
-"NSLocalNetworkUsageDescription" = "Puck 使用本機網路與 Puck 通話、執行偵錯伺服器，並讓 AI 智慧代理存取您自己網路中的服務。"; /* Puck: the app has no VM; the sentence matches Info.plist */
+"NSSpeechRecognitionUsageDescription" = "Puck 會把你說的話轉成訊息欄裡的文字。";
+"NSHomeKitUsageDescription" = "Puck 會查看你家中的配件和情境，並在你要求時進行控制。";
+"NSAlarmKitUsageDescription" = "Puck 會在你要求時設定鬧鐘和計時器。";
+"NSLocalNetworkUsageDescription" = "Puck 使用本機網路與 Puck 通話，並存取您自己網路中的伺服器或模型。";
 
 /* Puck: the keys Info.plist declares but this file lacked, so the prompt is in the person's language */
-"NFCReaderUsageDescription" = "Puck 使用 NFC，以便 AI 智慧代理代您讀寫 NFC 標籤。";
-"NSBluetoothAlwaysUsageDescription" = "Puck 使用藍牙，以便 AI 智慧代理代您掃描、連接附近的 BLE 裝置並與之通訊。";
-"NSBluetoothPeripheralUsageDescription" = "Puck 使用藍牙，以便 AI 智慧代理代您掃描、連接附近的 BLE 裝置並與之通訊。";
-"NSFaceIDUsageDescription" = "Puck 使用 Face ID，確保只有您能核准已儲存的登入資訊並查看已鎖定的聊天工作階段。";
+"NSFaceIDUsageDescription" = "Puck 使用 Face ID，確保只有你能批准已儲存的登入、購買和永久刪除，並開啟已鎖定的聊天。";

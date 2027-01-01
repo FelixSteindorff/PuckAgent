@@ -3,6 +3,7 @@
  * phone put away, does not lose it; it goes when the message is sent, when the chat is deleted,
  * when somebody signs out, and by itself after a month.
  */
+import { forgetReplies } from "./replying";
 import type { AttachmentInfo } from "./types";
 import { readStorage, writeStorage } from "./util";
 
@@ -89,6 +90,7 @@ export function onForgotten(fn: () => void): () => void {
 export function forgetWritten(): void {
   generation++;
   for (const key of [TEXT_KEY, FILES_KEY, OWNER_KEY, UNSENT_KEY]) writeStorage(key, null);
+  forgetReplies();
   listeners.forEach((fn) => fn());
 }
 

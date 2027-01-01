@@ -1151,14 +1151,11 @@ final class MessageListViewController: UIViewController {
 /// verbatim as the ObservedObject across its bridged cell views.
 final class CellStateBridgeV2: ObservableObject {
     @Published var isActiveMessage: Bool = false
-    @Published var commandStartTime: Date?
     @Published var onStop: (() -> Void)?
     @Published var onRetry: (() -> Void)?
     @Published var onEdit: (() -> Void)?
     @Published var onDeleteFrom: (() -> Void)?
     @Published var onWithdraw: (() -> Void)?
-    @Published var autoRetryAttempt: Int = 0
-    @Published var autoRetryCountdown: Int = 0
     @Published var canResume: Bool = false
     @Published var onResume: (() -> Void)?
     @Published var onCompact: (() -> Void)?
@@ -1171,13 +1168,9 @@ final class CellStateBridgeV2: ObservableObject {
     @Published var onSpeakText: ((String) -> Void)?
     /// True while this reply is still streaming — disables "Read from Start".
     @Published var isStreaming: Bool = false
-    @Published var browserPool: BrowserTabPool?
     @Published var toolSnapshots: [ToolSnapshotItem] = []
     /// Tool detail sheet — owned by footer, triggered by block cells.
     @Published var detailBlock: AssistantBlock?
-    /// Token usage visibility — toggled by double-tap on block cells, read by footer.
-    @Published var showUsage: Bool = false
-    @Published var usageContentVisible: Bool = false
     /// Compact summary — presented from overlay outside cell tree for animation.
     var onShowCompactSummary: ((String) -> Void)?
 }

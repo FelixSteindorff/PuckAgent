@@ -42,8 +42,3 @@ indent_size = unset
 indent_style = unset
 indent_size = unset
 trim_trailing_whitespace = unset
-
-[android/src/ios/Vendor/**]
-indent_style = unset
-indent_size = unset
-trim_trailing_whitespace = unset

@@ -305,6 +305,7 @@ class MemoryStore:
         self._conn.execute("DELETE FROM memory_vectors")
         self._conn.execute("DELETE FROM interest_signals")
         self._conn.execute("DELETE FROM interest_levels")
+        self._conn.execute("DELETE FROM interest_private")
         self._conn.commit()
         return cur.rowcount
 

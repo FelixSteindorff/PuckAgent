@@ -65,18 +65,7 @@ bash scripts/self-host.sh --local --bind 0.0.0.0   # 同一网络里的手机也
 
 - **Android**（0.1.38）。点击登录表单下方的「使用其他服务器」，填写中继地址。「检查」会请求服务器的 `/healthz` 并显示版本；「使用这个服务器」会保存地址，重启 App 后仍然有效。在自己的网络之外必须使用 `https://`；私有地址允许使用明文 `http://`，包括 `10.x`、`172.16-31.x`、`192.168.x`、`localhost`，以及 `.local` 或 `.ts.net` 域名。设置 → 账号中会显示当前服务器；点击「更换」会先退出手机上的账号，见 [android.md](android.md)。
 - **iPhone / iPad**。登录页有相同入口，规则也相同。
-- **Puck 桌面版**。中继地址由插件 cloud 配置项中的 `baseURL` 决定。桌面版配置目录是 `~/.nanomuse/desktop/profiles/nanomuse/`，Windows 上为 `%USERPROFILE%\.nanomuse\desktop\profiles\nanomuse\`；也可以通过 `NANOMUSE_DESKTOP_HOME` 更改目录。将以下内容加入其中的 `cordis.patch.yml`，然后重启应用：
-
-  ```yaml
-  - id: nanomuse-cloud
-    name: dsh-nanomuse/cloud
-    config:
-      baseURL: https://cloud.example.com
-      deviceName: ''
-      statePath: ''
-  ```
-
-  也可以在应用启动环境中设置 `NANOMUSE_CLOUD_URL=https://cloud.example.com`，效果相同，无需改文件，见 [desktop.md](desktop.md)。
+- **桌面应用**首次启动时询问的是提供网页应用的服务器地址，不是中继地址，见 [desktop.md](desktop.md)。
 - **终端运行时和托管的网页版**，即 `nanomuse …` 和仓库根目录 `docker-compose.yml` 启动的服务：在环境变量或 `.env` 中设置 `NANOMUSE_CLOUD_BASE_URL=https://cloud.example.com`，也可以修改 `config/config.toml` 的 `[cloud] base_url`，见 [configuration.md](configuration.md)。
 - **网页控制台**由中继自身的 `/app` 提供，地址为 `https://<your domain>/app/`，不需要另设服务器地址。
 
@@ -127,7 +116,7 @@ Caddy 证书保存在 `caddy_data` 卷中；如果丢失，Caddy 会重新申请
 
 ## 3. 为网页版部署自己的运行时 {#_3-a-runtime-of-your-own-for-the-web-app}
 
-手机 App 和桌面版都自带智能体，网页版则连接 Python 运行时。你可以在自己的机器上用 Docker 运行它，然后通过任意浏览器打开随附的网页版：
+Android App 自带智能体，网页版和 iPhone 则连接 Python 运行时。你可以在自己的机器上用 Docker 运行它，然后通过任意浏览器打开随附的网页版：
 
 ```bash
 cp .env.example .env && $EDITOR .env      # a model key, NANOMUSE_SERVER_TOKEN; NANOMUSE_CLOUD_BASE_URL for your own relay

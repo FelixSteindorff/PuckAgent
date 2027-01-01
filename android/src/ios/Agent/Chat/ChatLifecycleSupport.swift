@@ -24,7 +24,6 @@ final class SessionActivityTracker: ObservableObject {
     /// reflect the live state of their underlying real session without
     /// double-inserting into `activeSessions`.
     @Published var draftAliases: [String: String] = [:]
-    @Published var currentToolStatus: String = ""
 
     /// Per-session tool info for Live Activity carousel.
     struct SessionToolInfo {
@@ -48,53 +47,6 @@ final class SessionActivityTracker: ObservableObject {
             .filter { active.contains($0.key) && !$0.value.toolName.isEmpty }
             .max { $0.value.lastToolChange < $1.value.lastToolChange }?
             .value.toolName
-    }
-    private var lastLiveActivityPush: Date = .distantPast
-    private static let liveActivityThrottleInterval: TimeInterval = 5.0
-    private var throttledUpdateWorkItem: DispatchWorkItem?
-
-    func updateToolInfo(sessionId: String, toolName: String, toolStatus: String) {
-        var info = sessionToolInfo[sessionId] ?? SessionToolInfo()
-        let nameChanged = info.toolName != toolName
-        let statusChanged = info.toolStatus != toolStatus
-        info.toolName = toolName
-        info.toolStatus = toolStatus
-        if nameChanged {
-            info.lastToolChange = Date()
-        }
-        sessionToolInfo[sessionId] = info
-        guard nameChanged || statusChanged else { return }
-        logger.info("[LiveActivity][toolInfo] sid=\(sessionId.prefix(8)) toolName=\(toolName) status=\(toolStatus) nameChanged=\(nameChanged)")
-        if nameChanged {
-            throttledUpdateWorkItem?.cancel()
-            throttledUpdateWorkItem = nil
-            lastLiveActivityPush = Date()
-            BackgroundKeepAliveManager.shared.updateLiveActivityIfNeeded(source: "toolNameChange")
-        } else {
-            let elapsed = Date().timeIntervalSince(lastLiveActivityPush)
-            if elapsed >= Self.liveActivityThrottleInterval {
-                throttledUpdateWorkItem?.cancel()
-                throttledUpdateWorkItem = nil
-                lastLiveActivityPush = Date()
-                BackgroundKeepAliveManager.shared.updateLiveActivityIfNeeded(source: "toolStatusChange")
-            } else if throttledUpdateWorkItem == nil {
-                let delay = Self.liveActivityThrottleInterval - elapsed
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self else { return }
-                    self.lastLiveActivityPush = Date()
-                    self.throttledUpdateWorkItem = nil
-                    BackgroundKeepAliveManager.shared.updateLiveActivityIfNeeded(source: "toolStatusThrottled")
-                }
-                throttledUpdateWorkItem = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-            }
-        }
-    }
-
-    func updateLoopIteration(_ sessionId: String, iteration: Int) {
-        var info = sessionToolInfo[sessionId] ?? SessionToolInfo()
-        info.loopIteration = iteration
-        sessionToolInfo[sessionId] = info
     }
 
     func updateSessionTitle(_ sessionId: String, title: String) {
@@ -279,65 +231,6 @@ final class KeepScreenAwakeController {
         UIApplication.shared.isIdleTimerDisabled = shouldHoldLock
         lockHeld = shouldHoldLock
         logger.info("[KeepScreen] isIdleTimerDisabled=\(shouldHoldLock) reason=\(reason) sessions=\(sessionCount) enabled=\(enabled) bg=\(self.appInBackground)")
-    }
-}
-
-// MARK: - Session Concurrency Manager
-
-/// Limits the number of sessions actively running LLM requests.
-/// Excess sessions are suspended in FIFO order and resumed when slots free up.
-@MainActor
-final class SessionConcurrencyManager: ObservableObject {
-    static let shared = SessionConcurrencyManager()
-
-    let maxConcurrent: Int = 5
-
-    @Published private(set) var runningSessions: Set<String> = []
-    @Published private(set) var suspendedSessions: [String] = []
-    private var waiters: [(id: String, continuation: CheckedContinuation<Void, Never>)] = []
-
-    /// Acquire a processing slot. Returns immediately if under limit, otherwise suspends until a slot opens.
-    func acquireSlot(sessionId: String) async throws {
-        if runningSessions.count < maxConcurrent {
-            runningSessions.insert(sessionId)
-            return
-        }
-
-        // Over limit — suspend and wait
-        suspendedSessions.append(sessionId)
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            waiters.append((id: sessionId, continuation: continuation))
-        }
-        // After resuming, check if the task was cancelled while waiting
-        try Task.checkCancellation()
-        runningSessions.insert(sessionId)
-    }
-
-    /// Release a processing slot and resume the next waiting session (FIFO).
-    func releaseSlot(sessionId: String) {
-        runningSessions.remove(sessionId)
-        resumeNextWaiter()
-    }
-
-    /// Cancel a suspended session's wait so cancellation can propagate.
-    func cancelWait(sessionId: String) {
-        suspendedSessions.removeAll { $0 == sessionId }
-        if let idx = waiters.firstIndex(where: { $0.id == sessionId }) {
-            let waiter = waiters.remove(at: idx)
-            waiter.continuation.resume()
-        }
-    }
-
-    /// Whether a session is currently suspended waiting for a slot.
-    func isSuspended(_ sessionId: String) -> Bool {
-        suspendedSessions.contains(sessionId)
-    }
-
-    private func resumeNextWaiter() {
-        guard !waiters.isEmpty else { return }
-        let next = waiters.removeFirst()
-        suspendedSessions.removeAll { $0 == next.id }
-        next.continuation.resume()
     }
 }
 
@@ -634,4 +527,3 @@ final class ViewModelCache {
         logger.info("[MoveTo] Discarded pending transfer for target=\(transfer.targetId) reason=\(reason)")
     }
 }
-

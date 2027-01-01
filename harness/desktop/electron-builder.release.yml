@@ -10,7 +10,7 @@ extraMetadata:
   name: puck-app
   desktopName: puck-app.desktop
   homepage: https://github.com/FelixSteindorff/PuckAgent
-# how to start the archive and give it a menu entry (docs/desktop-thin.md)
+# how to start the archive and give it a menu entry (docs/desktop.md)
 extraFiles:
   - from: resources/archive
     to: .

@@ -118,8 +118,6 @@ struct QuickTaskIntent: AppIntent {
 
         let vm = ViewModelCache.shared.createDraft()
         vm.sessionSource = "shortcut"
-        // [T-shortcut-duplicate-completion-notification] See SendPromptIntent.
-        vm.suppressGeneralCompletionNotification = true
         await vm.ensureSessionReturningId()
         // [T-shortcuts-eager-keepalive] Real id now known — re-arm with it and
         // drop the placeholder.

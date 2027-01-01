@@ -121,16 +121,6 @@ final class NanoMusePresence: ObservableObject {
         }
     }
 
-    // MARK: Telling
-
-    /// This phone started (or ended) a turn on a synced conversation. One POST, no retry, errors ignored.
-    func send(cid: String, working on: Bool) {
-        guard NanoMuseCloud.isSignedIn, let token = NanoMuseCloud.apiKey else { return }
-        Task { @MainActor in
-            _ = try? await NanoMuseCloud.call("POST", "/v1/sync/working", body: ["cid": cid, "working": on], token: token)
-        }
-    }
-
     // MARK: The line in the chat
 
     /// The line a chat should show under its last message: the name of the device at work on

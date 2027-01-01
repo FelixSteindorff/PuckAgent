@@ -7,8 +7,6 @@ import SwiftUI
 enum SettingsDeepLinkTarget: Equatable {
     case home
     case models // nanoMuse: the server's page; the old links to providers and groups lead there
-    case usage
-    case skills
     /// [T-ios-assistant-header-open-soul] Soul settings (SOUL.md identity:
     /// name, icon, style, personality body). Reachable as
     /// `minis://settings/soul`, and used by the assistant identity row in the
@@ -23,58 +21,18 @@ enum SettingsDeepLinkTarget: Equatable {
     case background
     case about
     case permissions
-    case environments
-    /// [T-mcp-oauth-deeplink] MCP Integrations list / a specific server's
-    /// edit form (where the Authorize button lives).
-    case mcpIntegrations
-    case mcpServerDetail(serverId: String)
+    case oldSecrets // nanoMuse: old variables and connections
 }
 
 @MainActor
 final class DeepLinkCoordinator: ObservableObject {
     static let shared = DeepLinkCoordinator()
 
-    struct EnvVarCreate {
-        let key: String
-        let value: String
-        let note: String
-
-        init(key: String, value: String, note: String = "") {
-            self.key = key
-            self.value = value
-            self.note = note
-        }
-    }
-
-    /// Drives the legacy environments-with-prefill flow. The
-    /// `pendingSettingsTarget = .environments` path covers the plain
-    /// "open env vars" case, but a prefilled `create_key=…` link still
-    /// needs to push form values into the destination view, which goes
-    /// through this published EnvVarCreate.
-    @Published var pendingEnvVarCreate: EnvVarCreate?
-
-    /// When non-nil, ContentView opens the SettingsSheet (if not already
+    /// When non-nil, NanoMuseHomeView opens the SettingsSheet (if not already
     /// open) and SettingsSheet navigates its NavigationStack to the
     /// matching destination, then clears this back to nil. `.home` opens
     /// the sheet without pushing anything.
     @Published var pendingSettingsTarget: SettingsDeepLinkTarget?
-
-    /// Open the dedicated Rootfs Management sheet (separate from the
-    /// SettingsSheet on iOS — RootfsManagementView is presented via the
-    /// `activeToolSheet = .rootfsManagement` path). Mirrors Android's
-    /// `Routes.ROOTFS_MANAGEMENT` route.
-    @Published var pendingRootfsManagement: Bool = false
-
-    /// Switch to a specific session. ContentView observes this and sets
-    /// `selectedSessionId` to the requested id (also reloading the
-    /// session list if the id isn't already loaded).
-    @Published var pendingSessionId: String?
-
-    /// When `pendingSettingsTarget == .logs`, this carries the optional
-    /// `tab` query parameter from `minis://settings/logs?tab=…`. The
-    /// LogManagementView reads it on appear to land on the right
-    /// segmented-control tab. Cleared by the view after consumption.
-    @Published var pendingLogsTab: String?
 
     /// [T-settings-focus-highlight] Parsed `focus=…` directives from a settings
     /// deep-link, keyed by config key. Value is the EXPECTED boolean state
@@ -139,19 +97,5 @@ final class DeepLinkCoordinator: ObservableObject {
     }
 
     @Published var showAlarmList = false
-    @Published var showTerminal = false
-    @Published var terminalInitCommand: String?
 
-    // MARK: - Legacy flags (retained for binding compatibility)
-
-    /// Legacy: tracked by SettingsSheet.onAppear to push the env-vars
-    /// destination. Superseded by `pendingSettingsTarget = .environments`,
-    /// kept so existing call sites keep compiling. New code should set
-    /// `pendingSettingsTarget` instead.
-    @Published var showEnvironmentVariables = false
-
-    /// Legacy permissions flag — same story as
-    /// `showEnvironmentVariables`. New code uses
-    /// `pendingSettingsTarget = .permissions`.
-    @Published var showPermissions = false
 }

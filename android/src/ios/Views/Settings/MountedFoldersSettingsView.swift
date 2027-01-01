@@ -173,7 +173,7 @@ struct MountedFoldersSettingsView: View {
     private func detailContext(for entry: MountedFolderEntry) -> MountDetailContext {
         // Host URL for Browse Files goes through the fakefs symlink so the
         // breadcrumb shows /var/minis/mounts/<name>.
-        let mountPath = RootfsManager.shared.dataPath
+        let mountPath = PuckPhonePaths.root
             .appendingPathComponent("var/minis/mounts", isDirectory: true)
             .appendingPathComponent(entry.name)
         return MountDetailContext(
@@ -258,7 +258,7 @@ private struct InfoBanner: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Mount external folders", systemImage: "info.circle")
                 .font(.subheadline.weight(.semibold))
-            Text("Picked folders are bind-mounted at /var/minis/mounts/<name>. You can browse them in Browse Files and read/write them directly from the iSH shell, just like /var/minis/shared. Up to 10 folders can be mounted at a time.")
+            Text("You can open the folders you pick in Browse Chat Files. Up to 10 folders can be added at a time.") // nanoMuse: no shell, no mount path
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -283,11 +283,7 @@ private struct MountedFolderRow: View {
                 accessBadge
                 Spacer()
             }
-            Text("/var/minis/mounts/\(entry.name)")
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            // nanoMuse: the path of the old Linux is not shown
             Text(verbatim: "← \(sourceURL?.path ?? entry.sourceDisplayName)")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
@@ -359,7 +355,7 @@ private struct AddMountSheet: View {
                     TextField("name", text: $name)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Text("This will be the folder name under /var/minis/mounts/")
+                    Text("The folder has this name in Browse Chat Files.") // nanoMuse:
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

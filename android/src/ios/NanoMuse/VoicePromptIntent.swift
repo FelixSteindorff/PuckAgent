@@ -53,8 +53,8 @@ struct VoicePromptIntent: AppIntent {
         NanoMuseVoicePrompt.shared.request(session: target)
         if let sid = target, !sid.isEmpty {
             // The route a notification tap and "Ask nanoMuse" already take: the buffer for a
-            // cold launch, the event for an app that is running (ContentView and the Muse shell
-            // both listen). The chat that comes up then finds the request addressed to it.
+            // cold launch, the event for an app that is running (the shell
+            // listens). The chat that comes up then finds the request addressed to it.
             NotificationNavigationStore.shared.setPending(sid)
             NotificationCenter.default.post(
                 name: .openSessionFromIntent,

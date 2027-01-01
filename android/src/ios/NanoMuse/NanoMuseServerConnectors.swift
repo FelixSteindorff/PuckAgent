@@ -5,7 +5,7 @@
 //  Connecting a service to the account's server from the phone (docs/hub.md, `connector.`).
 //  The server does the work, so the connection, its key and its token are the server's; the phone
 //  shows the catalogue, opens the vendor's sign-in page and hands over the address it comes back
-//  to. The phone's own connections (NanoMuseConnectors.swift) are no longer offered.
+//  to. What this phone connected itself in earlier versions is in PuckOldSecrets.swift.
 //
 
 import Network
@@ -363,6 +363,21 @@ struct NanoMuseServerConnectorsView: View {
     @State private var query = ""
     @ObservedObject private var hub = NanoMuseHub.shared
 
+    private static func categoryName(_ id: String) -> String {
+        switch id {
+        case "work": return AppLocalized("Work")
+        case "talk": return AppLocalized("Messaging")
+        case "files": return AppLocalized("Files")
+        case "dev": return AppLocalized("Development")
+        case "data": return AppLocalized("Data")
+        case "design": return AppLocalized("Design")
+        case "money": return AppLocalized("Money")
+        case "search": return AppLocalized("Search & web")
+        case "infra": return AppLocalized("Infrastructure")
+        default: return AppLocalized("More")
+        }
+    }
+
     var body: some View {
         List {
             if PuckTresor.shared.server != nil {
@@ -389,7 +404,7 @@ struct NanoMuseServerConnectorsView: View {
                 let connected = found.filter { catalogue.added.contains($0.id) }
                 section(AppLocalized("Connected"), connected, catalogue)
                 ForEach(catalogue.categories, id: \.self) { category in
-                    section(category == "own" ? AppLocalized("Running at home") : NanoMuseConnector.categoryName(category),
+                    section(category == "own" ? AppLocalized("Running at home") : Self.categoryName(category),
                             found.filter { $0.category == category && !catalogue.added.contains($0.id) }, catalogue)
                 }
                 if found.isEmpty {

@@ -162,29 +162,4 @@ enum RcloneBridge {
         return obj
     }
 
-    /// Stage 0 smoke test: prove the Go runtime starts and answers on-device.
-    ///
-    /// `core/version` needs no config, no network and no credentials, so a
-    /// successful reply isolates exactly one thing — that the linked-in Go
-    /// runtime is alive inside this app, next to iSH.
-    static func smokeTest() -> String {
-        do {
-            let v = try rpc("core/version")
-            let version = v["version"] as? String ?? "?"
-            let goVersion = v["goVersion"] as? String ?? "?"
-            let arch = v["arch"] as? String ?? "?"
-            logger.info("[Rclone] smoke OK version=\(version) go=\(goVersion) arch=\(arch)")
-            return "rclone \(version) (\(goVersion), \(arch))"
-        } catch {
-            logger.error("[Rclone] smoke FAILED: \(error.localizedDescription)")
-            return "FAILED: \(error.localizedDescription)"
-        }
-    }
-
-    /// Backends actually compiled in — confirms the trim did what it claims.
-    static func supportedBackends() -> [String] {
-        guard let out = try? rpc("config/providers"),
-              let providers = out["providers"] as? [[String: Any]] else { return [] }
-        return providers.compactMap { $0["Name"] as? String }.sorted()
-    }
 }

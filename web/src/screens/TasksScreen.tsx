@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
+import { RequestError } from "../api";
 import { MuseRoundButton } from "../components/MuseHeader";
 import { TabHeader } from "../components/TabHeader";
 import { ConfirmError, confirmByHand, whyNot } from "../confirm";
@@ -85,6 +86,7 @@ export function NowView() {
       top.current?.focus();
     } catch (e) {
       toast(e instanceof ConfirmError ? whyNot(e, t) : (e as Error).message);
+      if (e instanceof RequestError && e.status === 410) top.current?.focus(); // its row goes away
     } finally {
       setBusy("");
     }
@@ -99,7 +101,7 @@ export function NowView() {
       out.push({ label: "Use the new plan", primary: true, change: { op: "proposal_decide", id: row.id, approved: true }, said: "Plan updated" });
       out.push({ label: "Keep my plan", change: { op: "proposal_decide", id: row.id, approved: false }, said: "Kept your plan" });
     } else if (row.state === "running" && row.thread) {
-      out.push({ label: "Stop", change: { op: "task_stop", thread: row.thread }, said: "Stopped" });
+      out.push({ label: "Stop", change: { op: "task_stop", thread: row.thread, at: row.at }, said: "Stopped" });
     } else if (row.routine_id) {
       if (row.state !== "paused") out.push({ label: "Run now", change: { op: "routine_run", id: row.routine_id }, said: "Started" });
       out.push(

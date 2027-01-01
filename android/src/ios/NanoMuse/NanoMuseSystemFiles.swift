@@ -92,24 +92,6 @@ enum NanoMuseSystemFile: String, CaseIterable, Identifiable {
 
 @MainActor
 enum NanoMuseSystemFiles {
-    /// USER.md in the system prompt — always includes concise maintenance routing so empty USER.md still evolves.
-    static func userPromptFragment() -> String? {
-        let text = NanoMuseSystemFile.user.read().trimmingCharacters(in: .whitespacesAndNewlines)
-        let upkeep = "Keep USER.md current via `memory_write` with `target=\"user\"` (or edit `/var/minis/memory/USER.md`) when the user shares durable profile facts "
-            + "(preferred name/address, timezone, role, communication style, standing preferences) or corrects how they want you to work: one fact in one place (do not duplicate in GLOBAL.md), "
-            + "never infer personality traits from one-off tasks, and never store secrets. Mention updates in one short line."
-        if text.isEmpty {
-            return "## About the user (USER.md, maintained by you and the user)\n" + upkeep
-                + "\n(Currently empty, populate it once the user shares durable personal preferences or profile details.)"
-        }
-        // The facts lead and say what they are for: with a chat history in which the agent once said it
-        // knew little, a model goes by that older answer unless the profile states that it wins.
-        return "# What you know about the user (USER.md)\n"
-            + "This is your knowledge about the person you are talking to, shared by all their devices. Use it in every answer. "
-            + "When they ask what you know about them, answer from here, even if earlier messages in this chat said you knew little.\n\n"
-            + String(text.prefix(4000)) + "\n\n" + upkeep
-    }
-
     /// The routines, as the agent's heartbeat: what runs, when, and how the last run went.
     static func renderHeartbeat() -> String {
         let all = NanoMuseScheduler.shared.routines.sorted { ($0.hour * 60 + $0.minute) < ($1.hour * 60 + $1.minute) }
@@ -219,7 +201,7 @@ struct NanoMuseSystemFilesView: View {
                     }
                 }
             } footer: {
-                Text(AppLocalized("These files are the agent's: who it is, what it knows about you, what it remembers, what it writes for you and when it wakes up. They live in your phone's storage; the agent reads and edits them from its shell under /var/minis/memory, and you can edit anything here."))
+                Text(AppLocalized("These files are the agent's: who it is, what it knows about you, what it remembers and when it wakes up. This iPhone has copies of them. Who it is, what it knows about you and what it remembers is shared with your server through your account, also when you change it here."))
             }
             Section {
                 NavigationLink(AppLocalized("Import memory")) { NanoMuseMemoryImportView() }

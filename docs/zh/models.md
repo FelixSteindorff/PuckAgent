@@ -120,6 +120,6 @@ ChatGPT 登录可以在任何设备上完成：打开页面并登录；如果浏
 
 如果记忆的文字会因此发送到互联网上的另一台服务器，`choose`、`change` 和 `remove` 会以代码 `consent` 被拒绝，`detail` 是它的名称。应用询问用户后，用同样的字段加上 `consent: true` 再发送一次；或者加上 `recall: "off"`，完成更改并关闭记忆搜索（任务 `recall` 本身除外）。
 
-运行时部分在 `nanomuse/server/models_page.py`、`local_models.py` 和 `nanomuse/llm/abilities.py`。页面和文字是 `web/src/models-page/` 与 `harness/dsh-nanomuse/src/client/models-page/` 中相同的两个文件，由测试比对。iPhone 部分在 `NanoMuseModelsPage.swift` 和 `NanoMuseServerModels.swift`，文字是 `Localizable.xcstrings` 中以 `modelspage.` 开头的条目，同样由测试比对。支持语音任务的应用用 `speech=1` 和 `speech: true` 说明，支持备用模型的应用用 `standin=1` 和 `standin: true`；其他应用不会收到这些任务。`standin_internet` 说明是否允许，任务的 `standin_held` 是本可代替但不被允许的模型。正在读取列表时 `reading` 为 true；服务商的 `list` 说明上次成功的时间和失败的原因；任务的 `unlisted` 表示列表里没有它的模型。
+运行时部分在 `nanomuse/server/models_page.py`、`local_models.py` 和 `nanomuse/llm/abilities.py`。页面和文字在 `web/src/models-page/`。iPhone 部分在 `NanoMuseModelsPage.swift` 和 `NanoMuseServerModels.swift`，文字是 `Localizable.xcstrings` 中以 `modelspage.` 开头的条目，由测试比对。支持语音任务的应用用 `speech=1` 和 `speech: true` 说明，支持备用模型的应用用 `standin=1` 和 `standin: true`；其他应用不会收到这些任务。`standin_internet` 说明是否允许，任务的 `standin_held` 是本可代替但不被允许的模型。正在读取列表时 `reading` 为 true；服务商的 `list` 说明上次成功的时间和失败的原因；任务的 `unlisted` 表示列表里没有它的模型。
 
 `/api/models/roles` 和 `/v1/me/models/roles` 为更早的应用保留。

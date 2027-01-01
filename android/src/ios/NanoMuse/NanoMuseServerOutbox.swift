@@ -53,6 +53,8 @@ struct NanoMuseServerOutbox: Codable, Equatable {
         var held: Bool?
         /// *Allow this time*: a model on the internet may answer this attempt.
         var internet: Bool?
+        /// What it answers.
+        var replyTo: PuckReplyTo?
 
         var open: Bool { stage != .failed }
     }

@@ -110,11 +110,8 @@ final class NanoMuseDeviceReply {
         vm.scrollToBottomSignal.send()
         let record = message.blocks.filter { $0.kind == .text && !$0.content.isEmpty }.map(\.content).joined(separator: "\n\n")
         await vm.nmRecord([AgentMessage(role: .assistant, parts: [.text(record)])])
-        // A stop has ended the turn already (and `cancel` sent what was queued on), and a new
-        // turn may be running by now.
-        guard !stopped else { return }
+        guard !stopped else { return } // a stop has ended the turn already
         vm.isProcessing = false
-        sendQueued()
     }
 
     static func finishSteps(_ blocks: [AssistantBlock], completion: Completion) {
@@ -126,23 +123,6 @@ final class NanoMuseDeviceReply {
                 block.toolStatus = .cancelled
             }
             if let start = block.toolStartTime { block.toolDuration = Date().timeIntervalSince(start) }
-        }
-    }
-
-    /// What was queued while that device worked goes now, as if sent: an `@device` line is a task
-    /// again, anything else a model turn, which drains the rest of the queue when it ends. What
-    /// the person is typing meanwhile stays in the composer.
-    private func sendQueued() {
-        guard !vm.isProcessing, !vm.promptQueue.isEmpty else { return }
-        let next = vm.promptQueue.removeFirst()
-        vm.messages.removeAll { $0.queuedPromptId == next.id }
-        let draft = vm.inputText, draftAttachments = vm.attachments
-        vm.inputText = next.text
-        vm.attachments = next.attachments
-        vm.send()
-        if vm.inputText.isEmpty, vm.attachments.isEmpty {
-            vm.inputText = draft
-            vm.attachments = draftAttachments
         }
     }
 

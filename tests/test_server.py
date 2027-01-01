@@ -1155,12 +1155,12 @@ def test_goal_categories_check_ins_and_proposals_api(server):
         json={
             "title": "Call mum weekly",
             "category": "family",
-            "due": "2026-12-31",
+            "due": "2099-12-31",
             "check_in": "weekly sun 18:00",
             "steps": ["Pick a time", "Call"],
         },
     ).json()
-    assert g["category"] == "family" and g["due"] == "2026-12-31" and g["overdue"] is False
+    assert g["category"] == "family" and g["due"] == "2099-12-31" and g["overdue"] is False
     assert g["check_in"] == "weekly sun 18:00" and g["next_check_in"]
     assert client.get("/api/goals?category=family").json()[0]["id"] == g["id"]
     assert client.get("/api/goals?category=health").json() == []

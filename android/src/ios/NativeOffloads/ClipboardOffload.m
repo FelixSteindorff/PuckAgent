@@ -9,7 +9,6 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import "NativeOffloadUtils.h"
-#include "kernel/native_offload.h"
 #include <unistd.h>
 
 static NSString *const TOOL_NAME = @"apple-clipboard";
@@ -311,11 +310,5 @@ static int clipboard_handler(int argc, char **argv,
 }
 
 void clipboard_offload_register(void) {
-    int err = native_offload_add_handler("apple-clipboard", clipboard_handler);
-    if (err == 0) {
-        noff_ensure_guest_stub("/usr/local/bin/apple-clipboard");
-        NSLog(@"NativeOffloads: apple-clipboard handler registered");
-    } else {
-        NSLog(@"NativeOffloads: failed to register apple-clipboard handler (err=%d)", err);
-    }
+    native_offload_add_handler("apple-clipboard", clipboard_handler); // nanoMuse: there is no guest to tell
 }

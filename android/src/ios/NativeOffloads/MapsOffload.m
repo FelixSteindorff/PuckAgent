@@ -12,7 +12,6 @@
 #import <UIKit/UIKit.h>
 #import "NativeOffloadUtils.h"
 #import "CoordinateUtils.h"
-#include "kernel/native_offload.h"
 #include <unistd.h>
 
 static NSString *const TOOL_NAME = @"apple-maps";
@@ -447,11 +446,5 @@ static int maps_handler(int argc, char **argv,
 // ── Registration ──
 
 void maps_offload_register(void) {
-    int err = native_offload_add_handler("apple-maps", maps_handler);
-    if (err == 0) {
-        noff_ensure_guest_stub("/usr/local/bin/apple-maps");
-        NSLog(@"NativeOffloads: apple-maps handler registered");
-    } else {
-        NSLog(@"NativeOffloads: failed to register apple-maps handler (err=%d)", err);
-    }
+    native_offload_add_handler("apple-maps", maps_handler); // nanoMuse: there is no guest to tell
 }

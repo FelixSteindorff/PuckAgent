@@ -1,0 +1,78 @@
+{
+  "anthropic" : {
+    "api_key" : "sk-ant-test-claude",
+    "append_v1" : false,
+    "azure_mode" : false,
+    "base_url" : "https://api.anthropic.com",
+    "capabilities" : [
+      "chat",
+      "vision"
+    ],
+    "custom_models" : false,
+    "custom_user_agent" : "",
+    "enabled" : true,
+    "label" : "Claude",
+    "models" : [
+
+    ],
+    "protocol" : "anthropic",
+    "provider" : "anthropic"
+  },
+  "custom-00c46593ef26" : {
+    "api_key" : "sk-test-gate",
+    "append_v1" : true,
+    "azure_mode" : false,
+    "base_url" : "https://gate.example.com/v1",
+    "capabilities" : [
+      "chat",
+      "vision"
+    ],
+    "custom_models" : true,
+    "custom_user_agent" : "",
+    "enabled" : true,
+    "label" : "Gate",
+    "models" : [
+      "house-model"
+    ],
+    "protocol" : "openai",
+    "provider" : "custom"
+  },
+  "custom-467edb54c3c6" : {
+    "api_key" : "sk-test-house",
+    "append_v1" : true,
+    "azure_mode" : false,
+    "base_url" : "https://house.example.com/v1",
+    "capabilities" : [
+      "chat",
+      "vision"
+    ],
+    "custom_models" : false,
+    "custom_user_agent" : "",
+    "enabled" : true,
+    "label" : "House",
+    "models" : [
+
+    ],
+    "protocol" : "openai-responses",
+    "provider" : "custom"
+  },
+  "custom-b4e475c6219b" : {
+    "api_key" : "test-azure",
+    "append_v1" : true,
+    "azure_mode" : true,
+    "base_url" : "https://azure.example.com/openai/v1",
+    "capabilities" : [
+      "chat",
+      "vision"
+    ],
+    "custom_models" : false,
+    "custom_user_agent" : "",
+    "enabled" : true,
+    "label" : "Azure",
+    "models" : [
+
+    ],
+    "protocol" : "openai",
+    "provider" : "custom"
+  }
+}

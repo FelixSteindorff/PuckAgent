@@ -76,8 +76,6 @@ final class ChatMessage: Identifiable, ObservableObject {
     /// landed on a continuation row would fail to resolve and the divider
     /// would slide to the top of the list.
     var lastSourceSortOrder: Int?
-    /// Links back to the QueuedPrompt so we can withdraw it.
-    var queuedPromptId: UUID?
     /// nanoMuse: C8 — the device this row was written on when it came down through account sync
     /// (the bubble's "From {device}" caption); nil for this phone's own rows.
     var nmFromDevice: String? // nanoMuse:
@@ -88,6 +86,8 @@ final class ChatMessage: Identifiable, ObservableObject {
     /// under this row while it is the last one and a remote user line (NanoMusePresence).
     @Published var nmWorkingDevice: String? // nanoMuse:
     @Published var nmVoice: NanoMuseVoiceNote? // nanoMuse: a voice message of the person's; its words are `content`
+    var nmRow: String? // nanoMuse: the stored row of a message of the person's
+    var nmReplyTo: PuckReplyTo? // nanoMuse: what it answers (PuckReply)
     @Published var nmHeld = false // nanoMuse: `error` says that a model at home did not answer and nobody else was asked (PuckStandIn)
     let timestamp = Date()
 
@@ -156,15 +156,6 @@ final class ChatMessage: Identifiable, ObservableObject {
     }
 }
 
-/// A user prompt queued while the agent is processing.
-struct QueuedPrompt: Identifiable {
-    let id = UUID()
-    let text: String
-    let attachments: [InputAttachment]
-    var directComposer = false // nanoMuse: unmarked and programmatic queue entries have no local approval.
-    let timestamp = Date()
-}
-
 /// Token usage for the current assistant turn.
 /// `inputTokens` and `outputTokens` track the **peak** values seen across all
 /// SSE chunks and API calls in the turn — using max() rather than summation so
@@ -178,23 +169,6 @@ struct TokenUsage {
     var cacheReadTokens: Int = 0
     /// Context size of the latest API call (input + cache_read + cache_creation).
     var latestContextTokens: Int = 0
-
-    mutating func add(_ u: LLMUsage) {
-        // Use max() instead of += to handle providers that emit cumulative usage
-        // on every SSE chunk (e.g. DeepSeek-V4-Flash). With += the final count
-        // would be the sum of all intermediate values (0+1+2+...+N ≈ N²/2).
-        // max() is correct for both cases:
-        //   • Provider sends usage only on the last chunk → same as +=, one update
-        //   • Provider sends incremental cumulative usage each chunk → last (max) value wins
-        //   • Agent multi-turn (multiple API calls) → each call's input grows, max is correct
-        inputTokens = max(inputTokens, u.inputTokens)
-        outputTokens = max(outputTokens, u.outputTokens)
-        cacheCreationTokens = (u.cacheCreationInputTokens ?? 0)
-        cacheReadTokens = (u.cacheReadInputTokens ?? 0)
-        latestContextTokens = u.inputTokens
-            + (u.cacheReadInputTokens ?? 0)
-            + (u.cacheCreationInputTokens ?? 0)
-    }
 }
 
 enum ChatMessageRole {
@@ -223,15 +197,6 @@ final class AssistantBlock: Identifiable, ObservableObject {
 
     // MARK: Thinking block performance (T-thinking-render-perf-ios)
 
-    /// O(1) change counter — incremented on every thinking delta. Deliberately
-    /// NOT @Published [T-thinking-stream-jank]: as a published property every
-    /// token fired objectWillChange, so an EXPANDED thinking block re-ran its
-    /// SwiftUI body + animated scrollTo per delta (~60-105/s measured on
-    /// iPhone 11) even though `content` only flushes every 0.3s. The view now
-    /// keys its scroll/redraw off `content` (flush-paced); this counter stays
-    /// as a cheap diagnostic sequence.
-    var contentUpdateSeq: Int = 0
-
     /// Non-published buffer for thinking content. During streaming the SSE handler
     /// appends here; `@Published content` is only flushed periodically or when the
     /// user expands the block, so collapsed thinking blocks don't trigger per-token
@@ -250,39 +215,6 @@ final class AssistantBlock: Identifiable, ObservableObject {
     // found and fixed by moving the follow trigger to flush pace). Keeping a
     // permanent per-token probe to answer a question already answered is a
     // standing tax on the exact path we now want to be cheap.
-
-    func appendThinkingDelta(_ delta: String) {
-        thinkingContentBuffer += delta
-        contentUpdateSeq += 1
-    }
-
-    // [T-thinking-stream-jank] Adaptive flush throttle for streaming thinking
-    // content. Each flush costs a body re-eval + windowed Text re-layout + a
-    // nested animated scrollTo in the EXPANDED view, and that cost grows with
-    // rendered content while the user's need for per-word tracking shrinks —
-    // past a few K they only care that it's visibly moving. So the flush
-    // interval widens with the buffered length. Tiers are a table so they're
-    // easy to retune; lengths are characters of thinkingContentBuffer.
-    //   <1K  → 0.3s  (short content: responsiveness first, current behavior)
-    //   1-3K → 0.6s
-    //   ≥3K  → 1.0s  (cap: long content is about overall motion, not word
-    //                 tracking, but 1.0s keeps the tail visibly alive)
-    // Collapsed blocks are unaffected either way: deltas only append to the
-    // non-published buffer, and the flush this paces merely updates the pill's
-    // char counter when collapsed.
-    static let thinkingFlushTiers: [(maxLength: Int, interval: TimeInterval)] = [
-        (1_000, 0.3),
-        (3_000, 0.6),
-        (Int.max, 1.0),
-    ]
-
-    /// Flush interval for a thinking buffer of `length` chars (see tier table).
-    static func thinkingFlushInterval(forLength length: Int) -> TimeInterval {
-        for tier in thinkingFlushTiers where length < tier.maxLength {
-            return tier.interval
-        }
-        return thinkingFlushTiers[thinkingFlushTiers.count - 1].interval
-    }
 
     func flushThinkingBuffer() {
         guard kind == .thinking, thinkingContentBuffer.count > content.count else { return }
@@ -308,8 +240,7 @@ final class AssistantBlock: Identifiable, ObservableObject {
     var toolStartTime: Date?
     /// [T-tool-bg-suspended-hint] True when this tool block was force-finalized
     /// because the app was suspended in the background (the same condition that
-    /// drives BackgroundInterruptionTracker's banner: a finite background task
-    /// expired with no enhanced-background keep-alive). Distinguishes a genuine
+    /// a finite background task expired with no enhanced-background keep-alive). Distinguishes a genuine
     /// OS-suspension from a normal failure / user cancel so the chat capsule can
     /// surface the yellow ⓘ "enable enhanced background" hint only when relevant.
     @Published var wasBackgroundSuspended: Bool = false
@@ -396,13 +327,6 @@ enum AssistantBlockKind: Equatable {
     case info
 }
 
-enum KernelStatus: Equatable {
-    case notBooted
-    case booting
-    case booted
-    case failed(String)
-}
-
 /// A tool snapshot item for UI display in the snapshot bar.
 struct ToolSnapshotItem: Identifiable {
     let id: String          // toolUseId
@@ -457,4 +381,3 @@ struct InputAttachment: Identifiable {
         )
     }
 }
-

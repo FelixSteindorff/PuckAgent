@@ -184,6 +184,55 @@ final class PuckVoiceLiveTests: XCTestCase {
         XCTAssertEqual(there.count, 1)
     }
 
+    /// A reply (docs/ios.md, "Replies") on both ways. The stand-in model says when it was shown what
+    /// is answered: the server put it there, the app sends the id.
+    func testAReplyReachesTheModelAndTheOtherDevices() async throws {
+        let vm = AIChatViewModel()
+        NanoMuseServerChat.shared.opened(vm)
+        func send(_ text: String, about: PuckReplyTo? = nil) async throws -> (line: ChatMessage, answer: ChatMessage) {
+            PuckReplies.shared.set(about, in: vm.nmSessionKey)
+            vm.inputText = text
+            vm.send(fromFeedComposer: true)
+            try await until("\(text): the answer", 40) {
+                !vm.isProcessing && vm.messages.last?.role == .assistant && vm.messages.dropLast().last?.content == text
+            }
+            return (try XCTUnwrap(vm.messages.dropLast().last), try XCTUnwrap(vm.messages.last))
+        }
+        func words(_ message: ChatMessage) -> String { PuckWords.markdown(message.blocks) }
+
+        let first = try await send("Hello")
+        XCTAssertEqual(words(first.answer), "The answer from the server.")
+        let about = try XCTUnwrap(PuckReplies.about(first.answer.blocks), "a finished answer can be replied to")
+        let second = try await send("Say more", about: about)
+        XCTAssertEqual(words(second.answer), "The answer from the server. It was quoted.")
+        XCTAssertEqual(second.line.nmReplyTo, about)
+        XCTAssertNil(PuckReplies.shared.next[vm.nmSessionKey], "for one message only")
+        let post = PuckReplyTo(post: "phone:1", title: "Your day", text: "Only on this phone.")
+        let third = try await send("Shorter, please", about: post)
+        XCTAssertEqual(words(third.answer), "The answer from the server. The post was quoted.")
+        let plain = try await send("Thanks")
+        XCTAssertEqual(words(plain.answer), "The answer from the server.")
+
+        // The web app shows the same.
+        let mid = try XCTUnwrap(second.line.nmRow).lowercased()
+        let there = try await web(mid)
+        XCTAssertEqual(there.count, 1)
+        let kept = try XCTUnwrap(there.first?.event["reply_to"] as? [String: Any])
+        XCTAssertEqual(kept["id"] as? String, about.id)
+        XCTAssertEqual(kept["by"] as? String, "puck")
+        // And what is answered there is seen here.
+        let chat = try XCTUnwrap(there.first?.thread), session = try XCTUnwrap(vm.sessionId)
+        _ = try await ask("PUCK_LIVE_SERVER", "POST", "/api/threads/\(chat)/send", ["text": "From the web", "mid": UUID().uuidString.lowercased(), "reply_to": ["kind": "message", "id": mid]])
+        let again = AIChatViewModel()
+        again.sessionId = session
+        try await until("the reply from the web app", 40) {
+            NanoMuseSync.shared.pull()
+            await again.loadSession()
+            return again.messages.contains { $0.content == "From the web" && $0.nmReplyTo?.id == mid && $0.nmReplyTo?.by == "user" }
+        }
+        XCTAssertEqual(again.messages.first { $0.content == "Say more" }?.nmReplyTo, about, "after the chat was read anew")
+    }
+
     // The app is closed between these two: they run one after the other, each in its own process.
 
     private static let left = "puck.test.voice_left"

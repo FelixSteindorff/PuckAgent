@@ -1233,3 +1233,28 @@ def test_only_the_accounts_server_says_which_pictures_load(ws_client):
     ws_client.post("/v1/sync/feed", json={"device": "nas-1", "entries": [{"id": kept[1]["id"], "deleted": True}]}, headers=head)
     left = [r for r in ws_client.get("/v1/sync/feed?since=0", headers=head).json()["entries"] if r["id"] == kept[1]["id"]]
     assert left[0]["deleted"] and "pictures" not in left[0]
+
+
+# -- 0.42: what a message answers ----------------------------------------------------------------
+
+
+async def test_what_a_message_answers_reaches_the_other_devices():
+    app, client, sender, up, cloud, settings = make()
+    head = auth(await signed_in(client, sender))
+    cid, mine, puck, wrong = uid(), uid(), uid(), uid()
+    about = {"kind": "post", "id": "nas-1:p1", "by": "puck", "title": "The lighthouse", "text": "It opens in May."}
+    rows = [
+        msg(mine, cid, reply_to={**about, "text": about["text"] + "x" * 900, "else": 1}),
+        msg(puck, cid, "assistant", reply_to=about),
+        msg(wrong, cid, reply_to={"kind": "mail", "id": "../x"}),
+    ]
+    body = {"device": "d1", "conversations": [conv(cid)], "messages": rows}
+    assert (await client.post("/v1/sync/changes", json=body, headers=head)).json()["rejected"] == []
+    by = {r["mid"]: r for r in (await client.get("/v1/sync/changes?since=0", headers=head)).json()["messages"]}
+    kept = by[mine]["reply_to"]
+    assert {**kept, "text": ""} == {**about, "text": ""} and len(kept["text"]) == 300
+    assert "reply_to" not in by[puck] and "reply_to" not in by[wrong]
+    gone = {"device": "d1", "conversations": [], "messages": [{"mid": mine, "cid": cid, "deleted": True}]}
+    assert (await client.post("/v1/sync/changes", json=gone, headers=head)).status_code == 200
+    by = {r["mid"]: r for r in (await client.get("/v1/sync/changes?since=0", headers=head)).json()["messages"]}
+    assert by[mine]["deleted"] and "reply_to" not in by[mine]

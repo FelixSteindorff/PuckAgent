@@ -135,12 +135,4 @@ struct BackupRescueIndex: Codable {
 
     // MARK: - Reading
 
-    /// Read the rescue index out of a package, tolerating a damaged one.
-    static func read(fromPackageAt url: URL) -> BackupRescueIndex? {
-        guard let data = try? BackupPackageReader.readEntry(at: url, named: filename) ?? nil
-        else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(BackupRescueIndex.self, from: data)
-    }
 }

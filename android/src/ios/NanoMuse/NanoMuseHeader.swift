@@ -189,7 +189,6 @@ struct NanoMuseHeaderTitle: View {
 
     @ObservedObject private var tracker = SessionActivityTracker.shared
     @ObservedObject private var permissions = OffloadPermissionManager.shared
-    @ObservedObject private var gate = ConfigConfirmationGate.shared
     @ObservedObject private var studio = NanoMuseAvatarStudioModel.shared
     @ObservedObject private var avatarFlow = NanoMuseAvatarFlow.shared
     @StateObject private var moods = NanoMuseMoodModel()
@@ -198,7 +197,7 @@ struct NanoMuseHeaderTitle: View {
     @ScaledMetric(relativeTo: .caption) private var statusSize: CGFloat = 11
 
     private var waiting: Bool {
-        vm.isProcessing && (permissions.pendingRequest != nil || gate.pending != nil)
+        vm.isProcessing && permissions.pendingRequest != nil
     }
 
     private var info: SessionActivityTracker.SessionToolInfo? {
@@ -214,7 +213,7 @@ struct NanoMuseHeaderTitle: View {
         let activeHere = vm.isProcessing
         let showStudio = activeHere || avatarFlow.isBound(to: vm.nmSessionKey)
         return NanoMuseStatus.line(
-            waiting: activeHere && gate.pending != nil,
+            waiting: false,
             needsApproval: activeHere && permissions.pendingRequest != nil,
             processing: activeHere,
             toolName: info?.toolName ?? "",

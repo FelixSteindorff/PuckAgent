@@ -1,5 +1,7 @@
 # 各客户端的功能对照
 
+「桌面」一列及相关备注说明的是以前的桌面应用，Puck 1.2.0 已不再包含它；`harness/` 下的文件保存在标签 [`v1.1.0`](https://github.com/FelixSteindorff/PuckAgent/tree/v1.1.0/harness) 中。现在的[桌面应用](desktop.md)显示网页应用，请看「网页」一列。iPhone 从 1.1.0 起也由服务器思考。
+
 nanoMuse 在手机（Android、iOS）、电脑和浏览器中提供同一个智能体。桌面版是 Electron 外壳中的 `dsh-nanomuse` 插件包，网页版 nanoMuse Web 由运行时提供。运行时是实际执行任务的程序；Electron 是将网页界面封装为桌面 App 的框架。
 
 从 0.1.32 起，项目以各端功能的并集为目标，即某个客户端支持的功能，其他客户端也尽量补齐。平台限制和有意的设计差异除外，例如电脑不需要手机内置的迷你 Linux，iOS 也不允许直接控制其他 App。本页对照已有功能，并记录尚待决定的差异。后半部分保留各版本的讨论与结论，已完成项目会注明版本。
@@ -75,12 +77,12 @@ Puck 1.1.0 起，网页控制台和 iPhone 不再有邀请、不再请求点 Sta
 
 | 功能 | Android | iOS | 桌面 | 网页 |
 |---|---|---|---|---|
-| 提供可授权登录的连接器目录，包含 75 个远程 MCP 服务器 | ✓ 0.1.32 *(5)* | ✓ 0.1.33 *(6)* | ✓ | — *(7)* |
-| GitHub、Slack、Discord 等不支持动态注册的服务，需要填写 OAuth client id（应用的授权客户端编号） | ✓ 0.1.33 | ✓ 0.1.33 | ✓ 0.1.33 | — *(7)* |
-| 通过 URL 或命令手动添加 MCP 服务器 | ✓ 连接器下的「你自己的服务器」0.1.33 | ✓ 连接器下的「你自己的服务器」0.1.33 | ✓（harness） | ✓ |
-| 在账号各设备间共享连接信息，保存在资料的 `connectors` 字段中，不共享凭据 | ✓ 0.1.34 | ✓ 0.1.34 | ✓ 0.1.34 | ✓ 0.1.34 *(18)* |
+| 提供可授权登录的连接器目录，包含 75 个远程 MCP 服务器 | ✓ 0.1.32 *(5)* | 使用服务器的 | ✓ | — *(7)* |
+| GitHub、Slack、Discord 等不支持动态注册的服务，需要填写 OAuth client id（应用的授权客户端编号） | ✓ 0.1.33 | 使用服务器的 | ✓ 0.1.33 | — *(7)* |
+| 通过 URL 或命令手动添加 MCP 服务器 | ✓ 连接器下的「你自己的服务器」0.1.33 | 使用服务器的 | ✓（harness） | ✓ |
+| 在账号各设备间共享连接信息，保存在资料的 `connectors` 字段中，不共享凭据 | ✓ 0.1.34 | 1.2.0 起移除 | ✓ 0.1.34 | ✓ 0.1.34 *(18)* |
 | 通过飞书、钉钉、企业微信和 Telegram 与智能体对话，支持配对码、白名单和「推送到这里」 | — *(22)* | — *(22)* | ✓ 0.1.34 网页版的那个页面 | ✓ 0.1.34 「设置 → 聊天入口」 |
-| 技能 | ✓ 上游 | ✓ 上游 | — *(8)* | ✓ |
+| 技能 | ✓ 上游 | 使用服务器的技能；手机自己的页面自 1.2.0 起移除 | — *(8)* | ✓ |
 | 使用电脑上的 Cursor、Codex、Claude Code 和 DeepSeek Harness 编程助手。桌面版从 1.0.4、运行时从 1.0.5 起支持读取 DeepSeek Harness | ✓ | ✓ 0.1.34 经 hub *(9)* | ✓ 「设置 → 编程助手」，先显示本机，且本机声明并处理 `coding.*` *(8)* | ✓ |
 | 管理账号设备的远程控制、名称和忘记设备操作 | ✓ | ◐ 列表，Reach 面板 0.1.33 | ✓ | ✓ |
 | hub 出站调用：通过 `devices`、`device_*`、`delegate` 和 `@<device>` 请求其他设备执行任务 | ✓ 「电脑」，Reach 的转派 | ◐ 手动的 Reach 面板，`@device` 发到 hub；第 9 轮起，在账号的设备列表里点一台在线设备也行，和 Android 一样；模型不能直接调用设备工具 *(29)* | ✓ `reach.ts` | ✓ 运行时的 `tools/devices.py` |
@@ -88,12 +90,12 @@ Puck 1.1.0 起，网页控制台和 iPhone 不再有邀请、不再请求点 Sta
 | 新建绑定到指定电脑的对话，保留上下文，重连后恢复结果，并准确停止对应任务 | ✓ 1.0.10 | ✓ 1.0.10 | ✓ 1.0.10 | n/a，运行时是任务目标，不是路由客户端 |
 | 在消息开头输入 @ 时，选择列表优先展示在线设备，再展示文件 | ✓ 名称、图标，同名时用 ID 区分 | ✓ #506 | 本次未核查 | 本次未核查 |
 | hub 入站调用：回应其他设备的 shell、文件、打开、屏幕、通知和任务请求 | ✓ `HubActions` | ◐ 支持查看设备信息、打开链接、发通知、执行和停止任务，不支持远程截屏、shell 和文件操作 *(10)* | ✓ `actions.ts` | ✓ 运行时；浏览器标签页不算一台设备 |
-| 操作本机屏幕 | ✓ 1.0.10 起，Android 14 及以上设备完成无线配对后，可在独立后台屏幕运行兼容 App | ◐ [实验性的 iPhone 屏幕操作](ios-hands-experimental.md)默认关闭，需要配置 WebDriverAgent *(10)* | ✓ Linux X11（Wayland *(21)*）；macOS 上一次一个窗口、鼠标仍归人、按 App 授权、光晕和胶囊不进截图 *(19)*；Windows 待试 *(31)* | n/a |
+| 操作本机屏幕 | ✓ 1.0.10 起，Android 14 及以上设备完成无线配对后，可在独立后台屏幕运行兼容 App | n/a *(10)* | ✓ Linux X11（Wayland *(21)*）；macOS 上一次一个窗口、鼠标仍归人、按 App 授权、光晕和胶囊不进截图 *(19)*；Windows 待试 *(31)* | n/a |
 | 通过反馈入口打开已预填信息的 GitHub issue | ✓ 设置 → 账号 | ✓ 关于 → 「报告问题」 | ✓ 角落菜单；在外壳里截图存到「下载」，issue 带着内容打开 | ✓ 设置 → 反馈 |
 | 同时显示已安装版本和最新版本，先查询 `nanomuse.cn/dl/index.json`，再查询 GitHub，缓存一天 | ✓ 0.1.35 设置 → 版本 | ✓ 0.1.35 设置 → 版本 | ✓ 0.1.35 关于，设置里一行 | ✓ 0.1.35 设置 |
 | 截图全黑时显示原因及解决方法，例如录屏权限或 Wayland 问题，不把黑图当作有效截图 | n/a | n/a | ✓ 0.1.33 | n/a |
 | 实时读取 macOS 权限状态，提供「打开系统设置」，并在录屏授权需重启时提示 | n/a | n/a | ✓ 0.1.33；0.1.35：只需打开一项，「试一下」行，录屏打开时弹重启对话框；0.1.38 起那一项是辅助应用「nanoMuse Computer Use」 *(26)* | n/a |
-| 在设备内提供迷你 Linux 沙箱，即受限制的命令运行环境 | ✓ | ✓ 上游（iSH） | n/a（运行时有自己的沙箱） | n/a |
+| 在设备内提供迷你 Linux 沙箱，即受限制的命令运行环境 | ✓ | 1.2.0 起移除 | n/a（运行时有自己的沙箱） | n/a |
 
 ## 形象、功能页面与外观 {#face-rooms-look}
 
@@ -119,7 +121,7 @@ Puck 1.1.0 起，网页控制台和 iPhone 不再有邀请、不再请求点 Sta
 | 小组件 | ✓ 上游 | ✓ 上游 | n/a | n/a |
 | 将语音听写至输入框 | ✓ 上游 | ✓ 上游 | ◐ 外壳里有 Web Speech 时用它；否则听写页说明该用什么 *(36)* | ◐ 浏览器的 Web Speech *(36)* |
 | 朗读智能体回复 | ✓ 系统朗读需要 Android 语音合成引擎，也可选用服务商的语音模型 | ✓ 上游 | — *(36)* | — *(36)* |
-| 将聊天和智能体数据导出为文件，支持分享形象卡片 | ✓ `ChatExporter`，分享面板 | ✓ 备份导出，分享面板 | ✓ 记忆页上的「下载你的智能体数据」（zip 存到「下载」） | ✓ 形象卡片，以及「数据控制」下的「下载你的智能体数据」（来自 `GET /api/data/export` 的 zip） *(37)* |
+| 将聊天和智能体数据导出为文件，支持分享形象卡片 | ✓ `ChatExporter`，分享面板 | ✓ 旁聊导出为文本文件，备份，分享面板 | ✓ 记忆页上的「下载你的智能体数据」（zip 存到「下载」） | ✓ 形象卡片，以及「数据控制」下的「下载你的智能体数据」（来自 `GET /api/data/export` 的 zip） *(37)* |
 | 界面语言 | ✓ 17 种语言 | ✓ 9 种语言，设置 → 外观 → 语言 | ◐ en · zh · ja，harness 的「通用 → 语言」一行 *(38)* | ✓ 设置里的自动 · en · zh-CN · ja *(38)* |
 
 ## 平台差异与决策记录 {#open-for-a-decision-the-next-next-list}
@@ -129,13 +131,13 @@ Puck 1.1.0 起，网页控制台和 iPhone 不再有邀请、不再请求点 Sta
 1. **iOS 数据控制**。已于 0.1.33 完成，实现在 `NanoMuseDataControls.swift`。
 2. **iOS 步骤显示**。顶部状态行和形象自 0.1.33 起已提供。关闭步骤显示时，进行中消息仍显示步骤，已完成消息隐藏步骤。待决定：既然状态行已说明当前工作，是否也隐藏进行中的步骤。
 3. **iOS 请求 Star**。0.1.33 已将卡片固定在顶部下方。消息列表采用 `UICollectionView`，因此不能直接把卡片放到末条消息下。由于流式响应没有取消信号，取消轮次也计为完成。0.1.35 起按中继统一策略执行，见第 28 条：首次对话不请求，首次时机为第 3 个任务。
-4. **iOS 首次引导**。0.1.34 已完成 `NanoMuseFirstRun.swift`，采用 Android 的 `needed / stage` 逻辑。未登录 Cloud 的用户都会看到引导，因此此前只用自有 key 的用户升级后也会看到一次，可通过「全部设置」跳过。
+4. **iOS 首次引导**。0.1.34 已完成 `NanoMuseFirstRun.swift`，采用 Android 的 `needed / stage` 逻辑。未登录 Cloud 的用户都会看到引导，因此此前只用自有 key 的用户升级后也会看到一次。
 5. **Android OAuth 连接器的真机验证**。服务发现、动态客户端注册、PKCE 校验和 `Authorization` 请求头中的令牌处理均能编译，流程与桌面一致。但在 0.1.32 前没有完成连接器真机登录，构建机也没有模拟器。0.1.33 增加的 client-id 路径（GitHub、Slack 等）和浏览器交接也需要验证。密钥型和免登录连接器沿用普通 MCP 配置。令牌与 API key 一并保存在 `servers.json`，供沙箱内客户端读取；刷新发生在 App 启动或打开页面时，不在后台持续刷新。
 6. **iOS 连接器**。0.1.33 已在 `NanoMuseConnectors.swift` 移植 Android 流程。与第 5 条相同，目前记录的验证仅为编译通过，仍需真机登录。
 7. **网页连接器**。网页版已有手动添加 MCP 服务器的功能。若要提供授权登录，运行时必须自行执行 OAuth 流程并保存令牌；桌面由 harness 宿主完成。待决定：在运行时实现流程，利用已有 `nanomuse mcp` 桥接能力，还是通过账号下的桌面设备连接。
 8. **桌面技能与编程助手页面**。harness 已有技能功能，不再重复提供技能页。「设置 → 编程助手」已完成，先显示本机 CLI 和聊天，再列账号的其他电脑。桌面自身通过 `src/coding.ts` 声明并处理 `coding.*` hub 动作，因此只安装桌面 App 的电脑也可被手机识别为编程设备。
 9. **iOS 编程助手**。0.1.34 已通过 `NanoMuseCoding.swift` 和 hub 的 `coding.*` 动作完成。
-10. **iPhone 屏幕操作**。配置 WebDriverAgent 后，在「设置 → 手」中开启实验性的 iPhone Hands，即可在本机使用 `iphone_hands` 工具。模型页的「操作屏幕」一行仍不可选。nanoMuse 保持打开时，iPhone 可以接收同一账号下其他设备发来的 `task` 任务，但仍会拒绝 hub 的 `screen` 截屏请求。
+10. **iPhone 屏幕操作**。iOS 不允许一个 App 操作另一个 App。借助 WebDriverAgent 的实验（iPhone Hands）已在 1.2.0 移除。iPhone 会拒绝 hub 的 `task` 和 `screen` 请求：思考由服务器完成。
 11. **iOS 主界面**。iPhone 的 Muse 外壳于 0.1.33 完成，0.1.34 起动态和目标由 `NanoMuseScheduler.swift` 实际调度，支持回前台补执行、`BGAppRefreshTask` 和到点的本地通知。iPad 也使用该外壳，外壳与顶部开关位于 nanoMuse 设置。工作室用自有百炼 key 生成，或使用运营者明确启用旧媒体代理的自建中继。限制是 iOS 后台刷新仅发提醒，不执行例程，界面会说明到点提醒用户打开。需要可靠执行时，应通过 hub 交给账号下的电脑。iPad 沿用放大的 iPhone 布局，0.1.35 已决定不单独做分栏。
 12. **Android emoji 形象**。已能接收网页或桌面选择的 emoji 和颜色，重启、切换账号后仍保留。在手机上直接选择 emoji 是另一项待办。
 13. **主题色色块**。0.1.33 已从桌面移除，统一规则为强调色随形象变化。
@@ -151,7 +153,7 @@ Puck 1.1.0 起，网页控制台和 iPhone 不再有邀请、不再请求点 Sta
 23. **自有 key 的默认对话模型**。保存百炼或 OpenRouter key 后，候选由服务商 `/models` 决定。`deepseek-v4.1-flash` 不会自动置顶，目前只有 Cloud 模型组支持 `followPick`。建议在该模型可用时优先显示。
 24. **推理 token 计量**。中继将推理 token 计入补全 token。如果服务商单独报告推理数量，且大于补全数量，则两者相加；否则视为已包含。若服务商单独报告且数量较少，会产生少计。待决定保留此推断规则，还是按服务商分别处理。
 25. **桌面首次引导与首次对话**。0.1.35 已与手机一致：宿主保存 `firstrun.json`，新安装不跳过引导；App 先显示三句固定开场，不消耗 token，再询问称呼，并将模型 `nanomuse-naming` 代码块显示为起名卡片，移除 `take_name` / `ask_user_question`。既定差异是固定开场由客户端叠加、不保存为消息；称呼写入记忆而不修改 `GLOBAL.md`；首次引导的齿轮入口只在当前会话关闭引导。
-26. **macOS 权限**。0.1.35 重新核查后，TCC（macOS 权限管理系统）将内置运行时归入负责进程，因此当时只需开启「nanoMuse Desktop」。从 0.1.38 起，两项授权改归辅助 App「nanoMuse Computer Use」，见 [desktop.md](desktop.md#macos-permissions)。仍需在 Mac 验证新授权后的「试一下」、开启录屏后的重启提示、胶囊 `showInactive`（第 17 条）、窗口模式的不依赖 AX 点击与 Retina 映射（第 19 条），以及 0.1.36 后形象点击。形象下方没有拖动区，形象位于标题栏区域下方。完整步骤见 `docs/tasks/mac-check-0.1.36.md`，可由 Mac 上的智能体执行并反馈修复。
+26. **macOS 权限**。0.1.35 重新核查后，TCC（macOS 权限管理系统）将内置运行时归入负责进程，因此当时只需开启「nanoMuse Desktop」。从 0.1.38 起，两项授权改归辅助 App「nanoMuse Computer Use」，见[1.1.0 时的说明](https://github.com/FelixSteindorff/PuckAgent/blob/v1.1.0/docs/zh/desktop.md#macos-permissions)。仍需在 Mac 验证新授权后的「试一下」、开启录屏后的重启提示、胶囊 `showInactive`（第 17 条）、窗口模式的不依赖 AX 点击与 Retina 映射（第 19 条），以及 0.1.36 后形象点击。形象下方没有拖动区，形象位于标题栏区域下方。完整步骤见 `docs/tasks/mac-check-0.1.36.md`，可由 Mac 上的智能体执行并反馈修复。
 27. **网页形象短片**。短片目前由形象所在的 Android、iPhone 或桌面设备各自生成，网页版显示静态形象。待决定在运行时增加生成，还是保留网页静态显示。
 28. **Star 请求计数**。策略由中继 `/v1/admin/nudges` 和「控制台 → 请求点 Star」配置，无须更新 App，一天内到达各端。记录中的剩余差异包括：额度耗尽时 Android 每部手机请求一次，其他端相同；起名对话中更换形象可能使首次流程无法进入 `done`，从而不生成首日动态。
 29. **跨设备同一条对话**。0.1.36 已按 `docs/cloud.md` 的约定 C7 在中继 0.19 的 `/v1/sync/*` 保存聊天文字，登录后默认开启，各端「数据控制」可关闭或删除。每账号有一条主要聊天，设备自行执行的例程、目标、动态和受托任务不参与同步。0.1.37 的 C8 将各设备主要聊天按时间合并，远端轮次显示为「来自 Pixel 8」只读气泡，也交给模型读取。启用旁聊同步时，远端旁聊会成为本机聊天；用户消息发送即上传，回复在轮次结束上传，登录后回填历史。桌面将远端轮次追加到 dsh 日志，类型为 `user/message`，来源 `nanomuse-sync`，再由浏览器界面渲染。尚存限制：插件不支持删除，归档不会生成同步删除标记；远端删除的消息只隐藏，不从日志移除；关闭同步要等其他设备下次推拉时收到 `409` 才生效；iOS 的追加式存储会把迟到消息放在本地消息后。`@<device name>` 可请求另一设备执行，电脑需在线，手机需打开 App。iOS 直接发送 hub 提及，没有 `delegate` 工具，同时可自行响应 `task`。
@@ -170,7 +172,7 @@ Puck 1.1.0 起，网页控制台和 iPhone 不再有邀请、不再请求点 Sta
 
 ## 如何维护这份对照表 {#keeping-this-true}
 
-- 连接器目录以 `harness/dsh-nanomuse/src/connectors-catalogue.ts` 为唯一来源。运行 `node scripts/connectors-json.mjs` 生成 Android 和 iPhone 的副本。harness 工作流以 `--check` 检查，任何副本过期都会失败。
+- 连接器目录以 `scripts/connectors-catalogue.ts` 为唯一来源。运行 `node scripts/connectors-json.mjs` 生成服务器和 Android 的副本。测试工作流以 `--check` 检查，任何副本过期都会失败。
 - 自有 key 服务商目录以 `nanomuse/llm/providers.json` 为唯一来源。`node scripts/providers-json.mjs` 生成桌面、中继和手机副本，`--check` 检查是否过期。新增服务商、修改端点或能力时，只编辑源目录。
 - 四端使用同一份通信数据格式。对应实现为运行时的 `nanomuse/cloud.py`、桌面的 `harness/dsh-nanomuse/src/relay.ts`、Android 的 `io.github.nanomuse.cloud.NanoMuseCloud`、iOS 的 `NanoMuse/NanoMuseCloud.swift` 和 `NanoMuseAccount.swift`。中继增加字段时，四处都需同步支持。
 - `docs/cloud.md` 中的中继拒绝代码需在四处转换为用户提示：运行时和网页的 `nanomuse/server/failures.py`，桌面的 `harness/dsh-nanomuse/src/refusals.ts`，以及 Android、iOS 的 `NanoMuseCloud.describe`。桌面由宿主转换错误，客户端展示卡片。新增代码要同时更新四处及各客户端已有语言，可参考桌面 `tests/refusals.test.mjs` 和 `tests/refusal-card.test.mjs` 的测试方式。

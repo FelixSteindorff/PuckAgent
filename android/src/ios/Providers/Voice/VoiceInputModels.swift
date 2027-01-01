@@ -9,34 +9,24 @@ import Foundation
 struct VoiceInputRequest {
     /// 16 kHz mono WAV produced by the VAD (or any provider-acceptable audio).
     let audioData: Data
-    let model: String?
     /// nil = let the provider auto-detect the spoken language.
     let language: String?
     let responseFormat: VoiceInputFormat
     /// Optional biasing prompt to improve recognition of domain terms.
     let prompt: String?
-    /// The resolved LLMModel — allows the provider to detect whether this model
-    /// uses dedicated ASR (Whisper API) or chat-based ASR (chat completions with
-    /// audio input + constrained system prompt).
-    let resolvedModel: LLMModel?
     /// System (Apple) ASR only: force on-device (`true`) vs server/cloud (`false`).
-    /// nil = provider default (prefer on-device when supported). Ignored by cloud
-    /// ASR providers.
+    /// nil = provider default (prefer on-device when supported).
     let onDeviceRecognition: Bool?
 
     init(audioData: Data,
-         model: String? = nil,
          language: String? = nil,
          responseFormat: VoiceInputFormat = .json,
          prompt: String? = nil,
-         resolvedModel: LLMModel? = nil,
          onDeviceRecognition: Bool? = nil) {
         self.audioData = audioData
-        self.model = model
         self.language = language
         self.responseFormat = responseFormat
         self.prompt = prompt
-        self.resolvedModel = resolvedModel
         self.onDeviceRecognition = onDeviceRecognition
     }
 }
@@ -76,23 +66,6 @@ struct VoiceOutputRequest {
 enum VoiceOutputFormat: String {
     case mp3, opus, wav, aac
 }
-
-// MARK: - Capability protocols
-
-protocol VoiceInputCapable {
-    func transcribe(_ request: VoiceInputRequest) async throws -> VoiceInputResponse
-    var supportsVoiceInput: Bool { get }
-}
-
-protocol VoiceOutputCapable {
-    func synthesize(_ request: VoiceOutputRequest) async throws -> Data
-    var supportsVoiceOutput: Bool { get }
-}
-
-/// A voice provider that can do both directions (ASR + TTS). The factory returns
-/// this so the built-in `SystemVoiceProvider` (not a `VoiceProvider` subclass) and
-/// the cloud `VoiceProvider` subclasses share one factory entry point.
-typealias VoiceProviderCapable = VoiceInputCapable & VoiceOutputCapable
 
 // MARK: - Errors
 

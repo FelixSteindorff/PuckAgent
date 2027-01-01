@@ -294,6 +294,8 @@ async def test_memories_go_to_the_internet_only_after_a_yes(moved: Any) -> None:
     assert view["error"]["code"] == "consent"
     assert svc.settings.memory.embedding_base_url == ollama.url
     assert page._recall_task is None
+    for no in ("false", "true", 1):  # only a real yes is one
+        assert (await page.act({**body, "consent": no}))["error"]["code"] == "consent"
 
     # agreed: every memory again, and nothing before that
     started: list[str] = []
@@ -372,6 +374,16 @@ async def test_signing_out_asks_when_the_standin_is_on_the_internet(
     view = await page.act({**body, "recall": "off"})
     assert view["error"] is None and not svc.chatgpt.signed_in()
     assert _task(view, "recall")["state"] == "off"
+
+
+async def test_automatic_recall_on_the_internet_takes_a_real_yes(moved: Any) -> None:
+    svc, _, ollama, _ = moved
+    svc.settings.llm.provider, svc.settings.llm.base_url = "openai", GATE
+    body = {"op": "choose", "task": "recall", "source": ""}
+    for no in (None, "false", "true", 1):
+        view = await svc.models_page.act({**body, "consent": no})
+        assert view["error"]["code"] == "consent"
+    assert svc.settings.memory.embedding_base_url == ollama.url
 
 
 async def test_a_new_address_takes_the_memories_along_only_after_a_yes(

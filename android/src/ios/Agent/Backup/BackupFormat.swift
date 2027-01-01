@@ -407,8 +407,7 @@ struct BackupRecordEnvelope<Payload: Codable>: Codable {
 /// definition of what a portable rule is instead of inventing a second.
 ///
 /// `wireFormatJson` is carried OPAQUELY — it is the serialized
-/// `ThinkingWireFormat` (including `extraBodyToggle` custom request-body
-/// params), and the DDL deliberately stores it as one JSON column so a new
+/// wire format of the rule (custom request-body params included), and the DDL deliberately stores it as one JSON column so a new
 /// wire-format case needs no migration. The backup must not try to interpret
 /// it either.
 ///

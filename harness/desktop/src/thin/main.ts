@@ -1,8 +1,8 @@
 /**
- * The thin desktop app (docs/desktop-thin.md, stages D1, D2 and H1): a window for the
+ * The desktop app (docs/desktop.md, stages D1, D2 and H1): a window for the
  * web app of the person's own server, what a program on the desktop needs around it, and, where the
  * person allows it, the helper that carries out steps on this computer (helper.ts). It thinks
- * nothing and shares no file with the app in ../main.ts; both can be open at once.
+ * nothing and touches no file of the app of before 1.2.0, which may still be there and running.
  *
  * No message box of Electron's is used: GTK draws them outside the tree a screen reader reads.
  */
@@ -35,7 +35,7 @@ import { fill, langOf, WORDS } from "./strings";
 import { APP_NAME, windowTitle } from "./title";
 import { OwnWindows } from "./windows";
 
-const DOCS_PAGE = "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/desktop-thin.md";
+const DOCS_PAGE = "https://github.com/FelixSteindorff/PuckAgent/blob/main/docs/desktop.md";
 const ISSUES_PAGE = "https://github.com/FelixSteindorff/PuckAgent/issues";
 /** Long enough for a screen reader to say what happened before the page changes. */
 const SPOKEN_MS = 1_500;
@@ -525,7 +525,7 @@ function ownPlaces(): string[] {
   const places = [home, process.resourcesPath];
   // the settings of the other form of this app: the key of its helper lies there
   for (const id of APP_IDS) places.push(join(app.getPath("appData"), id));
-  // what starts them and the full app (release/linux-preview.sh, release/linux-app.sh)
+  // what starts them, and the app of before 1.2.0 that may still be there
   for (const id of [...APP_IDS, "puck"]) places.push(autostartFile(id), join(local, "bin", id), join(local, "share", "applications", `${id}.desktop`), join(local, "opt", id));
   if (app.isPackaged) {
     const folder = dirname(process.execPath);

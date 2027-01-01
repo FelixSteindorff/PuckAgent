@@ -73,7 +73,7 @@ struct NanoMuseFeedLook: Decodable, Equatable {
         case "off": return AppLocalized("Proactivity is off: the Feed looks for new finds only when you ask.")
         case "strict": return AppLocalized("In strict mode the Feed looks for new finds only when you ask.")
         case "no_model": return AppLocalized("Add a model on your server first; it writes the feed.")
-        case "nothing_known": return AppLocalized("Say in the web app’s Feed settings what interests you, and the Feed looks for news about it.")
+        case "nothing_known": return AppLocalized("Say what interests you, and the Feed looks for news about it.")
         default: return AppLocalized("Looking for new finds is switched off in the web app’s Feed settings.")
         }
         guard let date = Self.date(next_at) else { return "" }
@@ -138,6 +138,11 @@ struct NanoMuseFeedLookBar: View {
     var look: NanoMuseFeedLook
     @State private var asked = false
     @State private var before: String?
+    /// What came of the last press, on screen as VoiceOver says it.
+    @State private var note = ""
+    @State private var writing = false
+
+    private var unknown: Bool { look.paused_by == "nothing_known" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -145,24 +150,51 @@ struct NanoMuseFeedLookBar: View {
                 Text(look.words(now: context.date)).font(.footnote).foregroundStyle(.secondary)
             }
             NanoMuseLookButton(running: look.running == true || asked, press: press)
+            if !note.isEmpty { Text(note).font(.footnote) }
+            if unknown, look.wishes != nil {
+                Button { writing = true } label: {
+                    Text(AppLocalized("What the feed is about")).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                    .font(.subheadline.weight(.medium))
+                    .tint(NanoMuseTones.action)
+            }
+        }
+        .sheet(isPresented: $writing) {
+            NavigationStack {
+                NanoMuseFeedWishesView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button(AppLocalized("Done")) { writing = false } }
+                    }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 4)
         .nmOnChange(of: look) { now in
+            if now.paused_by != "nothing_known", note == Self.nothing { note = "" }
             guard asked, let said = now.outcome(since: before) else { return }
             asked = false
+            note = said
             NanoMuseQuietly.say(said)
             NanoMuseFeedSync.shared.sync()
         }
     }
 
+    private static var nothing: String { AppLocalized("There is nothing to look for yet. Say first what the feed is about.") }
+
+    private func tell(_ words: String) {
+        note = words
+        UIAccessibility.post(notification: .announcement, argument: words)
+    }
+
     private func press() {
         guard !asked, look.running != true else { return }
+        guard !unknown else { tell(Self.nothing); return }
         asked = true
+        note = ""
         before = look.last_at
         NanoMuseServerRooms.run(["op": "feed_look"], said: AppLocalized("Looking for new finds…")) { reason in
             asked = false
-            UIAccessibility.post(notification: .announcement, argument: reason)
+            tell(reason)
         }
     }
 }
@@ -244,6 +276,10 @@ struct NanoMuseServerLevelSection: View {
                 ? AppLocalized("Your server writes the feed for all your devices. What it is about is set in the web app.")
                 : AppLocalized("Your server writes the feed for all your devices."))
                 .font(.footnote).foregroundStyle(.secondary)
+            if look.wishes != nil {
+                Text(AppLocalized("At the level Independent, Puck may go on searching the web after it has asked your private sources, and bring both together. At Balanced and Cautious it searches no more after that."))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         } header: {
             Text(AppLocalized("Feed"))
         }

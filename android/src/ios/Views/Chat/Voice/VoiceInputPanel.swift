@@ -132,11 +132,6 @@ final class VoiceInputViewModel: ObservableObject {
     /// While editing, VAD is paused so new speech doesn't clobber manual edits.
     @Published var isEditingTranscript = false
 
-    /// [voice-correction §5] Transcript as it was when the user entered edit mode. The diff
-    /// against the post-edit text is the correction signal.
-    /// [T-voice-correction-productionize] Promoted from DEBUG-only: persistence
-    /// is opt-in via VoiceCorrectionCollectionConsent (write-layer gate).
-    private var editSnapshot: String = ""
     /// True when microphone permission was denied — surfaced so the UI can
     /// prompt the user to enable it in Settings instead of silently doing nothing.
     @Published var permissionDenied = false
@@ -206,10 +201,6 @@ final class VoiceInputViewModel: ObservableObject {
 
     private let logger = AppLogger(category: "VoicePanel")
     private let vad = VoiceActivityDetector()
-    private var inputProvider: (any VoiceInputCapable)?
-    /// The resolved model entry — passed to VoiceInputRequest so the provider can
-    /// detect chat-based ASR (audio+text multimodal models vs dedicated Whisper).
-    private var inputResolvedModel: LLMModel?
     /// Ordered ASR fail-over candidates from the configured input group (override
     /// first, then group members per the group's routing strategy). Empty = use
     /// the offline System engine.
@@ -305,8 +296,7 @@ final class VoiceInputViewModel: ObservableObject {
         resolveInputCandidates(reseed: false)
     }
 
-    /// Resolve the fail-over candidate chain and point `inputProvider` /
-    /// `inputResolvedModel` at the ACTIVE candidate (sticky first). `reseed`
+    /// Resolve the fail-over candidate chain. `reseed`
     /// re-rolls the loadBalance rotation — done once per panel prepare so a
     /// load-balanced group picks a (possibly) different starting member per
     /// capture session, while mid-session refreshes keep the current rotation.
@@ -316,11 +306,7 @@ final class VoiceInputViewModel: ObservableObject {
         if let sticky = stickyInputEntryId, !inputCandidates.contains(where: { $0.id == sticky }) {
             stickyInputEntryId = nil
         }
-        let active = activeInputEntry()
-        inputProvider = active.flatMap { VoiceProviderResolver.inputProvider(for: $0) }
-            ?? SystemVoiceProvider.shared
-        inputResolvedModel = active?.model
-        VoiceLog.log("ASR candidates: [\(inputCandidates.map { $0.model.displayName }.joined(separator: ", "))] active=\(active?.model.displayName ?? "System") sticky=\(stickyInputEntryId ?? "none")")
+        VoiceLog.log("ASR candidates: [\(inputCandidates.map { $0.model.displayName }.joined(separator: ", "))] active=\(activeInputEntry()?.model.displayName ?? "System") sticky=\(stickyInputEntryId ?? "none")")
     }
 
     /// The candidate the next segment will try FIRST (sticky, else chain head).
@@ -355,24 +341,13 @@ final class VoiceInputViewModel: ObservableObject {
         permissionDenied = (VoiceActivityDetector.microphonePermission == .denied)
         state = .waiting
         // Warm up the offline recognizer so the first utterance isn't dropped.
-        prewarmIfSystem()
+        prewarm()
     }
 
-    /// Pre-warm the on-device recognizer when the active ASR is the System
-    /// provider (no-op for cloud providers). Avoids the cold-start miss where
+    /// Pre-warm the recognizer. Avoids the cold-start miss where
     /// the first request or two produce no result.
-    private func prewarmIfSystem() {
-        if let sys = inputProvider as? SystemVoiceProvider {
-            sys.prewarm(language: language)
-        }
-    }
-
-    /// True when the resolved ASR is Apple's on-device recognizer — the only
-    /// case where Speech permission matters. Mirrors `prewarmIfSystem`'s test.
-    /// A nil `inputProvider` also counts: `transcribeWithFailover` falls back to
-    /// `SystemVoiceProvider.shared` when the candidate chain is empty.
-    private var willUseSystemASR: Bool {
-        inputProvider == nil || inputProvider is SystemVoiceProvider
+    private func prewarm() {
+        SystemVoiceProvider.shared.prewarm(language: language)
     }
 
     func stopListening() {
@@ -424,7 +399,7 @@ final class VoiceInputViewModel: ObservableObject {
             // (no-op once granted) before starting capture.
             Task {
                 await self.ensureSpeechAuthReportingDenial()
-                self.prewarmIfSystem()
+                self.prewarm()
                 self.startVAD()
             }
         case .undetermined:
@@ -483,10 +458,7 @@ final class VoiceInputViewModel: ObservableObject {
             // System ASR (SFSpeechRecognizer) limits each recognition request
             // to ~60s — flush at 59s (safety margin) so each chunk stays within
             // Apple's limit, but keep the mic running for the next chunk.
-            // Cloud providers handle long audio natively — no per-segment cap;
-            // audio accumulates until 5s silence or the 5-minute total cap.
-            let isSystemASR = inputProvider is SystemVoiceProvider
-            vad.maxSegmentSeconds = isSystemASR ? 59 : Self.maxTotalRecordingSeconds
+            vad.maxSegmentSeconds = 59
             try vad.start()
             state = .recording
             startError = nil
@@ -523,7 +495,7 @@ final class VoiceInputViewModel: ObservableObject {
             return
         }
         await ensureSpeechAuthReportingDenial()
-        prewarmIfSystem()
+        prewarm()
         startVAD()
     }
 
@@ -535,13 +507,9 @@ final class VoiceInputViewModel: ObservableObject {
     /// normally and only the on-device recognizer failed — every utterance
     /// surfaced the generic `unsupported("Speech recognition permission not
     /// granted")` string, never an actionable "grant Speech permission".
-    ///
-    /// Only reported when the system ASR is actually the one that would run;
-    /// with a remote (Whisper-style) provider configured, Speech permission is
-    /// irrelevant and warning about it would be noise.
     private func ensureSpeechAuthReportingDenial() async {
         let ok = await SystemVoiceProvider.ensureSpeechAuthorization()
-        guard !ok, willUseSystemASR else { return }
+        guard !ok else { return }
         report(.speechPermissionDenied)
     }
 
@@ -837,14 +805,8 @@ final class VoiceInputViewModel: ObservableObject {
         let feedDur = VoiceInputViewModel.wavDurationSeconds(audioData)
         VoiceLog.log(String(format: "feed inference | ts=%.3f dur=%.3fs bytes=%d", feedTs, feedDur, audioData.count))
         pendingTranscriptions += 1
-        // Pass the resolved entry's model id EXPLICITLY: without it the
-        // multipart body fell back to defaultVoiceInputModel() ("whisper-1"),
-        // so the model the user picked never reached the request — an
-        // OpenAI-compatible ASR server (Speaches etc.) then resolved the
-        // "whisper-1" alias to a model it may not have installed → 404.
         // System ASR: translate the selected Online/Offline model into the
         // on-device flag (nil = auto → provider prefers on-device when supported).
-        // Ignored by cloud ASR providers.
         let onDevice: Bool?
         switch VoiceProviderResolver.resolvedSystemInputMode() {
         case .offline: onDevice = true
@@ -860,7 +822,7 @@ final class VoiceInputViewModel: ObservableObject {
         // capture/transcription path.
         VoiceInputCapture.shared.record(
             audioData: audioData,
-            model: inputResolvedModel?.id,
+            model: activeInputEntry()?.model.id,
             language: language,
             onDeviceRecognition: onDevice,
             vadSegmentCount: lastMergeSegmentCount,
@@ -969,9 +931,7 @@ final class VoiceInputViewModel: ObservableObject {
                                         onDevice: Bool?) async throws -> String {
         guard !candidates.isEmpty else {
             let request = VoiceInputRequest(audioData: audioData,
-                                            model: nil,
                                             language: language,
-                                            resolvedModel: nil,
                                             onDeviceRecognition: onDevice)
             return try await SystemVoiceProvider.shared.transcribe(request).text
         }
@@ -979,27 +939,18 @@ final class VoiceInputViewModel: ObservableObject {
         var skippedCandidates = 0
         for (i, entry) in candidates.enumerated() {
             try Task.checkCancellation()
-            guard let provider = VoiceProviderResolver.inputProvider(for: entry) else {
-                // [T-voice-input-failure-feedback] (#144) A candidate whose
-                // provider can't be built (missing API key / bad config) used to
-                // be skipped invisibly; if EVERY candidate skipped, `lastError`
-                // stayed nil and we threw a bogus URLError(.cannotLoadFromNetwork)
-                // — reporting a *network* problem for a *configuration* one.
+            guard SystemVoiceProvider.shared.supportsVoiceInput else {
                 skippedCandidates += 1
-                VoiceLog.log("ASR fail-over: \(entry.model.displayName) skipped — provider unavailable (missing key/config)")
+                VoiceLog.log("ASR fail-over: \(entry.model.displayName) skipped, speech recognition is not allowed")
                 continue
             }
             let request = VoiceInputRequest(audioData: audioData,
-                                            model: entry.model.id,
                                             language: language,
-                                            resolvedModel: entry.model,
                                             onDeviceRecognition: onDevice)
             do {
-                let text = try await provider.transcribe(request).text
+                let text = try await SystemVoiceProvider.shared.transcribe(request).text
                 if stickyInputEntryId != entry.id {
                     stickyInputEntryId = entry.id
-                    inputProvider = provider
-                    inputResolvedModel = entry.model
                     if i > 0 {
                         VoiceLog.log("ASR fail-over: switched to \(entry.model.displayName) (sticky)")
                     }
@@ -1063,9 +1014,6 @@ final class VoiceInputViewModel: ObservableObject {
         }
         VoiceLog.log("[voice-edit-site] beginEditing(double-tap) false→true state=\(state)")
         isEditingTranscript = true
-        // [voice-correction §5] Snapshot the pre-edit text. Whatever the user changes from
-        // here is the training signal — see endEditing.
-        editSnapshot = transcript
         vad.stop()
         state = .result
         // Capture paused — reply TTS may resume.
@@ -1076,29 +1024,10 @@ final class VoiceInputViewModel: ObservableObject {
     func endEditing(resume: Bool) {
         if isEditingTranscript { VoiceLog.log("[voice-edit-site] endEditing(resume:\(resume)) true→false") }
         isEditingTranscript = false
-        let before = editSnapshot
-        let after = transcript
-        editSnapshot = ""
 
         if resume {
             state = .waiting
-            startVAD()   // the user's "resume recording" must happen NOW…
-        }
-
-        // …and the learning happens entirely off this call stack (design §12.2). Diff,
-        // segmentation and the SQLite write all run in the detached task; nothing above
-        // waits on any of it, and a failure in here can't reach the UI.
-        //
-        // [T-voice-correction-productionize] Promoted from #if DEBUG to
-        // production: persistence is opt-in — recordEdit's write layer is
-        // gated on VoiceCorrectionCollectionConsent (default OFF, one-time
-        // prompt + Settings → Permissions toggle), so without consent this
-        // call is a no-op.
-        if before != after, !before.isEmpty, !after.isEmpty {
-            let locale = PhoneticNormalizerRegistry.normalizedLocaleKey(language)
-            Task.detached(priority: .utility) {
-                await VoiceCorrectionRecorder.shared.recordEdit(before: before, after: after, locale: locale)
-            }
+            startVAD()
         }
     }
 

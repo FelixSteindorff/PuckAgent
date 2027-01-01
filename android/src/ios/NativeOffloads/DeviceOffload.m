@@ -9,7 +9,6 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import "NativeOffloadUtils.h"
-#include "kernel/native_offload.h"
 #include <unistd.h>
 #include <sys/utsname.h>
 #include <mach/mach.h>
@@ -262,11 +261,5 @@ static int device_handler(int argc, char **argv,
 }
 
 void device_offload_register(void) {
-    int err = native_offload_add_handler("apple-device", device_handler);
-    if (err == 0) {
-        noff_ensure_guest_stub("/usr/local/bin/apple-device");
-        NSLog(@"NativeOffloads: apple-device handler registered");
-    } else {
-        NSLog(@"NativeOffloads: failed to register apple-device handler (err=%d)", err);
-    }
+    native_offload_add_handler("apple-device", device_handler); // nanoMuse: there is no guest to tell
 }

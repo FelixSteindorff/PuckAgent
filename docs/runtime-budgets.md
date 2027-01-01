@@ -1,8 +1,8 @@
 # Runtime task budgets
 
 These settings apply to the Python runtime used by the web app and the Python hands
-operator. Android's native agent and the desktop's DeepSeek Harness chat loop have
-their own execution engines; these settings do not change those engines.
+operator. Android's native agent has its own execution engine; these settings do not
+change it.
 
 ## Configure a task
 

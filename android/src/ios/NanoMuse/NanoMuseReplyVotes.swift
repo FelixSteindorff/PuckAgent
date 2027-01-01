@@ -75,11 +75,11 @@ enum NanoMuseReplyRating {
         return vote.reason.isEmpty ? rated : rated + ", " + reason(vote.reason)
     }
 
-    static func actions(for mid: String, session: String) -> [NanoMuseMessageAction] {
+    static func actions(for mid: String) -> [NanoMuseMessageAction] {
         let feedback = NanoMuseFeedback.shared
         let current = feedback.votes[mid]
         func rate(_ vote: String, _ why: String? = nil) {
-            feedback.vote(session: session, messageId: mid, vote, reason: why, keep: why != nil)
+            feedback.vote(messageId: mid, vote, reason: why, keep: why != nil)
             let now = feedback.votes[mid]
             var words = now == nil ? AppLocalized("Rating taken back") : value(now)
             if now?.vote == "down", why == nil { words += ". " + AppLocalized("You can pick a reason among the actions.") }

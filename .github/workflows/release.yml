@@ -1,14 +1,17 @@
 # A release of Puck (release/README.md has the steps before and after):
 #
-#   tag v*               builds the Linux app (the thin one, docs/desktop-thin.md) as .deb, .rpm and
+#   tag v*               builds the Linux app (the thin one, docs/desktop.md) as .deb, .rpm and
 #                        .tar.gz and puts them with their checksums into a DRAFT release. Nobody
 #                        sees a draft; the maintainer reads it and publishes it by hand.
-#   release published    writes index.json, which every app asks for the newest version. Not before:
-#                        it would name a version nobody can download yet.
-#   by hand              builds the packages only, to try them before there is a tag.
+#                        Builds the server images too, for x64 and arm64, installs Puck with them and
+#                        uploads them as draft-<version>_<build>, a name server/install.sh never asks for.
+#   release published    writes index.json, which every app asks for the newest version, and gives the
+#                        images their name <version>_<build>. Not before: nobody should get a draft.
+#   by hand              builds packages and images only, to try them before there is a tag. It
+#                        uploads nothing to the registry.
 #
-# desktop-app.yml and harness.yml, nanoMuse's own release workflows, know no tag here
-# (tests/test_release_workflows.py): they build what Puck does not publish.
+# nanoMuse's own release workflows are not kept (scripts/gone.txt): they build what Puck does not
+# publish.
 name: release
 
 on:
@@ -18,7 +21,7 @@ on:
     types: [published]
   workflow_dispatch:
 
-# Only the two jobs that write to the release may write.
+# Only the jobs that write may write: two to the release, two to the images.
 permissions:
   contents: read
 
@@ -79,10 +82,65 @@ jobs:
           path: packages/*
           if-no-files-found: error
 
+  images:
+    name: server images, ${{ matrix.arch }}
+    if: github.event_name != 'release'
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm } # a real one: nothing is emulated
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        run: release/images.sh build
+      - name: Look inside
+        run: release/images.sh check
+      - name: Install Puck with them
+        run: sudo release/images-try.sh
+      - name: One file
+        run: release/images.sh save "$RUNNER_TEMP/puck-images-${{ matrix.arch }}.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: puck-images-${{ matrix.arch }}
+          path: ${{ runner.temp }}/puck-images-${{ matrix.arch }}.tar.gz
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  upload-images:
+    name: draft of the images
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    needs: [build, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: puck-images-*
+          path: images
+          merge-multiple: true
+      - name: Upload them under the name of a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+        run: |
+          export PUCK_IMAGES="ghcr.io/${REPO,,}"
+          docker login ghcr.io -u "$ACTOR" --password-stdin <<<"$GH_TOKEN"
+          for arch in amd64 arm64; do release/images.sh load "images/puck-images-$arch.tar.gz"; done
+          release/images.sh upload amd64 arm64
+
   draft:
     name: draft of the release
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
-    needs: build
+    needs: [build, upload-images]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -125,3 +183,24 @@ jobs:
           python3 release/index-json.py > index.json
           python3 -c 'import json, sys; assert sys.argv[1] in [r["tag"] for r in json.load(open("index.json"))["releases"]]' "$TAG"
           gh release upload "$TAG" index.json -R "$REPO" --clobber
+
+  publish-images:
+    name: images of the release
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Give the draft its name
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+        run: |
+          export PUCK_IMAGES="ghcr.io/${REPO,,}"
+          docker login ghcr.io -u "$ACTOR" --password-stdin <<<"$GH_TOKEN"
+          release/images.sh publish
+          release/images.sh public

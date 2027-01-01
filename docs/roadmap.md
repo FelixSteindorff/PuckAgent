@@ -14,8 +14,8 @@ Meta's Muse set the shape of this kind of agent; these are the places where ours
 
 The agent keeps `SOUL.md`, `USER.md`, `MEMORY.md` and `HEARTBEAT.md` and a `remember` tool; consolidation runs, recall is embeddings over the store. What is missing: memory that surfaces on its own at the right moment, forgetting that you can see, and the same memory on every device rather than per device.
 
-- Module: `nanomuse/memory/` (`store.py`, `consolidate.py`, `embeddings.py`); the phone's `io.github.nanomuse.sysfiles`; the desktop's profile panel *Memory*.
-- Read: [desktop-muse.md](desktop-muse.md) (the Memory page), [android.md](android.md).
+- Module: `nanomuse/memory/` (`store.py`, `consolidate.py`, `embeddings.py`); the phone's `io.github.nanomuse.sysfiles`; the web app's *Memory*.
+- Read: [android.md](android.md).
 - Done first task: `tests/test_memory_recall.py` now covers a fact stored in one conversation that the agent brings up unprompted on the opening turn of the next (`MEMORY_OPENING_NOTE` + most-recent slot reservation in `MemoryStore.relevant` / `relevant_async`). Next task: forgetting that you can see in the chat and syncing the same memory store across devices.
 
 ### Proactivity
@@ -28,17 +28,17 @@ Goals are checked on a schedule, routines run with the app closed, the feed is w
 
 ### The conversation
 
-The chat is where everything happens, and it still feels like a chat client. Presence (the face reacting while the agent works, the status line in words) is uneven between the clients; voice is input only since the calls were removed in 0.1.22 ([calls.md](calls.md)), and a voice that answers is an open question; the hands' stage (desktop `harness/dsh-nanomuse/src/client/Trajectory.tsx` and the shell's `glow.html`, Android `HandsStage.kt`) shows the hands and, on the desktop, the agent's words before each step, but not yet across every client in a way a person can follow.
+The chat is where everything happens, and it still feels like a chat client. Presence (the face reacting while the agent works, the status line in words) is uneven between the clients; voice is input only since the calls were removed in 0.1.22 ([calls.md](calls.md)), and a voice that answers is an open question; the hands' stage (Android `HandsStage.kt`) shows the hands, but not yet across every client in a way a person can follow.
 
-- Module: `harness/dsh-nanomuse/src/client/` (`AvatarChat.tsx`, `Trajectory.tsx`, `Capsule.tsx`), Android `io.github.nanomuse.chat` and `hands`, iOS `NanoMuseChatCards.swift`, `NanoMuseComposer.swift`.
-- Read: [desktop-muse.md](desktop-muse.md), [parity.md](parity.md), the open items between the clients.
+- Module: `web/src/`, Android `io.github.nanomuse.chat` and `hands`, iOS `NanoMuseChatCards.swift`, `NanoMuseComposer.swift`.
+- Read: [parity.md](parity.md), the open items between the clients.
 - First task: pick one row of `parity.md` that is open on a client you can run, and close it.
 
 ### Hands that succeed more often
 
-The screen as a hand works on Android and on the desktop (the desktop operator is a port of UI-TARS-desktop's). It fails on grounding (the model names the wrong element) and on recovery after an unexpected dialog. [GUI regression](gui-regression.md) now provides fixed simulated tasks for runtime regression and opt-in model comparisons; real-device grounding and recovery still need recorded failures.
+The screen as a hand works on Android and on the computer the runtime runs on. The [desktop app](desktop.md#open) has none yet. It fails on grounding (the model names the wrong element) and on recovery after an unexpected dialog. [GUI regression](gui-regression.md) now provides fixed simulated tasks for runtime regression and opt-in model comparisons; real-device grounding and recovery still need recorded failures.
 
-- Module: `nanomuse/computer/` (`operator.py`, `coords.py`, `screen.py`), `nanomuse/phone/` (`operator.py`, `trace.py`), `harness/desktop/src/operator.ts`, Android `io.github.nanomuse.hands`.
+- Module: `nanomuse/computer/` (`operator.py`, `coords.py`, `screen.py`), `nanomuse/phone/` (`operator.py`, `trace.py`), Android `io.github.nanomuse.hands`.
 - Read: [gui.md](gui.md) for the operator's contract, [troubleshooting.md](troubleshooting.md).
 - First task: record one failed run with `nanomuse/phone/trace.py`, write down the step where it went wrong, and open an issue with the trace. Ten of those become the evaluation set.
 
@@ -54,7 +54,7 @@ The screen as a hand works on Android and on the desktop (the desktop operator i
 
 The apps are in English and Chinese; the Android app carries fifteen more locales from upstream, and our strings in them (`nm_strings.xml`) have had far less attention than the English and Chinese. The READMEs are in ten languages.
 
-- Module: `android/src/android/app/src/main/res/values-*/nm_strings.xml`, `android/src/ios/Localizable.xcstrings`, `harness/dsh-nanomuse/src/client/locales.ts`, the relay's console under `cloud/nanomuse_cloud/`.
+- Module: `android/src/android/app/src/main/res/values-*/nm_strings.xml`, `android/src/ios/Localizable.xcstrings`, `web/src/i18n/`, the relay's console under `cloud/nanomuse_cloud/`.
 - Read: the *Every string in every language* section of [CONTRIBUTING.md](../CONTRIBUTING.md).
 - First task: open the app in a language you speak, note every string that reads wrong, and fix the file for that locale.
 
@@ -76,7 +76,7 @@ The apps are in English and Chinese; the Android app carries fifteen more locale
 
 ## Where the code is
 
-Two trees. **`android/`** is a modified copy of OpenMinis 1.13 pulled in with `git subtree`; our Android code is in `io.github.nanomuse.*`, our iOS code in `android/src/ios/NanoMuse/` ([CONTRIBUTING.md](../CONTRIBUTING.md) says how to work there). **`nanomuse/`, `harness/`, `cloud/`, `web/`** are ours end to end: the Python runtime that gives the desktop and the web their hands, the desktop app as a DeepSeek Harness plugin, the relay, the web console. [architecture.md](architecture.md) draws the whole thing; [AGENTS.md](../AGENTS.md) is the one-screen version with the check commands.
+Two trees. **`android/`** is a modified copy of OpenMinis 1.13 pulled in with `git subtree`; our Android code is in `io.github.nanomuse.*`, our iOS code in `android/src/ios/NanoMuse/` ([CONTRIBUTING.md](../CONTRIBUTING.md) says how to work there). **`nanomuse/`, `harness/`, `cloud/`, `web/`** are ours end to end: the Python runtime that thinks and has the hands, the desktop app as a window for its web app, the relay, the web console. [architecture.md](architecture.md) draws the whole thing; [AGENTS.md](../AGENTS.md) is the one-screen version with the check commands.
 
 ## Past releases
 

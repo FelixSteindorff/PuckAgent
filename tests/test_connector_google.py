@@ -27,10 +27,9 @@ def test_reading_asks_for_reading_only() -> None:
         auth = connectors.entry(name)["auth"]
         assert auth["params"] == {"access_type": "offline", "prompt": "consent"}
         assert all(scope.endswith("readonly") for scope in auth["scopes"]["read"])
-    for phone in ("android/src/android/app/src/main/assets/nanomuse", "android/src/ios/NanoMuse"):
-        # a phone's own connection would ask for every permission and lose it after an hour
-        for found in connectors.Path(phone).rglob("connectors.json"):
-            assert "googleapis.com/mcp" not in found.read_text("utf-8")
+    # a phone's own connection would ask for every permission and lose it after an hour
+    phone = connectors.Path("android/src/android/app/src/main/assets/nanomuse/connectors.json")
+    assert "googleapis.com/mcp" not in phone.read_text("utf-8")
 
 
 def test_a_public_name() -> None:

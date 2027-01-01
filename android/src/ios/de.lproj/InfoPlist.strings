@@ -1,26 +1,20 @@
 /* Info.plist permission strings — Deutsch */
 
-"NSLocationWhenInUseUsageDescription" = "Puck verwendet Ihren Standort, um den Startort von Agent-Sitzungen in Ihrem Sitzungsverlauf aufzuzeichnen.";
-"NSLocationAlwaysAndWhenInUseUsageDescription" = "Puck verwendet den Hintergrund-Standort, um Agent-Aufgaben im Hintergrund weiterlaufen zu lassen. Standortdaten werden nur zur Aufzeichnung des Sitzungsverlaufs verwendet.";
-"NSCalendarsUsageDescription" = "Puck greift auf den Kalender zu, damit der KI-Agent Ihren Terminplan einsehen, Verfügbarkeiten prüfen und Termine in Ihrem Namen erstellen kann.";
-"NSCalendarsFullAccessUsageDescription" = "Puck greift auf den Kalender zu, damit der KI-Agent Ihren Terminplan einsehen, Verfügbarkeiten prüfen und Termine in Ihrem Namen erstellen kann.";
-"NSRemindersUsageDescription" = "Puck greift auf Erinnerungen zu, damit der KI-Agent Erinnerungen in Ihrem Namen suchen und erstellen kann.";
-"NSRemindersFullAccessUsageDescription" = "Puck greift auf Erinnerungen zu, damit der KI-Agent Erinnerungen in Ihrem Namen suchen und erstellen kann.";
-"NSCameraUsageDescription" = "Puck benötigt Kamerazugriff, um Fotos für KI-Unterhaltungen aufzunehmen.";
-"NSPhotoLibraryUsageDescription" = "Puck benötigt Zugriff auf die Fotomediathek, um Bilder an KI-Unterhaltungen anzuhängen.";
-"NSPhotoLibraryAddUsageDescription" = "Puck benötigt die Berechtigung, Videos und Bilder in Ihrer Fotomediathek zu speichern.";
-"NSHealthShareUsageDescription" = "Puck greift auf HealthKit zu, damit der KI-Agent Gesundheitsdaten wie Schritte, Herzfrequenz, Schlaf und Workouts in Ihrem Namen lesen kann.";
-"NSHealthUpdateUsageDescription" = "Puck greift schreibend auf HealthKit zu, damit der KI-Agent Gesundheitsdaten wie Schritte, Gewicht und Wasseraufnahme in Ihrem Namen aufzeichnen kann.";
-"NSContactsUsageDescription" = "Puck greift auf Kontakte zu, damit der KI-Agent Ihre Kontakte in Ihrem Namen suchen, anzeigen und verwalten kann.";
-"NSAppleMusicUsageDescription" = "Puck greift auf die Mediathek zu, damit der KI-Agent Ihre Musikbibliothek durchsuchen und die Wiedergabe steuern kann.";
+"NSLocationWhenInUseUsageDescription" = "Puck fragt deinen Standort ab, wenn eine Antwort ihn braucht, etwa für das Wetter, Orte in der Nähe oder eine Erinnerung an einem Ort. Er geht an deinen Server und das Modell, das er nutzt.";
+"NSCalendarsUsageDescription" = "Puck sieht deine Termine nach, findet freie Zeiten und trägt Termine ein oder ändert sie, wenn du das möchtest. Dein Server bekommt, wonach er fragt.";
+"NSCalendarsFullAccessUsageDescription" = "Puck sieht deine Termine nach, findet freie Zeiten und trägt Termine ein oder ändert sie, wenn du das möchtest. Dein Server bekommt, wonach er fragt.";
+"NSRemindersUsageDescription" = "Puck sieht deine Erinnerungen nach und legt welche an, ändert sie oder hakt sie ab, wenn du das möchtest. Dein Server bekommt, wonach er fragt.";
+"NSRemindersFullAccessUsageDescription" = "Puck sieht deine Erinnerungen nach und legt welche an, ändert sie oder hakt sie ab, wenn du das möchtest. Dein Server bekommt, wonach er fragt.";
+"NSCameraUsageDescription" = "Puck nutzt die Kamera für Fotos, die du aufnimmst, um sie im Chat zu schicken.";
+"NSPhotoLibraryUsageDescription" = "Puck hängt Bilder an, die du auswählst, und sucht und öffnet Fotos, wenn du danach fragst. Die geöffneten gehen an deinen Server und das Modell, das er nutzt.";
+"NSPhotoLibraryAddUsageDescription" = "Puck sichert Bilder und Videos in deiner Fotomediathek, wenn du das möchtest.";
+"NSHealthShareUsageDescription" = "Puck liest Gesundheitsdaten wie Schritte, Herzfrequenz, Schlaf und Trainings, wenn du danach fragst. Was er liest, geht an deinen Server und das Modell, das er nutzt.";
+"NSHealthUpdateUsageDescription" = "Puck trägt Gesundheitsdaten wie Gewicht, Wasser oder ein Training ein, wenn du das möchtest.";
 "NSMicrophoneUsageDescription" = "Puck nimmt mit dem Mikrofon Sprachnachrichten auf, solange du sie sprichst, nutzt es für Anrufe mit Puck und für die Spracheingabe im Chat.";
-"NSSpeechRecognitionUsageDescription" = "Puck verwendet Spracherkennung, um Ihre Stimme in Textnachrichten umzuwandeln.";
-"NSHomeKitUsageDescription" = "Puck greift auf HomeKit zu, damit der KI-Agent Ihre Smart-Home-Geräte in Ihrem Namen abfragen und steuern kann.";
-"NSAlarmKitUsageDescription" = "Puck verwendet AlarmKit, damit der KI-Agent Wecker und Timer in Ihrem Namen stellen kann.";
-"NSLocalNetworkUsageDescription" = "Puck nutzt das lokale Netzwerk für Anrufe mit Puck, für den Debug-Server und damit der KI-Agent Dienste in deinem eigenen Netzwerk erreichen kann."; /* Puck: the app has no VM; the sentence matches Info.plist */
+"NSSpeechRecognitionUsageDescription" = "Puck macht aus dem, was du sagst, Text für das Nachrichtenfeld.";
+"NSHomeKitUsageDescription" = "Puck sieht nach den Geräten und Szenen in deinem Zuhause und schaltet sie, wenn du das möchtest.";
+"NSAlarmKitUsageDescription" = "Puck stellt Wecker und Timer, wenn du das möchtest.";
+"NSLocalNetworkUsageDescription" = "Puck nutzt das lokale Netzwerk für Anrufe mit Puck und um Server oder Modelle in deinem eigenen Netzwerk zu erreichen.";
 
 /* Puck: the keys Info.plist declares but this file lacked, so the prompt is in the person's language */
-"NFCReaderUsageDescription" = "Puck nutzt NFC, damit der KI-Agent in deinem Auftrag NFC-Tags lesen und beschreiben kann.";
-"NSBluetoothAlwaysUsageDescription" = "Puck nutzt Bluetooth, damit der KI-Agent in deinem Auftrag BLE-Geräte in der Nähe suchen, verbinden und mit ihnen kommunizieren kann.";
-"NSBluetoothPeripheralUsageDescription" = "Puck nutzt Bluetooth, damit der KI-Agent in deinem Auftrag BLE-Geräte in der Nähe suchen, verbinden und mit ihnen kommunizieren kann.";
-"NSFaceIDUsageDescription" = "Puck nutzt Face ID, damit nur du gespeicherte Logins freigeben und gesperrte Chat-Sitzungen ansehen kannst.";
+"NSFaceIDUsageDescription" = "Puck nutzt Face ID, damit nur du gespeicherte Logins, Käufe und endgültiges Löschen freigeben und gesperrte Chats öffnen kannst.";

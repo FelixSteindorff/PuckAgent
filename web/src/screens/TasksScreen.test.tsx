@@ -1,6 +1,8 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import { RequestError } from "../api";
 import { setLocaleSetting } from "../i18n";
+import de from "../i18n/de";
 import type { TaskRow } from "../types";
 import { IdeasScreen, someOf } from "./IdeasScreen";
 import { NowView } from "./TasksScreen";
@@ -20,7 +22,7 @@ const mount = (el: JSX.Element) => act(async () => { screen = create(el); });
 const press = (label: string) => act(async () => { screen.root.findByProps({ "aria-label": label }).props.onClick(); });
 beforeEach(() => {
   setLocaleSetting("en");
-  for (const f of [store.changeRooms, store.openThread, store.openGoal, store.setTab]) f.mockClear();
+  for (const f of [store.changeRooms, store.openThread, store.openGoal, store.setTab, store.toast]) f.mockClear();
 });
 afterEach(() => act(() => screen?.unmount()));
 
@@ -39,6 +41,16 @@ describe("Tasks, now", () => {
     expect(store.changeRooms).toHaveBeenCalledWith({ op: "approval_decide", id: "a", approved: false });
     await press("Open in chat: Send the mail");
     expect(store.openThread).toHaveBeenCalledWith("t2");
+  });
+
+  it("stops the run of its card, and says when that one is over", async () => {
+    store.state.rooms = { tasks: { ...none, running: [row({ thread: "t2" })] } };
+    await mount(<NowView />);
+    store.changeRooms.mockRejectedValueOnce(new RequestError("This task is already over.", 410));
+    await press("Stop: Title");
+    expect(store.changeRooms).toHaveBeenCalledWith({ op: "task_stop", thread: "t2", at: "2026-10-14T08:00:00Z" });
+    expect(store.toast.mock.calls).toEqual([["This task is already over."]]);
+    expect(de["This task is already over."]).toBe("Diese Aufgabe ist schon vorbei.");
   });
 
   it("offers no Stop for work another device does", async () => {

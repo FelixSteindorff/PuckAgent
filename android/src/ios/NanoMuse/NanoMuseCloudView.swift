@@ -42,6 +42,9 @@ private struct NanoMuseCloudForm: View {
     @State private var failed = false
     /// Which way out is being confirmed, if any.
     @State private var confirm: WayOut?
+    /// One case for each field: two fields on one flag take the keyboard from each other.
+    private enum Field { case address, password, code }
+    @FocusState private var typing: Field?
 
     private enum WayOut: String, Identifiable {
         case here, everywhere, delete
@@ -70,10 +73,46 @@ private struct NanoMuseCloudForm: View {
                 signInSections
             }
         }
+        // Not on the section: what hangs on one is attached to each of its rows, so the sheet opened
+        // several times at once and took the settings with it.
+        // Delete: one confirmation. A sign-out: the sheet with its one question (C12).
+        .confirmationDialog(
+            confirmTitle,
+            isPresented: Binding(get: { confirm == .delete }, set: { if !$0 { confirm = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button(AppLocalized("Delete the account"), role: .destructive) {
+                Task { await leave(.delete, keep: false) }
+            }
+        } message: {
+            Text(confirmMessage)
+        }
+        .sheet(item: Binding(get: { confirm.flatMap { $0 == .delete ? nil : $0 } }, set: { if $0 == nil { confirm = nil } })) { way in
+            NanoMuseSignOutSheet(title: confirmTitle, message: confirmMessage, action: AppLocalized("Sign out")) { keep in
+                Task { await leave(way, keep: keep) }
+            }
+        }
         .navigationTitle(NanoMuseCloud.label)
         .navigationBarTitleDisplayMode(.inline)
+        // The keyboard covers the page's own button, and the number pad has no return key.
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if !signedIn {
+                    // A picture: as a word, large text pushes the next step into the overflow menu.
+                    Button { typing = nil } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                    }
+                    .accessibilityLabel(AppLocalized("Hide keyboard"))
+                    Spacer()
+                    Button(nextStep.title, action: goOn)
+                        .fontWeight(.semibold)
+                        .disabled(!nextStep.ready)
+                }
+            }
+        }
         .task {
             account = NanoMuseCloud.account
+            resumePendingCode()
             if signedIn { await refresh(quiet: true) }
         }
         .task(id: signedIn) {
@@ -164,23 +203,6 @@ private struct NanoMuseCloudForm: View {
             Text(AppLocalized("Signing out revokes this phone's key and removes that server's models here; your account stays."))
         }
         .disabled(busy)
-        // Delete: one confirmation. A sign-out: the sheet with its one question (C12).
-        .confirmationDialog(
-            confirmTitle,
-            isPresented: Binding(get: { confirm == .delete }, set: { if !$0 { confirm = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button(AppLocalized("Delete the account"), role: .destructive) {
-                Task { await leave(.delete, keep: false) }
-            }
-        } message: {
-            Text(confirmMessage)
-        }
-        .sheet(item: Binding(get: { confirm.flatMap { $0 == .delete ? nil : $0 } }, set: { if $0 == nil { confirm = nil } })) { way in
-            NanoMuseSignOutSheet(title: confirmTitle, message: confirmMessage, action: AppLocalized("Sign out")) { keep in
-                Task { await leave(way, keep: keep) }
-            }
-        }
     }
 
     private var confirmTitle: String {
@@ -194,7 +216,7 @@ private struct NanoMuseCloudForm: View {
     private var confirmMessage: String {
         switch confirm {
         case .everywhere: return AppLocalized("Every device signed in to this account loses its key, this phone included. The account stays; sign in again any time.")
-        case .delete: return AppLocalized("The account, its sign-ins, usage and history are deleted at the relay, and this account's chats, memory, feed, goals and face are removed from this phone. This cannot be undone.")
+        case .delete: return AppLocalized("Your account on the relay is deleted, with its sign-ins, usage and synced chats. This account's chats, memory, feed, goals and face are removed from this phone. This cannot be undone.\n\nYour own server keeps what it has: chats, memory, goals, tasks, files and connections. You delete those in its web app, which stays open with its access key: each chat in the list of chats, the rest under Memory, Goals, Library and Connections.")
         case .here, .none: return AppLocalized("The Puck Server provider and its models will be removed from this phone.")
         }
     }
@@ -250,6 +272,9 @@ private struct NanoMuseCloudForm: View {
                 .textContentType(.username)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .focused($typing, equals: .address)
+                .submitLabel(usePassword ? .next : .send)
+                .onSubmit(goOn)
                 .disabled(busy || codeSent)
             if !codeSent, config.takesPhone, NanoMuseCloud.needsEmailInstead(identifier: identifier) {
                 Text(NanoMuseCloud.phoneRegionSentence)
@@ -259,11 +284,15 @@ private struct NanoMuseCloudForm: View {
             if usePassword {
                 SecureField(AppLocalized("Password"), text: $password)
                     .textContentType(.password)
+                    .focused($typing, equals: .password)
+                    .submitLabel(.go)
+                    .onSubmit(goOn)
                     .disabled(busy)
             } else if codeSent {
                 TextField(AppLocalized("Verification code"), text: $code)
                     .keyboardType(.numberPad)
                     .textContentType(.oneTimeCode)
+                    .focused($typing, equals: .code)
                     .disabled(busy)
             }
         } footer: {
@@ -313,6 +342,7 @@ private struct NanoMuseCloudForm: View {
                 }
                 .disabled(busy)
                 Button(AppLocalized("Use another address")) {
+                    NanoMusePendingCode.forget()
                     stopResendCooldown()
                     codeSent = false
                     code = ""
@@ -371,9 +401,25 @@ private struct NanoMuseCloudForm: View {
         pickingRelay = true
     }
 
-    private func startResendCooldown() {
+    /// The app was started anew between the request and the code: the field is still there.
+    private func resumePendingCode() {
+        guard !signedIn, !codeSent, identifier.isEmpty,
+              let pending = NanoMusePendingCode.current(relay: relay) else { return }
+        identifier = pending.identifier
+        codeSent = true
+        startResendCooldown(pending.wait())
+        message = codeSentSentence
+    }
+
+    private var codeSentSentence: String {
+        identifier.contains("@")
+            ? AppLocalized("Code sent. If it does not arrive within a minute, check your spam or junk folder.")
+            : AppLocalized("Code sent. Enter it below.")
+    }
+
+    private func startResendCooldown(_ seconds: Int = Int(NanoMusePendingCode.pause)) {
         resendTask?.cancel()
-        resendSeconds = 60
+        resendSeconds = seconds
         resendTask = Task { @MainActor in
             while resendSeconds > 0 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -389,8 +435,29 @@ private struct NanoMuseCloudForm: View {
         resendSeconds = 0
     }
 
+    /// What the page's first button does now, for the bar over the keyboard and the return key.
+    private var nextStep: (title: String, ready: Bool) {
+        let named = !identifier.trimmingCharacters(in: .whitespaces).isEmpty
+        if usePassword { return (AppLocalized("Sign in"), !busy && named && !password.isEmpty) }
+        if codeSent { return (AppLocalized("Sign in"), !busy && !NanoMuseCloud.sanitizeCode(code).isEmpty) }
+        return (AppLocalized("Send code"), !busy && named)
+    }
+
+    private func goOn() {
+        guard nextStep.ready else { return }
+        typing = nil
+        startSignIn(usePassword ? signInWithPassword : codeSent ? signIn : sendCode)
+    }
+
     private func startSignIn(_ action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
+        guard NanoMuseCloud.usesOwnRelay else {
+            // Nothing was asked yet: there is no server to ask.
+            failed = true
+            message = AppLocalized("Choose your server first. You need its address.")
+            pickingRelay = true
+            return
+        }
         busy = true
         failed = false
         signInTask = Task { @MainActor in
@@ -428,14 +495,14 @@ private struct NanoMuseCloudForm: View {
         try await NanoMuseCloud.requestCode(identifier: identifier)
         guard !Task.isCancelled, relay == NanoMuseCloud.baseURL else { return }
         codeSent = true
+        NanoMusePendingCode(relay: relay, identifier: identifier, sentAt: Date()).save()
         startResendCooldown()
-        message = identifier.contains("@")
-            ? AppLocalized("Code sent. If it does not arrive within a minute, check your spam or junk folder.")
-            : AppLocalized("Code sent. Enter it below.")
+        message = codeSentSentence
     }
 
     private func signIn() async throws {
         account = try await NanoMuseCloud.verify(identifier: identifier, code: code)
+        NanoMusePendingCode.forget()
         stopResendCooldown()
         message = nil
         code = ""
@@ -444,6 +511,7 @@ private struct NanoMuseCloudForm: View {
 
     private func signInWithPassword() async throws {
         account = try await NanoMuseCloud.login(identifier: identifier, password: password)
+        NanoMusePendingCode.forget()
         stopResendCooldown()
         message = nil
         password = ""

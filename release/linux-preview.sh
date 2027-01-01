@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds the thin Linux app (docs/desktop-thin.md) and installs it for the current user beside the
-# full app. Both are called Puck; the two share no folder, no file and no running process, and what
-# belongs to this one is called puck-preview. The command "puck" is added where nobody has it yet.
+# Builds the Linux app (docs/desktop.md) and installs it for the current user. It lies beside
+# the app from a package and beside the desktop app of before 1.2.0: they share no folder, no file
+# and no running process, and what belongs to this one is called puck-preview. The command "puck" is
+# added where nobody has it yet.
 #   release/linux-preview.sh               build and install what is checked out
 #   release/linux-preview.sh --build       only build: harness/desktop/dist/thin/linux-unpacked
 #   release/linux-preview.sh --install     install what --build made
@@ -47,7 +48,7 @@ EOF
 
 name() { python3 -c 'import json, sys; v = json.load(open(sys.argv[1])); print("{}+{}".format(v["version"], ".".join(str(v[k]) for k in ("build", "mark") if k in v)))' "$APP/resources/version.json"; }
 
-# "puck" may be the full app, or another program: only a free name is taken
+# "puck" may be the former desktop app, or another program: only a free name is taken
 short_name() {
   local other; other="$(command -v puck || true)"
   if [ "$(readlink "$SHORT" || true)" = "$PROGRAM" ]; then return; fi

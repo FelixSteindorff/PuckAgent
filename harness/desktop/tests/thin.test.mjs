@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { validAccelerator } from "../out/accelerator.js";
 import { lastingPath, readAutostart, writeAutostart } from "../out/autostart.js";
 import { checkServer, firstUrl, isPrivateHost, parseAddress, plainHome, problemOf, retryDelay, storedOrigin } from "../out/thin/address.js";
 import { DownloadList, freePath, fromServer, opens, safeName } from "../out/thin/downloads.js";
@@ -185,8 +184,8 @@ test("the switches: start with the computer and the key are off until somebody t
   file.set({ shortcut: true, tray: false, shortcutKey: SHORTCUTS[1] });
   const again = new SettingsFile(home);
   assert.deepEqual([again.on("shortcut"), again.on("tray"), again.on("background"), again.get().shortcutKey], [true, false, true, SHORTCUTS[1]]);
-  assert.ok(SHORTCUTS.every(validAccelerator));
-  for (const bad of ["A", "Space", "Control+", "Control+Alt+Nothing", ""]) assert.equal(validAccelerator(bad), false, bad);
+  // never a key somebody types with
+  assert.ok(SHORTCUTS.every((key) => /^(((Control|Super)\+)((Alt|Shift)\+)?(Space|[A-Z])|F\d+)$/.test(key)));
 }));
 
 test("start with the computer: the entry, and what the desktop's own settings switch off", () => inFolder((dir) => {
@@ -294,7 +293,7 @@ test("downloads: names and where they came from", () => inFolder((dir) => {
   assert.deepEqual(list.view(), [{ id: 1, name: "a.txt", state: "done", opens: false, there: false }]);
 }));
 
-test("the full app is found by its program, also while an update replaced it", { skip: process.platform === "win32" }, () => inFolder((proc) => {
+test("the former app is found by its program, also while an update replaced it", { skip: process.platform === "win32" }, () => inFolder((proc) => {
   const run = (pid, exe) => (mkdirSync(join(proc, String(pid))), symlinkSync(exe, join(proc, String(pid), "exe")));
   run(1, "/usr/bin/bash");
   run(2, "/opt/nanomuse-desktop/other");
@@ -342,7 +341,7 @@ test("every word is there in English, German and Chinese", () => {
   assert.deepEqual(["de-AT", "zh-TW", "fr"].map(langOf), ["de", "zh", "en"]);
 });
 
-test("the package carries every file the thin app loads, and nothing of the other app", () => {
+test("the package carries every file the app loads, and nothing else", () => {
   const config = readFileSync(join(root, "electron-builder.thin.yml"), "utf8");
   const listed = new Set([...config.matchAll(/^ {2}- (out\/[\w-]+\.js)$/gm)].map((m) => m[1]));
   const needed = new Set();
@@ -357,10 +356,9 @@ test("the package carries every file the thin app loads, and nothing of the othe
   };
   for (const file of readdirSync(join(root, "out/thin"))) if (file.endsWith(".js")) visit(join(root, "out/thin", file));
   assert.deepEqual([...listed].sort(), [...needed].sort());
-  const other = readFileSync(join(root, "electron-builder.yml"), "utf8");
   assert.match(config, /^appId: io\.github\.felixsteindorff\.puck\.preview$/m);
-  assert.doesNotMatch(other, /puck\.preview/);
-  assert.match(other, /"!out\/thin\/\*\*"/);
+  const { dependencies, optionalDependencies } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  assert.deepEqual([dependencies, optionalDependencies], [undefined, undefined], "the package takes no node_modules along");
 });
 
 test("the packages of a release and the preview share no name on the disk", () => {

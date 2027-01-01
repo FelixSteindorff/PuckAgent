@@ -76,7 +76,7 @@ enum NanoMuseComposerReport {
         let device = UIDevice.current
         let idiom = device.userInterfaceIdiom == .pad ? "pad" : "phone"
         lines.append("Puck \(version) (\(build)) · \(device.systemName) \(device.systemVersion) · \(device.model) · \(idiom)")
-        lines.append("Muse home: \(NanoMuseShellPrefs.shell ? "on" : "off") · outline: \(NanoMuseComposerWatch.outline ? "on" : "off")")
+        lines.append("outline: \(NanoMuseComposerWatch.outline ? "on" : "off")")
 
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for scene in scenes {
@@ -142,7 +142,7 @@ enum NanoMuseComposerReport {
         // column ending inside that band is under the bar's glass. The bar leaves for the
         // keyboard, and the column then stands on the keyboard, below the band.
         let bar = NanoMuseBottomBar.height
-        if NanoMuseShellPrefs.shell, column.maxY > safeBottom - bar + 1 {
+        if column.maxY > safeBottom - bar + 1 {
             return "the column ends behind the Muse bottom bar (the last \(Int(bar)) pt above the safe bottom); hidden by it unless the keyboard is up"
         }
         if column.width < 100 { return "the column is too narrow to show the pill" }

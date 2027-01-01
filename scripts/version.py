@@ -91,8 +91,6 @@ def rules(v: dict[str, Any]) -> dict[str, list[Rule]]:
         "web/package-lock.json": lock,
         "harness/desktop/package.json": npm,
         "harness/desktop/package-lock.json": lock,
-        "harness/desktop/electron-builder.yml": [(r'(\n  bundleVersion: ")[^"]+(")', build, 1)],
-        "harness/dsh-nanomuse/package.json": npm,
         "server/docker-compose.yml": [
             (r"(image: puck-app:)\S+(\n)", image_tag(v), 1),
             (r"(image: puck-relay:)\S+(\n)", image_tag(v), 1),

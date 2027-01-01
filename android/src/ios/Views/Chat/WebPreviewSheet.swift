@@ -722,7 +722,6 @@ struct MinisSafariView: View {
 
 struct MinisLinkPreviewView: View {
     let url: URL
-    let browserPool: BrowserTabPool?
     var onExpand: ((WebViewHolder) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appearanceMode") private var appearanceMode: Int = 0
@@ -730,9 +729,8 @@ struct MinisLinkPreviewView: View {
     @State private var showShareSheet = false
     @State private var desktopMode: Bool = false
 
-    init(url: URL, browserPool: BrowserTabPool?, onExpand: ((WebViewHolder) -> Void)? = nil) {
+    init(url: URL, onExpand: ((WebViewHolder) -> Void)? = nil) {
         self.url = url
-        self.browserPool = browserPool
         self.onExpand = onExpand
         _holder = StateObject(wrappedValue: WebViewHolder(url: url, localFile: false))
     }

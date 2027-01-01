@@ -8,6 +8,9 @@ arrives: by the hub, by the sync, or by both.
 
 * ``chat.send`` accepts the message, durably, and answers at once. The run has no time limit of
   the hub's; it goes on when the phone is gone.
+* ``chat.reply`` is ``chat.send`` for a message that answers another one or a post of the Feed
+  (``reply_to``). It has a name of its own so that an older server refuses it instead of running
+  the words without what they refer to.
 * ``chat.watch`` replays the steps of that run and follows it to its end.
 * ``chat.status`` says what became of a message. A phone that lost the connection asks this first.
 * ``chat.stop`` is the stop button. ``chat.seen`` says the answer is on the screen, so no
@@ -31,6 +34,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from nanomuse import replies
 from nanomuse.agent.core import Incoming
 from nanomuse.cloud import CloudError
 from nanomuse.confirm import card_note
@@ -49,6 +53,7 @@ if TYPE_CHECKING:
 
 ACTIONS = (
     "chat.send",
+    "chat.reply",
     "chat.watch",
     "chat.status",
     "chat.stop",
@@ -116,7 +121,7 @@ class ChatEndpoint:
             return
         try:
             relay, account = await self._account(call)
-            if call.action == "chat.send":
+            if call.action in ("chat.send", "chat.reply"):
                 result = await self._send(call, relay, account)
             elif call.action == "chat.watch":
                 result = self._heard_too(call, await self._watch(call, relay, account))
@@ -186,7 +191,16 @@ class ChatEndpoint:
                 raise HubError("usage", "a voice message is one recording and nothing else")
             if not self.hub.svc.voice.can("listen"):
                 raise HubError("no_recogniser", "Choose a model for recognising speech first")
-        request = json.dumps([cid, text, [f["sha256"] for f in files]], ensure_ascii=False)
+        about = None
+        if call.action == "chat.reply":
+            try:
+                about = replies.clean(call.args.get("reply_to"))
+            except ValueError as exc:
+                raise HubError("usage", str(exc)) from None
+            if about is None:
+                raise HubError("usage", "reply_to is required")
+        said = [cid, text, [f["sha256"] for f in files], *([about] if about else [])]
+        request = json.dumps(said, ensure_ascii=False)
         digest = hashlib.sha256(request.encode()).hexdigest()
         attempt = call.args.get("attempt")
         attempt = attempt if isinstance(attempt, int) and 0 <= attempt < 10_000 else 0
@@ -222,7 +236,9 @@ class ChatEndpoint:
                     if thread is None:
                         raise HubError("not_ready", "This chat belongs to another account")
                     seconds = files[0]["seconds"] if voice else None
-                    self._start(call, key, digest, attempt, cid, thread, text, attachments, seconds)
+                    self._start(
+                        call, key, digest, attempt, cid, thread, text, attachments, seconds, about
+                    )
                     return {"state": "accepted", "attempt": attempt}
                 finally:
                     del self.taking[key]
@@ -242,6 +258,7 @@ class ChatEndpoint:
         text: str,
         files: list[Attachment],
         seconds: float | None = None,
+        about: dict[str, Any] | None = None,
     ) -> None:
         """The receipt first, then the message. Nothing here waits, so a second arrival of the
         same message cannot come between the two."""
@@ -262,7 +279,7 @@ class ChatEndpoint:
         self.live[mid] = live
         try:
             if seconds is not None and not files:
-                event = self.hub.svc.voice.run_again(thread, mid, language, once)
+                event = self.hub.svc.voice.run_again(thread, mid, language, once, about)
             else:
                 event = self.hub.svc.send(
                     thread.id,
@@ -277,6 +294,7 @@ class ChatEndpoint:
                     },
                     voice=seconds is not None,
                     seconds=seconds or 0.0,
+                    reply_to=about,
                 )
         except ValueError as exc:
             self.live.pop(mid, None)

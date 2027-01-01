@@ -13,11 +13,6 @@ final class AgentLiveActivityManager {
     private var currentActivity: Any?
     private var startTime: Date?
 
-    /// [T-ios-live-activity-privacy-mode] Read-only view of the current task's
-    /// start time, so Privacy Mode notifications can report elapsed duration
-    /// ("1 task completed · 2m 15s") without introducing separate time tracking.
-    /// nil when no Live Activity run is in flight.
-    var taskStartTime: Date? { startTime }
     private var carouselIndex: Int = 0
     private var updateCount: Int = 0
     /// Toggled on every Live Activity refresh to alternate the Dynamic Island
@@ -135,17 +130,6 @@ final class AgentLiveActivityManager {
         guard Self.isActivityKitAvailable else { return }
         if #available(iOS 16.2, *) {
             _endActivity()
-        }
-    }
-
-    /// [T-ios-live-activity-multisession-dismiss] Mark a single session as
-    /// completed while other sessions are still running. Updates the Live
-    /// Activity in place — the completed session shows a checkmark + last
-    /// message, while remaining sessions continue refreshing normally.
-    func markSessionCompleted(sessionId: String, lastMessage: String) {
-        guard Self.isActivityKitAvailable, Self.isUserEnabled else { return }
-        if #available(iOS 16.2, *) {
-            _markSessionCompleted(sessionId: sessionId, lastMessage: lastMessage)
         }
     }
 
@@ -598,27 +582,6 @@ final class AgentLiveActivityManager {
         )
         carouselIndex = 0
         pushState(state, activity: activity)
-    }
-
-    @available(iOS 16.2, *)
-    private func _markSessionCompleted(sessionId: String, lastMessage: String) {
-        guard !deletedSessionIds.contains(sessionId) else {
-            logger.info("[LiveActivity][markCompleted] sid=\(sessionId.prefix(8)) — session was deleted, skipping")
-            return
-        }
-        let prev = (lastPushedState as? AgentActivityAttributes.ContentState)?
-            .sessions.first { $0.sessionId == sessionId }
-        var snap = prev ?? LiveSessionSnapshot(
-            sessionId: sessionId, title: AppLocalized("Agent Task"),
-            toolIcon: "checkmark.circle.fill", toolStatus: "", loopIteration: 0
-        )
-        snap.isCompleted = true
-        snap.toolIcon = "checkmark.circle.fill"
-        snap.toolStatus = AppLocalized("Completed")
-        snap.lastMessage = Self.collapseLastMessage(lastMessage)
-        completedSessionSnapshots[sessionId] = snap
-        logger.info("[LiveActivity][markCompleted] sid=\(sessionId.prefix(8)) — other sessions still active, updating in-place")
-        BackgroundKeepAliveManager.shared.updateLiveActivityIfNeeded(source: "sessionCompleted")
     }
 
     @available(iOS 16.2, *)

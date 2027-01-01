@@ -30,6 +30,7 @@ struct NanoMuseRemotePost: Codable, Identifiable, Equatable {
     var pictures: [String]?
 
     var day: String { NanoMuseDay.key(createdAt) }
+    var about: PuckReplyTo { PuckReplyTo(post: id, title: title, text: text) }
 
     init?(row: [String: Any]) {
         guard let id = row["id"] as? String, let kind = row["kind"] as? String, ["run", "post"].contains(kind) else { return nil }
@@ -250,6 +251,9 @@ final class NanoMuseFeedSync: ObservableObject {
         prefix + String(format: "%@-%02d-%d", post.day, post.index, Int(post.createdAt.timeIntervalSince1970))
     }
 
+    /// For a reply to a post written here.
+    static func about(_ post: NanoMusePost) -> PuckReplyTo { PuckReplyTo(post: entryId(post), title: post.title, text: post.body) }
+
     private static func digest(_ parts: [String]) -> String {
         SHA256.hash(data: Data(parts.joined(separator: "\u{1F}").utf8)).map { String(format: "%02x", $0) }.joined()
     }
@@ -287,6 +291,7 @@ extension NanoMuseCloud {
 /// Another device's entry in the Feed room, with the same buttons and actions as an own post.
 struct NanoMuseRemotePostCard: View {
     var entry: NanoMuseRemotePost
+    var onReply: () -> Void
     var onDiscuss: () -> Void
     var onOpen: () -> Void
 
@@ -312,12 +317,13 @@ struct NanoMuseRemotePostCard: View {
                     Image(systemName: liked ? "heart.fill" : "heart").foregroundStyle(liked ? Color.red : Color.secondary)
                 }
                 .buttonStyle(.plain)
-                Button(action: onDiscuss) {
-                    Label(AppLocalized("Discuss"), systemImage: "bubble.left").labelStyle(.titleAndIcon)
+                Button(action: onReply) {
+                    Label(AppLocalized("Reply"), systemImage: "arrowshape.turn.up.left").labelStyle(.titleAndIcon)
                 }
                 .font(.footnote.weight(.medium))
                 .tint(NanoMuseTones.action)
                 Menu {
+                    Button(action: onDiscuss) { Label(AppLocalized("Discuss in a new side chat"), systemImage: "bubble.left") }
                     Button(action: onOpen) { Label(AppLocalized("Details"), systemImage: "info.circle") }
                     if rooms.data != nil { Button(action: save) { Label(saveLabel, systemImage: "bookmark") } }
                     Button(role: .destructive, action: remove) { Label(AppLocalized("Remove this post"), systemImage: "trash") }
@@ -338,7 +344,8 @@ struct NanoMuseRemotePostCard: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onOpen() }
         .modifier(PuckFeedCard(title: entry.title, links: PuckFeed.links(entry.text), liked: liked, saved: rooms.data != nil && rooms.saved(title: entry.title, body: entry.text) != nil))
-        .accessibilityAction(named: Text(AppLocalized("Discuss")), onDiscuss)
+        .accessibilityAction(named: Text(AppLocalized("Reply")), onReply)
+        .accessibilityAction(named: Text(AppLocalized("Discuss in a new side chat")), onDiscuss)
         .accessibilityAction(named: Text(likeLabel)) {
             PuckFeed.said(liked: !liked)
             like()
@@ -350,6 +357,7 @@ struct NanoMuseRemotePostCard: View {
 
 struct NanoMuseRemotePostDetail: View {
     var entry: NanoMuseRemotePost
+    var onReply: () -> Void
     var onDiscuss: () -> Void
     @ObservedObject private var feed = NanoMuseFeedSync.shared
     @Environment(\.dismiss) private var dismiss
@@ -368,11 +376,12 @@ struct NanoMuseRemotePostDetail: View {
                     Divider()
                     Text(String(format: AppLocalized("From %@"), entry.deviceName))
                     Text(entry.createdAt.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
-                    Button(action: onDiscuss) {
-                        Label(AppLocalized("Discuss"), systemImage: "bubble.left").frame(maxWidth: .infinity).padding(.vertical, 8)
+                    Button(action: onReply) {
+                        Label(AppLocalized("Reply"), systemImage: "arrowshape.turn.up.left").frame(maxWidth: .infinity).padding(.vertical, 8)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(NanoMuseTones.button)
+                    Button(action: onDiscuss) { Label(AppLocalized("Discuss in a new side chat"), systemImage: "bubble.left") }
                     Button { feed.setLiked(entry, !liked) } label: {
                         Label(liked ? AppLocalized("Unlike") : AppLocalized("Like"), systemImage: liked ? "heart.fill" : "heart")
                     }

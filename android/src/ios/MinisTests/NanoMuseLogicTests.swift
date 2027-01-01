@@ -116,8 +116,6 @@ final class NanoMuseLogicTests: XCTestCase {
         XCTAssertTrue(NanoMuseFences.contains(text))
         XCTAssertTrue(NanoMuseFences.contains(text, kind: "goal"))
         XCTAssertFalse(NanoMuseFences.contains(text, kind: "feed"))
-        XCTAssertEqual(NanoMuseFences.blocks("goal", in: text).count, 2)
-        XCTAssertEqual(NanoMuseFences.lastObject("goal", in: text)?["title"] as? String, "Run three times a week")
         let stripped = NanoMuseFences.strip(text)
         XCTAssertFalse(stripped.contains("nanomuse-goal"))
         XCTAssertTrue(stripped.contains("Here you go."))
@@ -141,7 +139,7 @@ final class NanoMuseLogicTests: XCTestCase {
     func testFenceRoundTrip() {
         let fence = NanoMuseFences.fence("goal-update", ["goal_id": "g1", "progress": 40])
         XCTAssertTrue(fence.hasPrefix("```nanomuse-goal-update\n"))
-        XCTAssertEqual(NanoMuseFences.lastObject("goal-update", in: fence)?["goal_id"] as? String, "g1")
+        XCTAssertEqual(NanoMuseFences.pieces(fence).count, 1)
     }
 
     // MARK: - Day
@@ -189,37 +187,6 @@ final class NanoMuseLogicTests: XCTestCase {
 
     // MARK: - Goals
 
-    func testGoalFromBlock() throws {
-        let block: [String: Any] = [
-            "title": " Learn 20 Spanish words a week ",
-            "why": "trip in June",
-            "category": "interests",
-            "check_every_hours": 48,
-            "check_time": "at 18:30",
-            "steps": ["Pick a list", "", "Review on Sunday"],
-            "first_check": "How did the first list go?",
-        ]
-        let parsed = try XCTUnwrap(NanoMuseGoal.from(block: block))
-        XCTAssertEqual(parsed.goal.title, "Learn 20 Spanish words a week")
-        XCTAssertEqual(parsed.goal.category, .interests)
-        XCTAssertEqual(parsed.goal.checkEveryHours, 48)
-        XCTAssertEqual(parsed.goal.checkHour, 18)
-        XCTAssertEqual(parsed.goal.checkMinute, 30)
-        XCTAssertEqual(parsed.goal.steps.map(\.text), ["Pick a list", "Review on Sunday"])
-        XCTAssertEqual(parsed.firstCheck, "How did the first list go?")
-        XCTAssertNil(NanoMuseGoal.from(block: ["title": "  "]))
-    }
-
-    func testGoalUpdateBlock() {
-        let update = NanoMuseGoal.Update(block: ["goal_id": "g1", "progress": 140, "status": "attention", "note": "slipping"])
-        XCTAssertEqual(update?.goalId, "g1")
-        XCTAssertEqual(update?.progress, 100)
-        XCTAssertEqual(update?.status, .active)
-        XCTAssertEqual(update?.note, "slipping")
-        XCTAssertEqual(NanoMuseGoal.Update(block: ["status": "done"])?.status, .done)
-        XCTAssertNil(NanoMuseGoal.Update(block: ["note": "   "]))
-    }
-
     func testGoalCategoryFallsBackToOther() {
         XCTAssertEqual(NanoMuseGoalCategory.from("HEALTH"), .health)
         XCTAssertEqual(NanoMuseGoalCategory.from("whatever"), .other)
@@ -227,14 +194,6 @@ final class NanoMuseLogicTests: XCTestCase {
     }
 
     // MARK: - Feed
-
-    func testFeedDraftFromBlock() {
-        let draft = NanoMusePost.Draft(block: ["title": "Rain later", "body": "Take the umbrella.", "type": "REMINDER", "emoji": "☔️", "source": "weather; calendar"])
-        XCTAssertEqual(draft?.type, "reminder")
-        XCTAssertEqual(draft?.source, ["weather", "calendar"])
-        XCTAssertEqual(NanoMusePost.Draft(block: ["title": "x", "body": "y", "type": "nonsense"])?.type, "note")
-        XCTAssertNil(NanoMusePost.Draft(block: ["title": "x"]))
-    }
 
     func testFrontMatterSplit() {
         let (meta, body) = NanoMusePost.splitFrontMatter("---\ntitle: Hello\ntype: brief\n---\nThe body\nmore")
@@ -316,60 +275,6 @@ final class NanoMuseLogicTests: XCTestCase {
         XCTAssertTrue(NanoMuseRegion.isMainland(languageCode: "en", scriptCode: nil, regionCode: "US", signedInWithPhone: false, relayRegion: "CN"))
     }
 
-    // MARK: - Models (contract C4)
-
-    func testRecommendedChatPrefersTheRelaysLaneThenFallsBackForOldMenus() {
-        let current: [[String: Any]] = [
-            [
-                "id": "Qwen/Qwen3.6-27B-FP8",
-                "nanomuse": [
-                    "for": ["chat", "gui"],
-                    "recommended": true,
-                    "recommended_for": ["chat", "gui"],
-                ],
-            ],
-        ]
-        XCTAssertEqual(NanoMuseModelMenu.recommendedChat(current)?["id"] as? String, NanoMuseModelMenu.defaultChatModel)
-        XCTAssertEqual(NanoMuseModelMenu.guiModel(current), NanoMuseModelMenu.defaultGuiModel)
-        let marked: [[String: Any]] = [
-            ["id": "qwen3.8-flash", "for": ["chat"]],
-            ["id": "qwen3.8-27b", "for": ["chat", "gui"], "nanomuse": ["recommended": true]],
-        ]
-        XCTAssertEqual(NanoMuseModelMenu.recommendedChat(marked)?["id"] as? String, "qwen3.8-27b")
-        let plain: [[String: Any]] = [
-            ["id": "qwen3.8-27b", "for": ["gui"]],
-            ["id": "deepseek-v4.1-flash", "for": ["chat"]],
-        ]
-        XCTAssertEqual(NanoMuseModelMenu.recommendedChat(plain)?["id"] as? String, "deepseek-v4.1-flash")
-        let drawsOnly: [[String: Any]] = [["id": "qwen3.8-27b", "for": ["gui"]]]
-        XCTAssertNil(NanoMuseModelMenu.recommendedChat(drawsOnly))
-        XCTAssertEqual(NanoMuseModelMenu.guiModel(plain), "qwen3.8-27b")
-        // the relay 0.17 shape: the lanes live under `nanomuse`, next to its other flags
-        let relay: [[String: Any]] = [
-            ["id": "qwen3.8-27b", "nanomuse": ["for": ["gui", "chat"], "recommended": true, "recommended_for": ["gui"]]],
-            ["id": "deepseek-v4.1-flash", "nanomuse": ["for": ["chat"], "recommended": true, "recommended_for": ["chat"]]],
-            ["id": "qwen3.8-flash", "nanomuse": ["for": ["chat"], "recommended": false]],
-        ]
-        XCTAssertEqual(NanoMuseModelMenu.recommendedChat(relay)?["id"] as? String, "deepseek-v4.1-flash")
-        XCTAssertEqual(NanoMuseModelMenu.guiModel(relay), "qwen3.8-27b")
-        XCTAssertEqual(NanoMuseModelMenu.lanes(relay[0]), ["gui", "chat"])
-    }
-
-    func testDeepSeekVisionRule() {
-        XCTAssertEqual(NanoMuseVision.deepSeekSees("deepseek-v4.1-flash"), true)
-        XCTAssertEqual(NanoMuseVision.deepSeekSees("deepseek/deepseek-v4.1-flash"), true)
-        XCTAssertEqual(NanoMuseVision.deepSeekSees("deepseek-v4-pro"), false)
-        XCTAssertEqual(NanoMuseVision.deepSeekSees("deepseek-chat"), false)
-        XCTAssertEqual(NanoMuseVision.deepSeekSees("deepseek-r1"), false)
-        XCTAssertEqual(NanoMuseVision.deepSeekSees("deepseek-ocr"), true)
-        XCTAssertEqual(NanoMuseVision.deepSeekSees("deepseek-vl2"), false)
-        XCTAssertNil(NanoMuseVision.deepSeekSees("qwen3.8-27b"))
-        XCTAssertEqual(NanoMuseVision.guess(id: "deepseek-chat"), .textOnly)
-        XCTAssertEqual(NanoMuseVision.guess(id: "deepseek-v4.1-flash"), .vision)
-        XCTAssertEqual(NanoMuseVision.guess(id: "qwen3.8-27b"), .vision)
-        XCTAssertNil(NanoMuseVision.guess(id: "some-unknown-model"))
-    }
-
     // MARK: - First run
 
     func testFirstRunLeadsToTheServer() {
@@ -430,56 +335,6 @@ final class NanoMuseLogicTests: XCTestCase {
         XCTAssertTrue(NanoMuseAssistantBubble.isBare("<table><tr><td>1</td></tr></table>"))
     }
 
-    // MARK: - First conversation (naming)
-
-    func testNamingBlockParsing() {
-        let text = "What should I call you?\n```nanomuse-naming\n{\"user_address\": \"“Li”\", \"suggest\": [\"Pip\", \"Pip\", \"'Wren'\", \"Sol\", \"Fig\"]}\n```"
-        let block = NanoMuseFirstConversation.parseBlock(text)
-        XCTAssertEqual(block?.userAddress, "Li")
-        XCTAssertTrue(block?.addressGiven ?? false)
-        XCTAssertEqual(block?.suggestions, ["Pip", "Wren", "Sol"])
-        XCTAssertNil(block?.agentName)
-        XCTAssertNil(NanoMuseFirstConversation.parseBlock("no block here"))
-        XCTAssertNil(NanoMuseFirstConversation.parseBlock(nil))
-    }
-
-    func testCleanName() {
-        XCTAssertEqual(NanoMuseFirstConversation.cleanName("「小满」。"), "小满")
-        XCTAssertEqual(NanoMuseFirstConversation.cleanName("  Juno!  "), "Juno")
-        XCTAssertNil(NanoMuseFirstConversation.cleanName("a name that is far too long to use"))
-        XCTAssertNil(NanoMuseFirstConversation.cleanName("two\nlines"))
-        XCTAssertNil(NanoMuseFirstConversation.cleanName(""))
-        XCTAssertNil(NanoMuseFirstConversation.cleanName(nil))
-    }
-
-    func testWithAddressWritesAndReplacesTheLine() {
-        let fresh = NanoMuseFirstConversation.withAddress("Li", in: "")
-        XCTAssertEqual(fresh, "## About the user\n- Call them: Li\n")
-        let appended = NanoMuseFirstConversation.withAddress("Li", in: "# GLOBAL\nSome notes.\n\n")
-        XCTAssertTrue(appended.hasSuffix("## About the user\n- Call them: Li\n"))
-        XCTAssertTrue(appended.hasPrefix("# GLOBAL\nSome notes."))
-        let replaced = NanoMuseFirstConversation.withAddress("Wei", in: appended)
-        XCTAssertTrue(replaced.contains("- Call them: Wei"))
-        XCTAssertFalse(replaced.contains("- Call them: Li"))
-        XCTAssertEqual(replaced.components(separatedBy: "- Call them:").count, 2)
-    }
-
-    func testPoolPickIsStableAndDistinct() {
-        let a = NanoMuseFirstConversation.poolPick(seed: "session-1", chinese: false)
-        let b = NanoMuseFirstConversation.poolPick(seed: "session-1", chinese: false)
-        XCTAssertEqual(a, b)
-        XCTAssertEqual(a.count, 2)
-        XCTAssertNotEqual(a[0], a[1])
-        let zh = NanoMuseFirstConversation.poolPick(seed: "x", chinese: true)
-        XCTAssertTrue(NanoMuseFirstConversation.namePoolZH.contains(zh[0]))
-    }
-
-    func testRealSessionKeys() {
-        XCTAssertTrue(NanoMuseFirstConversation.isRealSession("3F2504E0-4F89-11D3-9A0C-0305E82C3301"))
-        XCTAssertFalse(NanoMuseFirstConversation.isRealSession("__new__3F2504E0-4F89-11D3-9A0C-0305E82C3301"))
-        XCTAssertFalse(NanoMuseFirstConversation.isRealSession("draft"))
-    }
-
     // MARK: - Coding bridge
 
     func testCodingRunFoldsEvents() {
@@ -503,59 +358,6 @@ final class NanoMuseLogicTests: XCTestCase {
         let withOutput = NanoMuseCodingBridge.finish(run, reply: ["output": "Final answer", "error": "boom"])
         XCTAssertEqual(withOutput.output, "Final answer")
         XCTAssertEqual(withOutput.error, "boom")
-    }
-
-    // MARK: - Shared connectors (contract C3)
-
-    func testSharedConnectorEntriesCarryNoSecrets() {
-        let now = Date().timeIntervalSince1970
-        let servers = [
-            MCPServerConfig(id: "github", note: nil, enabled: true, createdAt: now, updatedAt: now,
-                            url: "https://api.githubcopilot.com/mcp/", headers: ["Authorization": "Bearer SECRET"], oauth: nil,
-                            command: nil, args: nil, env: nil, startupTimeoutSeconds: nil),
-            MCPServerConfig(id: "maps", note: "Maps", enabled: false, createdAt: now - 10, updatedAt: now,
-                            url: "https://example.invalid/mcp?key=SECRET", headers: nil, oauth: nil,
-                            command: nil, args: nil, env: nil, startupTimeoutSeconds: nil),
-            MCPServerConfig(id: "local", note: nil, enabled: true, createdAt: now - 20, updatedAt: now,
-                            url: nil, headers: nil, oauth: nil,
-                            command: "npx", args: ["thing"], env: nil, startupTimeoutSeconds: nil),
-        ]
-        let mine = NanoMuseSharedConnectors.mine(servers: servers, catalogue: [], device: "Li's iPhone", deviceId: "phone-abc")
-        XCTAssertEqual(mine.count, 2, "a stdio command is not a service anyone else can sign in to")
-        XCTAssertEqual(mine[0]["id"] as? String, "github")
-        XCTAssertEqual(mine[0]["auth"] as? String, "key")
-        XCTAssertEqual(mine[1]["url"] as? String, "https://example.invalid/mcp")
-        XCTAssertEqual(mine[1]["auth"] as? String, "key")
-        XCTAssertEqual(mine[1]["label"] as? String, "Maps")
-        XCTAssertEqual(mine[1]["enabled"] as? Bool, false)
-        for entry in mine {
-            let keys = Set(entry.keys)
-            XCTAssertEqual(keys, ["id", "label", "url", "auth", "device", "device_id", "enabled", "at"])
-            for (_, value) in entry {
-                XCTAssertFalse("\(value)".contains("SECRET"))
-            }
-        }
-    }
-
-    func testSharedConnectorParseAndStamp() {
-        let raw: [[String: Any]] = [
-            ["id": "slack", "label": "", "device": "Mac", "device_id": "mac-1", "enabled": true, "at": "2026-10-01T08:00:00Z"],
-            ["id": "  ", "device_id": "mac-1"],
-            ["id": "notion", "label": "Notion", "auth": "oauth", "device_id": "mac-2"],
-        ]
-        let parsed = NanoMuseSharedConnectors.parse(raw)
-        XCTAssertEqual(parsed.map(\.id), ["slack", "notion"])
-        XCTAssertEqual(parsed[0].label, "slack")
-        XCTAssertEqual(parsed[0].auth, "open")
-        XCTAssertEqual(parsed[1].auth, "oauth")
-        XCTAssertTrue(parsed[1].enabled)
-        let again = NanoMuseSharedConnectors.parse(NanoMuseSharedConnectors.serialize(parsed))
-        XCTAssertEqual(again, parsed)
-        let a = NanoMuseSharedConnectors.stamp([["id": "a", "enabled": true, "at": "1"], ["id": "b", "enabled": true, "at": "2"]])
-        let b = NanoMuseSharedConnectors.stamp([["id": "b", "enabled": true, "at": "9"], ["id": "a", "enabled": true, "at": "8"]])
-        XCTAssertEqual(a, b, "order and timestamps do not count as a change")
-        let c = NanoMuseSharedConnectors.stamp([["id": "a", "enabled": false], ["id": "b", "enabled": true]])
-        XCTAssertNotEqual(a, c)
     }
 
     // MARK: - Video generation (pure parts)

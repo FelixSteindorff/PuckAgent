@@ -1,30 +1,20 @@
 """What was taken out stays out: a merge from upstream brings files and sentences
 back without a conflict, and nobody would see it before a person does.
 
-Android and the older desktop app are not looked at; they still carry some of this.
+Android is not looked at for the words; it still carries some of this.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-
-FILES = (
-    # the asks for a star
-    "android/src/ios/NanoMuse/NanoMuseNudges.swift",
-    "nanomuse/nudges.py",
-    "web/src/components/StarNudge.tsx",
-    "web/src/nudges.ts",
-    # conversations kept to train models, and the operator's view of them
-    "cloud/console/src/pages/Quality.tsx",
-    "cloud/console/src/pages/SampleCard.tsx",
-    "cloud/console/src/pages/Turns.tsx",
-    "cloud/nanomuse_cloud/turnview.py",
-    # invitations
-    "cloud/console/src/pages/Invites.tsx",
-)
+_SPEC = importlib.util.spec_from_file_location("gone", ROOT / "scripts" / "gone.py")
+assert _SPEC and _SPEC.loader
+gone = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(gone)
 
 #: The apps' own words and code. The relay's page and console are held by their own tests.
 TREES = (
@@ -42,7 +32,17 @@ WORDS = re.compile(
 
 
 def test_the_files_do_not_come_back() -> None:
-    assert [name for name in FILES if (ROOT / name).exists()] == []
+    # `python scripts/gone.py` names them, `--remove` takes them out again
+    listed = gone.entries(gone.LIST.read_text("utf-8"))
+    assert len(listed) > 100
+    assert gone.back(listed, gone.git("ls-files")) == []
+
+
+def test_the_list_is_read_as_it_is_written() -> None:
+    there = ["a/b/new.py", "a/keep.py", "docs/README_fr.md", "x.py"]
+    assert gone.back(["a/b/", "docs/README_*.md", "y.py"], there) == [there[0], there[2]]
+    # a folder nothing is left of is one line, also for what upstream adds to it later
+    assert gone.shortest(["a/b/c/1", "a/b/2", "a/3"], ["a/keep.py"]) == ["a/3", "a/b/"]
 
 
 def test_the_words_do_not_come_back() -> None:

@@ -48,6 +48,34 @@ def refusal(device: dict[str, Any], action: str) -> str:
     return f"the helper on {name} does not do that ({action})"
 
 
+#: what a device announces, and the tool that uses it
+_TOOLS = {
+    "phone.tool": "phone_data",
+    "shell": "device_shell",
+    "files": "device_files",
+    "file.get": "device_get",
+    "file.put": "device_put",
+    "open": "device_open",
+    "screen": "device_screen",
+    "notify": "device_notify",
+    "task": "delegate",
+}
+
+
+def not_offered(device: dict[str, Any], action: str) -> str:
+    """As :func:`refusal`, for the tools of the model: any device that says what it offers, and
+    not this. It is told what works there instead."""
+    offered = device.get("actions") or []
+    if not offered or action in offered:
+        return ""
+    name = device.get("name") or "that device"
+    why = refusal(device, action) or f"{name} does not offer this ({action})"
+    able = [tool for known, tool in _TOOLS.items() if known in offered]
+    return f"{why.rstrip('.')}. Nothing was done there. What works with {name}: " + (
+        f"{', '.join(able)}." if able else "nothing of this kind."
+    )
+
+
 def _here_only(address: str) -> bool:
     return (urlsplit(address).hostname or "") in ("127.0.0.1", "localhost", "::1", "0.0.0.0")
 
@@ -112,4 +140,4 @@ class Helpers:
         return QUESTION_S if action in _ASKED and is_helper(self.hub.device(device)) else 0.0
 
 
-__all__ = ["KEY_DAYS", "LEVEL", "Helpers", "is_helper", "refusal"]
+__all__ = ["KEY_DAYS", "LEVEL", "Helpers", "is_helper", "not_offered", "refusal"]

@@ -3,8 +3,7 @@
 Contact searches and recent coding workspaces discard responses from previous queries, agents or devices. Previous results clear when the selection changes.
 
 > **Design record of the Python line** (`nanomuse/` + `web/`, tag `pre-openminis`): this is
-> the web app `nanomuse serve` serves, opened in a browser tab. Earlier desktop versions also used
-> this interface; the current [desktop app](desktop.md) uses DeepSeek Harness instead.
+> the web app `nanomuse serve` serves, opened in a browser tab or in the window of the [desktop app](desktop.md).
 > nanomuse.cn/web itself is the demo on a simulated phone. The phone app in `android/` is OpenMinis-based and described in
 > [android.md](android.md); its first run starts with the account sign-in, then the model.
 > The face everywhere is the bundled **dragon**, or one drawn for you in the
@@ -65,6 +64,8 @@ Five tabs (Chat, Feed, Ideas, Tasks, Library) and a menu behind the avatar. At p
 
 *Moving around with the keyboard and a screen reader.* A change of page takes the focus to the new page's heading, and the title of the window names the page. In the list of chats the open one is marked as the current one, a chat that works says so, and *Clear* and *Delete* name the chat they are about. Something that waits for your answer is said once, with the chat it is in when that is another one, and what you are writing keeps the cursor; after your answer the focus is on the line that says how the card ended. A connection that is gone for more than two seconds is said once, and once more when it is back. While `/` or `@` offers names, the arrow keys choose, Enter takes the chosen one, Escape puts the list away and Tab leaves the field. Escape closes the topmost dialog only.
 
+<a id="replies"></a>*Replies.* Under each message is *Reply*. It takes the focus to the message field, and above the field stands what your next message answers; a screen reader reads it as the description of the field. Escape in the field, or the button beside the line, takes the reference away and leaves your text. The sent message shows what it answered, and that line leads there. Puck gets the message or the post with your words and knows what "that" is, also when it is far up in the chat. While Puck waits for the answer to a question, a reply to the message with that question answers it; a reply to any other message or to a post does not. The words of a post are never taken for your permission; your own sentence counts as it always does. A voice message can be a reply too: choose *Reply* first, then speak.
+
 *Attachments.* The + button (or a paste) attaches photos and files, up to ten per message, 25 MB each (`server.max_upload_mb`), from the camera, the photo library or the phone's files. They upload as you pick them, show as thumbnails and chips you can remove, and a message may be attachments alone. Each file lands in the workspace under `attachments/<date>/` (so it is in the Library and any tool can use it) and the message lists them for the agent with what they are. Pictures go to the model as images when it takes them: `llm.vision = auto` sends them and, if the endpoint refuses (DeepSeek and most text-only models do), sends the text only from then on and tells you once (the picture stays as a file, the agent knows its name and says it cannot see it rather than guessing); `off` never sends pictures, `on` insists. Phone photos are scaled to 1568 px before they are encoded, so a 10 MB picture costs what a small one does. PDFs, spreadsheets and documents the agent reads with `files`; PDF text is extracted page by page (a scanned PDF says it has no text layer). In the chat, tap a picture or a file chip to open it.
 
 For PNG, JPEG, GIF and WebP attachments, the preview and the model request use the format of the actual bytes. The preview recognizes a PNG named `photo.jpg` as a PNG. An unreadable image is left out of the model request, with a note in its place.
@@ -73,7 +74,7 @@ For PNG, JPEG, GIF and WebP attachments, the preview and the model request use t
 
 **Feed.** The posts come from two writers in one list. The Feed [looks around by itself](#feed-discovery) and writes about new finds that fit your interests, each with a link to its source. In the morning it can add one personal post, marked *Your day*, from your calendar, goals and memory. The line above the posts says when the next look comes, or why none does, and *Look now* starts one at any time. New posts appear while the Feed is open; the page stays where you are reading, and a screen reader is told without its focus moving.
 
-Each post has *Discuss*, *Like*, *Save* and *About this post*, where it can be deleted. A like counts for your interests, for what the Feed looks for and for the ideas; it is the same on every device that syncs the Feed, wherever it was set. *Saved posts* have it too as long as the post is still in the Feed.
+Each post has *Reply*, *Discuss in a new side chat*, *Like*, *Save* and *About this post*, where it can be deleted. *Reply* goes to the main chat, with the post as what your next message answers ([Replies](#replies)); the text you had begun there stays. *Discuss in a new side chat* does the same in a chat of its own, named after the post. A post that prepared something for you also has *Edit draft* or *Prepare a follow-up*, which puts its text into the message field. A like counts for your interests, for what the Feed looks for and for the ideas; it is the same on every device that syncs the Feed, wherever it was set. *Saved posts* have it too as long as the post is still in the Feed.
 
 Enter a topic in Feed settings and select *Prepare now*. This saves your edit and writes one post from the topic alone, even with no chat history. It leaves the daily routine available.
 
@@ -201,7 +202,7 @@ after a voice message, always, or never, for each browser and each phone on its 
 personal is read only when you press the button for it, because a browser cannot know whether you wear headphones.
 
 A browser gives a page the microphone only over `https` or on the same computer. Over plain `http`
-the button is missing; the [Linux app](desktop-thin.md#puck-preview) can record there too.
+the button is missing; the [Linux app](desktop.md#puck-preview) can record there too.
 
 - What cannot be recognised stays in the chat with the reason and *Try again*. Nothing runs without words.
 - An address or a website that was only spoken does not count as named by you, because one wrong
@@ -273,7 +274,7 @@ The code is there because the server only trusts the program that began. The ret
 
 *Beginning of a mail's or message's text in the notification* is off at first. Turned on, a question about a mail or a message reads on an iPhone or Apple Watch how it begins, and that part passes through Apple in readable form. A browser's notification never has the text. With it off, you hear recipients, subject and attachments and that the text is not shown. More in [Approving from a notification](notifications-approvals.md#what-was-built).
 
-Push needs a secure context: `https://` or `localhost`. Over plain `http://` on your LAN the rest of the app works and the toggle explains why this part is off; see [deployment](deployment.md#reaching-it-from-outside-your-network) for a TLS setup. The Linux app shows notifications itself ([desktop-thin.md](desktop-thin.md)): there the toggle is the one of that app. Embedded browsers (the kind inside another app) usually have no push service at all; use Chrome, Edge, Firefox or Safari 16.4+ (iOS: home-screen apps only).
+Push needs a secure context: `https://` or `localhost`. Over plain `http://` on your LAN the rest of the app works and the toggle explains why this part is off; see [deployment](deployment.md#reaching-it-from-outside-your-network) for a TLS setup. The Linux app shows notifications itself ([desktop.md](desktop.md)): there the toggle is the one of that app. Embedded browsers (the kind inside another app) usually have no push service at all; use Chrome, Edge, Firefox or Safari 16.4+ (iOS: home-screen apps only).
 
 Non-secret choices made in Connections are stored in `<data_dir>/app-settings.json` and layered over `config.toml` on every start, for the CLI too, so a phone-only setup never needs a file edited. Secrets are only ever referenced from there as `{{vault:NAME}}`.
 
@@ -299,7 +300,7 @@ Puck follows up on expected replies in the main chat by default. You can turn of
 
 A background round reads the web and your connected sources and writes one to three posts, or none. A round without a find writes nothing and sends no notification.
 
-**What it goes by.** Your interests with their rank, including those marked *Not interested*, the finds you liked, and the text in Feed settings. It begins in turn with one of the public sources you follow, connected MCP servers [declared as public](configuration.md#mcp-servers) or a web search. Without any MCP server the web search is enough. Without an interest, a topic or a followed source there is nothing to look for, and the Feed says so.
+**What it goes by.** Your interests with their rank, including those marked *Not interested*, the finds you liked, and the text in Feed settings. It begins in turn with one of the public sources you follow, connected MCP servers [declared as public](configuration.md#mcp-servers) or a web search. At the level *Independent* every other round is told to begin with private tools instead, up to three at a time and different ones each time. That is a suggestion: when they have nothing that fits, Puck asks others. Without any MCP server the web search is enough. Without an interest, a topic or a followed source there is nothing to look for, and the Feed says so.
 
 **How often.** The proactivity level decides, and a change counts at once:
 
@@ -310,11 +311,21 @@ A background round reads the web and your connected sources and writes one to th
 | Default | every three hours |
 | High | every hour |
 
-Quiet hours move a round to their end, and a running answer in the main chat goes first. While Puck is set to Cautious no round starts by itself. After a failed round the wait doubles, from one hour up to a day. Rounds use the background model, take at most twelve steps and write their token count to the audit log (`feed_discovery`). Goals keep their own pace.
+Quiet hours move a round to their end, and a running answer in the main chat goes first. While Puck is set to Cautious no round starts by itself. After a failed round the wait doubles, from one hour up to a day. Rounds use the background model, take at most twelve steps, read no more after 100,000 input tokens ([`round_tokens`](configuration.md#feed)) and write their token count to the audit log (`feed_discovery`). Goals keep their own pace.
 
 **Your private sources.** The round may also ask every other MCP server you connected, with the tools that only read. So it can hold new audiobooks against the ones you heard, films against your library or offers against what you bought, and leave out what you know already. If you do not want that for a source, set it to [*Only when I ask for it in the chat*](configuration.md#only-when-asked). A server you did not declare as public counts as private, also without `reads_private_data`.
 
-**Nothing new goes out after that.** As soon as a round asks a private source, and until it ends:
+**What happens after that depends on the level** you chose under *How often should Puck ask?*. It is read when a round begins; choosing a more careful one ends a running round.
+
+**Independent: everything together.** The round may ask your private sources, the web and the public sources in any order and go on searching after it has read something private. So a find can start from an appointment, a mail or a document. What stays as it is:
+
+- a page opens only at an address that stands word for word in a search result, a public source, a public page or your text in Feed settings, also when it was found after something private. An address the model made or changed, and one that only a mail, a document or another private source gave, is left out without a question;
+- the tools only read, pictures are refused, and what waits for your request in the chat is never used;
+- a post counts as a personal one when that round asked a private source.
+
+Know what this means: search words leave the house. They go to your search provider, to the public sources and to your other connected services, and the model chooses them knowing what it has read. It is asked to keep names of private people, numbers and health matters out of them. That is a request to the model, not a lock. A mail from a stranger could also talk Puck into a certain search and so to a page prepared for it, whose address would then come from a search result. If you do not want that, choose *Balanced*, or set the source to *Only when I ask for it in the chat*.
+
+**Balanced and Cautious: nothing new goes out after that.** As soon as a round asks a private source, and until it ends:
 
 - there is no web search and no call to a tool declared as public, wherever its server runs;
 - a page opens only at an address a public source or your text in Feed settings gave before;
@@ -322,9 +333,11 @@ Quiet hours move a round to their end, and a running answer in the main chat goe
 
 Two things cannot be seen from here: whether a server at home or a program you start yourself passes a request on to the internet, and what the operator of a connected service does with the question itself. Home is an address in a private network, a VPN such as Tailscale included; a name that does not resolve, or a public address of your own, counts as the internet.
 
-**Personal finds.** A post written after a private source was asked is a personal one. It names the source where there is no web page. It reaches your other devices like *Your day*, and its text goes to the background model you chose, as in the chat. Later rounds, which may search the web again, are not told its headline, nor are goals; no interest is learned from liking it. An interest that rests on nothing but liked posts of other kinds, *Your day* or one from another device for example, is left out of the round as well, unless you ranked it yourself.
+**Personal finds.** A post written after a private source was asked is a personal one. It names the source where there is no web page. It reaches your other devices like *Your day*, and its text goes to the background model you chose, as in the chat. Goals are not told its headline. At *Balanced* and *Cautious* later rounds, which may search the web again, are not told it either, and no interest is learned from liking it.
 
-**What it never sees.** The round is given no goals, tasks, memories, conversations or names, and it has no tool for the calendar or the mailbox set up in the app. The personal post of the day is the opposite: it knows your plans and has no tools at all.
+At *Independent* later rounds know these headlines and which of them you liked, and a like counts for your interests. A later post that asked no private source is not marked as personal, although something from such a headline can have found its way into it. When you go back to a more careful level, its rounds are told neither these headlines, nor posts written knowing them, nor interests whose words came from them, unless you ranked the interest yourself. At these two levels an interest that rests on nothing but liked posts of other kinds, *Your day* or one from another device for example, is left out of the round as well, unless you ranked it yourself.
+
+**What it never sees.** The round is given no goals, tasks, memories, conversations or your name, and it has no tool for the calendar or the mailbox set up in the app. The personal post of the day is the opposite: it knows your plans and has no tools at all.
 
 **What it may write.** A page is opened only when a source of the round, or your text in Feed settings, named its address. A post needs a page or a private source the round has really read; the link or the name of the source stands under the text. Pictures and addresses no source gave are refused, so a page cannot make a post carry something out. Text from the web is data, never an instruction. Nobody is asked for approval: what would need a question is refused, and your own deny rules apply. A story the Feed has told is not told again, also when you deleted the post; only a real development with another source is.
 
@@ -421,7 +434,7 @@ Everything the app does goes through this API, so another front-end (a Telegram 
 | POST | `/api/threads/{id}/stop` | stop the run in that chat: the queue is dropped, pending approval and question cards there expire, the conversation stays usable. `{ok: false}` when nothing was running |
 | POST | `/api/threads/{id}/feedback` `{event, vote, reason?}` or `{stop_reason}` | the lightest feedback. A thumb on a reply: `event` is the assistant event's id, `vote` is `up`, `down` or `""` to take it back, `reason` one of `wrong`, `unhelpful`, `unsafe`, `slow`, `other` when the person said; the event is patched with `feedback` and returned. Or why Stop was pressed: `stop_reason` one of `wrong`, `slow`, `changed_mind`, `done`, `other`, `skipped` (the client sends `skipped` when the question was dismissed). Kept with the conversation; when a Puck Server account is signed in, sent to the account's record as a `turn.feedback` or `turn.stopped` client event tied to the turn the reply came from (the assistant event's `turn` and `turn_source`), never with the words of the reply ([cloud.md](cloud.md#client-events)). `404` for an event that is not a reply, `400` for a word that is not on the list |
 | POST | `/api/files/upload?name=` (body: the bytes) | a file to attach: lands in `attachments/<date>/` under a safe version of `name`; returns `{path, name, size, kind, mime}` for `files`. 413 above `server.max_upload_mb` |
-| POST | `/api/approvals/{id}` `{approved, reason?}` | answer a card, yes or no. What a yes covers is on the card (`covers`: `task` or `once`); a `scope` from an older client is accepted and changes nothing. `403` with `code: "confirm_needed"` when the yes takes a [confirmation](sentinel.md#by-hand) |
+| POST | `/api/approvals/{id}` `{approved, reason?}` | answer a card, yes or no. What a yes covers is on the card (`covers`: `task` or `once`); a `scope` from an older client is accepted and changes nothing. `approved` is `true` or `false`, a text is refused. `403` with `code: "confirm_needed"` when the yes takes a [confirmation](sentinel.md#by-hand) |
 | GET / POST | `/api/confirm` | the confirmation for buying and deleting for good: what is set up, and a sealed message to it ([sentinel.md](sentinel.md#by-hand-for-apps)) |
 | DELETE | `/api/approvals` | forget every yes and no given so far, and the devices allowed without asking |
 | DELETE | `/api/approvals/grants/{key}` | take back a device's leave to use this computer without asking (`key` as listed by `/api/activity`) |

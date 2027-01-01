@@ -8,7 +8,7 @@
 |---|---|
 | 智能体<br>Agent | 能调用工具、执行任务的 AI 程序。 |
 | 运行时<br>Runtime | 实际执行智能体循环、工具和定时任务的程序。 |
-| 宿主 / 执行框架<br>Host / harness | 加载智能体并提供运行环境的应用或框架。DeepSeek Harness 是 Puck 桌面插件的宿主。 |
+| 宿主 / 执行框架<br>Host / harness | 加载智能体并提供运行环境的应用或框架。Puck 1.1.0 及之前的桌面应用以 DeepSeek Harness 为宿主。 |
 | 中继 / Puck Server<br>Relay / Puck Server | 负责账号登录、模型请求转发和账号下设备通信的服务。Puck Server 是产品名称，保持英文。 |
 | hub（设备互联）<br>Hub | 中继中的设备通信服务，让同一账号下的设备互发请求和事件。 |
 | 远程控制<br>Remote control | 允许账号下的其他设备请求本机执行操作。 |

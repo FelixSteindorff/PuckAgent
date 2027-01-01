@@ -14,7 +14,7 @@
 //      `application(_:performActionFor:completionHandler:)`) and route
 //      them to the rest of the app:
 //        - All three open a new chat session by posting
-//          `.newChatRequested` (the existing ContentView observer).
+//          `.newChatRequested` (the existing NanoMuseHomeView observer).
 //        - Voice + Camera also stash a pending `ChatLaunchAction` that
 //          `AIChatView.onAppear` consumes once to start speech /
 //          present the camera sheet.
@@ -37,11 +37,18 @@ final class QuickActionRouter: ObservableObject {
     static let shared = QuickActionRouter()
 
     /// Monotonically incremented whenever a shortcut requests a new
-    /// chat. ContentView observes this so it can react to cold-launch
+    /// chat. NanoMuseHomeView observes this so it can react to cold-launch
     /// shortcuts where `.newChatRequested` may post before the
     /// `.onReceive` subscription is attached. Notifications + this
     /// counter form a belt-and-braces wakeup path.
     @Published private(set) var newChatTrigger: Int = 0
+    private var wanted = false // nanoMuse: a chat asked for that nobody has opened yet
+
+    // nanoMuse: whether a chat is asked for, once; the shell asks when it appears and after every bump.
+    func takeNewChat() -> Bool { // nanoMuse:
+        defer { wanted = false } // nanoMuse:
+        return wanted // nanoMuse:
+    } // nanoMuse:
 
     private init() {}
 
@@ -112,14 +119,15 @@ final class QuickActionRouter: ObservableObject {
     }
 
     private func postNewChat() {
-        // Bump the @Published counter — ContentView's `.onChange(of:
+        // Bump the @Published counter — NanoMuseHomeView's `.onChange(of:
         // newChatTrigger)` + `.onAppear` belt-and-braces drives the
         // session creation. Do NOT also post `.newChatRequested`: that
         // legacy notification is consumed by a separate observer in
-        // ContentView, so posting both makes `handleNewChatRequest`
+        // NanoMuseHomeView, so posting both makes `handleNewChatRequest`
         // run twice with two different fresh session ids — the
         // workflow's attached target then doesn't match the AIChatView
         // that actually ends up visible.
+        wanted = true // nanoMuse:
         newChatTrigger &+= 1
         logger.info("postNewChat trigger=\(newChatTrigger)")
     }

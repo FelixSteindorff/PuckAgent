@@ -61,11 +61,10 @@ struct FileBrowserView: View {
 
     enum MoveOrCopyMode { case move, copy }
 
-    init(rootPath: URL? = nil, initialPath: URL? = nil, rootLabel: String? = nil,
+    init(rootPath: URL, initialPath: URL? = nil, rootLabel: String? = nil,
          highlightFileName: String? = nil) {
-        let path = rootPath ?? RootfsManager.shared.rootfsPath
         self.highlightFileName = highlightFileName
-        _viewModel = StateObject(wrappedValue: FileBrowserViewModel(rootPath: path, initialPath: initialPath, rootLabel: rootLabel))
+        _viewModel = StateObject(wrappedValue: FileBrowserViewModel(rootPath: rootPath, initialPath: initialPath, rootLabel: rootLabel))
     }
 
     var body: some View {
@@ -217,13 +216,10 @@ struct FileBrowserView: View {
             }
         }
         .sheet(item: $moveOrCopyItem) { item in
-            let minisPath = viewModel.rootPath.appendingPathComponent("var/minis")
-            let initial = FileManager.default.fileExists(atPath: minisPath.path) ? minisPath : nil
             NavigationStack {
                 DirectoryPickerView(
                     rootPath: viewModel.rootPath,
                     rootLabel: viewModel.rootLabel,
-                    initialPath: initial,
                     excludedURL: item.url,
                     title: moveOrCopyMode == .move ? "Move to…" : "Copy to…"
                 ) { destinationDir in
@@ -1065,7 +1061,6 @@ class FileBrowserViewModel: ObservableObject {
                 removedURL = item.url
             }
             if let linux = linuxPath(for: removedURL) {
-                RootfsManager.shared.removeFakefsPath(linux)
                 // If the deleted file lived under one of the FileProvider-exposed
                 // trees (/var/minis/{shared,skills,memory}/...), the Files app has
                 // a cached enumeration of the parent folder that is now stale.
@@ -1165,10 +1160,6 @@ class FileBrowserViewModel: ObservableObject {
         Task.detached(priority: .utility) {
             await ChatStore.shared.markSessionFileForCloudDeletion(
                 sessionId: sid, relPath: rel)
-            // Drain any tracker entry for the same path so a stale
-            // upsert event recorded just before the user-driven delete
-            // doesn't race the explicit op=delete row we just queued.
-            _ = await SessionFileChangeTracker.shared.drainSession(sid)
             if #available(iOS 17.0, *) {
                 await MainActor.run { SyncCore.shared.scheduleSend() }
             }
@@ -1216,10 +1207,6 @@ class FileBrowserViewModel: ObservableObject {
             }
             let srcURL = currentPath.resolvingSymlinksInPath().appendingPathComponent(item.name)
             try MountedFolderCoordinator.move(from: srcURL, to: destURL)
-            if let srcLinux = linuxPath(for: srcURL) {
-                RootfsManager.shared.removeFakefsPath(srcLinux)
-            }
-            RootfsManager.shared.registerSubtreeInMetaDB(hostRoot: destURL)
             Self.tracePotentialFPWrite(op: "move", destURL: destURL, srcURL: srcURL)
             loadItems()
             return true
@@ -1243,7 +1230,6 @@ class FileBrowserViewModel: ObservableObject {
             }
             let srcURL = currentPath.resolvingSymlinksInPath().appendingPathComponent(item.name)
             try MountedFolderCoordinator.copy(from: srcURL, to: destURL)
-            RootfsManager.shared.registerSubtreeInMetaDB(hostRoot: destURL)
             Self.tracePotentialFPWrite(op: "copy", destURL: destURL, srcURL: srcURL)
             loadItems()
             return true
@@ -1328,12 +1314,8 @@ class FileBrowserViewModel: ObservableObject {
             do {
                 if fm.fileExists(atPath: destURL.path) {
                     try MountedFolderCoordinator.remove(at: destURL)
-                    if let destLinux = linuxPath(for: destURL) {
-                        RootfsManager.shared.removeFakefsPath(destLinux)
-                    }
                 }
                 try MountedFolderCoordinator.copy(from: url, to: destURL)
-                RootfsManager.shared.registerSubtreeInMetaDB(hostRoot: destURL)
                 Self.tracePotentialFPWrite(op: "import", destURL: destURL, srcURL: url)
             } catch {
                 failCount += 1
@@ -1352,7 +1334,7 @@ class FileBrowserViewModel: ObservableObject {
     /// should skip meta.db updates in that case (e.g. when browsing the rootfs
     /// container directory itself, or mounted iCloud folders).
     private func linuxPath(for hostURL: URL) -> String? {
-        let dataPrefix = RootfsManager.shared.dataPath.standardized.path
+        let dataPrefix = PuckPhonePaths.root.standardized.path
         let std = hostURL.standardized.path
         if std == dataPrefix { return "/" }
         guard std.hasPrefix(dataPrefix + "/") else { return nil }
@@ -1745,11 +1727,5 @@ private struct DirectoryPickerView: View {
             }
         }
         pathComponents = components
-    }
-}
-
-#Preview {
-    NavigationStack {
-        FileBrowserView()
     }
 }

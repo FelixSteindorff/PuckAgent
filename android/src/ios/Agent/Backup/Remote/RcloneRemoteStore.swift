@@ -183,16 +183,6 @@ enum RcloneRemoteStore {
         return String(data: data, encoding: .utf8)
     }
 
-    /// DEBUG ONLY: a short, non-reversible fingerprint of the stored secret,
-    /// so a test can tell "the password changed" from "the write silently
-    /// failed" without ever printing the credential.
-    static func debugSecretFingerprint(for name: String) -> String {
-        guard let s = loadSecret(for: name) else { return "none" }
-        var h: UInt64 = 5381
-        for b in s.utf8 { h = (h &* 33) &+ UInt64(b) }
-        return String(h % 100000)
-    }
-
     private static func deleteSecret(for name: String) {
         SecItemDelete([
             kSecClass as String: kSecClassGenericPassword,
@@ -272,8 +262,6 @@ enum RcloneRemoteStore {
         let configPath = FileManager.default.temporaryDirectory
             .appendingPathComponent("rclone-ephemeral.conf").path
         _ = try? RcloneBridge.rpc("config/setpath", ["path": configPath])
-
-
 
         // Global TLS relaxation is all-or-nothing (WebDAV and S3 expose no
         // per-remote option), so it goes on only when a configured server

@@ -218,3 +218,14 @@ describe("localDetail", () => {
     expect(localDetail("the file is larger than 25 MB")).toBe("The file is larger than 25 MB.");
   });
 });
+
+describe("the way the app speaks", () => {
+  it.each([
+    ["zh-CN", zhCN],
+    ["ja", ja],
+    ["de", de],
+  ] as const)("%s and its English have no dashes and no exclamation marks", (_, words) => {
+    const loud = Object.entries(words).filter((pair) => pair.some((text) => /[—–]|[!！](?=\s|$|[」”“"])/.test(text)));
+    expect(loud).toEqual([]);
+  });
+});

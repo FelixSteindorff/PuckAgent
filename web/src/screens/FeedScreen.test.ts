@@ -5,10 +5,16 @@ import { api } from "../api";
 import { LoadError } from "../components/LoadError";
 import { setLocaleSetting } from "../i18n";
 import type { CalendarData, FeedItem, FeedPostsData, UpcomingData } from "../types";
+import { forgetReplies, takeReply } from "../replying";
 import { FeedScreen } from "./FeedScreen";
+
+const announce = vi.hoisted(() => vi.fn());
+vi.mock("../announce", async (original) => ({ ...(await original<typeof import("../announce")>()), announce }));
+vi.mock("../components/Reply", () => ({ toMessageField: () => {} }));
 
 const store = vi.hoisted(() => ({
   state: {
+    activeThread: "main",
     profile: null, status: { state: "idle", detail: "", thread: "main" }, settings: null,
     feedVersion: 0, remindersVersion: 0, calendarVersion: 0, connectionsVersion: 0,
     hub: null as null | { account: { account_id: string } },
@@ -16,7 +22,7 @@ const store = vi.hoisted(() => ({
     mishapAt: 0, finishedAt: 0, holds: [], working: {},
   },
   markFeedSeen: () => {}, toast: vi.fn(), changeRooms: vi.fn(async () => ""), setTab: () => {}, setDrawer: () => {},
-  draft: vi.fn(), openGoal: vi.fn(), send: async () => {}, openThread: vi.fn(), openFile: () => {},
+  dispatch: vi.fn(), draft: vi.fn(), openGoal: vi.fn(), send: async () => {}, openThread: vi.fn(), openFile: () => {},
 }));
 vi.mock("../store", () => ({ useStore: () => store, waitingCount: () => 0 }));
 vi.mock("../components/Sheet", () => ({
@@ -199,6 +205,38 @@ it("shows verified excerpts, opens the prepared draft and remembers a handled ma
   await act(async () => { button("Already handled")!.props.onClick(); });
   expect(api.handlePreparation).toHaveBeenCalledWith(prep.id);
   expect(JSON.stringify(screen.toJSON())).not.toContain("An editable note");
+});
+
+it("answers a post in the main chat, says when that is another one, and leaves the draft there alone", async () => {
+  forgetReplies();
+  announce.mockClear();
+  store.draft.mockClear();
+  await mount();
+  const reply = () => act(async () => { screen.root.findByProps({ "aria-label": "Reply: Retained post" }).props.onClick(); });
+  await reply();
+  expect(store.openThread).toHaveBeenLastCalledWith("main");
+  expect(announce).not.toHaveBeenCalled();
+  expect(takeReply("main")).toEqual({ kind: "post", id: "post", title: "Retained post", text: "A useful update" });
+  store.state.activeThread = "t1";
+  await act(async () => { screen.update(createElement(FeedScreen)); });
+  await reply();
+  store.state.activeThread = "main";
+  expect(announce).toHaveBeenCalledWith("You are in the main chat.");
+  expect(store.draft).not.toHaveBeenCalled();
+});
+
+it("opens a side chat about a post only on the button that says so", async () => {
+  forgetReplies();
+  announce.mockClear();
+  const create = vi.spyOn(api, "createThread").mockResolvedValue({ id: "t9", title: "Retained post" } as never);
+  await mount();
+  const button = screen.root.findAllByType("button").find((b) => b.children.includes("Discuss in a new side chat"))!;
+  await act(async () => { button.props.onClick(); });
+  expect(create).toHaveBeenCalledWith("Retained post");
+  expect(store.openThread).toHaveBeenLastCalledWith("t9");
+  expect(announce).toHaveBeenCalledWith("You are in a new side chat.");
+  expect(takeReply("t9")?.id).toBe("post");
+  expect(takeReply("main")).toBeUndefined();
 });
 
 it("uses the expected reply to open an unsent follow-up and shows the correction", async () => {

@@ -8,11 +8,12 @@ It changes the words people read, never what programs compare: identifiers, noti
 User-Agent values, file paths, the relay protocol and the Python package keep upstream's names, so
 that merges stay small and older clients keep working. Notices of authorship stay as they are.
 
-It also takes out again what a merge brings back of nanoMuse's own pages (GONE).
+What a merge brings back of files Puck has taken out is a matter for scripts/gone.py.
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import subprocess
 import sys
@@ -42,7 +43,6 @@ GUIDES = (
     "every-device",
     "glossary",
     "gui",
-    "harness",
     "hub",
     "ios",
     "models",
@@ -55,19 +55,6 @@ GUIDES = (
     "sync",
     "troubleshooting",
     "web",
-)
-
-#: Pages only about nanoMuse: its site and promo film, its groups and its public relay, the list for
-#: its first release, and its README in nine languages. Puck has none of these.
-GONE = (
-    "docs/community.md",
-    "docs/images/community",
-    "docs/launch-checklist.md",
-    "docs/readme/README_*.md",
-    "docs/trial.md",
-    "docs/zh/community.md",
-    "docs/zh/trial.md",
-    "site",
 )
 
 TREES = [
@@ -83,10 +70,6 @@ TREES = [
     "cloud/docker-compose.yml",
     "cloud/pyproject.toml",
     "harness/README.md",
-    "harness/desktop/electron-builder.yml",
-    "harness/dsh-nanomuse/cordis.patch.yml",
-    "harness/dsh-nanomuse/package.json",
-    "harness/dsh-nanomuse/presets",
     "scripts/self-host.sh",
     *(f"docs/{folder}{page}.md" for folder in ("", "zh/") for page in GUIDES),
     "android/src/android/app/src",
@@ -96,12 +79,9 @@ TREES = [
     "cloud/nanomuse_cloud",
     "harness/desktop/resources",
     "harness/desktop/src",
-    "harness/dsh-nanomuse/assets",
-    "harness/dsh-nanomuse/src",
     "nanomuse",
     "cloud/tests",
     "harness/desktop/tests",
-    "harness/dsh-nanomuse/tests",
     "tests",
     "config",
     "web/index.html",
@@ -315,18 +295,13 @@ def tracked(*paths: str) -> list[str]:
 
 
 def main() -> int:
-    check = "--check" in sys.argv
+    usage = argparse.ArgumentParser(
+        description=(__doc__ or "Puck").splitlines()[0], allow_abbrev=False
+    )
+    usage.add_argument("--check", action="store_true", help="report only; 1 when something is left")
+    check = usage.parse_args().check
     files = tracked(*TREES)
     changed = 0
-    for name in tracked(*GONE):
-        path = ROOT / name
-        if not path.is_file():
-            continue
-        changed += 1
-        if check:
-            print(f"{name} (nanoMuse's own page, to be removed)")
-        else:
-            path.unlink()
     for name in files:
         path = ROOT / name
         if kind_of(path) not in KINDS or name.startswith(SKIP) or not path.is_file():

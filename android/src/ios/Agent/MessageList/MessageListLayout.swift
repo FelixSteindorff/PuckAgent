@@ -922,13 +922,6 @@ final class ScrollMetricsRecorder {
     /// records one extra event, which is fine for diagnostics.
     private(set) var isEnabled = false
 
-    func setEnabled(_ on: Bool) {
-        lock.lock()
-        isEnabled = on
-        if !on { head = 0; count = 0 }
-        lock.unlock()
-    }
-
     struct Event {
         let t: Double        // CACurrentMediaTime
         let kind: String
@@ -969,31 +962,5 @@ final class ScrollMetricsRecorder {
         lock.unlock()
     }
 
-    /// Snapshot events in chronological order; optionally clear the ring.
-    func snapshot(clear: Bool) -> [[String: Any]] {
-        lock.lock()
-        var events: [Event] = []
-        events.reserveCapacity(count)
-        let start = (head - count + capacity) % capacity
-        for i in 0..<count {
-            if let e = buf[(start + i) % capacity] { events.append(e) }
-        }
-        if clear {
-            buf = Array(repeating: nil, count: capacity)
-            head = 0
-            count = 0
-        }
-        lock.unlock()
-        return events.map { e in
-            [
-                "t": (e.t * 1000).rounded() / 1000,
-                "kind": e.kind, "idx": e.idx,
-                "a": (e.a * 10).rounded() / 10, "b": (e.b * 10).rounded() / 10,
-                "key": e.key, "src": e.src, "pos": e.pos,
-                "offset": (e.offset * 10).rounded() / 10, "note": e.note,
-                "tag": e.tag,
-            ]
-        }
-    }
 }
 #endif

@@ -52,9 +52,6 @@ def test_avatar_preset_sources_and_client_previews_match() -> None:
             ROOT / "web" / "public" / "avatar-presets" / f"{preset}-idle.webp"
         ).read_bytes() == idle
         assert (
-            ROOT / "harness" / "dsh-nanomuse" / "assets" / f"preset-{preset}.webp"
-        ).read_bytes() == idle
-        assert (
             ROOT
             / "android"
             / "src"
@@ -73,7 +70,6 @@ def test_avatar_preset_sources_and_client_previews_match() -> None:
 
     assert not list(ROOT.glob("assets/avatar-presets/**/*.mp4"))
     assert not list(ROOT.glob("web/public/avatar-presets/*.mp4"))
-    assert not list(ROOT.glob("harness/dsh-nanomuse/assets/preset-*.mp4"))
 
 
 def test_avatar_preset_manifest_contains_no_secret_material() -> None:

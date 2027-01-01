@@ -9,27 +9,6 @@ extension AIChatViewModel {
         let icon: String
         let title: String
         let subtitle: String
-        /// True when this row comes from a user-installed Skill (vs. one of
-        /// the built-in commands). Skill rows fill the composer with
-        /// "/<name>" on tap and dismiss the menu — the actual SKILL.md
-        /// reading + invocation happens model-side once the message is
-        /// sent (via the skillPromptFragment injection in runAgentLoop).
-        let isSkill: Bool
-        /// True when this row comes from a configured MCP server. Like skill
-        /// rows, MCP rows are a typing aid: tap fills the composer with
-        /// "/<name>" — the actual discovery/invocation happens model-side via
-        /// minis-mcp-cli once the message is sent. Separate flag from isSkill so
-        /// the picker can tag/icon them distinctly ([mcp] / wrench).
-        let isMCP: Bool
-
-        init(id: String, icon: String, title: String, subtitle: String, isSkill: Bool = false, isMCP: Bool = false) {
-            self.id = id
-            self.icon = icon
-            self.title = title
-            self.subtitle = subtitle
-            self.isSkill = isSkill
-            self.isMCP = isMCP
-        }
     }
 
     static let availableSlashCommands: [SlashCommand] = [
@@ -156,130 +135,17 @@ extension AIChatViewModel {
     }
 
     /// Filter available slash commands by current filter text, with dynamic subtitles.
-    /// Built-in commands come first; user-installed Skills are appended as
-    /// dynamic rows so typing "/feedback" picks up an installed `feedback`
-    /// skill, etc. Disabled skills are intentionally hidden — toggling a
-    /// skill off in Settings hides it from the slash menu without losing
-    /// the install. [T-skill-slash a88ea8f9]
     var filteredSlashCommands: [SlashCommand] {
         let filter = slashFilter.lowercased()
-        var commands = Self.availableSlashCommands.map { cmd -> SlashCommand in
+        let commands = Self.availableSlashCommands.map { cmd -> SlashCommand in
             if cmd.id == "memory" {
                 let status = memoryEnabled ? "on" : "off"
                 return SlashCommand(id: cmd.id, icon: cmd.icon, title: cmd.title, subtitle: "Writes \(status) — tap to toggle")
             }
             return cmd
         }
-        // Append enabled skills as slash entries.
-        // - id is namespaced ("skill:<uuid>") so it never collides with a
-        //   built-in id.
-        // - title is the raw skill name (used both as the displayed label
-        //   and as the literal that gets typed into the composer).
-        // - subtitle is the skill description (or version fallback).
-        // Session-scoped enable wins over the global default — a user can
-        // re-enable a skill for THIS chat even when it's globally off, and
-        // vice versa. Mirrors SkillStore.isEnabledForSession's precedence:
-        // session override → global isEnabled. Falls back to the global
-        // value for draft / not-yet-persisted sessions (sessionId == nil).
-        // [T-session-skill-toggle-override-global-ios]
-        let currentSessionId = self.sessionId
-        let skillRows: [SlashCommand] = SkillStore.shared.skills
-            .filter { skill in
-                guard let sid = currentSessionId else { return skill.isEnabled }
-                return SkillStore.shared.isEnabledForSession(skill.id, sessionId: sid)
-            }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            .map { skill in
-                // [T-skill-yaml-block-scalar] Strip residual YAML block
-                // scalar indicators (`>-`, `|-`, `>+`, `|+`, bare `>` /
-                // `|`) that older SkillStore.parse versions left in the
-                // stored description. Without this, existing cached
-                // skills with `description: >-` continue to render the
-                // raw token in the slash picker until re-imported.
-                var desc = skill.description.trimmingCharacters(in: .whitespacesAndNewlines)
-                if desc.first == "|" || desc.first == ">" {
-                    let rest = desc.dropFirst()
-                    if rest.isEmpty || rest.allSatisfy({ $0 == "-" || $0 == "+" || $0.isNumber }) {
-                        desc = ""
-                    }
-                }
-                let sub = desc.isEmpty ? "Skill · v\(skill.version)" : desc
-                return SlashCommand(
-                    id: "skill:\(skill.id)",
-                    icon: "puzzlepiece.extension",
-                    title: skill.name,
-                    subtitle: sub,
-                    isSkill: true
-                )
-            }
-        commands.append(contentsOf: skillRows)
-
-        // [T-mcp-integration-ios] MCP server rows. Like skills, these are a
-        // typing aid (tap fills "/<name>"). ALL configured servers appear (not
-        // just the Top-20 prompt-injection set), but session-disabled ones are
-        // hidden — respecting the per-session override, mirroring skill rows.
-        let mcpRows: [SlashCommand] = MCPStore.shared.servers
-            .filter { server in
-                guard let sid = currentSessionId else { return server.enabled }
-                return MCPStore.shared.isEnabledForSession(server.id, sessionId: sid)
-            }
-            .sorted { $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending }
-            .map { server in
-                let note = (server.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let sub = note.isEmpty ? "MCP · \(server.isSTDIO ? "STDIO" : "HTTP")" : note
-                return SlashCommand(
-                    id: "mcp:\(server.id)",
-                    icon: "wrench.and.screwdriver",
-                    title: server.id,
-                    subtitle: sub,
-                    isMCP: true
-                )
-            }
-        commands.append(contentsOf: mcpRows)
-
-        if filter.isEmpty {
-            // [T-slash-picker-recent] Default `/` view: top 100 by
-            // recency. Builtins keep priority — they always appear in
-            // their canonical order ahead of skills, and skills get
-            // sorted within their own block by most-recently-used
-            // (unused skills fall back to alphabetical via the existing
-            // sort above). Cap raised 20 → 100 so users with large
-            // skill libraries can scroll the full set without first
-            // typing a filter.
-            let usage = slashCommandUsage()
-            let builtins = commands.filter { !$0.isSkill && !$0.isMCP }
-            let skills = commands.filter { $0.isSkill }
-            let mcps = commands.filter { $0.isMCP }
-            let rankByUsage: ([SlashCommand]) -> [SlashCommand] = { rows in
-                rows.sorted { a, b in
-                    let ta = usage[a.id] ?? 0
-                    let tb = usage[b.id] ?? 0
-                    if ta != tb { return ta > tb }
-                    return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
-                }
-            }
-            return Array((builtins + rankByUsage(skills) + rankByUsage(mcps)).prefix(100))
-        }
+        guard !filter.isEmpty else { return commands }
         return commands.filter { $0.title.lowercased().contains(filter) }
-    }
-
-    /// [T-slash-picker-recent] Per-slash-command last-used timestamp,
-    /// loaded from UserDefaults. Map: `[command.id: unixSeconds]`.
-    /// Capped at 200 entries so it doesn't grow unbounded over the
-    /// lifetime of the install.
-    private static let slashUsageDefaultsKey = "chat.slashUsage"
-    private func slashCommandUsage() -> [String: Double] {
-        (UserDefaults.standard.dictionary(forKey: Self.slashUsageDefaultsKey) as? [String: Double]) ?? [:]
-    }
-    private func recordSlashCommandUsage(id: String) {
-        var usage = slashCommandUsage()
-        usage[id] = Date().timeIntervalSince1970
-        if usage.count > 200 {
-            // Keep the most recent 200 entries — drop the oldest first.
-            let keep = usage.sorted { $0.value > $1.value }.prefix(200)
-            usage = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
-        }
-        UserDefaults.standard.set(usage, forKey: Self.slashUsageDefaultsKey)
     }
 
     /// Tab autocomplete: fill the selected (or only) command into the input
@@ -332,53 +198,6 @@ extension AIChatViewModel {
     }
 
     func executeSlashCommand(_ cmd: SlashCommand) {
-        // [T-slash-picker-recent] Record this use so the default `/`
-        // picker (no filter) can rank by recency. Stored as
-        // [id: lastUsedUnix] in UserDefaults — sub-ms, no persistence
-        // ceremony, survives app restarts. Tag/no-op rows like
-        // /memory and /thinking still count because the user *did*
-        // pick them; ranking by raw pick count is the right signal.
-        recordSlashCommandUsage(id: cmd.id)
-        // [T-skill-slash a88ea8f9] Skill rows are not directly executable
-        // here — they're a typing aid. Tap → fill composer with "/<name>"
-        // and dismiss the menu so the user can hit Send (the actual SKILL.md
-        // ingestion + behavior happens model-side via the existing
-        // skillPromptFragment injection in runAgentLoop). DO NOT clear
-        // savedInputBeforeSlash here — that flag isn't relevant to the
-        // skill path (the menu was opened by typing "/", not by the "/"
-        // button over existing text).
-        if cmd.isSkill || cmd.isMCP {
-            // Skill / MCP insertion has two flavors:
-            //
-            // 1. Menu was opened over EXISTING text (savedInputBeforeSlash
-            //    non-nil) — the user already had something typed. Replace
-            //    the leading "/ " injected by showSlashMenuOverInput() with
-            //    "/<skill> ", so the final text reads
-            //    "/<skill> <originalText>" and the caret lands at the end
-            //    of "/<skill> ", which is right before the original text.
-            //    The user can keep typing in front of the original prompt
-            //    or move the caret as they like.
-            //
-            // 2. Menu opened with EMPTY input — original behavior: replace
-            //    the whole composer with "/<skill> " so the user can type
-            //    their question right after.
-            //
-            // Trailing space in both: caret lands after a delimiter so the
-            // user can immediately type without backspacing off the name.
-            if let saved = savedInputBeforeSlash {
-                let prefix = "/\(cmd.title) "
-                inputText = prefix + saved
-                pendingCaret = prefix.count
-                savedInputBeforeSlash = nil
-                savedCaretBeforeSlash = nil
-            } else {
-                inputText = "/\(cmd.title) "
-            }
-            showSlashMenu = false
-            slashMenuSelectedIndex = -1
-            requestComposerFocusSignal.send()
-            return
-        }
         // Restore saved input + caret if slash menu was opened over
         // existing text (drops the "/ " prefix injected by
         // showSlashMenuOverInput). For built-in executable commands —

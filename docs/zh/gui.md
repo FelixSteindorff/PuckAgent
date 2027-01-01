@@ -238,14 +238,6 @@ MobileGym 的 `demo/mobilegym/apps/nanoMuse/gui.ts` 可作为参考。它用 `mo
 
 Android 后台独立屏幕采用另一种显示方式，因为被操作的 App 不在主屏上。后台模式不显示顶部胶囊，任务开始后会在右下角自动打开安全的只读屏幕小窗。用户可以拖动小窗，松手后吸附到任一角落。停止、暂停和切到手机接手仍在小窗中。画面约每秒刷新一次；新截图延迟时继续显示上一张安全画面，不插入等待提示。遇到受保护页面、敏感输入、手机锁定或权限失效时仍会清空画面。发起任务的聊天只接收本机生成的安全状态，包括阶段、步骤号、动作类型和 App 名称，不包含模型思考、屏幕文字、目标标签或输入内容。聊天中的停止会先核对任务所属对话，再通知原生工作线程。
 
-### 桌面上的同类提示 {#the-same-on-the-desktop}
-
-桌面版沿用相同操作提示，并按鼠标指针调整，见 [desktop-muse.md](desktop-muse.md#computer-use)。显示器边缘的光晕用蓝色表示工作、琥珀色表示等待；目标位置显示圆环、旋转青色弧、精确圆点和动作名称；拖动显示带箭头的虚线路径。Puck 窗口不在前台时，屏幕顶部胶囊显示形象、「第 N 步」、步骤说明、「我来接手」和「停止」。光效不流动或扫过，而以 2.4 s 变亮、2.4 s 变暗的节奏变化；开启「减弱动态效果」后保持静止。
-
-**轨迹回看**。桌面聊天在本次运行最后一次操作工具调用下，显示各步截图、操作标记和操作前的智能体文字。点击用标记、拖动用箭头、滚动用 V 形符号，输入文字或组合键显示在标签胶囊中。你可以切换上一步、下一步，使用方向键，或点击「放大查看」「复制这一步」。
-
-这些内容从既有结果构建：`computer_screen` / `computer_act` / `device_screen` 提供图片，第一行提供标题和尺寸；`computer_act` 参数提供动作、拖动终点 `x2` / `y2` 或 `box2`，以及滚动 `dy`。工具、MCP 结果和 hub 帧无需新增字段。宿主内存最多保留每次运行 40 步、4 次运行、64 MB 图片，通过 `GET /nanomuse/cloud/trajectory?session=<id>`、`GET /nanomuse/cloud/stage/frame?seq=N` 提供给窗口。数据格式和上限见 [desktop-muse.md](desktop-muse.md#computer-use)。
-
 ## 电脑操作统一使用图片坐标 {#hands-on-the-computer-the-picture-is-the-unit}
 
 电脑的 `computer_screen` / `computer_act` 遵守手机相同原则，见 [every-device.md](every-device.md#hands-on-this-computer)，但需要额外处理显示缩放。4K 显示器对 X11 和鼠标是 3840×2160，对 Electron 是 1920×1080 逻辑尺寸，给模型的图片可能是 1596×896。0.1.36 以前，模型获知屏幕尺寸却看到缩小图片，返回坐标又直接用于点击，导致 Linux 点击偏离目标。
@@ -258,31 +250,19 @@ Android 后台独立屏幕采用另一种显示方式，因为被操作的 App �
 
 | 后端 | 实际操作坐标空间 | 说明 |
 |---|---|---|
-| `desktop`，桌面版 | 显示器逻辑尺寸 × 缩放系数；macOS 系数为 1，单位为点 | App 自带操作器 `@computer-use/nut-js`，移植自 UI-TARS-desktop，通过回环 HTTP 通信。App 设置 `NANOMUSE_OPERATOR_URL` 后，`auto` 优先使用它 |
-| `pyautogui` | `pyautogui.size()` | macOS 为点，其他平台为物理像素；Mac 桌面版不使用此后端 |
+| `desktop`，运行时旁边的操作器 | 显示器逻辑尺寸 × 缩放系数；macOS 系数为 1，单位为点 | 通过回环 HTTP 通信。设置了 `NANOMUSE_OPERATOR_URL` 时，`auto` 优先使用它。1.1.0 及之前的桌面应用就是这样的操作器，目前没有程序设置它 |
+| `pyautogui` | `pyautogui.size()` | macOS 为点，其他平台为物理像素；Mac 上有操作器时不使用 |
 | `xdotool` | `xdotool getdisplaygeometry` | X11 根窗口像素 |
 
-macOS 桌面版始终由操作器执行截图和输入，失败时直接返回原因，不尝试其他截图程序。缺少录屏权限时会提示在系统设置 → 隐私与安全性 → 录屏中启用 Puck Desktop，再退出重开；拒绝授权或全黑截图会返回 `403`。不回退至 `mss`、`screencapture`、`pyautogui`，是因为权限绑定 App 包，回退会使 TCC（macOS 隐私权限管理机制）为另一个未出现在设置中的进程请求授权，还可能把黑图当作正常屏幕传给模型。Linux、Windows 和不经桌面 App 启动的运行时仍保留 Python 回退，见 [desktop.md](desktop.md#macos-permissions)。
+`desktop` 后端保留给[桌面应用](desktop.md#open)将来的「手」，接口约定写在 `nanomuse/computer/operator.py` 开头。在 macOS 上使用它时只有一条路径：截图和输入都由操作器完成，失败时直接返回原因。运行时不会改用自己的截图，因为 macOS 会再次请求权限，还可能把黑图当作正常屏幕传给模型。以前的桌面应用在 Mac 上借助辅助 App「nanoMuse Computer Use」实现，见[1.1.0 时的本页](https://github.com/FelixSteindorff/PuckAgent/blob/v1.1.0/docs/zh/gui.md#hands-on-the-computer-the-picture-is-the-unit)。
 
-从 0.1.38 起，Mac 操作器把截图和输入交给桌面包中的 Swift 辅助 App **nanoMuse Computer Use**，由它自己持有录屏和辅助功能授权。macOS 14 及更新版使用 ScreenCaptureKit 的 `SCScreenshotManager` 截主屏，12、13 使用 `CGDisplayCreateImage`；鼠标键盘使用 `CGEvent`，可直接输入任意文字系统的字符。
+Linux 上的「手」仅支持 **X11（Xorg）**。实际坐标是 X 根窗口像素；HiDPI 下为逻辑尺寸乘缩放系数，例如 1920×1080、缩放 2 对应 3840×2160。截图按前述规则缩放给模型。
 
-macOS 将权限归给 LaunchServices 启动的进程。辅助 App 通过 `open` 启动，因此在录屏、辅助功能设置中有独立条目，应打开「nanoMuse Computer Use」。录屏授权需重启该辅助进程才生效，桌面 App 会自动处理。操作器路由、点坐标和缺权限时的 `403` 不变，提示中的程序名称改为辅助 App。
-
-辅助程序截图失败时，例如 ScreenCaptureKit 拒绝、没有图像、进程退出或未启动，操作器不会改用 `desktopCapturer`。`/screenshot` 返回辅助程序原因，例如 `no screenshot: nanoMuse Computer Use could not take the picture: ScreenCaptureKit userDeclined (-3801): …` 或 `… did not start (…)`。日志写入 `helper screenshot failed (…) — not falling back to desktopCapturer`，`computer_screen` 将说明显示到聊天。只有未打包辅助 App 的构建继续使用 `desktopCapturer` 和 nut.js，见 [desktop.md](desktop.md#macos-permissions)。
-
-**macOS 窗口模式**也使用同一辅助 App，见 [every-device.md](every-device.md#window-mode-macos)。运行时调用 `GET /windows` 获取窗口 ID、进程、应用、bundle ID、标题和以点计的位置尺寸；调用 `POST /window {id}` 获取该窗口独立像素，使用 `SCContentFilter(desktopIndependentWindow:)`，不含阴影或光标，并返回窗口位置，使图片像素能映射到屏幕点。
-
-在桌面 App 下，Mac 运行时不自行截取窗口；窗口模式的鼠标键盘事件仍由运行时通过 `CGEventPostToPid` 发往目标进程，因此辅助功能中还需要「Puck」条目授权。辅助 App 没有录屏权限时返回 `403`，窗口消失时返回 `404`，原因原样传回，下次观察再试。辅助 App 不可用时，观察结果可能会显示整个屏幕和原因。输入暂停，直到目标窗口恢复或清除目标。发送输入的进程会先检查辅助功能和事件发送权限。未打包辅助 App 的构建则保留运行时的 `CGWindowListCreateImage` 路径，并记录 `window mode: the runtime captures windows itself …`。
-
-Linux 操作器仅支持 **X11（Xorg）**。实际坐标是 X 根窗口像素；HiDPI 下为逻辑尺寸乘缩放系数，例如 1920×1080、缩放 2 对应 3840×2160。`/info` 会说明，截图再按前述规则缩放给模型。
-
-**Wayland** 不允许程序直接控制全局屏幕或光标。因此 `/info` 表示操作工具关闭并提示使用 Xorg 登录，`/screenshot` 以相同说明返回 `503`，不会打开屏幕选择器。运行时首次尝试就明确报告，也不会回退到 `xdotool`、`pyautogui`，因为它们即使在 XWayland 启动，也无法操作用户实际桌面。会话类型由 `XDG_SESSION_TYPE` 判断，或由存在 `WAYLAND_DISPLAY` 而没有 `DISPLAY` 判断。
-
-0.1.38 修复了 X11 的两类问题。其一，光晕本身也是 X 窗口，每次映射或调整配置后，X11 可能丢失点击穿透设置，导致点击被光晕拦住。现在操作器先确认光晕可穿透，再移动指针。其二，libnut 输入美式键盘符号时丢失 Shift，例如 `*` 变 `8`、`!` 变 `1`、`_` 变 `-`；现在按 Shift 加对应键输入。非 ASCII 文字仍通过剪贴板和 Ctrl+V 输入。
+**Wayland** 不允许程序直接控制全局屏幕或光标，因此工具在首次尝试时就会说明，不再尝试其他方式。会话类型由 `XDG_SESSION_TYPE` 判断，或由存在 `WAYLAND_DISPLAY` 而没有 `DISPLAY` 判断。
 
 图片同时受 `[hands] max_image_width`，默认 1600，以及 2 Mpx 像素总量限制。后者定义为 `nanomuse/computer/coords.py` 的 `PICTURE_MAX_PIXELS`；操作器 `/screenshot` 接受相同 `max_pixels`，0 表示原始屏幕。两项都在对齐 28 像素网格前保持宽高比。4K 屏幕边长约缩至一半，1080p 略作缩小。此前请求含多张未缩小 4K 图片会触发中继 `413`。
 
-`computer_screen` 在 `status()` 和事件中分别提供 `picture_size`、`screen_size`。桌面版使用操作器提供的显示器相对比例绘制旋转虚线圆环、精确圆点、动作名及拖动虚线，因此标记反映实际点击位置。
+`computer_screen` 在 `status()` 和事件中分别提供 `picture_size`、`screen_size`。
 
 ## 限制 {#limits}
 

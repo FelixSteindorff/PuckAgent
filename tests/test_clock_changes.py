@@ -4,7 +4,7 @@ when the server moves to another time zone."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 
 import pytest
@@ -114,8 +114,26 @@ def test_the_time_an_earlier_build_got_wrong(clock: Clock) -> None:
     assert put_right("daily 02:30", night, "", berlin("2026-03-28 12:00")) is None
 
 
-def test_the_server_moves_to_another_time_zone(clock: Clock, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("moved", "daily_at"),
+    [
+        ("2026-06-10 18:00", "08:00"),  # 07:00 in Tokyo: today's 08:00 is still to come
+        ("2026-06-10 20:00", "21:00"),  # 09:00 there: 08:00 is over, late today and right after
+    ],
+)
+def test_the_server_moves_to_another_time_zone(
+    clock: Clock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moved: str, daily_at: str
+) -> None:
     clock("America/New_York")
+    at = datetime.fromisoformat(moved).astimezone()
+
+    class Stopped(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[override]
+            return at.astimezone(tz)
+
+    monkeypatch.setattr("nanomuse.goals.store.datetime", Stopped)
+    monkeypatch.setattr("nanomuse.reminders.store.datetime", Stopped)
     store = ReminderStore(tmp_path / "r.db")
     daily = store.create("Tabletten", repeat="daily 08:00")
     weekly = store.create("Müll", repeat="weekly 20:00")
@@ -124,7 +142,7 @@ def test_the_server_moves_to_another_time_zone(clock: Clock, tmp_path: Path) -> 
     paused = store.set_paused(store.create("Pause", repeat="daily 08:00").id, True)
     clock("Asia/Tokyo")
     assert store.put_right(lambda _id: "") >= 1
-    assert f"{datetime.fromisoformat(store.get(daily.id).next_at).astimezone():%H:%M}" == "08:00"
+    assert f"{datetime.fromisoformat(store.get(daily.id).next_at).astimezone():%H:%M}" == daily_at
     assert f"{datetime.fromisoformat(store.get(weekly.id).next_at).astimezone():%H:%M}" == "20:00"
     assert store.get(once.id).next_at == once.next_at
     assert store.get(named.id).next_at == named.next_at

@@ -9,7 +9,6 @@
 #import <Foundation/Foundation.h>
 #import <UserNotifications/UserNotifications.h>
 #import "NativeOffloadUtils.h"
-#include "kernel/native_offload.h"
 #include <unistd.h>
 
 static NSString *const TOOL_NAME = @"apple-notification";
@@ -392,7 +391,7 @@ static int cmd_schedule(int argc, char **argv, int stdout_fd, int stderr_fd, BOO
         NSDictionary *err = noff_json_error(TOOL_NAME, @"schedule",
                                              NOFF_ERR_AUTHORIZATION_DENIED,
                                              @"Notification permission not granted. "
-                                              "To grant access, open Settings > Notifications > Minis "
+                                              "To grant access, open Settings > Notifications > Puck "
                                               "and enable notifications.");
         noff_emit_json(stdout_fd, err, compact, quiet);
         return NOFF_EXIT_AUTH_DENIED;
@@ -496,11 +495,5 @@ static int notification_handler(int argc, char **argv,
 }
 
 void notification_offload_register(void) {
-    int err = native_offload_add_handler("apple-notification", notification_handler);
-    if (err == 0) {
-        noff_ensure_guest_stub("/usr/local/bin/apple-notification");
-        NSLog(@"NativeOffloads: apple-notification handler registered");
-    } else {
-        NSLog(@"NativeOffloads: failed to register apple-notification handler (err=%d)", err);
-    }
+    native_offload_add_handler("apple-notification", notification_handler); // nanoMuse: there is no guest to tell
 }

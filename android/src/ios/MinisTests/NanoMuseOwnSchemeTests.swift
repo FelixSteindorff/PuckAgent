@@ -30,7 +30,6 @@ final class NanoMuseOwnSchemeTests: XCTestCase {
         // the test bundle sits inside the app bundle; its parent's Info.plist is the app's
         let schemes = try XCTUnwrap(Self.appURLSchemes(), "the app's Info.plist")
         XCTAssertTrue(schemes.contains(NanoMuseOwnScheme.system), "\(schemes)")
-        XCTAssertTrue(schemes.contains(NanoMuseOwnScheme.systemMCP), "\(schemes)")
         XCTAssertFalse(schemes.contains(NanoMuseOwnScheme.internalScheme), "upstream's scheme must not be registered: \(schemes)")
         XCTAssertFalse(schemes.contains("minis-mcp"), "\(schemes)")
     }

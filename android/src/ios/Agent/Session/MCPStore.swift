@@ -2,22 +2,11 @@
 //  MCPStore.swift
 //  MinisApp
 //
-//  Manages MCP (Model Context Protocol) server configurations: CRUD, JSON
-//  import, per-session overrides, and Top-20 system-prompt injection.
-//
-//  The server list lives in MinisConfig/mcp-servers/servers.json (mcpServers
-//  object form, Claude-Desktop compatible), bind-mounted into the guest at
-//  /var/minis/mcp-servers — the SAME file the in-guest `minis-mcp-cli`
-//  reads/writes, so the two co-read/write it. Session-override metadata reuses
-//  the skills.db SQLite file via an `mcp_session_overrides` table (mirrors
-//  SkillStore's session_skill_overrides).
-//
-//  Mirrors SkillStore.swift in structure intentionally — MCP is the sibling
-//  "integrations" module to Skills.
+//  nanoMuse: the tool connections an earlier version kept on this phone (MinisConfig/mcp-servers/servers.json).
+//  The server has its own now; what lies here stays until the person deletes it (PuckOldSecrets).
 //
 
 import Foundation
-import SQLite3
 
 // MARK: - MCP Server Model
 
@@ -52,24 +41,10 @@ struct MCPServerConfig: Codable, Identifiable, Hashable {
     var args: [String]?
     var env: [String: String]?
     /// Per-server startup/handshake timeout in seconds for a STDIO server's
-    /// first MCP `initialize` (Minis config, not MCP protocol). Enforcement
-    /// lives entirely in the in-guest `minis-mcp-cli` daemon; the native layer
-    /// only round-trips the field so an edit/import/export never drops it.
-    /// Optional: absent means the daemon default (60s). [T-mcp-startup-timeout]
+    /// first MCP `initialize` (Minis config, not MCP protocol), kept so that
+    /// a backup never drops it.
     var startupTimeoutSeconds: Int?
 
-    var isHTTP: Bool { !(url?.isEmpty ?? true) }
-    var isSTDIO: Bool { !(command?.isEmpty ?? true) }
-
-    /// Human-readable transport target for list rows ("https://…" or "npx …").
-    var transportSummary: String {
-        if isHTTP { return url ?? "" }
-        if isSTDIO {
-            let argStr = (args ?? []).joined(separator: " ")
-            return argStr.isEmpty ? (command ?? "") : "\(command ?? "") \(argStr)"
-        }
-        return ""
-    }
 }
 
 // MARK: - MCPStore
@@ -80,49 +55,27 @@ final class MCPStore: ObservableObject {
 
     @Published private(set) var servers: [MCPServerConfig] = []
 
-    /// Increments on every session-override change so SwiftUI panels refresh.
-    @Published private(set) var sessionOverrideVersion: Int = 0
-
     private let fm = FileManager.default
-    private var db: OpaquePointer?
-
-    /// Top-N MCP servers disclosed in the system prompt (mirrors
-    /// SkillStore.maxSkillMetadataCount = 20).
-    private static let maxMetadataCount = 20
-
-    private static let SQLITE_TRANSIENT_DB = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     private init() {
         Self.migrateLegacyServersFile()
-        openDatabase()
-        createTables()
         load()
         scheduleLegacyRecordCleanupIfNeeded()
     }
 
-    deinit {
-        sqlite3_close(db)
-    }
-
     // MARK: - Paths
 
-    /// Host path of the guest's /var/minis/mcp-servers/servers.json. Lives in
-    /// the MinisConfig persistent dir (same mechanism as skills/shared/memory:
-    /// the guest path is a bind mount / symlink onto this dir — see the static
-    /// mount tables in ISHExecutionCoordinator.performMount and
-    /// ensureMinisSymlinks). NOT minisAppGroupRoot: servers.json carries
+    /// In the MinisConfig dir and not in minisAppGroupRoot: servers.json carries
     /// credentials and must never surface in iOS Files.
     private var serversFileURL: URL { Self.syncFileURL }
 
-    /// Host path of the guest's servers.json, as a static for the sync layer
-    /// (P4) which runs off the MainActor. Same file as `serversFileURL`.
+    /// The same file for code off the main actor.
     nonisolated static var syncFileURL: URL {
         AIChatViewModel.minisMcpServersPersistentDir.appendingPathComponent("servers.json")
     }
 
     /// Pre-mount-mechanism location: a real file inside the rootfs data tree
-    /// (invisible to the guest unless registered in fakefs meta.db — the bug
-    /// that motivated the move). Kept only for one-time migration.
+    /// of the old Linux. Kept only for one-time migration.
     nonisolated private static var legacyServersFileURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("alpine-rootfs/data/var/minis/mcp-servers", isDirectory: true)
@@ -182,66 +135,6 @@ final class MCPStore: ObservableObject {
         (try? FileManager.default.attributesOfItem(atPath: syncFileURL.path)[.modificationDate]) as? Date
     }
 
-    /// Reuse the skills.db file for the mcp_session_overrides table.
-    private var dbPath: String {
-        let library = fm.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-        return library.appendingPathComponent("MinisChat/skills.db").path
-    }
-
-    // MARK: - Database (session overrides)
-
-    private func openDatabase() {
-        let dir = (dbPath as NSString).deletingLastPathComponent
-        try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        if sqlite3_open(dbPath, &db) != SQLITE_OK {
-            AppLogger(category: "MCPStore").error("Failed to open skills.db for MCP overrides")
-        }
-    }
-
-    private func createTables() {
-        let sql = """
-        CREATE TABLE IF NOT EXISTS mcp_session_overrides (
-            session_id TEXT NOT NULL,
-            server_id TEXT NOT NULL,
-            is_enabled INTEGER NOT NULL,
-            PRIMARY KEY (session_id, server_id)
-        );
-        """
-        sqlite3_exec(db, sql, nil, nil, nil)
-    }
-
-    private func dbSetSessionOverride(sessionId: String, serverId: String, enabled: Bool) {
-        let sql = "INSERT OR REPLACE INTO mcp_session_overrides (session_id, server_id, is_enabled) VALUES (?, ?, ?)"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, (sessionId as NSString).utf8String, -1, Self.SQLITE_TRANSIENT_DB)
-        sqlite3_bind_text(stmt, 2, (serverId as NSString).utf8String, -1, Self.SQLITE_TRANSIENT_DB)
-        sqlite3_bind_int(stmt, 3, enabled ? 1 : 0)
-        sqlite3_step(stmt)
-    }
-
-    private func dbDeleteSessionOverride(sessionId: String, serverId: String) {
-        let sql = "DELETE FROM mcp_session_overrides WHERE session_id = ? AND server_id = ?"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, (sessionId as NSString).utf8String, -1, Self.SQLITE_TRANSIENT_DB)
-        sqlite3_bind_text(stmt, 2, (serverId as NSString).utf8String, -1, Self.SQLITE_TRANSIENT_DB)
-        sqlite3_step(stmt)
-    }
-
-    private func dbSessionOverride(sessionId: String, serverId: String) -> Bool? {
-        let sql = "SELECT is_enabled FROM mcp_session_overrides WHERE session_id = ? AND server_id = ?"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, (sessionId as NSString).utf8String, -1, Self.SQLITE_TRANSIENT_DB)
-        sqlite3_bind_text(stmt, 2, (serverId as NSString).utf8String, -1, Self.SQLITE_TRANSIENT_DB)
-        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
-        return sqlite3_column_int(stmt, 0) != 0
-    }
-
     // MARK: - servers.json (co-read/write with minis-mcp-cli)
 
     /// The on-disk JSON shape: { "mcpServers": { "<name>": {...} } }
@@ -263,6 +156,11 @@ final class MCPStore: ObservableObject {
         var args: [String]?
         var env: [String: String]?
         var startupTimeoutSeconds: Int?   // Minis STDIO startup timeout; round-tripped verbatim
+
+        func config(_ name: String, createdAt: Double) -> MCPServerConfig {
+            MCPServerConfig(id: name, note: note, enabled: enabled ?? true, createdAt: createdAt, updatedAt: updatedAt, url: url, headers: headers,
+                            oauth: oauth, command: command, args: args, env: env, startupTimeoutSeconds: startupTimeoutSeconds)
+        }
     }
 
     func load() {
@@ -304,20 +202,7 @@ final class MCPStore: ObservableObject {
                     createdAt = now
                     assignedCreatedAt = true
                 }
-                configs.append(MCPServerConfig(
-                    id: name,
-                    note: entry.note,
-                    enabled: entry.enabled ?? true,
-                    createdAt: createdAt,
-                    updatedAt: entry.updatedAt,
-                    url: entry.url,
-                    headers: entry.headers,
-                    oauth: entry.oauth,
-                    command: entry.command,
-                    args: entry.args,
-                    env: entry.env,
-                    startupTimeoutSeconds: entry.startupTimeoutSeconds
-                ))
+                configs.append(entry.config(name, createdAt: createdAt))
             } catch {
                 logger.error("Skipping malformed MCP server entry '\(name)': \(error.localizedDescription)")
             }
@@ -371,58 +256,7 @@ final class MCPStore: ObservableObject {
         }
     }
 
-    /// Export a single server as standard, importable `mcpServers` JSON
-    /// (`{"mcpServers": { <id>: { … } }}`). Values (headers / env / url) are kept
-    /// verbatim, including literal tokens or $$VAR references. `createdAt` is
-    /// internal bookkeeping and is omitted; the object is a valid subset that
-    /// parseImport round-trips. Returns nil only if encoding fails.
-    func exportServerJSON(_ server: MCPServerConfig) -> String? {
-        let entry = ServerEntry(
-            note: server.note,
-            enabled: server.enabled,
-            createdAt: nil,
-            updatedAt: nil,
-            url: server.url,
-            headers: server.headers,
-            oauth: server.oauth,
-            command: server.command,
-            args: server.args,
-            env: server.env,
-            startupTimeoutSeconds: server.startupTimeoutSeconds
-        )
-        let file = ServersFile(mcpServers: [server.id: entry])
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys]
-        guard let data = try? encoder.encode(file) else {
-            AppLogger(category: "MCPStore").error("Failed to encode export for server '\(server.id)'")
-            return nil
-        }
-        return String(data: data, encoding: .utf8)
-    }
-
     // MARK: - CRUD
-
-    func add(_ server: MCPServerConfig) {
-        var server = server
-        server.updatedAt = Date().timeIntervalSince1970   // per-server LWW clock
-        if let idx = servers.firstIndex(where: { $0.id == server.id }) {
-            // [T-mcp-review-fixes-ios] Never overwrite an existing createdAt on
-            // update — preserve the original add-time so Top-20 ordering is stable.
-            server.createdAt = servers[idx].createdAt ?? server.createdAt ?? Date().timeIntervalSince1970
-            servers[idx] = server   // overwrite (LWW on name collision)
-        } else {
-            // New server: stamp createdAt = now if the caller didn't set one.
-            if server.createdAt == nil { server.createdAt = Date().timeIntervalSince1970 }
-            servers.append(server)
-        }
-        servers.sort { $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending }
-        save()
-        noteSyncedLocalChange(names: [server.id])
-    }
-
-    func update(_ server: MCPServerConfig) {
-        add(server)
-    }
 
     func delete(id: String) {
         servers.removeAll { $0.id == id }
@@ -431,277 +265,6 @@ final class MCPStore: ObservableObject {
         // [T-mcp-static-oauth] Drop the server's OAuth credentials + guest
         // bridge file with it.
         MCPOAuthController.purge(server: id)
-    }
-
-    func toggle(id: String) {
-        guard let idx = servers.firstIndex(where: { $0.id == id }) else { return }
-        servers[idx].enabled.toggle()
-        servers[idx].updatedAt = Date().timeIntervalSince1970
-        save()
-        noteSyncedLocalChange(names: [id])
-    }
-
-    // MARK: - JSON import (format compat)
-
-    enum ImportError: LocalizedError {
-        case empty
-        case unparseable
-        case noServers
-
-        var errorDescription: String? {
-            switch self {
-            case .empty: return AppLocalized("Paste some JSON to import.")
-            case .unparseable: return AppLocalized("Couldn't parse that as JSON.")
-            case .noServers: return AppLocalized("No MCP servers found in that JSON.")
-            }
-        }
-    }
-
-    /// Parse pasted JSON into server configs WITHOUT persisting. Caller previews
-    /// then commits via `commitImport`. Accepts (in priority order):
-    ///   1. { "mcpServers": { "name": {...} } }      — standard Claude-Desktop
-    ///   2. { "name": { "command"|"url": ... } }     — object key = server name
-    ///   3. { "command": "npx", ... }                — single entry (name TBD)
-    /// A `disabled: true` field maps to `enabled: false`.
-    func parseImport(_ text: String) throws -> [MCPServerConfig] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw ImportError.empty }
-        guard let data = trimmed.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ImportError.unparseable
-        }
-
-        var result: [MCPServerConfig] = []
-
-        if let wrapped = root["mcpServers"] as? [String: Any] {
-            // Form 1
-            for (name, value) in wrapped {
-                if let obj = value as? [String: Any] {
-                    result.append(serverConfig(name: name, from: obj))
-                }
-            }
-        } else if root["command"] != nil || root["url"] != nil {
-            // Form 3 — single entry, no name in the JSON; use a placeholder the
-            // user renames in the preview/form.
-            result.append(serverConfig(name: root["name"] as? String ?? "new-server", from: root))
-        } else {
-            // Form 2 — top-level keys are server names.
-            for (name, value) in root {
-                if let obj = value as? [String: Any], obj["command"] != nil || obj["url"] != nil {
-                    result.append(serverConfig(name: name, from: obj))
-                }
-            }
-        }
-
-        guard !result.isEmpty else { throw ImportError.noServers }
-        return result.sorted { $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending }
-    }
-
-    /// Persist the parsed servers, overwriting any name collisions (LWW).
-    func commitImport(_ parsed: [MCPServerConfig]) {
-        let now = Date().timeIntervalSince1970
-        for server in parsed {
-            var server = server
-            server.updatedAt = now
-            if let idx = servers.firstIndex(where: { $0.id == server.id }) {
-                // [T-mcp-review-fixes-ios] Preserve the original createdAt on
-                // overwrite; never re-stamp an existing server.
-                server.createdAt = servers[idx].createdAt ?? server.createdAt ?? now
-                servers[idx] = server
-            } else {
-                if server.createdAt == nil { server.createdAt = now }
-                servers.append(server)
-            }
-        }
-        servers.sort { $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending }
-        save()
-        noteSyncedLocalChange(names: parsed.map(\.id))
-    }
-
-    /// Convenience: parse + commit in one call.
-    @discardableResult
-    func importJSON(_ text: String) throws -> [MCPServerConfig] {
-        let parsed = try parseImport(text)
-        commitImport(parsed)
-        return parsed
-    }
-
-    private func serverConfig(name: String, from obj: [String: Any]) -> MCPServerConfig {
-        // `disabled: true` → enabled: false; otherwise honour `enabled` (default true).
-        let enabled: Bool
-        if let disabled = obj["disabled"] as? Bool {
-            enabled = !disabled
-        } else {
-            enabled = (obj["enabled"] as? Bool) ?? true
-        }
-        return MCPServerConfig(
-            id: name,
-            note: obj["note"] as? String,
-            enabled: enabled,
-            url: obj["url"] as? String,
-            headers: obj["headers"] as? [String: String],
-            oauth: Self.oauthConfig(from: obj["oauth"] as? [String: Any]),
-            command: obj["command"] as? String,
-            args: obj["args"] as? [String],
-            env: obj["env"] as? [String: String],
-            startupTimeoutSeconds: Self.startupTimeout(from: obj)
-        )
-    }
-
-    /// Read a STDIO startup timeout from imported JSON, honouring the same
-    /// primary-field-then-alias priority as the in-guest CLI so a config
-    /// migrated from another MCP client keeps its value. Enforcement/validation
-    /// is the daemon's job; here we only preserve an integer if one is present.
-    /// [T-mcp-startup-timeout]
-    private static let startupTimeoutKeys = [
-        "startupTimeoutSeconds", "startup_timeout_sec", "startupTimeout",
-        "handshakeTimeout", "initializeTimeout",
-    ]
-    /// [T-mcp-static-oauth] Parse an `oauth` object from imported JSON.
-    private static func oauthConfig(from obj: [String: Any]?) -> MCPOAuthConfig? {
-        guard let obj else { return nil }
-        var cfg = MCPOAuthConfig()
-        cfg.mode = (obj["mode"] as? String) ?? "static"
-        cfg.clientId = (obj["clientId"] as? String) ?? ""
-        cfg.authorizationEndpoint = (obj["authorizationEndpoint"] as? String) ?? ""
-        cfg.tokenEndpoint = (obj["tokenEndpoint"] as? String) ?? ""
-        cfg.scopes = obj["scopes"] as? String
-        cfg.redirectURI = obj["redirectURI"] as? String
-        return cfg
-    }
-
-    private static func startupTimeout(from obj: [String: Any]) -> Int? {
-        for key in startupTimeoutKeys {
-            guard let raw = obj[key] else { continue }
-            if let n = raw as? NSNumber { return n.intValue }
-            if let s = raw as? String, let n = Int(s) { return n }
-        }
-        return nil
-    }
-
-    // MARK: - Session overrides (mirror SkillStore)
-
-    func isEnabledForSession(_ serverId: String, sessionId: String) -> Bool {
-        if let override = dbSessionOverride(sessionId: sessionId, serverId: serverId) {
-            return override
-        }
-        return servers.first(where: { $0.id == serverId })?.enabled ?? false
-    }
-
-    func setSessionOverride(serverId: String, sessionId: String, enabled: Bool) {
-        let defaultEnabled = servers.first(where: { $0.id == serverId })?.enabled ?? true
-        if enabled == defaultEnabled {
-            dbDeleteSessionOverride(sessionId: sessionId, serverId: serverId)
-        } else {
-            dbSetSessionOverride(sessionId: sessionId, serverId: serverId, enabled: enabled)
-        }
-        sessionOverrideVersion += 1
-    }
-
-    // MARK: - System-prompt injection (Top 20)
-
-    /// Build the MCP system-prompt snippet for a session, or nil when no server
-    /// is enabled (no injection). Discloses the Top-20 enabled-and-not-session-
-    /// disabled servers, sorted by createdAt DESC (most-recently-added first),
-    /// name as tiebreak. Note is truncated to the same cap as Skill descriptions
-    /// (200 chars). [T-mcp-review-fixes-ios] Unified with Android on createdAt-desc.
-    func systemPromptSnippet(for sessionId: String) -> String? {
-        let enabled = servers.filter { isEnabledForSession($0.id, sessionId: sessionId) }
-        guard !enabled.isEmpty else { return nil }
-
-        // Sort by createdAt desc, name asc as tiebreak, then take Top-N. Missing
-        // createdAt sorts oldest (0) — but readServersFromDisk stable-assigns one
-        // on first sight, so this is only a transient fallback.
-        let selected = enabled.sorted { a, b in
-            let ca = a.createdAt ?? 0, cb = b.createdAt ?? 0
-            if ca != cb { return ca > cb }
-            return a.id.localizedCaseInsensitiveCompare(b.id) == .orderedAscending
-        }.prefix(Self.maxMetadataCount)
-        let maxNoteLength = 200   // same cap as SkillStore.skillPromptFragment
-
-        var lines = "Available MCP Servers (use minis-mcp-cli to discover and call):\n"
-        for s in selected {
-            var note = s.note ?? ""
-            if note.count > maxNoteLength {
-                note = String(note.prefix(maxNoteLength)) + "…"
-            }
-            if note.isEmpty {
-                lines += "- \(s.id)\n"
-            } else {
-                lines += "- \(s.id): \(note)\n"
-            }
-        }
-        lines += "\nTo use: run `minis-mcp-cli tools <server>` to see available tools,\n"
-        lines += "then `minis-mcp-cli call <server> <tool> [args]` to invoke."
-        // Agent-facing guidance on the runtime env placeholder; English-only,
-        // not localized (this is prompt text, never shown in the UI).
-        lines += "\nWhen adding or modifying an MCP server config (via minis-mcp-cli add / the UI), use $$VARNAME in env/headers/url values as a placeholder resolved at runtime from the system/App environment variables — do not hardcode secrets; reference an existing App environment variable as $$NAME."
-        return lines
-    }
-
-    // MARK: - Tools refresh (native → in-guest CLI) [T-mcp-tools-refresh]
-
-    /// One tool row from `minis-mcp-cli tools --refresh`.
-    struct MCPToolInfo: Identifiable, Hashable {
-        var id: String { name }
-        let name: String
-        let description: String
-    }
-
-    enum ToolsRefreshError: LocalizedError {
-        case kernelNotBooted
-        case cliFailed(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .kernelNotBooted:
-                return AppLocalized("The terminal engine isn't running yet. Open a chat or the terminal once, then retry.")
-            case .cliFailed(let msg):
-                return msg
-            }
-        }
-    }
-
-    /// Force-reconnect + re-list a server's tools via the in-guest CLI
-    /// (`minis-mcp-cli refresh <name>`), so tools the remote added after the
-    /// last connect show up without restarting anything. The synthetic
-    /// sessionId gives the coordinator a mount context; the static mount layer
-    /// it initializes includes /var/minis/mcp-servers.
-    func refreshTools(server: String) async throws -> [MCPToolInfo] {
-        // nanoMuse: the app asks an HTTP server itself; the rest needs the guest's client
-        let direct = await NanoMuseToolServers.shared.run(["refresh", server])
-        var output = direct.output
-        if direct == .notMine {
-            guard ISHKernel.shared.isBooted else { throw ToolsRefreshError.kernelNotBooted }
-            // Shell-quote the name defensively (names are also file keys, but a
-            // space or quote must not break the command line).
-            let quoted = "'" + server.replacingOccurrences(of: "'", with: "'\\''") + "'"
-            let result = try await ISHExecutionCoordinator.shared.execute(
-                sessionId: "mcp-settings",
-                command: "minis-mcp-cli refresh \(quoted)",
-                timeout: 120,
-                lineCallback: { _ in },
-                pidCallback: { _ in }
-            )
-            output = result.output
-        }
-        // stdout is one JSON envelope line; tolerate stray non-JSON lines
-        // (wrapper noise) by scanning for the first parseable object.
-        for line in output.split(separator: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.hasPrefix("{"), let data = trimmed.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-            if let err = obj["error"] as? String {
-                throw ToolsRefreshError.cliFailed(err)
-            }
-            let root = (obj["result"] as? [String: Any]) ?? obj
-            guard let tools = root["tools"] as? [[String: Any]] else { continue }
-            return tools.compactMap { t in
-                guard let name = t["name"] as? String else { return nil }
-                return MCPToolInfo(name: name, description: (t["description"] as? String) ?? "")
-            }
-        }
-        throw ToolsRefreshError.cliFailed(AppLocalized("Unexpected CLI output (no JSON result). Check the server's connectivity."))
     }
 
     // MARK: - iCloud sync (per-server MCPServerItem records) [T-mcp-per-server-sync]
@@ -814,12 +377,11 @@ final class MCPStore: ObservableObject {
     /// applied content back with a fresh clock.
     func applyRemoteServerItem(name: String, entryJson: String, remoteCreatedAt: Date, remoteUpdatedAt: Date) {
         guard let data = entryJson.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+              let entry = try? JSONDecoder().decode(ServerEntry.self, from: data) else {
             AppLogger(category: "MCPStore").error("[Sync] applyRemoteServerItem '\(name)': unparseable entryJson")
             return
         }
-        var incoming = serverConfig(name: name, from: obj)
-        incoming.createdAt = (obj["createdAt"] as? Double) ?? remoteCreatedAt.timeIntervalSince1970
+        var incoming = entry.config(name, createdAt: entry.createdAt ?? remoteCreatedAt.timeIntervalSince1970)
         incoming.updatedAt = remoteUpdatedAt.timeIntervalSince1970
 
         if let idx = servers.firstIndex(where: { $0.id == name }) {

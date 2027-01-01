@@ -3,10 +3,6 @@ import SwiftUI
 /// Sheet view for observing the browser's live WKWebView(s) via a tab pool.
 struct BrowserSheetView: View {
     @ObservedObject var pool: BrowserTabPool
-    @ObservedObject private var nmHandOver = NanoMuseBrowserHandOver.shared // nanoMuse:
-    var isAgentBusy: Bool = false
-    var onTakeover: (() -> Void)? = nil
-    private var nmEffectiveBusy: Bool { isAgentBusy && nmHandOver.pending == nil } // nanoMuse:
     @Environment(\.dismiss) private var dismiss
     @State private var addressText: String = ""
     @State private var showHistory = false
@@ -21,7 +17,6 @@ struct BrowserSheetView: View {
                 if !isFullscreen {
                     // Tab bar
                     tabBar
-                        .allowsHitTesting(!nmEffectiveBusy) // nanoMuse: allow interaction during hand_over
 
                     // URL bar
                     HStack(spacing: 8) {
@@ -34,7 +29,6 @@ struct BrowserSheetView: View {
                             .keyboardType(.URL)
                             .submitLabel(.go)
                             .focused($addressFocused)
-                            .disabled(nmEffectiveBusy) // nanoMuse:
                             .onSubmit {
                                 let trimmed = addressText.trimmingCharacters(in: .whitespacesAndNewlines)
                                 guard !trimmed.isEmpty else { return }
@@ -45,6 +39,7 @@ struct BrowserSheetView: View {
                         if manager?.isLoading ?? false {
                             Button { manager?.webView.stopLoading() } label: {
                                 Image(systemName: "xmark")
+                                    .accessibilityLabel(Text(AppLocalized("Stop")))
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(.secondary)
                             }
@@ -54,28 +49,20 @@ struct BrowserSheetView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(Color(UIColor.secondarySystemBackground))
-                    .allowsHitTesting(!nmEffectiveBusy) // nanoMuse:
                 }
-
-                NanoMuseBrowserHandOverBanner { dismiss() } // nanoMuse: show prompt while the user has the page
 
                 // Live webview + agent overlay
                 ZStack {
                     if let manager {
                         BrowserWebView(manager: manager)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .id(pool.selectedTabId)
+                            .id(ObjectIdentifier(manager.webView)) // nanoMuse: another tab, or the same one under another name
                         // [T-ios-webview-error-ui] Safari-style error overlay for
                         // agent/manual navigation failures (blank page otherwise).
                         BrowserLoadErrorOverlay(manager: manager)
                     } else {
                         Color(UIColor.systemBackground)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-
-                    if nmEffectiveBusy { // nanoMuse:
-                        AgentBrowsingOverlay(onTakeover: onTakeover)
-                            .transition(.opacity)
                     }
 
                     // Fullscreen exit button
@@ -87,6 +74,7 @@ struct BrowserSheetView: View {
                                     withAnimation(.easeInOut(duration: 0.25)) { isFullscreen = false }
                                 } label: {
                                     Image(systemName: "arrow.down.right.and.arrow.up.left")
+                                        .accessibilityLabel(Text(AppLocalized("Exit full screen")))
                                         .font(.system(size: 14, weight: .medium))
                                         .foregroundStyle(.white)
                                         .padding(8)
@@ -99,7 +87,6 @@ struct BrowserSheetView: View {
                         }
                     }
                 }
-                .animation(.easeInOut(duration: 0.3), value: isAgentBusy)
 
                 // Download progress banner — visible in both normal and
                 // fullscreen modes so an in-flight download is never silent.
@@ -115,44 +102,45 @@ struct BrowserSheetView: View {
                     HStack(spacing: 0) {
                         Button { pool.touchActivity(); manager?.goBack() } label: {
                             Image(systemName: "chevron.left")
+                                .accessibilityLabel(Text(AppLocalized("Back")))
                                 .frame(maxWidth: .infinity)
                         }
-                        .disabled(nmEffectiveBusy || !(manager?.canGoBack ?? false)) // nanoMuse:
+                        .disabled(!(manager?.canGoBack ?? false))
 
                         Button { pool.touchActivity(); manager?.goForward() } label: {
                             Image(systemName: "chevron.right")
+                                .accessibilityLabel(Text(AppLocalized("Forward")))
                                 .frame(maxWidth: .infinity)
                         }
-                        .disabled(nmEffectiveBusy || !(manager?.canGoForward ?? false)) // nanoMuse:
+                        .disabled(!(manager?.canGoForward ?? false))
 
                         if manager?.isLoading ?? false {
                             Button { pool.touchActivity(); manager?.stopLoading() } label: {
                                 Image(systemName: "xmark")
+                                    .accessibilityLabel(Text(AppLocalized("Stop")))
                                     .frame(maxWidth: .infinity)
                             }
-                            .disabled(nmEffectiveBusy) // nanoMuse:
                             .transition(.identity)
                         } else {
                             Button { pool.touchActivity(); manager?.reload() } label: {
                                 Image(systemName: "arrow.clockwise")
+                                    .accessibilityLabel(Text(AppLocalized("Reload")))
                                     .frame(maxWidth: .infinity)
                             }
                             .transition(.identity)
-                            .disabled(nmEffectiveBusy) // nanoMuse:
                         }
 
                         Button {
                             withAnimation(.easeInOut(duration: 0.25)) { isFullscreen = true }
                         } label: {
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .accessibilityLabel(Text(AppLocalized("Full screen")))
                                 .frame(maxWidth: .infinity)
                         }
-                        .disabled(nmEffectiveBusy) // nanoMuse:
                     }
                     .font(.system(size: 18))
                     .padding(.vertical, 10)
                     .background(Color(UIColor.secondarySystemBackground))
-                    .allowsHitTesting(!nmEffectiveBusy) // nanoMuse:
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -173,18 +161,27 @@ struct BrowserSheetView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     HStack(spacing: 12) {
                         Button {
-                            _ = pool.newTab()
+                            pool.newTab()
                         } label: {
                             Image(systemName: "plus")
+                                .accessibilityLabel(Text(AppLocalized("New tab")))
                         }
-                        .disabled(nmEffectiveBusy || pool.tabs.count >= BrowserTabPool.maxTabs)
+                        .disabled(pool.tabs.count >= BrowserTabPool.maxTabs)
 
                         Button {
                             showHistory = true
                         } label: {
                             Image(systemName: "clock.arrow.circlepath")
+                                .accessibilityLabel(Text(AppLocalized("History")))
                         }
-                        .disabled(nmEffectiveBusy)
+
+                        // nanoMuse: what the browser keeps and how it calls itself, where the browser is
+                        NavigationLink {
+                            BrowserManagementView(pool: pool)
+                        } label: {
+                            Image(systemName: "gearshape")
+                                .accessibilityLabel(Text(AppLocalized("Browser Settings")))
+                        }
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -194,6 +191,7 @@ struct BrowserSheetView: View {
                     Spacer()
                     Button { addressFocused = false } label: {
                         Image(systemName: "keyboard.chevron.compact.down")
+                            .accessibilityLabel(Text(AppLocalized("Hide keyboard")))
                     }
                 }
             }
@@ -214,17 +212,7 @@ struct BrowserSheetView: View {
                 addressText = manager?.currentURL ?? ""
             }
             .onDisappear {
-                // The sheet stretched each tab's offscreen WKWebView to the
-                // sheet width (~620pt), reflowing the page's CSS viewport away
-                // from the configured size. Restore every tab's frame + force
-                // a reflow so subsequent agent screenshots capture the page at
-                // its intended viewport (e.g. 390) instead of a 620-wide
-                // layout squeezed into a 390 rect.
-                // (T-ios-browser-sheet-viewport-pollution)
-                for tab in pool.tabs {
-                    tab.manager.restoreViewportFrame()
-                }
-                if nmHandOver.pending != nil { nmHandOver.finish() } // nanoMuse: closing the sheet hands the browser back
+                pool.sheetClosed()
             }
             .onChange(of: manager?.currentURL) { newURL in
                 if !addressFocused {
@@ -274,16 +262,15 @@ struct BrowserSheetView: View {
                     .lineLimit(1)
                     .frame(maxWidth: 120)
 
-                if !isAgentBusy {
-                    Button {
-                        _ = pool.closeTab(id: tab.id)
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
+                Button {
+                    pool.closeTab(id: tab.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .accessibilityLabel(Text(AppLocalized("Close tab")))
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
                 }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
@@ -331,60 +318,6 @@ private struct BrowserAddressBarIcon: View {
             }
         }
         .frame(width: 24, height: 24)
-    }
-}
-
-// MARK: - Agent Browsing Overlay
-
-/// Breathing-light overlay shown when the agent is controlling the browser.
-/// Blocks all user interaction on the webview while providing a visual cue.
-private struct AgentBrowsingOverlay: View {
-    var onTakeover: (() -> Void)?
-    @State private var breathing = false
-
-    var body: some View {
-        ZStack {
-            // Semi-transparent backdrop that blocks touches
-            Color.black.opacity(0.35)
-
-            // Centered indicator with breathing glow
-            HStack(spacing: 12) {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 8, height: 8)
-                    .opacity(breathing ? 1.0 : 0.3)
-                    .shadow(color: Color.accentColor.opacity(breathing ? 0.8 : 0), radius: breathing ? 8 : 0)
-
-                Text(String(format: AppLocalized("%@ is using the browser"), NanoMuseSpeaker.agent)) // nanoMuse: in the app's language
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.9))
-
-                if let onTakeover {
-                    Divider()
-                        .frame(height: 14)
-                        .overlay(Color.white.opacity(0.3))
-
-                    Button("Takeover") {
-                        onTakeover()
-                    }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-            .background(
-                Capsule()
-                    .fill(Color.black.opacity(0.7))
-            )
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle()) // capture all touches
-        .onAppear {
-            withAnimation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true)) {
-                breathing = true
-            }
-        }
     }
 }
 

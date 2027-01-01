@@ -66,6 +66,16 @@ final class NanoMuseServerRoomsTests: XCTestCase {
     }
 
     @MainActor
+    func testStopNamesTheRunOfItsRowAndSaysWhenThatIsOver() throws {
+        let stop = try task(#"{"id":"run:main","kind":"chat","state":"running","thread":"main","at":"2027-01-01T08:00:00.123+00:00"}"#).change(.stop)
+        XCTAssertEqual(stop as? [String: String], ["op": "task_stop", "thread": "main", "at": "2027-01-01T08:00:00.123+00:00"])
+        let over = NanoMuseCloudError(code: "gone", message: "", status: 410, refusal: .init(reason: "over"))
+        XCTAssertEqual(NanoMuseServerRooms.words(over), AppLocalized("This task is already over."))
+        let answered = NanoMuseCloudError(code: "gone", message: "", status: 410, refusal: .init(reason: "answered"))
+        XCTAssertEqual(NanoMuseServerRooms.words(answered), AppLocalized("This has been answered already, perhaps on another device."))
+    }
+
+    @MainActor
     func testAnEventIsNamedInTheAppsLanguage() throws {
         XCTAssertEqual(NanoMuseNowView.name(try task(#"{"id":"e","kind":"event","title":"New mail: Rent: March"}"#)), AppLocalized("New mail") + ": Rent: March")
         XCTAssertEqual(NanoMuseNowView.name(try task(#"{"id":"c","kind":"chat","title":"New mail: x"}"#)), "New mail: x", "your own words stay")

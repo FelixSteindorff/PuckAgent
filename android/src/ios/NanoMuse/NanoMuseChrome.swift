@@ -269,7 +269,6 @@ struct NanoMuseLiveHeader<Leading: View, Trailing: View>: View {
 
     @ObservedObject private var tracker = SessionActivityTracker.shared
     @ObservedObject private var permissions = OffloadPermissionManager.shared
-    @ObservedObject private var gate = ConfigConfirmationGate.shared
     @ObservedObject private var studio = NanoMuseAvatarStudioModel.shared
     @ObservedObject private var avatarFlow = NanoMuseAvatarFlow.shared
     @ObservedObject private var appearance = NanoMuseAppearance.shared
@@ -285,7 +284,7 @@ struct NanoMuseLiveHeader<Leading: View, Trailing: View>: View {
         let activeHere = vm.isProcessing
         let showStudio = activeHere || avatarFlow.isBound(to: vm.nmSessionKey)
         return NanoMuseStatus.line(
-            waiting: activeHere && gate.pending != nil,
+            waiting: false,
             needsApproval: activeHere && permissions.pendingRequest != nil,
             processing: activeHere,
             toolName: info?.toolName ?? "",
@@ -299,7 +298,7 @@ struct NanoMuseLiveHeader<Leading: View, Trailing: View>: View {
         let activeHere = vm.isProcessing
         let studioHere = activeHere || avatarFlow.isBound(to: vm.nmSessionKey)
         return moods.mood(
-            waiting: activeHere && (permissions.pendingRequest != nil || gate.pending != nil),
+            waiting: activeHere && permissions.pendingRequest != nil,
             working: activeHere || (studioHere && studio.isBusy)
         )
     }

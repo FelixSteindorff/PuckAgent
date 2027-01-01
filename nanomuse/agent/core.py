@@ -17,6 +17,7 @@ from nanomuse.agent import notes
 from nanomuse.agent.calling import Calling
 from nanomuse.agent.context import SHORT, fit_context, fits, newest, requests, shorten, windows
 from nanomuse.agent.journal import Journal, read_steps
+from nanomuse.agent.quote import MESSAGE, POST, Quote
 from nanomuse.calendar import CalendarFeeds
 from nanomuse.config import Settings
 from nanomuse.contacts import ContactBook
@@ -77,6 +78,13 @@ LAPSED = (
 )
 
 
+def _own_words(text: str, about: Quote | None) -> str:
+    """What of a message the person wrote. An app that put a post into it sent words for them."""
+    if about is None:
+        return text
+    return about.own_words(text) or "(asked about a post from the Feed)"
+
+
 class Incoming:
     """A user message on its way to the agent: the text, what was attached to it, the
     language of the client's screens (a BCP-47 tag, "" when the client did not say), and,
@@ -89,9 +97,11 @@ class Incoming:
     they can be misheard (nanomuse/server/voice.py). ``call``: said on a call, which has its own
     way of speaking to the model. ``relayed``: Puck's words and not the person's, though the run is
     theirs. ``beside`` is the chat whose call this work goes on beside. ``once``: a model on the
-    internet may answer this one, though one at home was asked (``ModelRoles.once``)."""
+    internet may answer this one, though one at home was asked (``ModelRoles.once``). ``about``:
+    the message or the post it answers."""
 
     __slots__ = (
+        "about",
         "beside",
         "call",
         "delivery",
@@ -123,6 +133,7 @@ class Incoming:
         call: Calling | None = None,
         relayed: bool = False,
         beside: str = "",
+        about: Quote | None = None,
     ):
         self.text = text
         self.files = files or []
@@ -138,6 +149,7 @@ class Incoming:
         self.relayed = relayed
         self.beside = beside
         self.once = False
+        self.about = about
 
 
 class MuseAgent:
@@ -202,7 +214,7 @@ class MuseAgent:
         # conversation's phase, nanomuse/server/firstrun.py); None or "" adds nothing.
         self.prompt_addendum: Callable[[], str] | None = None
         # messages folded into the run whose note is still to be written
-        self._came_in: list[tuple[Message, str, Calling | None]] = []
+        self._came_in: list[tuple[Message, str, Calling | None, Quote | None]] = []
         # the call the run under way belongs to
         self.calling: Calling | None = None
 
@@ -235,7 +247,7 @@ class MuseAgent:
             if incoming.language:
                 self.ui_language = incoming.language
             text = self._expand_skill(incoming.text)
-            asked = self._last_reply()
+            asked = self._asked(incoming.about)
             on_call = incoming.call is not None
             message = self.user_message(
                 text, incoming.files, incoming.mid, incoming.spoken and not on_call
@@ -245,18 +257,31 @@ class MuseAgent:
                 if self.stays_from() is not None:
                     message.meta["stays_here"] = True  # typed there, though that run hears it
             self.messages.append(message)
-            self._came_in.append((message, text, incoming.call))
+            self._came_in.append((message, text, incoming.call, incoming.about))
             self.audit.record("user_message", content=text, interjected=True)
             if incoming.run == "person" and not incoming.relayed:
-                self.sentinel.heard(incoming.text, asked, spoken=incoming.spoken)
+                said = _own_words(incoming.text, incoming.about)
+                self.sentinel.heard(said, asked, spoken=incoming.spoken)
+            self._look_at_post(incoming.about)
             count += 1
         return count
+
+    def _asked(self, about: Quote | None) -> str:
+        """The words of the agent's that a message answers: its last ones, unless the person says
+        which others they mean. A yes to an older message is none to the newest question."""
+        if about is None or about.mixed:
+            return self._last_reply()
+        return about.text if about.kind == MESSAGE and about.by == "puck" else ""
+
+    def _look_at_post(self, about: Quote | None) -> None:
+        if about is not None and about.kind == POST:
+            self.sentinel.shown_post(f"{about.title}\n{about.text}", private=about.private)
 
     def _last_reply(self) -> str:
         """The agent's last words to the person."""
         for message in reversed(self.messages):
             if message.role == Role.TOOL and message.name == "terminate":
-                return message.content or ""
+                return message.meta.get("reply") or message.content or ""
             if message.role == Role.ASSISTANT and (message.content or "").strip():
                 return message.content or ""
         return ""
@@ -453,7 +478,9 @@ class MuseAgent:
             return self.memory.relevant(user_input, limit=self.settings.memory.max_inject)
 
     # ------------------------------------------------------------------ notes with the messages
-    async def _take_note(self, message: Message, text: str, call: Calling | None) -> None:
+    async def _take_note(
+        self, message: Message, text: str, call: Calling | None, about: Quote | None = None
+    ) -> None:
         """What the model should know with this message and does not yet (agent/notes.py)."""
         head: dict[str, Any] = {
             "at": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M (%A, UTC%z)")
@@ -462,6 +489,8 @@ class MuseAgent:
             head["language"] = prompts.detect_language(text)
         if call is not None:
             head["call"] = ["This was said on the call.", *call.news()]
+        if about is not None:
+            head[notes.REPLY] = about.note()
         interests = None
         if self.memory is not None and self.settings.memory.enabled:
             interests = Interests(self.memory).levels()
@@ -658,6 +687,21 @@ class MuseAgent:
             return tool
         return None if tool.on_call == ("never" if self.calling else "only") else tool
 
+    @staticmethod
+    def _final_text(
+        run: str, response: LLMResponse, call: ToolCall, tool: BaseTool | None, result: ToolResult
+    ) -> str:
+        """What a turn that ends with this call says. To a person it is the text beside
+        ``terminate``, as in the chat, and the summary only when there is none. A run nobody
+        waits for is told that the summary is its message, so there it comes first."""
+        beside = (response.content or "").strip()
+        if not (isinstance(tool, Terminate) and result.ok and beside):
+            return result.output
+        given = call.arguments.get("summary")
+        if run != "person" and isinstance(given, str) and given.strip():
+            return result.output
+        return response.content or ""
+
     def cut_reply(self, reply: Message, heard: str) -> None:
         """The person interrupted ``reply`` and heard only ``heard`` of it: that is what was said.
         What the turn did, its tool calls and their results, stays as it is."""
@@ -673,6 +717,7 @@ class MuseAgent:
         for message in self.messages:
             if message.role == Role.TOOL and message.tool_call_id in ids:
                 message.content = heard or "(interrupted before it was heard)"
+                message.meta.pop("reply", None)
             for call in message.tool_calls or []:
                 if call.id in ids:
                     said = {**call.arguments, "summary": heard}
@@ -721,6 +766,7 @@ class MuseAgent:
         spoken: bool = False,
         call: Calling | None = None,
         relayed: bool = False,
+        about: Quote | None = None,
     ) -> str:
         if self.state == AgentState.RUNNING:
             raise RuntimeError("agent is already running")
@@ -745,6 +791,7 @@ class MuseAgent:
                     spoken=spoken,
                     call=call,
                     relayed=relayed,
+                    about=about,
                 )
         except (task_budget.BudgetExceeded, TimeoutError) as exc:
             if isinstance(exc, TimeoutError) and not deadline.expired():
@@ -934,6 +981,7 @@ class MuseAgent:
         spoken: bool = False,
         call: Calling | None = None,
         relayed: bool = False,
+        about: Quote | None = None,
     ) -> str:
         """One task: a user message (or a background prompt) worked to completion.
 
@@ -943,8 +991,8 @@ class MuseAgent:
         it is remembered for the conversation and names the reply language ahead of the
         script of the message. ``run`` is what set the turn going (``person`` by default;
         ``schedule``, ``feed``, ``goal``, ``hub`` for the runs nobody typed), told to the
-        relay with every call of the turn. ``task`` carries on an earlier task. ``call`` and
-        ``relayed``: see :class:`Incoming`.
+        relay with every call of the turn. ``task`` carries on an earlier task. ``call``,
+        ``relayed`` and ``about``: see :class:`Incoming`.
         """
         if self.state == AgentState.RUNNING:
             raise RuntimeError("agent is already running")
@@ -961,8 +1009,8 @@ class MuseAgent:
                 self.ui_language = language
             self._run_kind = run
             self.calling = call
-            typed = user_input
-            asked = self._last_reply()
+            typed = _own_words(user_input, about)
+            asked = self._asked(about)
             user_input = self._expand_skill(user_input)
             request = self.user_message(user_input, files, mid, spoken and call is None)
             request.meta["turn_start"] = True
@@ -971,7 +1019,7 @@ class MuseAgent:
             self.messages.append(request)
             attached = {"files": [a.path for a in files]} if files else {}
             self.audit.record("user_message", content=user_input, **attached)
-            await self._take_note(request, user_input, call)
+            await self._take_note(request, user_input, call, about)
             system_prompt = self._system_prompt()
             tool_params = call.tools if call is not None else self.tools.to_params(run)
             step = 0
@@ -988,6 +1036,7 @@ class MuseAgent:
                 spoken=spoken,
                 aside=call is not None,
             )
+            self._look_at_post(about)
             session_token = llm_session.enter(self.session_id)
             turn_token = llm_session.begin_turn(run, self.turns, call is not None)
             while step < self.settings.agent.max_steps:
@@ -1111,21 +1160,15 @@ class MuseAgent:
                         tool_message.meta["outcome_unknown"] = True
                     if tool is not None and tool.only_when_asked and not result.blocked:
                         tool_message.meta["stays_here"] = True
+                    final_text = self._final_text(run, response, tool_call, tool, result)
+                    if result.stop and final_text != result.output:
+                        tool_message.meta["reply"] = final_text  # what the person got to read
                     self.messages.append(tool_message)
                     self._save_step()
                     if result.images:
                         pictures.extend(result.images)
                     if result.stop:
-                        final = result.output
-                        given = tool_call.arguments.get("summary")
-                        if (
-                            isinstance(tool, Terminate)
-                            and result.ok
-                            and not (isinstance(given, str) and given.strip())
-                            and (response.content or "").strip()
-                        ):
-                            # the model wrote its answer beside the call and left the summary out
-                            final = response.content
+                        final = final_text
                         self.last_stop_reason = (
                             "terminate_failure"
                             if tool_call.name == "terminate"

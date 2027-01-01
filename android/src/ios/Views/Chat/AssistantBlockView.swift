@@ -7,15 +7,12 @@ struct AssistantBlockView: View {
     @ObservedObject var block: AssistantBlock
     @ObservedObject var message: ChatMessage
     let isActiveMessage: Bool
-    var commandStartTime: Date?
     var onStop: (() -> Void)?
-    var onTapBlank: ((CGPoint) -> Void)?
     var onCopyScreenshot: (() -> Void)?
     /// [T-selection-menu-minis-tts] Selection-menu read-aloud hooks, plumbed
     /// down to SelectableMarkdownView (nil for non-text or streaming contexts).
     var onReadAloud: (() -> Void)?
     var onSpeakText: ((String) -> Void)?
-    var browserPool: BrowserTabPool?
     var toolSnapshots: [ToolSnapshotItem] = []
     @Binding var highlightedBlockId: UUID?
     @Binding var detailBlock: AssistantBlock?
@@ -58,31 +55,31 @@ struct AssistantBlockView: View {
             .padding(.vertical, 2)
         case .shellTool:
             ToolCapsuleView(block: block, icon: "terminal", accentColor: .green,
-                            commandStartTime: commandStartTime, onStop: onStop, browserPool: browserPool,
+                            onStop: onStop,
                             toolSnapshots: toolSnapshots, detailBlock: $detailBlock)
         case .fileReadTool:
             ToolCapsuleView(block: block, icon: "doc.text", accentColor: .cyan,
-                            commandStartTime: commandStartTime, onStop: onStop,
+                            onStop: onStop,
                             toolSnapshots: toolSnapshots, detailBlock: $detailBlock)
         case .fileWriteTool:
             ToolCapsuleView(block: block, icon: "doc.text.fill", accentColor: .blue,
-                            commandStartTime: commandStartTime, onStop: onStop,
+                            onStop: onStop,
                             toolSnapshots: toolSnapshots, detailBlock: $detailBlock)
         case .fileEditTool:
             ToolCapsuleView(block: block, icon: "square.and.pencil", accentColor: .orange,
-                            commandStartTime: commandStartTime, onStop: onStop,
+                            onStop: onStop,
                             toolSnapshots: toolSnapshots, detailBlock: $detailBlock)
         case .browserTool:
             ToolCapsuleView(block: block, icon: "globe", accentColor: .blue,
-                            commandStartTime: commandStartTime, onStop: onStop, browserPool: browserPool,
+                            onStop: onStop,
                             toolSnapshots: toolSnapshots, detailBlock: $detailBlock)
         case .readImageTool:
             ToolCapsuleView(block: block, icon: "photo", accentColor: .purple,
-                            commandStartTime: commandStartTime, onStop: onStop,
+                            onStop: onStop,
                             toolSnapshots: toolSnapshots, detailBlock: $detailBlock)
         case .memoryTool:
             ToolCapsuleView(block: block, icon: "brain.head.profile", accentColor: .pink,
-                            commandStartTime: commandStartTime, onStop: onStop,
+                            onStop: onStop,
                             toolSnapshots: toolSnapshots, detailBlock: $detailBlock)
         case .info:
             let allLines = block.content.components(separatedBy: "\n").filter { !$0.isEmpty }
@@ -137,7 +134,6 @@ struct AssistantBlockView: View {
             cachedAttributedString: block.cachedAttributedString,
             messageId: message.id,
             blockId: block.id,
-            onTapBlank: onTapBlank,
             onCopyScreenshot: onCopyScreenshot,
             onReadAloud: onReadAloud,
             onSpeakText: onSpeakText
@@ -214,9 +210,7 @@ struct ToolCapsuleView: View {
     @ObservedObject var block: AssistantBlock
     let icon: String
     let accentColor: Color
-    var commandStartTime: Date?
     var onStop: (() -> Void)?
-    var browserPool: BrowserTabPool?
     var toolSnapshots: [ToolSnapshotItem] = []
     @Binding var detailBlock: AssistantBlock?
     @State private var dotsActive = false
@@ -231,7 +225,7 @@ struct ToolCapsuleView: View {
 
     /// Show the yellow ⓘ hint only when this tool was flagged as background-
     /// suspended AND enhanced background isn't already effective (nothing to
-    /// suggest if it's on). Mirrors the BackgroundInterruptionTracker gate.
+    /// suggest if it's on).
     private var showBgSuspendedHint: Bool {
         block.wasBackgroundSuspended && !keepAlive.enhancedBackgroundEffective
     }
@@ -525,11 +519,9 @@ struct ToolCapsuleView: View {
             Button(AppLocalized("Go Enable")) {
                 // Deep-link to Settings → Permissions → Background, nudging the
                 // recommended rows ON — they highlight only while still OFF
-                // (= minis://settings/background?focus=…:true,…:true). Location
-                // Tracking is included so the background heartbeat that keeps the
-                // task Live Activity refreshing in real time gets enabled too.
+                // (= minis://settings/background?focus=…:true,…:true).
                 DeepLinkCoordinator.shared.setFocus(
-                    rawQueryValue: "enhancedBackgroundExecution:true,backgroundSpeakEnabled:true,locationTrackingEnabled:true")
+                    rawQueryValue: "enhancedBackgroundExecution:true,backgroundSpeakEnabled:true") // nanoMuse: no location any more
                 DeepLinkCoordinator.shared.pendingSettingsTarget = .background
             }
             Button(AppLocalized("Maybe Later"), role: .cancel) {}
@@ -963,13 +955,7 @@ struct ThinkingBlockView: View {
             // One-shot per-block auto-expand. Runs when this cell first hosts
             // a given thinking block (block.id is stable across content
             // updates) and only flips state if the user hasn't taken control.
-            // [T-thinking-auto-expand-toggle] Gated on the Appearance setting
-            // (default ON = historical behavior). When the user turned it off,
-            // new streaming thinking blocks stay collapsed; a manual tap still
-            // expands them (and sets thinkingUserToggled, so nothing here
-            // fights the user either way).
-            let autoExpand = (UserDefaults.standard.object(forKey: "chat.autoExpandThinking") as? Bool) ?? true
-            if autoExpand, isStreaming, !block.thinkingUserToggled, !block.isThinkingExpanded {
+            if isStreaming, !block.thinkingUserToggled, !block.isThinkingExpanded {
                 block.isThinkingExpanded = true
             }
         }
@@ -1036,11 +1022,6 @@ struct TypingIndicator: View {
     }()
 
     var body: some View {
-        // The thinking-level badge that used to trail this indicator was
-        // removed — the nav-bar title (AIChatView.thinkingLevelBadge) is now
-        // the single place that shows and changes the thinking level, so a
-        // duplicate here was redundant. ThinkingLevelSheetView is unchanged;
-        // it's still presented from the nav-bar badge.
         HStack(spacing: 0) {
             Text("\(soulName) is on it") // nanoMuse: what it is doing, not that it is "thinking" (the phone/web/desktop say the same)
             ForEach(0..<3, id: \.self) { i in
@@ -1063,50 +1044,6 @@ struct TypingIndicator: View {
                         .delay(Double(i) * 0.15)
                 ) {
                     dotOffsets[i] = true
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Thinking Level Sheet
-
-struct ThinkingLevelSheetView: View {
-    let currentLevel: ThinkingLevel
-    let availableLevels: [ThinkingLevel]
-    let onSelect: (ThinkingLevel) -> Void
-
-    var body: some View {
-        NavigationStack {
-            List {
-                thinkingRow(level: .off, isSelected: !currentLevel.isEnabled)
-                Section {
-                    ForEach(availableLevels, id: \.self) { level in
-                        thinkingRow(level: level, isSelected: currentLevel == level)
-                    }
-                }
-            }
-            .navigationTitle(AppLocalized("Thinking Intensity"))
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-
-    private func thinkingRow(level: ThinkingLevel, isSelected: Bool) -> some View {
-        Button {
-            onSelect(level)
-        } label: {
-            HStack {
-                Image("ThinkingIcon")
-                    .resizable()
-                    .frame(width: 16, height: 16)
-                    .opacity(level == .off ? 0.4 : 1.0)
-                Text(level.displayName)
-                    .foregroundStyle(.primary)
-                Spacer()
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(.blue)
-                        .fontWeight(.semibold)
                 }
             }
         }

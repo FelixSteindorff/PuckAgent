@@ -9,7 +9,7 @@ import pytest
 
 from nanomuse.cloud import CloudError
 from nanomuse.hub.docs_sync import DocsSyncEngine
-from nanomuse.persona_docs import PersonaDocStore, doc_sha256
+from nanomuse.persona_docs import PersonaDocStore, doc_sha256, merge_memory_markdown
 
 
 class _FakeCloud:
@@ -143,3 +143,10 @@ async def test_doc_upload_does_not_hide_a_delayed_frame_for_another_document(
     assert store.read("soul").strip() == "Short replies."
     engine.on_frame({"device": "phone", "rev": 1})
     assert notices == [True]
+
+
+def test_a_number_at_the_start_of_a_line_is_no_bullet() -> None:
+    here = "-5 degrees in the cellar\n1.5 litres a day\n- Two cats\n"
+    there = "# Memory\n- 5 degrees in the cellar\n- 5 litres a day\n* two  cats\n"
+    merged = merge_memory_markdown(here, there)
+    assert merged == there + "- -5 degrees in the cellar\n- 1.5 litres a day\n"

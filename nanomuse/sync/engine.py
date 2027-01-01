@@ -64,6 +64,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from nanomuse import replies
+from nanomuse.agent import notes
 from nanomuse.cloud import CloudError
 from nanomuse.links import canonical, known_pictures
 from nanomuse.logger import logger
@@ -1173,6 +1175,8 @@ class ConversationSync:
                 wire["attachments"] = attachments
             if ev.get("stays_here"):
                 wire["stays_here"] = True
+            if ev.get("reply_to"):
+                wire["reply_to"] = dict(ev["reply_to"])  # and so does it with this
             if ev.get("pictures"):
                 wire["pictures"] = list(ev["pictures"])  # an older relay drops them
             out.append((ev, wire))
@@ -1587,6 +1591,8 @@ class ConversationSync:
         if device:
             event["via_device"] = device
             event["via_device_name"] = str(row.get("device_name") or "")
+        if role == "user" and (about := replies.kept(row.get("reply_to"))):
+            event["reply_to"] = about
         if role == "assistant":
             event["final"] = True
             if seen := self.pictures_of(row, text, thread.id):
@@ -1691,6 +1697,9 @@ class ConversationSync:
                     else Message.assistant(ev["text"])
                 )
                 msg.meta["mid"] = mid
+                if about := ev.get("reply_to"):
+                    quote = replies.look_up(self.svc, thread, about)
+                    msg.meta[notes.KEY] = {notes.REPLY: quote.note()}
                 if ev.get("stays_here"):
                     msg.meta["stays_here"] = True
                 thread.agent.messages.append(msg)

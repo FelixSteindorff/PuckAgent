@@ -9,7 +9,7 @@ import XCTest
 /// notion of a destination, so `AIChatView.injectPendingShareIfNeeded` let
 /// whichever chat happened to be mounted consume it.
 ///
-/// The routing decision itself lives in ContentView (foreground session if one
+/// The routing decision itself lives in NanoMuseHomeView (foreground session if one
 /// is on screen, otherwise a new session). What is pinned here is the part that
 /// makes the decision binding: once a destination is stamped, ONLY that
 /// destination may take the share.

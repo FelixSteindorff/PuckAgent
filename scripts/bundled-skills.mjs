@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url'
 const root = new URL('../', import.meta.url)
 const source = readFileSync(new URL('nanomuse/skills/builtin/skill-creator/SKILL.md', root))
 const targets = [
-  'harness/dsh-nanomuse/assets/skill-creator.md',
   'android/src/android/app/src/main/assets/nanomuse/skill-creator.md',
 ]
 for (const target of targets) {

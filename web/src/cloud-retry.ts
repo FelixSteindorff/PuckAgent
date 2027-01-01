@@ -1,4 +1,4 @@
-import type { TimelineEvent } from "./types";
+import type { ReplyTo, TimelineEvent } from "./types";
 
 /**
  * *Use nanoMuse Cloud this time* under a failed turn (the own-key models contract, section 4).
@@ -13,21 +13,27 @@ export interface CloudRetryContext {
   deviceChat: boolean;
 }
 
-export function cloudRetryTarget(events: readonly TimelineEvent[], index: number, ctx: CloudRetryContext): { text: string; files: string[] } | undefined {
+export function cloudRetryTarget(events: readonly TimelineEvent[], index: number, ctx: CloudRetryContext): Asked | undefined {
   if (!ctx.signedIn || ctx.chatOnCloud || ctx.deviceChat) return undefined;
   const ev = events[index];
   if (ev?.type !== "notice" || ev.level !== "error" || !ev.code || ev.code === "allowance" || ev.code === "home_only" || ev.model_used) return undefined;
   return askedAbove(events, index);
 }
 
+export interface Asked {
+  text: string;
+  files: string[];
+  about?: ReplyTo;
+}
+
 /** The last user message above an event, to be sent again as it was. */
-export function askedAbove(events: readonly TimelineEvent[], index: number): { text: string; files: string[] } | undefined {
+export function askedAbove(events: readonly TimelineEvent[], index: number): Asked | undefined {
   for (let j = index - 1; j >= 0; j--) {
     const u = events[j];
     if (u?.type === "user") {
       // of a voice message its words go again, not the recording
       const files = (u.files ?? []).filter((f) => !f.voice).map((f) => f.path);
-      return u.text || files.length > 0 ? { text: u.text, files } : undefined;
+      return u.text || files.length > 0 ? { text: u.text, files, ...(u.reply_to ? { about: u.reply_to } : {}) } : undefined;
     }
   }
   return undefined;

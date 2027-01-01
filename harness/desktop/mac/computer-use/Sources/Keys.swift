@@ -1,6 +1,6 @@
 // The runtime's key names → virtual key codes of the US layout (Carbon's kVK_* values), and
-// the modifiers as CGEvent flags. The same names the Electron operator accepts
-// (src/operator.ts `hotkeys`): `ctrl` is ⌘ on a Mac, where the model's ctrl+c means copy;
+// the modifiers as CGEvent flags. The names of the operator's vocabulary
+// (nanomuse/computer/operator.py): `ctrl` is ⌘ on a Mac, where the model's ctrl+c means copy;
 // `control` is the Control key itself.
 
 import CoreGraphics

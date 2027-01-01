@@ -674,6 +674,24 @@ def fake_cursor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return script
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a shell script")
+def test_a_letter_cut_in_two_by_the_pipe_arrives_whole(
+    coding_home: Path, fake_cursor: Path
+) -> None:
+    fake_cursor.write_text(
+        "#!/bin/sh\n"
+        """printf '{"type":"result","subtype":"success","session_id":"S","result":"Gr\\303'\n"""
+        "sleep 0.3\n"
+        """printf '\\274\\303\\237e"}\\n'\n"""
+    )
+
+    async def on_event(ev: dict[str, Any]) -> None:
+        pass
+
+    run = asyncio.run(start_run("cursor", "hello", on_event=on_event, timeout_s=20))
+    assert (run.status, run.output) == ("done", "Grüße")
+
+
 def test_start_run_streams_and_falls_back_to_a_new_chat(
     coding_home: Path, fake_cursor: Path, tmp_path: Path
 ) -> None:

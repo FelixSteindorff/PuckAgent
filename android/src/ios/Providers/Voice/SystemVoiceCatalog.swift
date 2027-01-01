@@ -144,18 +144,6 @@ enum SystemVoiceCatalog {
         return "\(voice.name) (\(inner))\(qualityStars(voice.quality))"
     }
 
-    /// Dynamic TTS models — one per filtered/sorted voice. Regenerated each call.
-    static func ttsModels() -> [LLMModel] {
-        filteredAndSortedVoices().map { voice in
-            LLMModel(
-                id: voice.identifier,
-                displayName: displayName(for: voice),
-                provider: SystemVoiceProvider.builtinProviderId,
-                modalityOverride: [.audioOutput]
-            )
-        }
-    }
-
     // MARK: - Synthesize a ModelEntry from a System composite id
     //
     // The single source of truth that turns a System engine id

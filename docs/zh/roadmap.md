@@ -16,8 +16,8 @@ Meta 的 Muse 提供了这类智能体的一种产品形态。以下列出 nanoM
 
 智能体使用 `SOUL.md`、`USER.md`、`MEMORY.md`、`HEARTBEAT.md` 和 `remember` 工具保存信息。已有定期整理和嵌入检索，即将文本转成向量后按含义查找记忆。后续需要让智能体在合适时机主动想起相关事实、让用户看见遗忘记录，以及让多台设备共用同一份记忆。
 
-- 模块：`nanomuse/memory/` 中的 `store.py`、`consolidate.py`、`embeddings.py`，手机的 `io.github.nanomuse.sysfiles`，以及桌面资料面板中的「记忆」。
-- 相关文档：[desktop-muse.md](desktop-muse.md) 的记忆页、[android.md](android.md)。
+- 模块：`nanomuse/memory/` 中的 `store.py`、`consolidate.py`、`embeddings.py`，手机的 `io.github.nanomuse.sysfiles`，以及网页版的「记忆」。
+- 相关文档：[android.md](android.md)。
 - 首项任务已完成：`tests/test_memory_recall.py` 已验证在一次对话中记住的事实，能够在下一次对话首轮主动提及。实现使用 `MEMORY_OPENING_NOTE`，以及 `MemoryStore.relevant` / `relevant_async` 为最新记忆预留的位置。下一步是显示遗忘记录，并同步多设备的记忆库。
 
 ### 主动处理任务 {#proactivity}
@@ -32,17 +32,17 @@ Meta 的 Muse 提供了这类智能体的一种产品形态。以下列出 nanoM
 
 聊天承担主要交互，但目前仍有普通聊天客户端的局限。形象反馈和状态行的表现尚未在各客户端统一。自 0.1.22 移除通话后，语音只支持输入，是否朗读回复仍待决定，参见 [calls.md](../calls.md)。
 
-屏幕操作的展示区域称为「舞台」。桌面由 `harness/dsh-nanomuse/src/client/Trajectory.tsx` 和外壳的 `glow.html` 实现，Android 由 `HandsStage.kt` 实现。它们能显示操作过程，桌面还能在每一步之前显示智能体的说明，但各客户端的过程展示仍需要更容易跟随。
+屏幕操作的展示区域称为「舞台」，Android 由 `HandsStage.kt` 实现。它能显示操作过程，但各客户端的过程展示仍需要更容易跟随。
 
-- 模块：`harness/dsh-nanomuse/src/client/` 下的 `AvatarChat.tsx`、`Trajectory.tsx`、`Capsule.tsx`，Android 的 `io.github.nanomuse.chat` 和 `hands`，iOS 的 `NanoMuseChatCards.swift` 和 `NanoMuseComposer.swift`。
-- 相关文档：[desktop-muse.md](desktop-muse.md)、[parity.md](parity.md) 中各客户端的待补齐项目。
+- 模块：`web/src/`，Android 的 `io.github.nanomuse.chat` 和 `hands`，iOS 的 `NanoMuseChatCards.swift` 和 `NanoMuseComposer.swift`。
+- 相关文档：[parity.md](parity.md) 中各客户端的待补齐项目。
 - 建议先做：从 `parity.md` 选择你能运行的客户端中尚未完成的一项，实现并验证它。
 
 ### 提高屏幕操作成功率 {#hands-that-succeed-more-often}
 
-Android 和桌面均已支持屏幕操作，桌面操作器移植自 UI-TARS-desktop。常见失败来自定位错误，即模型选错屏幕元素，以及出现意外弹窗后无法恢复。[屏幕操作回归测试](gui-regression.md) 已提供固定模拟任务，用于检查运行时改动，并按需比较真实模型。真实设备上的定位和恢复问题仍需收集失败轨迹。
+Android 和运行着运行时的电脑已支持屏幕操作，[桌面应用](desktop.md#open)还没有。常见失败来自定位错误，即模型选错屏幕元素，以及出现意外弹窗后无法恢复。[屏幕操作回归测试](gui-regression.md) 已提供固定模拟任务，用于检查运行时改动，并按需比较真实模型。真实设备上的定位和恢复问题仍需收集失败轨迹。
 
-- 模块：`nanomuse/computer/` 的 `operator.py`、`coords.py`、`screen.py`，`nanomuse/phone/` 的 `operator.py`、`trace.py`，`harness/desktop/src/operator.ts`，以及 Android 的 `io.github.nanomuse.hands`。
+- 模块：`nanomuse/computer/` 的 `operator.py`、`coords.py`、`screen.py`，`nanomuse/phone/` 的 `operator.py`、`trace.py`，以及 Android 的 `io.github.nanomuse.hands`。
 - 相关文档：[gui.md](gui.md) 中的操作器约定，以及 [troubleshooting.md](troubleshooting.md)。
 - 建议先做：用 `nanomuse/phone/trace.py` 记录一次失败任务，标明出错步骤，并附上轨迹提交 issue。积累十个此类案例后，可组成评测集。
 
@@ -58,7 +58,7 @@ Android 和桌面均已支持屏幕操作，桌面操作器移植自 UI-TARS-des
 
 App 提供英文和中文。Android 还沿用了上游的十五种其他语言，但这些语言中 nanoMuse 自己的文本（`nm_strings.xml`）得到的校对较少。README 目前有十种语言版本。
 
-- 模块：`android/src/android/app/src/main/res/values-*/nm_strings.xml`、`android/src/ios/Localizable.xcstrings`、`harness/dsh-nanomuse/src/client/locales.ts`，以及 `cloud/nanomuse_cloud/` 下的中继控制台。
+- 模块：`android/src/android/app/src/main/res/values-*/nm_strings.xml`、`android/src/ios/Localizable.xcstrings`、`web/src/i18n/`，以及 `cloud/nanomuse_cloud/` 下的中继控制台。
 - 相关文档：[CONTRIBUTING.md](../../CONTRIBUTING.md) 的 *Every string in every language* 一节，说明各语言文本的维护规则。
 - 建议先做：用你熟悉的语言打开 App，找出不自然或含义不清的文字，修改对应语言的文件。
 
@@ -82,7 +82,7 @@ App 提供英文和中文。Android 还沿用了上游的十五种其他语言�
 
 仓库分为两部分。`android/` 是通过 `git subtree` 引入并修改的 OpenMinis 1.13。`git subtree` 用于将外部项目作为子目录保留在本仓库中。nanoMuse 的 Android 代码位于 `io.github.nanomuse.*`，iOS 代码位于 `android/src/ios/NanoMuse/`。修改规则见 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
 
-`nanomuse/`、`harness/`、`cloud/` 和 `web/` 由项目自行维护，分别包含为桌面和网页提供屏幕操作的 Python 运行时、DeepSeek Harness 桌面插件、中继和网页控制台。[architecture.md](architecture.md) 介绍整体结构，[AGENTS.md](../../AGENTS.md) 提供简明规则和检查命令。
+`nanomuse/`、`harness/`、`cloud/` 和 `web/` 由项目自行维护，分别包含负责思考和屏幕操作的 Python 运行时、显示网页应用的桌面应用、中继和网页控制台。[architecture.md](architecture.md) 介绍整体结构，[AGENTS.md](../../AGENTS.md) 提供简明规则和检查命令。
 
 ## 历次发布 {#past-releases}
 

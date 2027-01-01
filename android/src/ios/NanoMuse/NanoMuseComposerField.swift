@@ -47,6 +47,8 @@ struct NanoMuseComposerField: View {
     var onTab: () -> Bool
     /// True when the text is past the field's growth cap and scrolls inside it.
     var onOverflow: (Bool) -> Void
+    /// The chat it writes in, for what its next message answers.
+    var chat = ""
 
     @FocusState private var focused: Bool
 
@@ -83,8 +85,7 @@ struct NanoMuseComposerField: View {
             .textFieldStyle(.plain)
             .submitLabel(UserDefaults.standard.integer(forKey: "returnKeyBehavior") == 1 ? .send : .return)
             .lineLimit(1...lineCap)
-            // empty, VoiceOver reads the placeholder; with a draft in it the field still has a name
-            .accessibilityLabel(Text(text.isEmpty ? "" : placeholder))
+            .modifier(PuckReplyField(chat: chat, name: placeholder, empty: text.isEmpty) { focused = true })
         if let fixedHeight {
             base.frame(height: fixedHeight, alignment: .top)
         } else {

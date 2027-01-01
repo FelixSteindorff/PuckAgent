@@ -14,7 +14,7 @@
 //      ↓ AppDelegate.windowScene(performActionFor:)
 //      ↓ QuickActionRouter.handle() → workflow.start(.openCamera)
 //    PendingDispatch (action chosen; new chat not yet opened)
-//      ↓ ContentView.handleNewChatRequest() calls openSession(newId)
+//      ↓ NanoMuseHomeView.handleNewChatRequest() calls openSession(newId)
 //      ↓ then workflow.attachTargetSession(newId)
 //    WaitingForChatMount (targetSessionId known; waiting for the
 //                         AIChatView whose vm.sessionId matches)
@@ -43,7 +43,7 @@ final class QuickActionWorkflow: ObservableObject {
 
     enum State: Equatable {
         case idle
-        /// Router accepted the shortcut. ContentView must dismiss
+        /// Router accepted the shortcut. NanoMuseHomeView must dismiss
         /// whatever session is currently on top (pop the nav stack
         /// / clear `selectedSessionId`) and then call `markHome()`.
         /// We don't proceed to creating a new session until the host
@@ -69,24 +69,6 @@ final class QuickActionWorkflow: ObservableObject {
     /// intent (an incoming share) arrives. [T-share-vs-shortcut-state]
     private(set) var lastTransitionAt = Date()
 
-    /// Reset to idle ONLY when the workflow has been sitting in a non-idle
-    /// state for longer than `seconds`. A fresh, genuinely in-flight
-    /// workflow (cold quick-action launch racing a persisted share record)
-    /// is left alone — its own checkpoints/timeouts still own it. Returns
-    /// whether a reset happened.
-    @discardableResult
-    func resetIfStale(olderThan seconds: TimeInterval, reason: String) -> Bool {
-        if case .idle = state { return false }
-        let age = Date().timeIntervalSince(lastTransitionAt)
-        guard age > seconds else {
-            logger.info("resetIfStale skipped — state=\(stateLabel) age=\(String(format: "%.1f", age))s ≤ \(seconds)s (live workflow)")
-            return false
-        }
-        logger.warning("resetIfStale firing — state=\(stateLabel) age=\(String(format: "%.1f", age))s reason=\(reason)")
-        reset(reason: reason)
-        return true
-    }
-
     private var retryCount = 0
     private let maxRetries = 2
     private let retryInterval: TimeInterval = 0.250
@@ -100,7 +82,7 @@ final class QuickActionWorkflow: ObservableObject {
     /// Step 1 — Router received a shortcut tap. Always enters
     /// `ensuringHome` first so the host has a chance to pop any
     /// existing chat off the navigation stack BEFORE we ask it to
-    /// open a new session. If we're already at home, ContentView's
+    /// open a new session. If we're already at home, NanoMuseHomeView's
     /// observer flips us to `pendingDispatch` on the same runloop.
     func start(_ action: ChatLaunchAction) {
         if case .idle = state {
@@ -113,8 +95,8 @@ final class QuickActionWorkflow: ObservableObject {
         scheduleEnsureHomeTimeout(action: action)
     }
 
-    /// Step 1b — ContentView confirmed (or is at) the home / session
-    /// list. Workflow advances to `pendingDispatch` and ContentView
+    /// Step 1b — NanoMuseHomeView confirmed (or is at) the home / session
+    /// list. Workflow advances to `pendingDispatch` and NanoMuseHomeView
     /// then opens the new session + calls `attachTargetSession`.
     func markHome() {
         guard case .ensuringHome(let action) = state else { return }
@@ -122,7 +104,7 @@ final class QuickActionWorkflow: ObservableObject {
         state = .pendingDispatch(action)
     }
 
-    /// Step 2 — ContentView has decided which session id will carry
+    /// Step 2 — NanoMuseHomeView has decided which session id will carry
     /// the action. Called from `handleNewChatRequest` right after
     /// `openSession(newId)`. Idempotent for the same id.
     func attachTargetSession(_ id: String) {
@@ -178,7 +160,7 @@ final class QuickActionWorkflow: ObservableObject {
 
     // MARK: - Timers
 
-    /// If ContentView never calls `markHome()` (e.g. the navigation
+    /// If NanoMuseHomeView never calls `markHome()` (e.g. the navigation
     /// state is wedged), force-advance after a grace period so the
     /// workflow doesn't strand the user. This is a safety net, not
     /// the happy path — log loudly when it fires.

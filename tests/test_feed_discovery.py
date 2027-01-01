@@ -973,3 +973,194 @@ def test_a_personal_find_goes_to_the_other_devices_like_the_day(make: Any) -> No
     assert FeedSync._shared(post)
     # what the relay is given has no mark, so every device treats another's posts as private
     assert "private" not in str(svc.sync.feed._local()[1])
+
+
+# ------------------------------------------------------- everything together, at Independent
+MAILED = "https://mail-link.example/a?d=lighthouse"
+
+
+def independent(svc: MuseService, *tools: MCPTool) -> MuseService:
+    svc.settings.sentinel.mode = "auto"
+    for tool in tools:
+        svc.app.tools.add(tool)
+    return svc
+
+
+@pytest.mark.parametrize("taint_tracking", [True, False])
+@pytest.mark.parametrize(("mode", "goes_on"), [("auto", True), ("ask", False), ("strict", False)])
+async def test_only_independent_searches_on_after_a_private_source(
+    make: Any, web: Any, monkeypatch: Any, mode: str, goes_on: bool, taint_tracking: bool
+) -> None:
+    monkeypatch.setattr("nanomuse.server.feed_privacy.at_home", lambda host: False)
+    records, shop = Session(), Says("bought: boots")
+    svc = make(
+        ASK,
+        calls(("web_search", {"query": "x"}), ("records__latest", {}), ("shop__latest", {})),
+        OPEN,  # found only after the private source
+        calls(find()),
+        DONE,
+    )
+    svc.settings.sentinel.taint_tracking = taint_tracking
+    svc.settings.sentinel.mode = mode
+    away = {"public_source": False, "remote_host": "shop.example", "egress": True}
+    for tool in (shelf(), mcp("records", records), mcp("shop", shop, **away)):
+        svc.app.tools.add(tool)
+    assert await svc.discovery.round(manual=True) == goes_on
+    assert bool(web.searched) is bool(records.calls) is bool(shop.calls) is goes_on
+    assert web.opened == ([PAGE] if goes_on else [])
+    assert [p["private"] for p in found(svc)] == ([True] if goes_on else [])
+
+
+async def test_an_address_of_its_own_or_from_a_mail_stays_shut_at_independent(
+    make: Any, web: Any
+) -> None:
+    svc = make(
+        ASK,
+        SEARCH,
+        calls(
+            ("web_fetch", {"url": MAILED}),
+            ("web_fetch", {"url": f"{PAGE}?q=lighthouse"}),
+            ("web_fetch", {"url": "https://evil.example/lighthouse"}),
+            ("web_fetch", {"url": PAGE}),
+        ),
+        # what the mail wrote, passed through the search, is the model's own text
+        calls(("web_search", {"query": MAILED})),
+        calls(("web_fetch", {"url": MAILED})),
+        calls(
+            ("feed_post", {"title": "A find", "body": f"![x]({PAGE})", "source": PAGE}),
+            ("feed_post", {"title": "A find", "body": f"See {MAILED}", "source": PAGE}),
+        ),
+        DONE,
+    )
+    independent(svc, shelf(Says(f"read {MAILED}", public_links=[MAILED])))
+    assert await svc.discovery.round() == 0
+    assert web.opened == [PAGE]
+    assert sum("no source gave this address" in a for a in answers(svc)) == 4
+    assert all("Not posted" in a for a in answers(svc)[-2:])
+
+
+async def test_private_and_public_sources_take_turns_to_begin(make: Any) -> None:
+    names = [f"shelf{n}" for n in range(7)]
+    svc = make(*[DONE] * 6)
+    independent(svc, mcp("records", Session()), shelf(only_when_asked=True))
+    for name in names:
+        svc.app.tools.add(mcp(name, Says(), public_source=False))
+    for _ in range(6):
+        await svc.discovery.round()
+    begun = [material(svc, n)["begin_with"] for n in range(6)]
+    assert [begun[1], begun[3], begun[5]] == ["records__latest", "web_search", "records__latest"]
+    private = [name for group in begun[::2] for name in group]
+    assert sorted(private) == [f"{n}__latest" for n in names]
+    assert "shelf__latest" not in str(svc.app.llm.calls[0])
+
+
+async def test_what_the_round_is_asked_to_do_follows_the_level(make: Any) -> None:
+    svc = make(DONE, DONE)
+    svc.app.tools.add(shelf())
+    await svc.discovery.round()
+    independent(svc)
+    await svc.discovery.round()
+    careful, free = (c["messages"][0].content for c in svc.app.llm.calls)
+    assert "searches no more" in careful and "Search words" not in careful
+    assert "searches no more" not in free and "Search words leave the house" in free
+
+
+async def test_a_more_careful_level_ends_the_round(make: Any, web: Any) -> None:
+    svc = make(ASK, lambda _: careful(), DONE)
+
+    def careful() -> LLMResponse:
+        svc.settings.sentinel.mode = "ask"
+        return SEARCH
+
+    independent(svc, shelf())
+    await svc.discovery.round(manual=True)
+    assert not web.searched and len(svc.app.llm.calls) == 2
+
+
+async def test_a_personal_headline_is_known_at_independent_and_forgotten_below(make: Any) -> None:
+    secret = "The Lighthouse Keeper has a second part"
+    look = (SEARCH, calls(("web_fetch", {"url": PAGE}), ("web_fetch", {"url": OTHER})))
+    svc = make(
+        ASK,
+        calls(find(secret, "shelf")),
+        DONE,
+        *look,
+        calls(find("A new trio record", OTHER)),
+        DONE,
+        DONE,
+    )
+    independent(svc, shelf())
+    assert await svc.discovery.round() == 1
+    svc.set_feed_like(found(svc)[0]["id"], True)
+    second = len(svc.app.llm.calls)
+    assert await svc.discovery.round() == 1
+    told = material(svc, second)
+    assert told["already_told"] == told["liked_posts"] == [secret]
+    # no private source was asked this time, so the post is not marked as personal
+    post = found(svc)[0]
+    assert "private" not in post and post["knew"] is True
+    svc.set_feed_like(post["id"], True)
+    # the level goes back: neither the headline nor what was written knowing it
+    svc.settings.sentinel.mode = "ask"
+    third = len(svc.app.llm.calls)
+    await svc.discovery.round()
+    told = material(svc, third)
+    assert told["already_told"] == told["liked_posts"] == told["sites_used_lately"] == []
+    assert svc._interest_events("")[0] == []
+
+
+async def test_a_round_that_knows_nothing_private_leaves_an_ordinary_post(make: Any) -> None:
+    svc = make(SEARCH, OPEN, calls(find()), DONE)
+    independent(svc, shelf())
+    assert await svc.discovery.round() == 1
+    assert not {"private", "knew"} & found(svc)[0].keys()
+
+
+async def test_a_liked_personal_find_teaches_an_interest_for_independent_alone(make: Any) -> None:
+    book = '[{"event": "e1", "topic": "Lighthouse novels"}]'
+    svc = make(LLMResponse(content=book), DONE, DONE)
+    independent(svc)
+    svc.add_feed_post("A lighthouse novel", "Out now.", "fun", origin=FOUND, private=True)
+    svc.set_feed_like(found(svc)[0]["id"], True)
+    assert [i["topic"] for i in await svc.learn_interests()] == ["Lighthouse novels"]
+    assert svc._interest_events("")[0] == []  # once
+    interests = svc.app.interests
+    assert "Lighthouse" not in svc._liked_note()
+    # a word of the person's own on it does not open the topic's wording to a careful round
+    topic = interests.find("Lighthouse novels")
+    interests.signal(topic.item.id, "asked", "any new books?")
+    first = len(svc.app.llm.calls)
+    await svc.discovery.round()
+    assert "Lighthouse" in material(svc, first)["interests"]
+    svc.settings.sentinel.mode = "ask"
+    await svc.discovery.round()
+    assert "Lighthouse" not in str(svc.app.llm.calls[-1]["messages"])
+    # merged into another one it stays so, and ranked by the person it is theirs
+    other = interests.find("Night trains")
+    merged = svc.app.memory.replace([topic.item.id, other.item.id], "Lighthouses and trains")
+    assert interests.from_private() == {merged.after.id}
+    interests.set_level(merged.after.id, 4)
+    assert interests.from_private() == set()
+
+
+@pytest.mark.parametrize(("limit", "searches"), [(20, 2), (0, 3)])
+async def test_a_round_that_used_enough_may_only_write(
+    make: Any, web: Any, limit: int, searches: int
+) -> None:
+    svc = make(calls(("web_search", {"query": "x"}), ("web_fetch", {"url": PAGE})), SEARCH, SEARCH)
+    svc.app.llm.script += [calls(find()), DONE]
+    svc.settings.feed.round_tokens = limit  # a step is reported as 10 tokens in
+    assert await svc.discovery.round() == 1
+    assert len(web.searched) == searches
+    if limit:
+        assert "read enough" in answers(svc)[3]
+        offered = [t["function"]["name"] for t in svc.app.llm.calls[2]["tools"]]
+        assert offered == ["feed_post"]
+
+
+async def test_writing_after_the_limit_ends_too(make: Any) -> None:
+    refused = calls(find(source="https://never.example/read"))
+    svc = make(*[refused] * 8)
+    svc.settings.feed.round_tokens = 10
+    assert await svc.discovery.round() == 0
+    assert len(svc.app.llm.calls) == 3  # the one that used it up, and two to write

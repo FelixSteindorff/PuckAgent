@@ -7,7 +7,7 @@
 ## 两棵代码树
 
 - **`android/`**：手机应用。这是用 `git subtree` 引入的 [OpenMinis](https://github.com/OpenMinis/OpenMinis) 1.13 修改副本（GPL-3.0）：Android 应用位于 `android/src/android`，iOS 应用位于 `android/src/ios`。这里沿用上游规则（见下文），以确保这棵子树仍可拉取。
-- **其余部分都是我们的**：Python 运行时（`nanomuse/`）、中继（`cloud/`）、网页控制台（`web/`）、桌面版（`harness/dsh-nanomuse/`，以及 `harness/desktop/` 中的 Electron 外壳）、展示站（`demo/`）、文档（`docs/`，由 `website/` 提供服务）和脚本。这里只使用本文件中的一套约定；[AGENTS.md](AGENTS.md) 给出了各领域的检查命令，[docs/architecture.md](docs/architecture.md) 说明了各部分如何衔接。[docs/roadmap.md](docs/roadmap.md) 说明了哪个版本带来了什么，以及哪些地方需要帮助。
+- **其余部分都是我们的**：Python 运行时（`nanomuse/`）、中继（`cloud/`）、网页控制台（`web/`）、桌面应用（`harness/desktop/`）、展示站（`demo/`）、文档（`docs/`，由 `website/` 提供服务）和脚本。这里只使用本文件中的一套约定；[AGENTS.md](AGENTS.md) 给出了各领域的检查命令，[docs/architecture.md](docs/architecture.md) 说明了各部分如何衔接。[docs/roadmap.md](docs/roadmap.md) 说明了哪个版本带来了什么，以及哪些地方需要帮助。
 
 ## 许可证与签署
 
@@ -31,9 +31,9 @@ CI 会检查这项内容。以下内容一律不接受：
 1. **不要重命名 Kotlin 包** `com.openminis.app` 或 Gradle `namespace`。只有 `applicationId`（`io.github.felixsteindorff.puck`）属于我们。
 2. **不要重命名根文件系统内的沙箱路径或 CLI 名称**（`/var/minis`、`minis-global`、`minis-open`、`minis-mcp-cli`、`android-*`）。这些是上游与自己约定的接口。
 3. **新代码放在新文件里**：使用 `io.github.nanomuse.*` 包，或者在上游文件旁新建文件。必须修改上游文件时，在修改位置添加 `// nanoMuse:` 注释，并且每个位置只做一处修改。
-4. **品牌替换由脚本完成，不手工修改。** `scripts/rebrand.py`（名称、ID、颜色、链接，覆盖 Android 和 iOS）、`scripts/gen-android-icons.py` 和 `scripts/gen-ios-icons.py`（图标）都是幂等的；每次拉取上游后都运行一次。品牌替换有遗漏时，修改脚本，不要手工修补。
+4. **品牌替换由脚本完成，不手工修改。** `scripts/rebrand.py`（名称、ID、颜色、链接，覆盖 Android 和 iOS）、`scripts/puck_icons.py`（图标）都是幂等的；每次拉取上游后都运行一次。品牌替换有遗漏时，修改脚本，不要手工修补。
 5. **二进制资源**（图标 PNG）会以上游名称覆盖；拉取发生冲突时采用我们的版本（`git checkout --ours`）。
-6. **iOS 遵循相同规则。** 上游的 iOS 部分位于 `android/src/ios`（见 [docs/ios.md](docs/ios.md)）；我们的 Swift 代码放在 `android/src/ios/NanoMuse/`，修改上游 Swift 文件时在修改位置添加 `// nanoMuse:` 注释。
+6. **iOS 不再跟随上游。** 从 1.2.0 起，只为手机上的智能体服务的部分已从 `android/src/ios` 移除（见 [docs/ios.md](docs/ios.md)）。拉取上游不会自动给 iPhone 带来内容：请查看上游的改动，取用合适的部分。`python scripts/gone.py` 会列出拉取后又回来的文件。我们的 Swift 代码放在 `android/src/ios/NanoMuse/`，修改上游 Swift 文件时在修改位置添加 `// nanoMuse:` 注释。
 
 构建步骤见 [android/BUILDING.md](android/BUILDING.md)（上游）以及 `scripts/android/` 中本仓库使用的工具链说明：JDK 21、SDK CMake 3.22.1、NDK r27c、Go 1.25+、`gomobile`。`android/deps/build_proot.sh` 从 `android/deps/proot` 子模块（我们的分支；使用可移植的 `awk`，不需要 gawk）构建 proot，并且必须在 `android/scripts/prepare_android_sandbox.sh` 之前运行。
 
@@ -44,7 +44,7 @@ git fetch openminis --tags
 git subtree pull --prefix=android openminis 1.14 -m "Merge OpenMinis 1.14"
 git checkout --ours -- 'android/src/android/app/src/main/res/mipmap-*' \
     'android/src/ios/Assets.xcassets/AppIcon.appiconset' 'android/src/ios/Resources/AlternateIcons'
-python scripts/rebrand.py && python scripts/gen-android-icons.py && python scripts/gen-ios-icons.py
+python scripts/rebrand.py && python scripts/puck_icons.py
 # resolve the remaining conflicts at the `// nanoMuse:` marks, build, run the smoke list
 ```
 
@@ -71,7 +71,7 @@ cd cloud && pip install -e ".[dev]" && ruff check . && ruff format --check . && 
 
 ## 每种语言中的所有字符串
 
-Puck 在多个国家使用，因此用户可见的字符串不能只添加一种语言。先写英文，再写简体中文，然后补齐文件已有的其他所有语言：Android 的 `res/values-*/nm_strings.xml`（键名以 `nm_` 开头；上游的 `strings.xml` 不归我们编辑）、iOS 的 `Localizable.xcstrings`、桌面版 `harness/dsh-nanomuse/src/client/locales.ts` 中的 `en` 和 `zh`，以及 `cloud/` 中的控制台和电子邮件模板。日期、数字和货币使用用户所在地区的格式。不要假定手机号以 +86 开头、应用是中文界面或时区是北京时间：短信验证码只能发到中国大陆手机号，因此登录界面要说明这一点，并提供电子邮件方式。所有语言使用相同的语气（平实、具体，不使用营销词，不使用感叹号），也不要逐字照抄 Meta 自己的界面文案。应用和文档中的新文案不得使用长破折号或短破折号：逗号、冒号、括号或句号就能表达清楚；只有数据中的短横线才会保留（表格中的数字范围、代码示例、引用的日志行）。中文文案要按中文来写，不能逐字照搬英文，并避免使用颠覆、王炸、保姆级、一键和赋能；术语以本文下方的术语表为准。
+Puck 在多个国家使用，因此用户可见的字符串不能只添加一种语言。先写英文，再写简体中文，然后补齐文件已有的其他所有语言：Android 的 `res/values-*/nm_strings.xml`（键名以 `nm_` 开头；上游的 `strings.xml` 不归我们编辑）、iOS 的 `Localizable.xcstrings`、网页版的 `web/src/i18n/`，以及 `cloud/` 中的控制台和电子邮件模板。日期、数字和货币使用用户所在地区的格式。不要假定手机号以 +86 开头、应用是中文界面或时区是北京时间：短信验证码只能发到中国大陆手机号，因此登录界面要说明这一点，并提供电子邮件方式。所有语言使用相同的语气（平实、具体，不使用营销词，不使用感叹号），也不要逐字照抄 Meta 自己的界面文案。应用和文档中的新文案不得使用长破折号或短破折号：逗号、冒号、括号或句号就能表达清楚；只有数据中的短横线才会保留（表格中的数字范围、代码示例、引用的日志行）。中文文案要按中文来写，不能逐字照搬英文，并避免使用颠覆、王炸、保姆级、一键和赋能；术语以本文下方的术语表为准。
 
 ## 翻译文档
 
@@ -128,7 +128,7 @@ README、文档页面或发布说明中的每项功能、数字和计数，都�
 
 ## README
 
-`README.md` 是英文版，`docs/readme/PUCK_de.md` 是简短的德文版，修改其中一份时另一份也要修改。nanoMuse 的九种语言 README、网站、宣传片，以及介绍其交流群和公共中继的页面，不保留在这里。从 nanoMuse 合并时它们可能重新出现，`scripts/puck_brand.py` 会再次移除，`--check` 会列出它们。
+`README.md` 是英文版，`docs/readme/PUCK_de.md` 是简短的德文版，修改其中一份时另一份也要修改。nanoMuse 的九种语言 README、网站、宣传片，以及介绍其交流群和公共中继的页面，不保留在这里。从 nanoMuse 合并时它们可能重新出现，`scripts/gone.py` 会列出它们，加上 `--remove` 会再次移除。Puck 移除的其他内容也一样，清单在 `scripts/gone.txt`。
 
 ## 提交与 pull request
 

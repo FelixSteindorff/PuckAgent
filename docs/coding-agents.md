@@ -7,18 +7,12 @@ from any device of your account (the phone on the way home, the browser, another
 computer) and from the Muse itself.
 
 Nothing is installed into the agents and nothing is proxied through anyone's
-server. The runtime or the desktop app on the computer reads what the agents
+server. The runtime on the computer reads what the agents
 leave on disk, starts their own command-line interface for a new message, and
 streams what comes back. Another device asks over the hub; the hub only carries
 the frames.
 
 On Windows, process discovery decodes command output using the console encoding when it is not UTF-8. Accented process names no longer interrupt the coding agent list.
-
-The desktop preserves Chinese text and other UTF-8 characters when a coding agent's output arrives across several pipe reads, including the last line without a newline.
-
-When you switch computers or agents on desktop, lists and suggested folders show only
-the current selection. Previous results disappear while the new selection loads. A
-chat composer waits for that chat to load before using its saved workspace.
 
 ## In the apps
 
@@ -30,22 +24,14 @@ When a coding agent reports an unknown session before any tool activity is obser
   tools as they are called) and stop it if it goes wrong.
 - **Web**: the *Coding* screen. This computer's agents at the top, the
   account's other computers after them.
-- **Desktop**: *Settings → Coding agents*, also opened by the *Coding agents*
-  chip on a device card under *Settings → Devices*. This computer first (each
-  agent with its version, how many of its processes run right now and its
-  chats), then the account's other computers; an agent's chats, a chat's
-  transcript, a composer, the run as it streams (text and tools) and a *Stop*
-  button. A computer with none of them installed says so.
 - **The Muse**: ask it ("what did I ask Cursor to do last?", "tell Codex in the
   api repo to add a test for the parser"), and it uses the `coding_agents` tool
   with the same read-only readers and the same runner, on this computer or,
   with `device`, on another one.
 
-Only computers that announce the `coding.*` actions on the hub appear: one
-running the runtime, or one with the desktop app, which announces them too; a
-phone never does.
-
-When the desktop follows a coding run on another computer, its tool count uses the same phase as the originating runner: completion for Codex, start for the other agents. Notes do not count as tools. The final result supplies the originating computer's count if any events were missed.
+Only computers that announce the `coding.*` actions on the hub appear: those running the
+runtime. A phone never does, nor does a computer with the [desktop app](desktop.md#open): its helper
+has no coding agents yet.
 
 ## What is read
 
@@ -69,12 +55,8 @@ so above the composer. The same fallback runs when a chat the store called
 resumable turns out unknown to the CLI.
 
 dsh is [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): the
-chats of `dsh web` and of DeepSeek's own desktop app, kept under `~/.dsh`. The
-runtime and the Puck desktop app both read and drive them; the runtime reads
-the store with `zstandard`, one of its dependencies. Puck's own desktop chats
-are kept under `~/.nanomuse/desktop/sessions` by default and are not among them.
-`NANOMUSE_DESKTOP_HOME` changes the desktop app's home, independently of the coding
-readers' `NANOMUSE_CODING_HOME`; see [Desktop data](desktop.md#config-and-data).
+chats of `dsh web` and of DeepSeek's own desktop app, kept under `~/.dsh`. The runtime reads
+the store with `zstandard`, one of its dependencies.
 
 dsh's store needs two things said: it is **zstd**, and it is **many zstd frames**
 appended as the session is written, so decompressing it once stops at the end of
@@ -86,19 +68,8 @@ also not chats the person had and are left out: a `user/message` whose
 notices all arrive that way), and a session whose header says `origin:
 "subagent"` or names a `parentSession`.
 
-dsh is also the one agent whose command line is not looked for on `PATH` alone:
-the desktop app ships the harness inside itself (`…/Resources/dsh/`) and starts it
-as `node …/dsh/lib/bin.js <profile>`, so a computer with the app has dsh sessions
-but no `dsh` on `PATH`. The desktop plugin therefore falls back to the harness it
-is running inside (the entry in its own command line) and starts that through
-node. A `dsh` installed on `PATH` is still used first, as for the other three.
-That fallback only sends: dsh counts as installed when a `dsh` is on `PATH` or
-`~/.dsh` exists, so a computer where nobody has used it does not list a fourth
-agent.
-Either way, and on the runtime too, the run gets `DSH_HOME=~/.dsh`: the desktop
-app points `DSH_HOME` at its own home for the harness it runs, and a run there
-would neither find the chat it was asked to continue nor leave a new one where the
-list looks.
+A run gets `DSH_HOME=~/.dsh`, so it finds the chat it is asked to continue and leaves a new one where
+the list reads it.
 
 `running` on an agent is the number of its processes alive right now, read from
 `/proc` on Linux, `ps` on macOS and `tasklist` (plus the command lines of
@@ -125,11 +96,7 @@ is therefore treated like running a command on that computer: to the Sentinel
 card names the agent, the folder and the message), and the request travels
 only between devices of one account, over the account's own hub session, and the
 computer can refuse remote control altogether (*Remote control* off keeps
-`coding.*` local). On the desktop
-app `coding.send` and `coding.stop` pass the same gate as `shell` and `files`:
-with *Remote control* off, a device that is not yet trusted raises a card on the
-screen, and the answer (once, always, no, or none in time) decides; the
-read-only actions are answered without asking.
+`coding.*` local).
 
 The agents' own API keys and sign-ins are theirs; Puck never sees them. The
 transcripts are read from disk and shown to you; they are not sent anywhere but
@@ -157,28 +124,13 @@ id, …}` events every open app follows live: `started {session_id, model}`, `te
 {text, partial}` (Cursor sends deltas, then the whole message; the apps replace
 the streamed text with the final one), `tool {text, phase}`, `done`, `error`.
 
-The desktop app serves the same shapes to its own window under
-`nanomuse/cloud/coding` (the page's loopback API): `GET` (agents and runs),
-`GET /sessions`, `GET /sessions/{agent}/{id}`, `POST /send`, `POST /stop`, and
-`GET /events`, a server-sent stream of the run events above. Its `runs.json`
-lives in the plugin's data directory under `coding/`.
-
 ## Third-party access and exports
 
 The runtime app token grants access to the runtime API, not a single session or
 read-only operations. There is currently no supported third-party grant that limits
 access to one conversation, permits only reads and can be revoked separately.
 The `limit`, `cursor` and `tail` parameters select how much history a request returns;
-they do not restrict what the token holder can access. The desktop loopback routes
-serve its own window and do not provide this kind of third-party authorization.
-
-For a one-off handoff of a Puck Desktop conversation, use **Settings → Data
-controls → Download your agent data**. The archive includes the desktop's DSH session
-logs under `sessions/`, preserving the workspace and session-ID directories. It also
-contains other agent data. Select the intended conversation from the archive locally
-and share only that copy. Export limits and skipped files are described in
-[Desktop data](desktop.md#config-and-data); an export is not a live access grant and a
-shared copy cannot be revoked through Puck.
+they do not restrict what the token holder can access.
 
 Sending a `session_id` to `coding.send` does not require the runner to fail when that
 session cannot be resumed. An unknown-session error before observed tool activity can
@@ -205,12 +157,7 @@ into history. Merely opening a lock file is not treated as a writer conflict.
 Codex's `thread/resume` error `already has an active writer` is also a writer conflict,
 including when the CLI reports it only on stderr.
 
-For resume diagnostics, update both the desktop plugin and iOS app. In desktop
-development, `npm run start` rebuilds only the Electron shell: build the plugin, quit
-the desktop app, run `npm run prepare-dsh` in `harness/desktop`, then restart it.
-An installed desktop app needs a rebuilt installer. Local desktop logs include
-`coding diagnostic` and the marker `coding-resume-v2`, with attempt outcomes,
-failure categories and session identifiers. They do not include prompts or raw CLI errors.
+For resume diagnostics, update both the server and the iOS app.
 On iOS, enable logging under Settings → Logs before reproducing, then open today's log.
 `NanoMuseCoding` entries record the reply's conflict flag, alert decisions and whether
 the completed live prompt exactly matched a new historical user message. These entries
@@ -309,7 +256,7 @@ history updates do not force-scroll someone reading earlier messages.
 
 A gated send emits `authorization` while waiting for permission on the computer.
 iOS shows that waiting state and includes the computer's error details when a send
-fails. With remote control off, allow the desktop's request card or trust the phone
+fails. With remote control off, allow the computer's request card or trust the phone
 before sending. Agent terminal failures end the run even if a helper retains its
 output pipe or the process exits with code zero.
 
@@ -328,6 +275,4 @@ whose body carries the run id, so the caller can `coding.stop` it; the `result`
 frame is the finished run.
 
 The tests are `tests/test_coding.py` (the readers on fixture transcripts, the
-stream normaliser, a fake CLI, the API) and the hub path in `tests/test_hub.py`;
-the desktop's port is tested the same way in
-`harness/dsh-nanomuse/tests/coding.test.mjs`.
+stream normaliser, a fake CLI, the API) and the hub path in `tests/test_hub.py`.

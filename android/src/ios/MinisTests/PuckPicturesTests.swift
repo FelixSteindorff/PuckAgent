@@ -191,7 +191,6 @@ final class PuckPicturesTests: XCTestCase {
     func testAVideoWaitsTooAndASoundIsNotFetched() async throws {
         let message = reply("![A walk](\(site.address)/walk.mp4)\n\n![A song](\(site.address)/song.mp3?auto_play=true)")
         _ = try await show([message])
-        AIChatViewModel.triggerAutoPlayAudio(in: message.blocks[0].content)
         try await settle(12)
         XCTAssertEqual(site.asked, [])
         let offer = try XCTUnwrap(offers().first?.offer)

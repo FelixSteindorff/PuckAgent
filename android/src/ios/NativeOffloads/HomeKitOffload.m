@@ -17,7 +17,6 @@
 #import <Foundation/Foundation.h>
 #import <HomeKit/HomeKit.h>
 #import "NativeOffloadUtils.h"
-#include "kernel/native_offload.h"
 #include <unistd.h>
 
 static NSString *const TOOL_NAME = @"apple-homekit";
@@ -776,11 +775,5 @@ static int homekit_handler(int argc, char **argv,
 }
 
 void homekit_offload_register(void) {
-    int err = native_offload_add_handler("apple-homekit", homekit_handler);
-    if (err == 0) {
-        noff_ensure_guest_stub("/usr/local/bin/apple-homekit");
-        NSLog(@"NativeOffloads: apple-homekit handler registered");
-    } else {
-        NSLog(@"NativeOffloads: failed to register apple-homekit handler (err=%d)", err);
-    }
+    native_offload_add_handler("apple-homekit", homekit_handler); // nanoMuse: there is no guest to tell
 }

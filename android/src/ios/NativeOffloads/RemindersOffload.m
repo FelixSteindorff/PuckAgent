@@ -10,7 +10,6 @@
 #import <Foundation/Foundation.h>
 #import "NativeOffloadUtils.h"
 #import "CalendarOffload.h"
-#include "kernel/native_offload.h"
 
 static NSString *const TOOL_NAME = @"apple-reminders";
 
@@ -153,11 +152,5 @@ static int reminders_handler(int argc, char **argv,
 }
 
 void reminders_offload_register(void) {
-    int err = native_offload_add_handler("apple-reminders", reminders_handler);
-    if (err == 0) {
-        noff_ensure_guest_stub("/usr/local/bin/apple-reminders");
-        NSLog(@"NativeOffloads: apple-reminders handler registered");
-    } else {
-        NSLog(@"NativeOffloads: failed to register apple-reminders handler (err=%d)", err);
-    }
+    native_offload_add_handler("apple-reminders", reminders_handler); // nanoMuse: there is no guest to tell
 }

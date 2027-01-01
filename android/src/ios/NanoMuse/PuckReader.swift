@@ -127,7 +127,7 @@ final class PuckReadElement: UIAccessibilityElement {
                                               speaker: speaker, steps: nil, message: message.id)
         case .reply(_, let blocks, _):
             let text = PuckWords.markdown(blocks)
-            return PuckMessageActions.arrange(PuckMessageActions.reply(mid, bridge: bridge), markdown: text, links: PuckLinks.all(text),
+            return PuckMessageActions.arrange(PuckMessageActions.reply(mid, about: PuckReplies.about(blocks), bridge: bridge), markdown: text, links: PuckLinks.all(text),
                                               speaker: speaker, steps: steps(blocks.first), message: message.id)
         case .working: return [steps(nil)].compactMap { $0 }
         case .view: return []

@@ -33,8 +33,6 @@ struct NanoMusePost: Identifiable, Equatable {
 
     var id: String { "\(day)/" + String(format: "%02d", index) }
 
-    static let types: Set<String> = ["brief", "reminder", "idea", "goal", "memory", "note"]
-
     static func typeLabel(_ type: String) -> String {
         switch type {
         case "brief": return AppLocalized("Briefing")
@@ -118,37 +116,6 @@ struct NanoMusePost: Identifiable, Equatable {
         let body = lines.dropFirst(end + 1).joined(separator: "\n")
         return (meta, body)
     }
-
-    /// What the model's `nanomuse-feed` block becomes before it is written.
-    struct Draft: Equatable {
-        var title: String
-        var type: String
-        var emoji: String
-        var body: String
-        var source: [String]
-        var preparationGoal: String? = nil
-        var preparationChat: String? = nil
-        var preparationKey: String? = nil
-        var citations: [NanoMuseFeedPreparation.Citation]? = nil
-
-        init?(block o: [String: Any]) {
-            let title = (o["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let body = (o["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !title.isEmpty, !body.isEmpty else { return nil }
-            let rawType = (o["type"] as? String ?? "").trimmingCharacters(in: .whitespaces).lowercased()
-            var source: [String] = []
-            if let arr = o["source"] as? [Any] {
-                source = arr.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            } else if let s = o["source"] as? String {
-                source = s.split(whereSeparator: { $0 == ";" || $0 == "," }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            }
-            self.title = title
-            self.body = body
-            self.type = NanoMusePost.types.contains(rawType) ? rawType : "note"
-            self.emoji = String((o["emoji"] as? String ?? "").trimmingCharacters(in: .whitespaces).prefix(4))
-            self.source = Array(source.prefix(4))
-        }
-    }
 }
 
 // MARK: - Store
@@ -156,8 +123,6 @@ struct NanoMusePost: Identifiable, Equatable {
 @MainActor
 final class NanoMuseFeedStore: ObservableObject {
     static let shared = NanoMuseFeedStore()
-    static let maxPostsPerDay = 12
-    static let keepDays = 30
     private let seenKey = "nanomuse.feed.preparations.seen"
 
     var seenPreparations: Set<String> {
@@ -261,15 +226,6 @@ final class NanoMuseFeedStore: ObservableObject {
         preferences = saved.isEmpty ? Self.defaultPreferences : saved
     }
 
-    func recentVisibleTitles(limit: Int) -> [String] {
-        var titles: [String] = []
-        for post in posts where post.preparationChat == nil && canShow(post) {
-            titles.append(post.title)
-            if titles.count == limit { break }
-        }
-        return titles
-    }
-
     func canShow(_ post: NanoMusePost) -> Bool {
         if let chat = post.preparationChat {
             guard NanoMuseFeedChatIndex.allows(chat), let key = post.preparationKey, liveChatKeys.contains(key) else { return false }
@@ -306,51 +262,6 @@ final class NanoMuseFeedStore: ObservableObject {
         NanoMuseFeedSync.shared.deleted(post)
     }
 
-    private func nextIndex(day: String) -> Int {
-        (posts.filter { $0.day == day }.map(\.index).max() ?? 0) + 1
-    }
-
-    /// Writes a batch for today, continuing today's numbering. Returns what was written.
-    @discardableResult
-    func append(_ drafts: [NanoMusePost.Draft], now: Date = Date()) -> [NanoMusePost] {
-        guard !drafts.isEmpty else { return [] }
-        let day = NanoMuseDay.key(now)
-        var next = nextIndex(day: day)
-        var written: [NanoMusePost] = []
-        for d in drafts {
-            if next > Self.maxPostsPerDay { break }
-            let dir = (d.preparationChat == nil ? root : chatRoot).appendingPathComponent(day, isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let file = dir.appendingPathComponent(String(format: "%02d.md", next))
-            let post = NanoMusePost(day: day, index: next, title: String(d.title.prefix(80)), type: d.type, emoji: d.emoji, body: d.body, source: d.source, createdAt: now, liked: false, file: file, preparationGoal: d.preparationGoal, preparationChat: d.preparationChat, preparationKey: d.preparationKey, citations: d.citations)
-            do {
-                try post.serialize().write(to: file, atomically: true, encoding: .utf8)
-                remember(post.preparationKey)
-                if post.preparationChat != nil, let key = post.preparationKey { liveChatKeys.insert(key) }
-                written.append(post)
-                next += 1
-            } catch {
-                continue
-            }
-        }
-        if !written.isEmpty {
-            reload()
-            prune()
-            NanoMuseFeedSync.shared.sync()
-        }
-        return written
-    }
-
-    private func prune() {
-        let fm = FileManager.default
-        for folder in [root, chatRoot] {
-            let days = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter(Self.isDay).sorted(by: >)
-            for day in days.dropFirst(Self.keepDays) {
-                try? fm.removeItem(at: folder.appendingPathComponent(day))
-            }
-        }
-    }
-
     var latestDay: String? { posts.first?.day }
 }
 
@@ -378,92 +289,16 @@ enum NanoMuseFeedFlow {
 
     /// The account's server writes the Feed, and can say how it goes about it.
     static var writtenElsewhere: Bool { NanoMuseServerPlan.shared.present }
-
-    /// After every finished turn: `nanomuse-feed` blocks become posts.
-    static func afterTurn(session: String, assistantText: String?) {
-        if NanoMuseFeedChatIndex.allows(session) {
-            NotificationCenter.default.post(name: .nmFeedChatChanged, object: nil)
-        }
-        guard NanoMuseAccountData.shared.shows(session), !SessionLockStore.shared.appIsLocked, !SessionLockStore.shared.isLocked(session),
-              let text = assistantText, NanoMuseFences.contains(text, kind: block) else { return }
-        let store = NanoMuseFeedStore.shared
-        let today = store.posts.filter { $0.day == NanoMuseDay.key() }
-        let drafts = NanoMuseFences.objects(block, in: text)
-            .compactMap(NanoMusePost.Draft.init(block:))
-            .filter { d in !today.contains { $0.title.lowercased() == String(d.title.prefix(80)).lowercased() } }
-        guard !drafts.isEmpty else { return }
-        store.append(drafts)
-    }
-
-    /// Appended to the system prompt of the feed's conversation (nil elsewhere).
-    static func systemAddendum(session: String, memoryEnabled: Bool) -> String? {
-        guard isFeedSession(session) else { return nil }
-        let store = NanoMuseFeedStore.shared
-        let recent = memoryEnabled ? store.recentVisibleTitles(limit: 24) : []
-        var s = "## This conversation writes the user's feed (Puck)\n"
-        s += "The Feed tab shows short posts you write for the user, like Muse's feed. The user's standing instruction for it:\n"
-        s += "> " + store.preferences.replacingOccurrences(of: "\n", with: "\n> ") + "\n\n"
-        if memoryEnabled {
-            s += "What you know about them right now (from GLOBAL.md, the diary of the last seven days, USER.md and their goals):\n"
-            let d = digest()
-            s += (d.isEmpty ? "(nothing recorded yet; write a gentle first day: what the feed is for, and three things you could start tracking or preparing if they tell you a little about themselves)" : d) + "\n\n"
-        } else {
-            s += "Memory is off for this conversation. Use only what the user shares here.\n\n"
-        }
-        s += "When a message asks you to write the feed: reply with one short line, then 3 to 6 posts, EACH as its own fenced code block tagged `nanomuse-feed` "
-        s += "containing JSON {\"emoji\": \"one emoji\", \"title\": \"<= 30 characters\", \"type\": \"brief|reminder|idea|goal|memory|note\", "
-        s += "\"body\": \"2 to 6 sentences or a short bullet list, Markdown allowed\", \"source\": [\"where it came from, e.g. GLOBAL.md, diary 2026-09-24, goal: <title>\"]}. "
-        s += "Write in the user's language; be concrete and useful (today's follow-ups, things they said they would do, goal progress, something they would enjoy); no clickbait, no filler, nothing you already posted. "
-        s += "Use tools only if a post needs a live fact (weather, a price, a date), at most two quick lookups. Say nothing after the last block.\n"
-        if !recent.isEmpty { s += "Recent titles (do not repeat): \(recent.joined(separator: " · "))\n" }
-        s += "In ordinary conversation here, answer normally; add a `nanomuse-feed` block only when the user asks to put something in the feed."
-        return s
-    }
-
-    /// Bounded digest of the agent's memory and the person's goals.
-    private static func digest() -> String {
-        var sb = ""
-        func add(_ label: String, _ url: URL, limit: Int) {
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { return }
-            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !t.isEmpty else { return }
-            sb += "### \(label)\n" + (t.count > limit ? String(t.prefix(limit)) + " …" : t) + "\n"
-        }
-        let memory = NanoMuseDirs.memory
-        add("USER.md", memory.appendingPathComponent("USER.md"), limit: 1500)
-        add("GLOBAL.md", memory.appendingPathComponent("GLOBAL.md"), limit: 2500)
-        for i in 0..<7 {
-            guard let date = Calendar.current.date(byAdding: .day, value: -i, to: Date()) else { continue }
-            let name = NanoMuseDay.key(date) + ".md"
-            add("Diary \(name)", memory.appendingPathComponent(name), limit: i == 0 ? 1500 : 600)
-        }
-        let protectedSessions = SessionLockStore.shared.lockedSessionIds
-        let goals = NanoMuseGoalStore.shared.goals.filter { !$0.usesProtectedSession(in: protectedSessions) }
-        if !goals.isEmpty {
-            sb += "### Goals\n"
-            for g in goals {
-                sb += "- \(g.title): \(g.status.rawValue), \(g.progress)%" + (g.lastNote.map { "; last: \($0)" } ?? "") + "\n"
-            }
-        }
-        return String(sb.prefix(7000))
-    }
-
-    /// "Can we talk about this post from my feed: …" — what Discuss sends.
-    static func discussOpener(_ post: NanoMusePost) -> String {
-        String(format: AppLocalized("Can we talk about this post from my feed:\n\n**%@**\n\n%@"), post.title, post.body)
-    }
-
-    static func discussOpener(_ entry: NanoMuseRemotePost) -> String {
-        String(format: AppLocalized("Can we talk about this post from my feed:\n\n**%@**\n\n%@"), entry.title, entry.text)
-    }
 }
 
 // MARK: - Feed room
 
 struct NanoMuseFeedRoom: View {
     var chrome: NanoMuseRoomChrome
-    var onDiscuss: (NanoMusePost) -> Void
-    var onDiscussRemote: (NanoMuseRemotePost) -> Void
+    /// The next message of the main chat answers the post.
+    var onReply: (PuckReplyTo) -> Void
+    /// The same in a new side chat.
+    var onDiscuss: (PuckReplyTo) -> Void
     var onOpenSession: (String) -> Void
 
     @ObservedObject private var store = NanoMuseFeedStore.shared
@@ -555,9 +390,9 @@ struct NanoMuseFeedRoom: View {
                             ForEach(rows(day)) { row in
                                 switch row {
                                 case .own(let post):
-                                    NanoMusePostCard(post: post, onDiscuss: { open(post, discuss: true) }, onOpen: { open(post, discuss: false) })
+                                    NanoMusePostCard(post: post, onReply: { open(post, then: onReply) }, onDiscuss: { open(post, then: onDiscuss) }, onOpen: { open(post) })
                                 case .remote(let entry):
-                                    NanoMuseRemotePostCard(entry: entry, onDiscuss: { onDiscussRemote(entry) }, onOpen: { remoteDetail = entry })
+                                    NanoMuseRemotePostCard(entry: entry, onReply: { onReply(entry.about) }, onDiscuss: { onDiscuss(entry.about) }, onOpen: { remoteDetail = entry })
                                 }
                             }
                         }
@@ -600,28 +435,36 @@ struct NanoMuseFeedRoom: View {
             showSettings = false
         }
         .sheet(item: $remoteDetail) { entry in
-            NanoMuseRemotePostDetail(entry: entry, onDiscuss: {
+            NanoMuseRemotePostDetail(entry: entry, onReply: {
                 remoteDetail = nil
-                onDiscussRemote(entry)
+                onReply(entry.about)
+            }, onDiscuss: {
+                remoteDetail = nil
+                onDiscuss(entry.about)
             })
         }
-        .sheet(isPresented: $showSaved) { NanoMuseSavedPostsSheet() }
+        .sheet(isPresented: $showSaved) {
+            NanoMuseSavedPostsSheet(onReply: { about in
+                showSaved = false
+                onReply(about)
+            })
+        }
         .sheet(isPresented: $showSettings) { NanoMuseFeedSettingsSheet(onOpenSession: onOpenSession) }
         .sheet(item: $detail) { post in
             if let current = visiblePosts.first(where: { $0.id == post.id && $0.createdAt == post.createdAt && $0.preparationKey == post.preparationKey }) {
-                NanoMusePostDetail(post: current, onDiscuss: { open(current, discuss: true) })
+                NanoMusePostDetail(post: current, onReply: { open(current, then: onReply) }, onDiscuss: { open(current, then: onDiscuss) })
             }
         }
     }
 
-    private func open(_ post: NanoMusePost, discuss: Bool) {
+    private func open(_ post: NanoMusePost, then: ((PuckReplyTo) -> Void)? = nil) {
         Task { @MainActor in
             if post.preparationChat != nil { await store.validateChatCards() }
             guard let current = store.posts.first(where: { $0.file == post.file && $0.createdAt == post.createdAt }),
                   store.canShow(current) else { return }
-            if discuss {
+            if let then {
                 detail = nil
-                onDiscuss(current)
+                then(NanoMuseFeedSync.about(current))
             } else {
                 detail = current
             }
@@ -658,6 +501,7 @@ struct NanoMuseFeedRoom: View {
 
 struct NanoMusePostCard: View {
     var post: NanoMusePost
+    var onReply: () -> Void
     var onDiscuss: () -> Void
     var onOpen: () -> Void
     @ObservedObject private var store = NanoMuseFeedStore.shared
@@ -694,12 +538,13 @@ struct NanoMusePostCard: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(post.liked ? AppLocalized("Unlike") : AppLocalized("Like")))
-                Button(action: onDiscuss) {
-                    Label(AppLocalized("Discuss"), systemImage: "bubble.left").labelStyle(.titleAndIcon)
+                Button(action: onReply) {
+                    Label(AppLocalized("Reply"), systemImage: "arrowshape.turn.up.left").labelStyle(.titleAndIcon)
                 }
                 .font(.footnote.weight(.medium))
                 .tint(NanoMuseTones.action)
                 Menu {
+                    Button(action: onDiscuss) { Label(AppLocalized("Discuss in a new side chat"), systemImage: "bubble.left") }
                     Button(action: onOpen) { Label(AppLocalized("Details"), systemImage: "info.circle") }
                     if rooms.data != nil { Button(action: save) { Label(saveLabel, systemImage: "bookmark") } }
                     Button(role: .destructive) { store.delete(post) } label: { Label(AppLocalized("Remove this post"), systemImage: "trash") }
@@ -719,7 +564,8 @@ struct NanoMusePostCard: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onOpen() }
         .modifier(PuckFeedCard(title: post.title, links: PuckFeed.links(post.body, sources: post.source), liked: post.liked, saved: rooms.data != nil && rooms.saved(title: post.title, body: post.body) != nil))
-        .accessibilityAction(named: Text(AppLocalized("Discuss")), onDiscuss)
+        .accessibilityAction(named: Text(AppLocalized("Reply")), onReply)
+        .accessibilityAction(named: Text(AppLocalized("Discuss in a new side chat")), onDiscuss)
         .accessibilityAction(named: Text(post.liked ? AppLocalized("Unlike") : AppLocalized("Like"))) {
             store.setLiked(post, !post.liked)
             PuckFeed.said(liked: !post.liked)
@@ -756,6 +602,7 @@ struct NanoMuseInlineMarkdown: View {
 
 struct NanoMusePostDetail: View {
     var post: NanoMusePost
+    var onReply: () -> Void
     var onDiscuss: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -779,11 +626,12 @@ struct NanoMusePostDetail: View {
                     }
                     .font(.footnote)
                     PuckFeedSources(links: PuckFeed.links(post.body, sources: post.source))
-                    Button(action: onDiscuss) {
-                        Label(AppLocalized("Discuss"), systemImage: "bubble.left").frame(maxWidth: .infinity).padding(.vertical, 8)
+                    Button(action: onReply) {
+                        Label(AppLocalized("Reply"), systemImage: "arrowshape.turn.up.left").frame(maxWidth: .infinity).padding(.vertical, 8)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(NanoMuseTones.button)
+                    Button(action: onDiscuss) { Label(AppLocalized("Discuss in a new side chat"), systemImage: "bubble.left") }
                 }
                 .padding(20)
             }

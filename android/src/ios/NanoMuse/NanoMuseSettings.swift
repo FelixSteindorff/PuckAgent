@@ -4,7 +4,7 @@
 //
 //  Settings as Muse cards, in Android's order: the model, the agent, the
 //  phone, the app, about. Reached from the drawer, the ••• menus and the
-//  agent page; the classic layout's Settings sheet has it as its first row.
+//  agent page.
 //  Also the "All routines" page. Android: ui/settings/SettingsScreen.kt.
 //
 
@@ -14,12 +14,9 @@ import UIKit
 // MARK: - Settings home
 
 struct NanoMuseSettingsHomeView: View {
-    /// Open the upstream Settings sheet (every OpenMinis page is there); nil when already inside it.
-    var onAllSettings: (() -> Void)? = nil
-
+    @ObservedObject private var lock = SessionLockStore.shared
     @ObservedObject private var store = ProviderConfigStore.shared
     @ObservedObject private var hub = NanoMuseHub.shared
-    @ObservedObject private var iosHands = NanoMuseIOSHands.shared
     @ObservedObject private var updates = NanoMuseUpdateCheck.shared // C2: the installed build and the latest release
     @Environment(\.openURL) private var openURL
 
@@ -30,12 +27,6 @@ struct NanoMuseSettingsHomeView: View {
             phoneCard
             appCard
             aboutCard
-            if let onAllSettings {
-                NanoMuseCard {
-                    NanoMuseActionRow(title: AppLocalized("All settings"), action: onAllSettings)
-                }
-                NanoMuseCaption(text: AppLocalized("Skills, appearance and the rest of the OpenMinis settings."))
-            }
         }
         .onAppear { updates.checkIfStale() }
     }
@@ -70,8 +61,6 @@ struct NanoMuseSettingsHomeView: View {
             .buttonStyle(.plain)
             NanoMuseRowDivider()
             NanoMuseLinkRow(title: NanoMuseCloud.label, value: cloudLine) { NanoMuseCloudView() }
-            NanoMuseRowDivider()
-            NanoMuseLinkRow(title: AppLocalized("Token Usage")) { UsageStatsView() }
         }
     }
 
@@ -100,20 +89,14 @@ struct NanoMuseSettingsHomeView: View {
                 NanoMuseRowDivider()
                 NanoMuseLinkRow(title: AppLocalized("System files")) { NanoMuseSystemFilesView() }
                 NanoMuseRowDivider()
-                NanoMuseLinkRow(title: AppLocalized("Skills")) { SkillsManagementView() }
-                NanoMuseRowDivider()
             }
             Group {
                 NanoMuseLinkRow(title: AppLocalized("Connectors")) { NanoMuseServerConnectorsView() }
                 NanoMuseRowDivider()
-                // Android's Hands row; on iPhone, Hands can be enabled experimentally via a local WDA endpoint.
-                NanoMuseLinkRow(title: AppLocalized("Hands"), value: iosHands.isEnabled ? AppLocalized("Experimental") : AppLocalized("Off")) { NanoMuseHandsView() }
-                NanoMuseRowDivider()
                 NanoMuseLinkRow(title: AppLocalized("Computers"), value: computers == 0 ? AppLocalized("None") : "\(computers)") { NanoMuseComputersView() }
                 NanoMuseRowDivider()
                 NanoMuseLinkRow(title: AppLocalized("Coding agents")) { NanoMuseCodingView() }
-                NanoMuseRowDivider()
-                NanoMuseLinkRow(title: AppLocalized("Environment Variables")) { EnvironmentVariablesView() }
+                PuckOldSecretsRow()
             }
         }
     }
@@ -126,6 +109,10 @@ struct NanoMuseSettingsHomeView: View {
                 NanoMuseLinkRow(title: AppLocalized("Permissions")) { OffloadPermissionSettingsView() }
                 NanoMuseRowDivider()
                 NanoMuseLinkRow(title: AppLocalized("Confirm buying and deleting")) { PuckConfirmPage() }
+                if BiometricAuth.isAvailable {
+                    NanoMuseRowDivider()
+                    NanoMuseLinkRow(title: AppLocalized("Lock the app and chats"), value: lock.appLockEnabled ? AppLocalized("On") : AppLocalized("Off")) { FaceIDProtectionSettingsView() }
+                }
                 NanoMuseRowDivider()
                 // Android: "Background & notifications" — what the phone lets the agent do while the app is away.
                 NanoMuseLinkRow(title: AppLocalized("Background & notifications")) { NanoMuseBackgroundView() }
@@ -247,13 +234,6 @@ struct NanoMuseComputersView: View {
         }
         .navigationTitle(AppLocalized("Computers"))
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-extension NanoMuseFirstRun {
-    /// Forget the setup's state so it shows again (the Cloud sign-in and the providers stay).
-    static func reset() {
-        for key in ["nanomuse.setup.done", "nanomuse.setup.source_chosen", NanoMuseFirstRun.notificationsKey] { UserDefaults.standard.removeObject(forKey: key) }
     }
 }
 

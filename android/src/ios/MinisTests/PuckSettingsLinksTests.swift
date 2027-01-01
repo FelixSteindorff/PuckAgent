@@ -8,10 +8,7 @@ final class PuckSettingsLinksTests: XCTestCase {
 
     override func tearDown() async throws {
         links.pendingSettingsTarget = nil
-        links.pendingRootfsManagement = false
-        links.pendingLogsTab = nil
         links.showAlarmList = false
-        links.pendingEnvVarCreate = nil
         _ = links.consumeFocus()
     }
 
@@ -22,17 +19,15 @@ final class PuckSettingsLinksTests: XCTestCase {
 
     func testEveryLinkOpensItsPageOnce() throws {
         let pages: [(String, SettingsDeepLinkTarget)] = [
-            ("", .home), ("/nonsense", .home), ("/providers/x", .models), ("/usage", .usage), ("/skills", .skills), ("/soul", .soul),
-            ("/memory", .memory), ("/storage", .storage), ("/mounts", .mountedFolders), ("/shared-folders", .sharedFolders),
-            ("/appearance", .appearance), ("/about", .about), ("/permissions", .permissions), ("/environments", .environments),
-            ("/mcp-servers", .mcpIntegrations), ("/mcp-servers/mail", .mcpServerDetail(serverId: "mail")),
+            ("", .home), ("/nonsense", .home), ("/providers/x", .models), ("/usage", .home), ("/skills", .home), ("/soul", .soul),
+            ("/memory", .memory), ("/storage", .storage), ("/rootfs", .storage), ("/logs?tab=config-audit", .logs), ("/mounts", .mountedFolders), ("/shared-folders", .sharedFolders),
+            ("/appearance", .appearance), ("/about", .about), ("/permissions", .permissions), ("/environments", .oldSecrets),
+            ("/environments?create_key=NAME", .oldSecrets), ("/mcp-servers", .oldSecrets), ("/mcp-servers/mail", .oldSecrets),
         ]
         for (path, target) in pages {
             XCTAssertEqual(try page(path), .target(target), path)
             XCTAssertNil(PuckSettingsPage.take(from: links), path)
         }
-        XCTAssertEqual(try page("/rootfs"), .linux)
-        XCTAssertNil(PuckSettingsPage.take(from: links))
     }
 
     func testTheLinkToTheAlarmsOpensTheirPageOnce() throws {
@@ -44,10 +39,6 @@ final class PuckSettingsLinksTests: XCTestCase {
     }
 
     func testWhatALinkBringsAlongStaysForThePage() throws {
-        XCTAssertEqual(try page("/logs?tab=config-audit"), .target(.logs))
-        XCTAssertEqual(links.pendingLogsTab, "config-audit")
-        XCTAssertEqual(try page("/environments?create_key=NAME"), .target(.environments))
-        XCTAssertEqual(links.pendingEnvVarCreate?.key, "NAME")
         XCTAssertEqual(try page("/background?focus=enhancedBackgroundExecution:true"), .target(.background))
         XCTAssertTrue(DeepLinkCoordinator.shouldFocus("enhancedBackgroundExecution", current: false, in: links.consumeFocus()))
     }

@@ -7,6 +7,8 @@
 import { useSyncExternalStore } from "react";
 import { MicrophoneError, openMicrophone, type Take, type Why } from "./microphone";
 import { player } from "./player";
+import { takeReply } from "../replying";
+import type { ReplyTo } from "../types";
 import { cue, type Cue } from "./sounds";
 
 /** The sync takes files up to 16 MB, and a minute has 1.9. */
@@ -20,6 +22,8 @@ export interface Kept {
   blob: Blob;
   seconds: number;
   why: "interrupted" | "limit" | "unsent";
+  /** what it answers, chosen before it was spoken */
+  about?: ReplyTo;
   /** on its way to the server */
   sending: boolean;
   /** why it did not get there */
@@ -129,7 +133,7 @@ export class Recorder {
     const { thread } = this.state;
     const done = this.end()!.finish();
     this.hooks.cue("send");
-    this.deliver(this.keep({ thread, ...done, why: "unsent", sending: true }));
+    this.deliver(this.keep({ thread, ...done, about: takeReply(thread), why: "unsent", sending: true }));
   }
 
   discard(): void {
@@ -146,7 +150,7 @@ export class Recorder {
     const take = this.end();
     if (!take) return;
     if (take.seconds() < LEAST_SECONDS) return take.drop();
-    this.keep({ thread, ...take.finish(), why, sending: false });
+    this.keep({ thread, ...take.finish(), about: takeReply(thread), why, sending: false });
     this.hooks.cue("kept");
     this.tell(why);
   }

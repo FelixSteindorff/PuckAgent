@@ -1,4 +1,4 @@
-/** Whether the full Puck app runs for this user: both would want the same key. */
+/** Whether the desktop app of before 1.2.0 still runs for this user: both would want the same key. */
 import { readdirSync, readlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 

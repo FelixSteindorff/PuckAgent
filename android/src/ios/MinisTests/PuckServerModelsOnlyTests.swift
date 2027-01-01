@@ -17,26 +17,62 @@ final class PuckServerModelsOnlyTests: XCTestCase {
         voices.outputEntryId = "some-provider/tts-1"
         XCTAssertTrue(VoiceProviderResolver.resolvedInputCandidates().isEmpty)
         XCTAssertTrue(VoiceProviderResolver.resolvedOutputCandidates().isEmpty)
-        XCTAssertTrue(VoiceProviderResolver.inputProvider() is SystemVoiceProvider)
-        XCTAssertTrue(VoiceProviderResolver.outputProvider() is SystemVoiceProvider)
     }
 
     func testAVoiceOfTheIPhoneCanStillBeChosen() throws {
         let voice = VoiceProviderResolver.systemEntryId + "/com.apple.voice.compact.de-DE.Anna"
         voices.outputEntryId = voice
-        XCTAssertEqual(ModelPickerConfig.voiceOutput().currentEntryId?(), voice)
+        XCTAssertEqual(PuckVoicePicker.current(.output), voice)
         XCTAssertEqual(VoiceProviderResolver.resolvedSystemOutputVoiceId(), "com.apple.voice.compact.de-DE.Anna")
     }
 
     func testThePickersShowApplesEntriesOnly() throws {
-        let own = ModelEntry(providerInstanceId: "some-provider", model: .claudeHaiku45)
-        for config in [ModelPickerConfig.voiceInput(), .voiceOutput()] {
-            let shows = try XCTUnwrap(config.candidateFilter)
-            XCTAssertTrue(shows(.systemTTS))
-            XCTAssertFalse(shows(own))
-            XCTAssertFalse(config.showGroups)
-            XCTAssertFalse(config.showCreateGroup)
+        XCTAssertEqual(PuckVoicePicker.entries(.input).count, 2)
+        XCTAssertGreaterThan(PuckVoicePicker.entries(.output).count, 1)
+        for direction in [VoiceDirection.input, .output] {
+            XCTAssertTrue(PuckVoicePicker.entries(direction).allSatisfy { VoiceProviderResolver.isSystemEntry($0.id) })
         }
+    }
+
+    func testAPickHoldsAndTheAutomaticVoiceNamesNone() throws {
+        let spoken = PuckVoicePicker.entries(.output)
+        PuckVoicePicker.pick(try XCTUnwrap(spoken.last), .output)
+        XCTAssertEqual(PuckVoicePicker.current(.output), spoken.last?.id)
+        XCTAssertNotNil(VoiceProviderResolver.resolvedSystemOutputVoiceId())
+        PuckVoicePicker.pick(try XCTUnwrap(spoken.first), .output)
+        XCTAssertNil(VoiceProviderResolver.resolvedSystemOutputVoiceId())
+        let offline = try XCTUnwrap(PuckVoicePicker.entries(.input).last)
+        PuckVoicePicker.pick(offline, .input)
+        XCTAssertEqual(PuckVoicePicker.current(.input), offline.id)
+        XCTAssertEqual(VoiceProviderResolver.resolvedSystemInputMode(), .offline)
+    }
+
+    func testAPickStaysWhenTheAppIsStartedAgainAndOldGroupsStayAsTheyWere() throws {
+        let store = ProviderConfigStore.shared
+        let before = store.config
+        defer { store.applyConfig(before) }
+        let old = ModelGroup(name: "From before", memberEntryIds: ["some-provider/tts-1", VoiceProviderResolver.systemEntryId + "/com.apple.voice.compact.de-DE.Anna"])
+        var config = before
+        config.modelGroups.append(old)
+        config.voiceInputGroupId = old.id
+        config.voiceOutputGroupId = old.id
+        store.applyConfig(config)
+        voices.outputEntryId = nil
+
+        let spoken = PuckVoicePicker.entries(.output)
+        for (picked, direction) in [(spoken.last, VoiceDirection.output), (spoken.first, .output), (PuckVoicePicker.entries(.input).first, .input)] {
+            let entry = try XCTUnwrap(picked)
+            PuckVoicePicker.pick(entry, direction)
+            let started = VoiceSelectionStore()
+            XCTAssertEqual(started.inputEntryId, voices.inputEntryId)
+            XCTAssertEqual(started.outputEntryId, voices.outputEntryId)
+            XCTAssertEqual(direction == .input ? started.inputEntryId : started.outputEntryId,
+                           entry.id == spoken.first?.id ? VoiceProviderResolver.systemEntryId : entry.id)
+        }
+        XCTAssertNil(VoiceProviderResolver.resolvedSystemOutputVoiceId(), "automatic is a pick too, the group's voice does not come back")
+        XCTAssertEqual(store.group(for: old.id)?.memberEntryIds, old.memberEntryIds)
+        XCTAssertEqual(store.voiceInputGroupId, old.id)
+        XCTAssertEqual(store.voiceOutputGroupId, old.id)
     }
 
     func testTheOldLinksOpenModels() throws {
@@ -51,6 +87,5 @@ final class PuckServerModelsOnlyTests: XCTestCase {
         let ids = AIChatViewModel.availableSlashCommands.map(\.id)
         XCTAssertFalse(ids.contains("thinking"))
         XCTAssertFalse(ids.contains("compact"))
-        XCTAssertFalse(VoiceCorrectionCollectionConsent.collectionEnabled)
     }
 }

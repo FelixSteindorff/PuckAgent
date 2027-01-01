@@ -35,13 +35,16 @@ def run(*args: str, **more: str) -> str:
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, text=True, env=env).stdout
 
 
+def held(table: str) -> list[int]:
+    """The ports in /proc/net/udp without the lines of Docker's own name server (127.0.0.11). Its
+    port comes from the same range, so the service may hold the same number on its own address."""
+    line = r"^ *\d+: (?![0-9A-F]*0B00007F:)[0-9A-F]+:([0-9A-F]{4})"
+    return sorted({int(m, 16) for m in re.findall(line, table, re.M)})
+
+
 def ports() -> list[int]:
     """The UDP ports the service holds."""
-    table = run("docker", "exec", f"{NAME}-voice-1", "cat", "/proc/net/udp", "/proc/net/udp6")
-    found = {int(m, 16) for m in re.findall(r"^ *\d+: [0-9A-F]+:([0-9A-F]{4})", table, re.M)}
-    # Docker's own name server inside the container is not the service's
-    local = {int(m, 16) for m in re.findall(r"^ *\d+: 0B00007F:([0-9A-F]{4})", table, re.M)}
-    return sorted(found - local)
+    return held(run("docker", "exec", f"{NAME}-voice-1", "cat", "/proc/net/udp", "/proc/net/udp6"))
 
 
 async def call(session: aiohttp.ClientSession, inside: str, outside: str, both: Any) -> None:

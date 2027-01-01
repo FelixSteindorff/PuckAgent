@@ -84,31 +84,6 @@ enum MountedFolderCoordinator {
         return snapshot
     }
 
-    /// Returns true if `linuxPath` (a `/var/minis/mounts/<name>/...` path from
-    /// the iSH namespace) is under a mount entry that is effectively read-only.
-    /// Compares by mount name under `/var/minis/mounts/`, so it's immune to the
-    /// firmlink / symlink / case-sensitivity edge cases that `isUnderReadOnlyMount`
-    /// (which operates on resolved host URLs) has to worry about.
-    static func isLinuxPathUnderReadOnlyMount(_ linuxPath: String) -> Bool {
-        let prefix = AIChatViewModel.minisMountsLinuxDir + "/"
-        guard linuxPath.hasPrefix(prefix) else { return false }
-        let rest = linuxPath.dropFirst(prefix.count)
-        let name = rest.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: true)
-            .first.map(String.init) ?? String(rest)
-        guard !name.isEmpty else { return false }
-
-        let entries: [MountedFolderEntry]
-        if Thread.isMainThread {
-            entries = MainActor.assumeIsolated { MountedFoldersManager.shared.entries }
-        } else {
-            var snapshot: [MountedFolderEntry] = []
-            DispatchQueue.main.sync { snapshot = MountedFoldersManager.shared.entries }
-            entries = snapshot
-        }
-        guard let entry = entries.first(where: { $0.name == name }) else { return false }
-        return !entry.effectiveWritable
-    }
-
     @MainActor
     private static func readOnlyMountSnapshot() -> [(path: String, readOnly: Bool)] {
         let manager = MountedFoldersManager.shared

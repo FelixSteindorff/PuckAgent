@@ -1,4 +1,4 @@
-import { askedAbove } from "./cloud-retry";
+import { askedAbove, type Asked } from "./cloud-retry";
 import type { TimelineEvent } from "./types";
 
 /**
@@ -14,7 +14,7 @@ export interface AllowInternet {
 const CODES = ["home_only", "waits_home"];
 const asks = (ev: TimelineEvent | undefined): boolean => ev?.type === "notice" && CODES.includes(ev.code ?? "");
 
-export function allowTarget(events: readonly TimelineEvent[], index: number, deviceChat: boolean): { again?: { text: string; files: string[] } } | undefined {
+export function allowTarget(events: readonly TimelineEvent[], index: number, deviceChat: boolean): { again?: Asked } | undefined {
   const ev = events[index];
   if (deviceChat || !asks(ev)) return undefined;
   const later = events.slice(index + 1);

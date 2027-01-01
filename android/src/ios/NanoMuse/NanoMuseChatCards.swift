@@ -22,11 +22,9 @@ import UIKit
 struct NanoMuseChatCardsHost: View {
     @ObservedObject var vm: AIChatViewModel
     @ObservedObject private var flow = NanoMuseAvatarFlow.shared
-    @ObservedObject private var naming = NanoMuseFirstConversation.shared
     @ObservedObject private var allowance = NanoMuseAllowance.shared
     @ObservedObject private var feedback = NanoMuseFeedback.shared
     @AppStorage(NanoMuseSafetyLevel.key) private var safetyChoice = ""
-    @ObservedObject private var handOver = NanoMuseBrowserHandOver.shared
 
     private var key: String { vm.nmSessionKey }
 
@@ -42,16 +40,10 @@ struct NanoMuseChatCardsHost: View {
         VStack(spacing: 8) {
             PuckWaitingButton()
             PuckTresorWaitingButton()
-            if let pendingHandOver = handOver.pending, pendingHandOver.sessionKey == key {
-                NanoMuseBrowserHandOverCard(
-                    reason: pendingHandOver.reason,
-                    onOpenBrowser: { NanoMuseChatAction.post(.browser, session: key) },
-                    onDone: { handOver.finish() }
-                )
-            }
+            if !vm.isProcessing { NanoMuseNamePicker(chat: key) { vm.nmSendNow($0) } }
             // the lightest feedback (relay 0.31): two thumbs under the newest reply, one question after a Stop
-            if let mid = repliedMessageId, let sid = vm.sessionId {
-                NanoMuseThumbsRow(session: sid, messageId: mid)
+            if let mid = repliedMessageId, vm.sessionId != nil {
+                NanoMuseThumbsRow(messageId: mid)
             }
             if safetyChoice != NanoMuseSafetyLevel.unattended.rawValue, let ask = feedback.asking(session: key), !vm.isProcessing {
                 NanoMuseStopAskCard(ask: ask)
@@ -72,9 +64,6 @@ struct NanoMuseChatCardsHost: View {
             default:
                 EmptyView()
             }
-            if naming.card != nil, naming.isBound(to: key) {
-                NanoMuseNamingCardView(vm: vm)
-            }
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
@@ -83,10 +72,6 @@ struct NanoMuseChatCardsHost: View {
             if let target = note.object as? String, target != key, target != vm.sessionId, target != vm.draftId { return }
             guard let text = note.userInfo?["text"] as? String else { return }
             if (note.userInfo?["send"] as? Bool) == true { vm.nmSendNow(text) } else { vm.nmPrefill(text) }
-        }
-        .task(id: key) {
-            // The first conversation is the server's own; the phone has no words of its own to open with.
-            if !NanoMuseServerChat.thinks { await naming.seedIfNeeded(vm: vm) }
         }
     }
 }
@@ -113,7 +98,7 @@ struct NanoMuseAssistantBubble: ViewModifier {
 
     @ViewBuilder
     func body(content view: Content) -> some View {
-        if NanoMuseShellPrefs.shell && !Self.isBare(content) {
+        if !Self.isBare(content) {
             view
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -168,7 +153,7 @@ struct NanoMuseFenceCard: View {
             case NanoMuseGoalFlow.blockUpdate: NanoMuseGoalUpdateCard(object: o)
             case NanoMuseFeedFlow.block: NanoMuseFeedFenceCard(object: o)
             case NanoMuseAvatarFlow.blockOptions: NanoMuseAvatarFenceCard(object: o)
-            case NanoMuseFirstConversation.block: EmptyView() // for the app (FirstConversation.afterTurn), not for the eye
+            case NanoMuseFirstConversation.block: EmptyView()
             default: raw
             }
         } else if kind == NanoMuseFirstConversation.block {
@@ -284,8 +269,6 @@ struct NanoMuseGoalUpdateCard: View {
 /// provider messages can be read in full and copied with one tap.
 struct NanoMuseInlineErrorBanner: View {
     let error: String
-    let autoRetryAttempt: Int
-    let autoRetryCountdown: Int
     var onRetry: (() -> Void)?
     var steps: NanoMuseMessageAction?
 
@@ -327,15 +310,7 @@ struct NanoMuseInlineErrorBanner: View {
             }
             .buttonStyle(.plain)
 
-            if autoRetryAttempt > 0 {
-                Text("Retry in \(autoRetryCountdown)s (\(autoRetryAttempt)/\(AIChatViewModel.retryDelays.count))")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.secondary.opacity(0.12))
-                    .clipShape(Capsule())
-            } else if let onRetry {
+            if let onRetry {
                 Button(action: onRetry) {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.clockwise")

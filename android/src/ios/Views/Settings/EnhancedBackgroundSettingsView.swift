@@ -26,7 +26,7 @@ struct EnhancedBackgroundSettingsView: View {
                 Toggle("Enhanced Background Execution", isOn: $keepAlive.enhancedBackgroundEnabled)
                     .focusHighlight(shouldFocus("enhancedBackgroundExecution", current: keepAlive.enhancedBackgroundEnabled))
             } footer: {
-                Text("Keeps agent tasks running when the app is in the background. Shows progress via Live Activity on the Lock Screen and Dynamic Island. Also turns on Background Speak so text-to-speech narration keeps playing.")
+                Text("Your server goes on working while Puck is in the background. With this on, the progress shows in a Live Activity on the Lock Screen and in the Dynamic Island. Also turns on Background Speak so text-to-speech narration keeps playing.") // nanoMuse: the server does the work
             }
 
             // [T-ipad16-liveactivity-restore-crash] Hidden on devices where
@@ -39,11 +39,7 @@ struct EnhancedBackgroundSettingsView: View {
                     Toggle("Live Activity", isOn: $keepAlive.liveActivityEnabled)
                         .focusHighlight(shouldFocus("liveActivityEnabled", current: keepAlive.liveActivityEnabled))
                 } footer: {
-                    // [T-keepalive-survival-tier] Nudge: without a keep-alive
-                    // leg the app suspends ~30s after backgrounding and the
-                    // Live Activity freezes; the location heartbeat is what
-                    // keeps it refreshing.
-                    Text("Show agent task progress on the Lock Screen and in the Dynamic Island. Turning this off also removes the currently displayed Live Activity. Tip: enable Location Tracking below so the Live Activity keeps refreshing while the app stays in the background — without it, updates pause about 30 seconds after you leave the app.")
+                    Text("Shows the progress of an answer on the Lock Screen and in the Dynamic Island. Turning this off also removes the one being shown. Without Background Speak below, it is no longer updated about 30 seconds after you leave the app.") // nanoMuse: the server does the work
                 }
             }
 
@@ -133,25 +129,10 @@ struct EnhancedBackgroundSettingsView: View {
                 }
             }
 
-            // MARK: - Other Settings
-
-            Section {
-                Toggle("Location Tracking", isOn: $keepAlive.locationTrackingEnabled)
-                    .focusHighlight(shouldFocus("locationTrackingEnabled", current: keepAlive.locationTrackingEnabled))
-                    .onChange(of: keepAlive.locationTrackingEnabled) { enabled in
-                        if enabled && keepAlive.locationAuthStatus == .notDetermined {
-                            keepAlive.requestLocationPermission()
-                        }
-                    }
-            } footer: {
-                Text("Lets the agent keep working in the background and keeps the task Live Activity refreshing in real time. Uses coarse, low-accuracy location only as a background heartbeat — it does not track or store your precise location.")
-            }
-
             Section {
                 // [T-keepalive-survival-tier] Shows the app's background
                 // SURVIVAL CAPABILITY tier, not whether a task is running:
-                // ~30s system grace by default, long-lived when the location
-                // heartbeat and/or background audio leg is enabled.
+                // ~30s system grace by default, longer while audio holds it.
                 HStack {
                     Text("Keep-Alive")
                     Spacer()
@@ -159,27 +140,20 @@ struct EnhancedBackgroundSettingsView: View {
                     case .short:
                         Text("Short-Lived (~30s)")
                             .foregroundColor(.secondary)
-                    case .extended(let location, let audio):
+                    case .extended:
                         HStack(spacing: 4) {
                             Circle()
                                 .fill(.green)
                                 .frame(width: 8, height: 8)
-                            Text(extendedTierLabel(location: location, audio: audio))
+                            Text("Extended (Audio)")
                                 .foregroundColor(.green)
                         }
                     }
                 }
-
-                HStack {
-                    Text("Location Permission")
-                    Spacer()
-                    Text(locationStatusText)
-                        .foregroundColor(locationStatusColor)
-                }
             } header: {
                 Text("Status")
             } footer: {
-                Text("How long the app can keep working after moving to the background. Without any keep-alive mechanism, iOS suspends apps after roughly 30 seconds; enabling Location Tracking (and granting location permission) or Background Speak extends this for the duration of a task.")
+                Text("How long the app can keep working after moving to the background. iOS suspends apps after roughly 30 seconds; with Enhanced Background Execution and Background Speak on, Puck stays awake until the answer is there.") // nanoMuse: no location any more
             }
         }
         .navigationTitle("Background")
@@ -190,13 +164,6 @@ struct EnhancedBackgroundSettingsView: View {
             // locally so a later plain navigation doesn't re-arm the borders.
             let consumed = deepLink.consumeFocus()
             if !consumed.isEmpty { focus = consumed }
-            // [T-ios-scene-create-watchdog-corelocation] This screen shows the
-            // location-permission row, and the status is no longer read in the
-            // manager's init (that IPC is what tripped the scene-create
-            // watchdog). Refresh it here so the row is accurate even if this
-            // view is somehow reached before setup() ran, and so it reflects a
-            // permission the user changed in Settings.app while we were away.
-            keepAlive.refreshLocationAuthStatus()
         }
     }
 
@@ -217,7 +184,7 @@ struct EnhancedBackgroundSettingsView: View {
     }
 
     private func voiceDisplayName(_ voice: AVSpeechSynthesisVoice) -> String {
-        // Same verbatim-Text caveat as locationStatusText: this is interpolated
+        // This is interpolated
         // into a String, so localize here rather than relying on Text lookup.
         let quality: String
         switch voice.quality {
@@ -253,42 +220,6 @@ struct EnhancedBackgroundSettingsView: View {
         previewPlayer.speak(utterance)
     }
 
-    // MARK: - Location Status
-
-    /// [T-keepalive-survival-tier] Label for the extended tier naming the
-    /// enabled keep-alive legs.
-    private func extendedTierLabel(location: Bool, audio: Bool) -> String {
-        switch (location, audio) {
-        case (true, true): return AppLocalized("Extended (Location + Audio)", comment: "Keep-alive tier")
-        case (true, false): return AppLocalized("Extended (Location)", comment: "Keep-alive tier")
-        default: return AppLocalized("Extended (Audio)", comment: "Keep-alive tier")
-        }
-    }
-
-    /// Localized location-permission status. These are consumed as
-    /// `Text(locationStatusText)` — a String variable, which selects SwiftUI's
-    /// VERBATIM initializer and performs no catalog lookup. So the localization
-    /// has to happen here via `String(localized:)`; returning bare literals kept
-    /// this row English in every language.
-    private var locationStatusText: String {
-        switch keepAlive.locationAuthStatus {
-        case .notDetermined: return AppLocalized("Not Requested", comment: "Location permission status")
-        case .restricted: return AppLocalized("Restricted", comment: "Location permission status")
-        case .denied: return AppLocalized("Denied", comment: "Location permission status")
-        case .authorizedWhenInUse: return AppLocalized("When In Use", comment: "Location permission status")
-        case .authorizedAlways: return AppLocalized("Always", comment: "Location permission status")
-        @unknown default: return AppLocalized("Unknown", comment: "Location permission status")
-        }
-    }
-
-    private var locationStatusColor: Color {
-        switch keepAlive.locationAuthStatus {
-        case .authorizedAlways: return .green
-        case .authorizedWhenInUse: return .orange
-        case .denied, .restricted: return .red
-        default: return .secondary
-        }
-    }
 }
 
 // MARK: - Focus highlight

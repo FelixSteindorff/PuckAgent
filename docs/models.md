@@ -284,8 +284,6 @@ step in and may not. `reading` is true while the lists are read, a provider's `l
 why it did not, and a task's `unlisted` that its model is missing there. The interfaces themselves are in `nanomuse/speech/`.
 
 The runtime's part is `nanomuse/server/models_page.py`, `local_models.py` and
-`nanomuse/llm/abilities.py`. Page and words are the same two files in
-`web/src/models-page/` and `harness/dsh-nanomuse/src/client/models-page/`; a test compares
-them. The iPhone's part is `NanoMuseModelsPage.swift` and `NanoMuseServerModels.swift`; its
+`nanomuse/llm/abilities.py`. Page and words are in `web/src/models-page/`. The iPhone's part is `NanoMuseModelsPage.swift` and `NanoMuseServerModels.swift`; its
 words are the `modelspage.` keys of `Localizable.xcstrings`, compared by a test too.
 `/api/models/roles` and `/v1/me/models/roles` stay for apps from before the page.

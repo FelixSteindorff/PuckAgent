@@ -87,7 +87,7 @@ from urllib.parse import quote
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
-from pydantic import Base64Bytes, BaseModel, Field, ValidationError
+from pydantic import Base64Bytes, BaseModel, Field, StrictBool, ValidationError
 
 from nanomuse import apart
 from nanomuse.avatar.studio import StudioError
@@ -178,6 +178,8 @@ class SendBody(BaseModel):
     # the one file is a recording the person made just now, so long: its words are the message
     voice: bool = False
     seconds: float = Field(0, ge=0, le=86_400)
+    # what this answers: {"kind": "message" or "post", "id"} (nanomuse/replies.py)
+    reply_to: dict[str, Any] | None = None
 
 
 class SpeakBody(BaseModel):
@@ -312,7 +314,7 @@ class ContextWatchBody(BaseModel):
 
 
 class ApprovalBody(BaseModel):
-    approved: bool
+    approved: StrictBool  # the word "true" is no yes
     scope: str = "once"
     reason: str = ""
 
@@ -960,6 +962,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
                     body.via,
                     body.voice,
                     body.seconds,
+                    body.reply_to,
                 )
             except SentConflict as exc:
                 raise HTTPException(409, str(exc)) from exc
@@ -981,6 +984,7 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
                 via=body.via,
                 voice=body.voice,
                 seconds=body.seconds,
+                reply_to=body.reply_to,
             )
         except (ValueError, PermissionError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -3117,9 +3121,12 @@ async def _handle_ws_message(
             mid = str(data.get("mid") or "")
             voice = data.get("voice") is True
             seconds = float(s) if isinstance(s := data.get("seconds"), int | float) else 0.0
+            reply_to = data.get("reply_to")
             if mid:
                 try:
-                    sent = svc.send_once(mid, thread, text, attached, language, via, voice, seconds)
+                    sent = svc.send_once(
+                        mid, thread, text, attached, language, via, voice, seconds, reply_to
+                    )
                 except (ValueError, PermissionError) as exc:
                     await reply({"kind": "error", "error": str(exc), "mid": mid})
                     return
@@ -3137,20 +3144,21 @@ async def _handle_ws_message(
                 via=via,
                 voice=voice,
                 seconds=seconds,
+                reply_to=reply_to,
             )
         elif kind == "approval":
             approval_id = str(data.get("id", ""))
             if approval_id in svc.hub.remote_approvals:
                 # nanoMuse: a card raised by another device's run — the answer goes back over the hub
                 ok = await svc.hub.decide_remote(
-                    approval_id, bool(data.get("approved")), reason=str(data.get("reason") or "")
+                    approval_id, data.get("approved") is True, reason=str(data.get("reason") or "")
                 )
                 if not ok:
                     await reply({"kind": "error", "error": "the device did not take the answer"})
                 return
             ok = svc.decide(
                 approval_id,
-                bool(data.get("approved")),
+                data.get("approved") is True,
                 str(data.get("reason", "")),
                 user_entered=True,
                 on="web",

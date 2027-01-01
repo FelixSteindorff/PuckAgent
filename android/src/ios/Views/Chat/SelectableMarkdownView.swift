@@ -5280,10 +5280,6 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
     private weak var selectionDragTracker: UILongPressGestureRecognizer?
 
     private weak var inlineCodeTapGesture: UITapGestureRecognizer?
-    /// Called when the user taps a blank (non-link, non-code) area.
-    /// The CGPoint is the tap location in **window coordinates**.
-    var onTapBlank: ((CGPoint) -> Void)?
-
     /// Track whether we have an active (non-empty) text selection and notify
     /// the parent NoAnimationCollectionView.
     private var hadSelection = false
@@ -5500,7 +5496,6 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
     @objc private func handleInlineCodeTap(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended else { return }
         let point = gesture.location(in: self)
-        let windowPoint = self.convert(point, to: nil)
 
         // Check if tap is inside an attachment view (code block, table, image, etc.)
         for subview in attachmentViews {
@@ -5529,15 +5524,9 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
         }
         let isBlankArea = isBeyondText || !isInGlyphRect
 
-        tapLogger.debug("[tap] point=\(String(format: "%.0f,%.0f", point.x, point.y)) charIdx=\(charIndex) len=\(textStorage.length) fraction=\(String(format: "%.2f", fraction)) inGlyph=\(isInGlyphRect) isBlank=\(isBlankArea) hasOnTapBlank=\(onTapBlank != nil)")
+        tapLogger.debug("[tap] point=\(String(format: "%.0f,%.0f", point.x, point.y)) charIdx=\(charIndex) len=\(textStorage.length) fraction=\(String(format: "%.2f", fraction)) inGlyph=\(isInGlyphRect) isBlank=\(isBlankArea)")
 
         if isBlankArea {
-            if let onTapBlank {
-                tapLogger.debug("[tap] blank area → calling onTapBlank windowPt=\(String(format: "%.0f,%.0f", windowPoint.x, windowPoint.y))")
-                onTapBlank(windowPoint)
-            } else {
-                tapLogger.debug("[tap] blank area but no onTapBlank handler")
-            }
             return
         }
 
@@ -5638,8 +5627,7 @@ final class SelectableMarkdownTextView: UITextView, UIGestureRecognizerDelegate 
                 isInGlyphRect = false
             }
             let isBlankArea = isBeyondText || !isInGlyphRect
-            // Blank area → allow if handler exists
-            if isBlankArea { return onTapBlank != nil }
+            if isBlankArea { return false }
             // On a link → don't begin (UITextView handles it)
             if textStorage.attribute(.link, at: idx, effectiveRange: nil) != nil { return false }
             // On inline code → allow
@@ -7517,9 +7505,6 @@ struct SelectableMarkdownView: UIViewRepresentable {
     /// the slot key guarantees uniqueness even when two tables in the same
     /// message have identical content.
     var blockId: UUID?
-    /// Called when the user taps a blank (non-link, non-code) area of the text view.
-    /// The CGPoint is the tap location in **window coordinates**.
-    var onTapBlank: ((CGPoint) -> Void)?
     /// Called when the user picks "Copy Screenshot" from the text selection menu.
     var onCopyScreenshot: (() -> Void)?
     /// [T-selection-menu-minis-tts] "Read from Start" (whole reply) via Minis TTS.
@@ -7565,7 +7550,6 @@ struct SelectableMarkdownView: UIViewRepresentable {
         textView.setContentCompressionResistancePriority(.required, for: .vertical)
         context.coordinator.lastMarkdown = ""
         context.coordinator.openURL = openURL
-        textView.onTapBlank = onTapBlank
         textView.onCopyScreenshot = onCopyScreenshot
         textView.onReadAloud = onReadAloud
         textView.onSpeakText = onSpeakText
@@ -7585,7 +7569,6 @@ struct SelectableMarkdownView: UIViewRepresentable {
     func updateUIView(_ textView: SelectableMarkdownTextView, context: Context) {
         let updateStart = CFAbsoluteTimeGetCurrent()
         context.coordinator.openURL = openURL
-        textView.onTapBlank = onTapBlank
         textView.onCopyScreenshot = onCopyScreenshot
         textView.onReadAloud = onReadAloud
         textView.onSpeakText = onSpeakText
@@ -9212,7 +9195,7 @@ private func resolveMinisFileURLForNativeText(url: URL) -> URL? {
     let globalHosts: Set<String> = ["skills", "memory", "shared"]
     if globalHosts.contains(host) {
         for subPath in subPaths {
-            let rootfsURL = RootfsManager.shared.dataPath
+            let rootfsURL = PuckPhonePaths.root
                 .appendingPathComponent("var/minis", isDirectory: true)
                 .appendingPathComponent(host, isDirectory: true)
                 .appendingPathComponent(subPath)

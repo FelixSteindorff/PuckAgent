@@ -10,10 +10,10 @@ import SwiftUI
 enum NanoMuseChatMenuItem: String, CaseIterable, Identifiable {
     case newChat
     case rename
+    case export
     case model
     case readReplies
     case clearChat
-    case terminal
     case browser
     case files
     case coding
@@ -27,10 +27,10 @@ enum NanoMuseChatMenuItem: String, CaseIterable, Identifiable {
         switch self {
         case .newChat: return AppLocalized("New Chat")
         case .rename: return AppLocalized("Rename chat")
+        case .export: return AppLocalized("Export as text")
         case .model: return NanoMuseModelsPage.say("chatModel")
         case .readReplies: return AppLocalized("Read replies")
         case .clearChat: return AppLocalized("Clear Chat")
-        case .terminal: return AppLocalized("Open Terminal")
         case .browser: return AppLocalized("Open Browser")
         case .files: return AppLocalized("Browse Chat Files")
         case .coding: return AppLocalized("Coding agents")
@@ -44,10 +44,10 @@ enum NanoMuseChatMenuItem: String, CaseIterable, Identifiable {
         switch self {
         case .newChat: return "square.and.pencil"
         case .rename: return "pencil"
+        case .export: return "square.and.arrow.up"
         case .model: return "cpu"
         case .readReplies: return "speaker.wave.2"
         case .clearChat: return "trash"
-        case .terminal: return "terminal"
         case .browser: return "safari"
         case .files: return "folder"
         case .coding: return "chevron.left.forwardslash.chevron.right"

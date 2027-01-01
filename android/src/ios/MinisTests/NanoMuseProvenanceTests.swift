@@ -1,81 +1,23 @@
 import XCTest
 @testable import Minis
 
-/// Where a model call sits, as the phone tells the relay (relay 0.31): the run kind armed for a
-/// session until its turn ends, the turn and step counted per call, the headers and the fields an
-/// own-key turn repeats, and the shape the events are kept to before they travel. The Android
-/// twins are ProvenanceTest and ClientEventsTest.
+/// Who started a turn, until it ends, and the shape the events about it are kept to before they
+/// travel to the relay. The Android twins are ProvenanceTest and ClientEventsTest.
 final class NanoMuseProvenanceTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        NanoMuseProvenance.reset()
         NanoMuseClientEvents.reset()
     }
 
-    private func user(_ text: String) -> AgentMessage { AgentMessage(role: .user, parts: [.text(text)]) }
-    private func assistant(_ text: String) -> AgentMessage { AgentMessage(role: .assistant, parts: [.text(text)]) }
-    private func toolResult() -> AgentMessage { AgentMessage(role: .user, parts: [.toolResult(id: "c1", name: "bash", content: "ok", isError: false)]) }
-
-    func testTurnAndStepAreCountedFromTheRequestWithoutASession() {
-        let messages = [user("hi"), assistant("call"), toolResult(), assistant("again"), toolResult()]
-        XCTAssertEqual(NanoMuseProvenance.turnOf(messages), 1, "a tool result is not a turn of the person's")
-        XCTAssertEqual(NanoMuseProvenance.stepOf(messages), 3)
-        let f = NanoMuseProvenance.fields(session: nil, turns: 0, conversation: "minis-x", messages: messages)
-        XCTAssertEqual(f, NanoMuseProvenance.Fields(run: "person", turn: 1, step: 3))
-        XCTAssertEqual(f.headers, ["X-NanoMuse-Run": "person", "X-NanoMuse-Turn": "1", "X-NanoMuse-Step": "3", "X-NanoMuse-Platform": "ios"])
-    }
-
-    func testASessionCountsItsOwnStepsAndTheChatsTurnWins() {
-        let m = [user("hi")]
-        let a = NanoMuseProvenance.fields(session: "s1", turns: 7, conversation: "minis-c", messages: m)
-        let b = NanoMuseProvenance.fields(session: "s1", turns: 7, conversation: "minis-c", messages: m)
-        XCTAssertEqual(a.turn, 7, "the chat's count, not the request's (older rows may be compacted away)")
-        XCTAssertEqual(a.step, 1)
-        XCTAssertEqual(b.step, 2)
-        // the next turn starts counting from one again
-        let c = NanoMuseProvenance.fields(session: "s1", turns: 8, conversation: "minis-c", messages: m)
-        XCTAssertEqual(c.turn, 8)
-        XCTAssertEqual(c.step, 1)
-        XCTAssertEqual(NanoMuseProvenance.turnNo(session: "s1"), 8)
-        XCTAssertEqual(NanoMuseProvenance.conversationOf(session: "s1"), "minis-c")
-        XCTAssertEqual(NanoMuseProvenance.sessionOf(conversation: "minis-c"), "s1")
-    }
-
     func testTheArmedRunLastsUntilTheTurnEnds() {
-        NanoMuseProvenance.arm(session: "s2", run: NanoMuseProvenance.runSchedule)
-        XCTAssertEqual(NanoMuseProvenance.runOf(session: "s2"), "schedule")
-        let f = NanoMuseProvenance.fields(session: "s2", turns: 1, conversation: "minis-d", messages: [user("x")])
-        XCTAssertEqual(f.run, "schedule")
-        NanoMuseProvenance.turnEnded(session: "s2")
-        XCTAssertEqual(NanoMuseProvenance.runOf(session: "s2"), "person")
-        XCTAssertEqual(NanoMuseProvenance.fields(session: "s2", turns: 2, conversation: "minis-d", messages: [user("x")]).step, 1)
-        // a word the relay would not take is not armed
-        NanoMuseProvenance.arm(session: "s2", run: "Not A Run")
-        XCTAssertEqual(NanoMuseProvenance.runOf(session: "s2"), "person")
-    }
-
-    func testTheRelaysIdAndAnOwnTurnsIdNameTheTurn() {
-        _ = NanoMuseProvenance.fields(session: "s3", turns: 1, conversation: "minis-e", messages: [user("x")])
-        NanoMuseProvenance.noteResponse(conversation: "minis-e", requestId: " req-12:ab ")
-        XCTAssertEqual(NanoMuseProvenance.turnRef(session: "s3"), NanoMuseProvenance.TurnRef(id: "req-12:ab", own: false))
-        NanoMuseProvenance.noteResponse(conversation: "minis-e", requestId: "has space") // not an id
-        XCTAssertEqual(NanoMuseProvenance.turnRef(session: "s3")?.id, "req-12:ab")
-        NanoMuseProvenance.noteOwnTurn(session: "s3", id: "own-1")
-        XCTAssertEqual(NanoMuseProvenance.turnRef(session: "s3"), NanoMuseProvenance.TurnRef(id: "own-1", own: true))
-    }
-
-    func testTheFieldsGoIntoAnOwnTurn() {
-        var turn: [String: Any] = ["id": "t"]
-        NanoMuseProvenance.Fields(run: "feed", turn: 3, step: 2).into(&turn)
-        XCTAssertEqual(turn["run"] as? String, "feed")
-        XCTAssertEqual(turn["turn"] as? Int, 3)
-        XCTAssertEqual(turn["step"] as? Int, 2)
-        XCTAssertEqual(turn["platform"] as? String, "ios")
-        var bare: [String: Any] = [:]
-        NanoMuseProvenance.Fields(run: "person", turn: 0, step: 0).into(&bare)
-        XCTAssertNil(bare["turn"])
-        XCTAssertNil(bare["step"])
+        let session = UUID().uuidString
+        XCTAssertEqual(NanoMuseProvenance.runOf(session: session), "person")
+        NanoMuseProvenance.arm(session: session, run: NanoMuseProvenance.runFeed)
+        XCTAssertEqual(NanoMuseProvenance.runOf(session: session), "feed")
+        XCTAssertEqual(NanoMuseProvenance.runOf(session: "another"), "person")
+        NanoMuseProvenance.turnEnded(session: session)
+        XCTAssertEqual(NanoMuseProvenance.runOf(session: session), "person")
     }
 
     // MARK: Events
@@ -84,15 +26,10 @@ final class NanoMuseProvenanceTests: XCTestCase {
         let e = try XCTUnwrap(NanoMuseClientEvents.event(
             kind: "turn.feedback",
             data: ["vote": "down", "reason": "wrong", "turn_no": 4, "ok": true, "note": "this is prose, with a comma", "Bad-Key": "x", "nothing": nil],
-            turn: NanoMuseProvenance.TurnRef(id: "own-9", own: true),
-            conversation: "minis-f",
             now: Date(timeIntervalSince1970: 1_700_000_000)
         ))
         XCTAssertEqual(e["kind"] as? String, "turn.feedback")
         XCTAssertEqual(e["ts"] as? Int, 1_700_000_000)
-        XCTAssertEqual(e["turn"] as? String, "own-9")
-        XCTAssertEqual(e["source"] as? String, "own")
-        XCTAssertEqual(e["conversation"] as? String, "minis-f")
         let data = try XCTUnwrap(e["data"] as? [String: Any])
         XCTAssertEqual(data["vote"] as? String, "down")
         XCTAssertEqual(data["turn_no"] as? Int, 4)
@@ -144,9 +81,9 @@ final class NanoMuseProvenanceTests: XCTestCase {
         XCTAssertEqual(bypass[0].data["by"] as? String, "policy")
         XCTAssertEqual(bypass[0].data["class"] as? String, "privacy")
         XCTAssertEqual(bypass[0].data["risk"] as? String, "sensitive")
-        let denied = await NanoMuseGateEvents.events(command: "apple-speak", level: .notAllowed, asked: false, allowed: false, waited: 0)
+        let denied = await NanoMuseGateEvents.events(command: "apple-device", level: .notAllowed, asked: false, allowed: false, waited: 0)
         XCTAssertEqual(denied[0].data["decision"] as? String, "deny")
-        XCTAssertEqual(denied[0].data["risk"] as? String, "moderate")
+        XCTAssertEqual(denied[0].data["risk"] as? String, "safe")
         let granted = await NanoMuseGateEvents.events(command: "apple-photos", level: .askOnce, asked: false, allowed: true, waited: 0)
         XCTAssertEqual(granted.count, 1)
         XCTAssertEqual(granted[0].data["by"] as? String, "grant")

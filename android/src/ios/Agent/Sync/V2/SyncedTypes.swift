@@ -570,7 +570,7 @@ struct SyncedProviderThinkingRuleV3: Syncable {
     var scopeKind: String           // "allModels" | "modelPattern"
     var scopePattern: String?       // non-nil only for .modelPattern
     var wireFormatJson: String      // opaque {"kind":…} payload — see above
-    var echoField: String?          // ReasoningEchoPolicy.fieldName
+    var echoField: String?
     var echoTiming: String?         // "everyTurn" | "afterToolUseOnly" | "never"
     var label: String
     var createdAt: Date

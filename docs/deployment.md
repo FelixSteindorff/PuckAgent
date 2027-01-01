@@ -31,18 +31,9 @@ docker compose up -d daemon                       # advance goals on a timer, no
 
 The image runs as a non-root user with all capabilities dropped, and it carries a health check: every 30 seconds the container asks its own `/api/health`, and `docker ps` shows *healthy* or *unhealthy* beside it. The `muse` and `daemon` services run no server, so the compose file turns the check off for them; a plain `docker run` of `chat` or `daemon` takes `--no-healthcheck`. Two volumes hold state: `nanomuse-data` (memory, goals, vault, audit log, threads) and `./workspace` (the agent's files). `config/config.toml` is mounted read-only. Set `NANOMUSE_SERVER_TOKEN` in `.env` so the token is stable across restarts, and open the printed URL from your phone using the host's address.
 
-Without cloning, the published image (linux/amd64 and linux/arm64, so a Raspberry Pi or an Apple-silicon Mac works):
+The ready images of a release (`ghcr.io/felixsteindorff/puckagent/app`, `/relay` and `/voice`, for x64 and arm64) are made for `server/install.sh`, which takes them by itself when they fit ([server/README.md](../server/README.md#ready-images)). For this page you build the image, as below. Without a mounted `config.toml` it starts from `config.example.toml`, so the model is set from `.env` (`NANOMUSE_LLM_*`) or in the app under *Models*.
 
-```bash
-docker run -d --name muse -p 8787:8787 --env-file .env \
-  -v nanomuse-data:/data -v "$PWD/workspace:/workspace" \
-  ghcr.io/nano-muse/nanomuse:latest
-docker logs muse                          # the URL with the access token
-```
-
-`:latest` and `:X.Y.Z` follow releases; `:edge` follows `main`. Without a mounted `config.toml` the image starts from `config.example.toml`, so the model is set from `.env` (`NANOMUSE_LLM_*`) or in the app's Connections screen.
-
-**With a browser.** The `-browser` tags (`:latest-browser`, `:X.Y.Z-browser`, `:edge-browser`; linux/amd64) bundle Chromium and Playwright and start with the browser tool on, so the agent can use websites and you can watch and take over from the phone (see [the app → browser view](app.md#what-is-on-the-screen)). It is about 400 MB larger. `NANOMUSE_BROWSER_ENABLED=1` is what switches the tool on in that image; the same variable works anywhere Playwright and Chromium are installed. The browser runs with a window on a virtual screen; `NANOMUSE_BROWSER_HEADLESS=1` runs it headless, which takes less memory ([browser.md](browser.md#headless-or-with-a-window)).
+**With a browser.** Built with `WITH_BROWSER=1`, the image has a browser and Playwright and starts with the browser tool on, so the agent can use websites and you can watch and take over from the phone (see [the app → browser view](app.md#what-is-on-the-screen)). `NANOMUSE_BROWSER_ENABLED=1` is what switches the tool on in that image; the same variable works anywhere Playwright and its browser are installed. The browser runs with a window on a virtual screen; `NANOMUSE_BROWSER_HEADLESS=1` runs it headless, which takes less memory ([browser.md](browser.md#headless-or-with-a-window)).
 
 The Dockerfile installs the Playwright driver's `libatomic1` dependency before running
 the browser installer, preventing a build failure for a missing `libatomic.so.1`.
@@ -104,7 +95,6 @@ muse.example.com {
 ```bash
 git pull --ff-only && uv pip install -e ".[dev]"      # source install
 docker compose build && docker compose up -d app       # Docker, built here
-docker pull ghcr.io/nano-muse/nanomuse:latest          # Docker, the published image; then start it again
 ```
 
 Data formats (SQLite, JSONL, JSON) are kept backward compatible within a minor version.

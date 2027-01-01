@@ -204,6 +204,11 @@ class BaseTool(ABC, BaseModel):
         says, for one. Changes nothing; most calls say it all themselves."""
         return None
 
+    def refusal(self, args: dict[str, Any]) -> str:
+        """Why this call cannot work, whatever the person says; empty when it may. Known before
+        anything is asked, so nobody is asked about a step that fails anyway."""
+        return ""
+
     async def cleanup(self) -> None:  # pragma: no cover - default no-op
         return None
 

@@ -16,19 +16,6 @@ enum NanoMuseVoicePrefs {
     static let showVoiceInputKey = "nanomuse.voice.showInputButton"
     static let defaultShowVoiceInput = false
 
-    /// Read-safe from any actor/thread (UserDefaults is thread-safe).
-    static var finalReplyOnly: Bool {
-        get {
-            guard UserDefaults.standard.object(forKey: finalOnlyKey) != nil else {
-                return defaultFinalOnly
-            }
-            return UserDefaults.standard.bool(forKey: finalOnlyKey)
-        }
-        set {
-            UserDefaults.standard.set(newValue, forKey: finalOnlyKey)
-        }
-    }
-
     static var showVoiceInputButton: Bool {
         get { storedShowVoiceInput(in: .standard) }
         set {
@@ -52,15 +39,4 @@ enum NanoMuseVoicePrefs {
 
 @MainActor
 extension AIChatViewModel {
-    /// Speaks the final assistant reply once a tool-free turn completes under `finalReplyOnly`.
-    func nmSpeakFinalReply(_ rawText: String) {
-        guard NanoMuseVoicePrefs.finalReplyOnly, speakEnabled else { return }
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if !hasClearedTTSForCurrentTurn {
-            hasClearedTTSForCurrentTurn = true
-            stopSpeechForThisSession()
-        }
-        _ = feedDynamicTTS(trimmed, force: true)
-    }
 }

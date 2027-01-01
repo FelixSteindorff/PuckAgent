@@ -33,118 +33,6 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
         return support.appendingPathComponent("last_crash_stack.txt")
     }
 
-    // MARK: - Tool-execution breadcrumb (durable, DEBUG-only)
-
-#if DEBUG
-    /// Runtime switch for the breadcrumb, toggleable over the debug server
-    /// (`debug.toolExec.setEnabled`) so a device can be flipped mid-investigation
-    /// without a rebuild.
-    ///
-    /// Defaults to ON: the write is two lines per `shell_execute` and this is a
-    /// DEBUG-only build to begin with, so the diagnostic value outweighs the
-    /// cost — and a breadcrumb that is off by default is useless for the crash
-    /// it is meant to catch (the first occurrence would be missed).
-    ///
-    /// Persisted to UserDefaults. The reason to persist rather than keep it
-    /// process-local: the thing being diagnosed KILLS THE PROCESS. A
-    /// memory-only switch would reset to its default on every Jetsam/SIGKILL
-    /// relaunch, so an investigator who turned it OFF would silently get it
-    /// back on at the worst moment, and one who needs it across a crash-restart
-    /// cycle could not rely on it. Surviving the restart is the point.
-    static var toolBreadcrumbEnabled: Bool {
-        get {
-            let d = UserDefaults.standard
-            if d.object(forKey: toolBreadcrumbDefaultsKey) == nil { return true }
-            return d.bool(forKey: toolBreadcrumbDefaultsKey)
-        }
-        set { UserDefaults.standard.set(newValue, forKey: toolBreadcrumbDefaultsKey) }
-    }
-    private static let toolBreadcrumbDefaultsKey = "debug.toolExec.breadcrumbEnabled"
-
-    /// Rolling record of the tool invocations that were STARTED, written with
-    /// `O_SYNC` so each line is on disk before the call returns.
-    ///
-    /// [T-tool-exec-breadcrumb] Both 2026-07-28 crash families (09:12 SIGKILL,
-    /// 10:28 Jetsam + Signal 9) happened during dense `shell_execute` activity,
-    /// but the log could only show `[ToolLifecycle] COMPLETED … duration=Xs` —
-    /// emitted AFTER a tool finishes. A tool that never finished because the
-    /// process was killed mid-execution left no trace at all, so "which command
-    /// was running when we died?" was unanswerable.
-    ///
-    /// Why not the normal logger: `AppLogger` → `NSLog` → stderr pipe →
-    /// `LoggingManager`'s reader thread → `writerQueue.async`. That path is
-    /// asynchronous, and under exactly the condition we care about — a shell
-    /// flood — `LoggingManager` applies backpressure and DROPS chunks
-    /// (T-logging-writer-alloc-abort). The breadcrumb would be least reliable
-    /// precisely when it matters most. `flushSync()` would fsync the file but
-    /// cannot pull a line that is still sitting in the pipe. So this line
-    /// bypasses that pipeline and goes straight to its own fd.
-    static var toolBreadcrumbURL: URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appendingPathComponent("last_tool_exec.txt")
-    }
-
-    /// Cap so a long-running session can't grow this file without bound. Small
-    /// on purpose: only the tail matters after a kill.
-    private static let toolBreadcrumbMaxBytes: off_t = 256 * 1024
-
-    private static let breadcrumbLock = NSLock()
-
-    /// Append one breadcrumb line, synchronously durable on return.
-    ///
-    /// Uses `O_SYNC` rather than write-then-fsync so the commit happens inside
-    /// the same syscall — there is no window where the line is written but not
-    /// yet durable. Deliberately does NOT go through `AppLogger`; see the note
-    /// on `toolBreadcrumbURL`.
-    static func writeToolBreadcrumb(_ line: String) {
-        // Checked first: when off this is a single UserDefaults read and no
-        // file I/O at all.
-        guard toolBreadcrumbEnabled else { return }
-        let stamped = "[\(ISO8601DateFormatter().string(from: Date()))] \(line)\n"
-        guard let bytes = stamped.data(using: .utf8) else { return }
-        breadcrumbLock.lock()
-        defer { breadcrumbLock.unlock() }
-
-        let path = toolBreadcrumbURL.path
-        // O_APPEND keeps concurrent tool tasks from interleaving mid-line;
-        // O_SYNC makes the write durable before it returns.
-        let fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_SYNC, 0o644)
-        guard fd >= 0 else { return }
-        defer { close(fd) }
-
-        // Truncate-and-restart when the cap is hit. Cheaper and more predictable
-        // than rewriting a ring, and losing older breadcrumbs is acceptable —
-        // only the last line before a kill is load-bearing.
-        if let size = try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64,
-           size > toolBreadcrumbMaxBytes {
-            ftruncate(fd, 0)
-        }
-        _ = bytes.withUnsafeBytes { buf in
-            write(fd, buf.baseAddress, buf.count)
-        }
-    }
-
-    /// Current breadcrumb state for `debug.toolExec.getStatus`: whether the
-    /// switch is on, plus the file's path/size so a caller can decide whether a
-    /// `debug.readFile` is worth issuing.
-    static func toolBreadcrumbStatus() -> [String: Any] {
-        let path = toolBreadcrumbURL.path
-        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
-        let size = (attrs?[.size] as? Int64) ?? 0
-        let modified = (attrs?[.modificationDate] as? Date).map {
-            ISO8601DateFormatter().string(from: $0)
-        }
-        return [
-            "enabled": toolBreadcrumbEnabled,
-            "path": path,
-            "exists": FileManager.default.fileExists(atPath: path),
-            "size": size,
-            "maxBytes": Int(toolBreadcrumbMaxBytes),
-            "modified": modified ?? NSNull(),
-        ]
-    }
-#endif
-
     private var launched = false
 
     // MARK: - Log Ring Buffer
@@ -167,27 +55,6 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
         let snapshot = logRing
         os_unfair_lock_unlock(&logRingLock)
         return snapshot
-    }
-
-    // MARK: - Last API Tracking
-
-    private var lastAPILock = os_unfair_lock()
-    private var _lastAPIProvider: String?
-    private var _lastAPIModel: String?
-
-    func setLastAPI(provider: String, model: String) {
-        os_unfair_lock_lock(&lastAPILock)
-        _lastAPIProvider = provider
-        _lastAPIModel = model
-        os_unfair_lock_unlock(&lastAPILock)
-    }
-
-    private func lastAPI() -> (provider: String?, model: String?) {
-        os_unfair_lock_lock(&lastAPILock)
-        let p = _lastAPIProvider
-        let m = _lastAPIModel
-        os_unfair_lock_unlock(&lastAPILock)
-        return (p, m)
     }
 
     private override init() {
@@ -214,22 +81,6 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
     /// preferred launch screen.
     private static let crashLoopWindowSeconds: TimeInterval = 60
 
-    /// True when the previous two launches both died in the foreground within
-    /// `crashLoopWindowSeconds`. The launch path reads this to skip restoring
-    /// the last session and fall back to the session list.
-    ///
-    /// Self-evaluating: `onAppLaunch()` runs from a `scenePhase → .active`
-    /// observer, which is NOT guaranteed to fire before `ContentView.task`
-    /// reads this on a cold launch. Rather than depend on that ordering (a
-    /// stale read would silently disable the whole protection), force the
-    /// stale-marker evaluation here if it has not happened yet. Both paths are
-    /// idempotent — `checkStaleMarker()` is guarded by `launched`/`evaluated`
-    /// so whichever runs second is a no-op.
-    var shouldBypassSessionRestore: Bool {
-        evaluateCrashLoopIfNeeded()
-        return UserDefaults.standard.bool(forKey: Self.crashLoopTriggeredKey)
-    }
-
     /// Guard so the stale-marker → crash-loop evaluation happens exactly once
     /// per process, whichever caller gets there first.
     private var crashLoopEvaluated = false
@@ -244,15 +95,6 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
         if !hadStaleMarker || !lastRunWasForegroundCrash {
             resetCrashLoopState()
         }
-    }
-
-    /// Clear the bypass flag once it has been acted on, so the NEXT launch
-    /// behaves normally. Deliberately does not clear the timestamp: if that
-    /// launch also dies in the foreground within the window we want to trip the
-    /// bypass again rather than restore the bad session a second time.
-    func clearCrashLoopFlag() {
-        UserDefaults.standard.removeObject(forKey: Self.crashLoopTriggeredKey)
-        logger.info("[CrashLoop] bypass flag consumed and cleared")
     }
 
     /// Record that the previous run ended in a foreground crash, and decide
@@ -382,18 +224,9 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
         marker["memoryMB"] = currentMemoryMB()
         marker["memoryFreeMB"] = systemFreeMB()
         marker["activeSessionCount"] = SessionActivityTracker.shared.activeSessions.count
-        marker["runningShellCommand"] = ShellCommandRingBuffer.hasRunningCommand
-        // [T-ios-bgkeepalive-diag] Two DIFFERENT signals, previously
-        // conflated into one misleading "BG task active" line:
-        //   keepAliveIntent — BackgroundKeepAliveManager.isActive, i.e. "we WANT
-        //     to stay alive" (derived from SessionActivityTracker).
-        //   liveBackgroundTaskCount — how many real UIBackgroundTaskIdentifier
-        //     grants the OS has actually given us.
-        // The old field reported the intent flag under a name that reads as the
-        // OS grant, so every crash report looked like "background task healthy"
-        // regardless of the real grant state.
+        // [T-ios-bgkeepalive-diag] BackgroundKeepAliveManager.isActive, i.e. "we WANT
+        // to stay alive" (derived from SessionActivityTracker).
         marker["bgKeepAliveIntent"] = BackgroundKeepAliveManager.shared.isActive
-        marker["bgTaskGrants"] = AIChatViewModel.liveBackgroundTaskCount
         marker["bgSilentAudioLeg"] = BackgroundKeepAliveManager.shared.silentAudioIsPlaying
 
         let remaining = UIApplication.shared.backgroundTimeRemaining
@@ -420,45 +253,7 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
             marker["bkaAudioInterruption"] = "none"
         }
 
-        let api = lastAPI()
-        if let p = api.provider { marker["lastAPIProvider"] = p }
-        if let m = api.model { marker["lastAPIModel"] = m }
-
-        let shellSnap = ShellCommandRingBuffer.syncSnapshot
-        let timeFmt = DateFormatter()
-        timeFmt.dateFormat = "HH:mm:ss"
-        marker["shellCommands"] = shellSnap.map { entry -> [String: Any] in
-            var d: [String: Any] = [
-                "index": entry.index,
-                "startedAt": timeFmt.string(from: entry.startedAt),
-                "command": entry.command,
-                "sessionId": entry.sessionId
-            ]
-            if let code = entry.exitCode { d["exitCode"] = code }
-            if let dur = entry.duration { d["duration"] = dur }
-            // [T-ios-shellring-counter-leak] `exitedAt` set with no exitCode
-            // means the command terminated WITHOUT a status (thrown / cancelled /
-            // killed). Distinguishing that from genuinely-still-running is what
-            // makes "Shell running: yes" trustworthy in a crash report.
-            if entry.exitCode == nil, entry.exitedAt != nil { d["aborted"] = true }
-            return d
-        }
-
-        let registry = BrowserTabPoolRegistry.shared
-        marker["webViewTotalTabs"] = registry.totalLiveTabs()
-        marker["webViewGlobalCap"] = BrowserTabPoolRegistry.globalTabCap
-        let tabSnapshots = registry.allTabSnapshots()
-        marker["webViewTabs"] = tabSnapshots.map { tab -> [String: Any] in
-            [
-                "sessionId": tab.sessionId,
-                "tabId": tab.tabId,
-                "url": tab.url,
-                "title": tab.title,
-                "isLoading": tab.isLoading,
-                "inUse": tab.inUse,
-                "lastActivityAgo": round(tab.lastActivityAgo * 10) / 10
-            ]
-        }
+        marker["webViewTotalTabs"] = BrowserTabPoolRegistry.shared.totalLiveTabs
 
         if let updated = try? JSONSerialization.data(withJSONObject: marker),
            let json = String(data: updated, encoding: .utf8) {
@@ -559,14 +354,12 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
         let memoryMB = markerInfo?["memoryMB"] as? Int
         let memoryFreeMB = markerInfo?["memoryFreeMB"] as? Int
         let markerBuild = markerInfo?["build"] as? String
-        let runningShell = markerInfo?["runningShellCommand"] as? Bool ?? false
         // [T-ios-bgkeepalive-diag] `bgTaskActive` was the old, misleadingly
         // named field carrying the keep-alive INTENT flag. Read the new split
         // fields, falling back to the legacy key so reports written by an older
         // build still render.
         let bgKeepAliveIntent = (markerInfo?["bgKeepAliveIntent"] as? Bool)
             ?? (markerInfo?["bgTaskActive"] as? Bool) ?? false
-        let bgTaskGrants = markerInfo?["bgTaskGrants"] as? Int
         let bgSilentAudioLeg = markerInfo?["bgSilentAudioLeg"] as? Bool
         let bgTaskRemaining = markerInfo?["bgTaskRemaining"] as? Double
         let activeSessionCount = markerInfo?["activeSessionCount"] as? Int
@@ -576,11 +369,7 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
         let bkaLastEvent = markerInfo?["bkaLastEvent"] as? String
         let bkaLastLifecycle = markerInfo?["bkaLastLifecycle"] as? String
         let bkaAudioInterruption = markerInfo?["bkaAudioInterruption"] as? String
-        let lastAPIProvider = markerInfo?["lastAPIProvider"] as? String
-        let lastAPIModel = markerInfo?["lastAPIModel"] as? String
         let webViewTotalTabs = markerInfo?["webViewTotalTabs"] as? Int
-        let webViewGlobalCap = markerInfo?["webViewGlobalCap"] as? Int
-        let webViewTabs = markerInfo?["webViewTabs"] as? [[String: Any]]
         let memPressure: String = {
             if let free = memoryFreeMB {
                 if free < 200 { return "critical" }
@@ -640,26 +429,19 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
         // nanoMuse: absence of a clean-exit callback is not proof of abnormal termination.
         logger.warning("Stale launch marker found, previous termination unconfirmed: phase=\(lastPhase)")
 
-        let savedShellCommands = (markerInfo?["shellCommands"] as? [[String: Any]]) ?? []
-
         writeReport(
             type: crashType,
             evidence: NanoMuseCrashEvidence(source: .launchMarker), // nanoMuse: provenance.
             callStack: nil,
-            savedShellCommands: savedShellCommands,
             lastPhase: lastPhase,
             lastPhaseAt: lastPhaseAt,
             memoryMB: memoryMB,
             memoryFreeMB: memoryFreeMB,
             memoryPressure: memPressure,
             activeSessionCount: activeSessionCount,
-            runningShellCommand: runningShell,
             bgKeepAliveIntent: bgKeepAliveIntent,
-            bgTaskGrants: bgTaskGrants,
             bgSilentAudioLeg: bgSilentAudioLeg,
             bgTaskRemaining: bgTaskRemaining,
-            lastAPIProvider: lastAPIProvider,
-            lastAPIModel: lastAPIModel,
             markerBuild: markerBuild,
             bkaSilentAudioPlaying: bkaSilentAudioPlaying,
             bkaAudioSessionActive: bkaAudioSessionActive,
@@ -667,9 +449,7 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
             bkaLastEvent: bkaLastEvent,
             bkaLastLifecycle: bkaLastLifecycle,
             bkaAudioInterruption: bkaAudioInterruption,
-            webViewTotalTabs: webViewTotalTabs,
-            webViewGlobalCap: webViewGlobalCap,
-            webViewTabs: webViewTabs
+            webViewTotalTabs: webViewTotalTabs
         )
         return true
     }
@@ -705,7 +485,7 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
                         source: .metricKit, periodStart: payload.timeStampBegin,
                         periodEnd: payload.timeStampEnd,
                         diagnosticBuild: "\(diag.applicationVersion) (\(diag.metaData.applicationBuildVersion))"
-                    ), callStack: stack, savedShellCommands: [])
+                    ), callStack: stack)
                 }
             }
 
@@ -732,7 +512,7 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
                         source: .metricKit, periodStart: payload.timeStampBegin,
                         periodEnd: payload.timeStampEnd,
                         diagnosticBuild: "\(diag.applicationVersion) (\(diag.metaData.applicationBuildVersion))"
-                    ), callStack: stack, savedShellCommands: [])
+                    ), callStack: stack)
                     logger.warning("[MetricKit] Hang diagnostic: \(type)")
                 }
             }
@@ -770,20 +550,15 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
         type: String,
         evidence: NanoMuseCrashEvidence, // nanoMuse: every report names its evidence source.
         callStack: String?,
-        savedShellCommands: [[String: Any]] = [],
         lastPhase: String? = nil,
         lastPhaseAt: String? = nil,
         memoryMB: Int? = nil,
         memoryFreeMB: Int? = nil,
         memoryPressure: String? = nil,
         activeSessionCount: Int? = nil,
-        runningShellCommand: Bool = false,
         bgKeepAliveIntent: Bool = false,
-        bgTaskGrants: Int? = nil,
         bgSilentAudioLeg: Bool? = nil,
         bgTaskRemaining: Double? = nil,
-        lastAPIProvider: String? = nil,
-        lastAPIModel: String? = nil,
         markerBuild: String? = nil,
         bkaSilentAudioPlaying: Bool? = nil,
         bkaAudioSessionActive: Bool? = nil,
@@ -791,9 +566,7 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
         bkaLastEvent: String? = nil,
         bkaLastLifecycle: String? = nil,
         bkaAudioInterruption: String? = nil,
-        webViewTotalTabs: Int? = nil,
-        webViewGlobalCap: Int? = nil,
-        webViewTabs: [[String: Any]]? = nil
+        webViewTotalTabs: Int? = nil
     ) {
         let fm = FileManager.default
         let dir = crashReportsDir
@@ -883,14 +656,10 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
             if let sessions = activeSessionCount {
                 report += "\nActive sessions:  \(sessions)"
             }
-            report += "\nShell running:    \(runningShellCommand ? "yes" : "no")"
             // [T-ios-bgkeepalive-diag] Keep the INTENT and the real OS
             // grant on separate lines — the single old "BG task active" line
             // reported the intent flag and read as the grant.
             report += "\nKeep-alive intent: \(bgKeepAliveIntent)"
-            if let grants = bgTaskGrants {
-                report += "\nBG task grants:   \(grants)\(grants == 0 ? "  ← no UIBackgroundTask held" : "")"
-            }
             if let audioLeg = bgSilentAudioLeg {
                 report += "\nSilent-audio leg: \(audioLeg ? "yes" : "no")"
             }
@@ -924,71 +693,15 @@ final class CrashReporter: NSObject, MXMetricManagerSubscriber {
             if let interrupt = bkaAudioInterruption {
                 report += "\nAudio interruption: \(interrupt)"
             }
-            if let provider = lastAPIProvider, let model = lastAPIModel {
-                report += "\nLast API:         \(provider) / \(model)"
-            } else if let provider = lastAPIProvider {
-                report += "\nLast API:         \(provider)"
-            }
         }
 
         // WebView section
         report += "\n\n--- Active WebViews (at last phase change) ---\n"
-        if let total = webViewTotalTabs, let cap = webViewGlobalCap {
-            report += "Total tabs: \(total) / \(cap) (global cap)\n"
-        }
-        if let tabs = webViewTabs, !tabs.isEmpty {
-            report += "\n"
-            for tab in tabs {
-                let sid = (tab["sessionId"] as? String) ?? "?"
-                let tabId = (tab["tabId"] as? Int) ?? 0
-                let isLoading = (tab["isLoading"] as? Bool) ?? false
-                let inUse = (tab["inUse"] as? Bool) ?? false
-                let lastAgo = (tab["lastActivityAgo"] as? Double) ?? 0
-                let rawUrl = (tab["url"] as? String) ?? ""
-                let rawTitle = (tab["title"] as? String) ?? ""
-                let url = rawUrl.isEmpty ? "(blank)" : String(rawUrl.prefix(80))
-                let title = rawTitle.isEmpty ? "(untitled)" : rawTitle
-
-                let statusIcon = isLoading ? "●" : (rawUrl.isEmpty ? "○" : "✓")
-                let statusText = isLoading ? "loading" : (rawUrl.isEmpty ? "idle" : "loaded")
-                var flags = ""
-                if inUse { flags += " (in use)" }
-                if lastAgo < 5 { flags += " (just active)" }
-
-                report += "  [\(sid)] Tab \(tabId)  \(statusIcon) \(statusText)\(flags)  \(url)\n"
-                report += "                               \(title)\n"
-            }
+        if let total = webViewTotalTabs {
+            report += "Total tabs: \(total)\n"
         } else {
             // nanoMuse: missing historical data does not mean that no views were active.
             report += evidence.includesPreviousRunArtifacts ? "(none recorded)\n" : "(not captured for this MetricKit diagnostic)\n"
-        }
-
-        // nanoMuse: saved marker commands describe the last observation, not a proven exit time.
-        report += "\n--- Shell Commands (last recorded observation) ---\n"
-
-        if savedShellCommands.isEmpty {
-            report += "(none recorded)\n"
-        } else {
-            for entry in savedShellCommands {
-                let idx = (entry["index"] as? Int) ?? 0
-                let num = String(format: "%2d", idx)
-                let time = (entry["startedAt"] as? String) ?? "?"
-                let command = (entry["command"] as? String) ?? "?"
-                let status: String
-                if let code = entry["exitCode"] as? Int, let dur = entry["duration"] as? Double {
-                    status = String(format: "+%.1fs  exit=%d", dur, code)
-                } else if (entry["aborted"] as? Bool) == true {
-                    // Terminated without a status (thrown / cancelled / killed).
-                    if let dur = entry["duration"] as? Double {
-                        status = String(format: "+%.1fs  ABORTED", dur)
-                    } else {
-                        status = "ABORTED        "
-                    }
-                } else {
-                    status = "RUNNING        "
-                }
-                report += "[\(num)] \(time)  \(status)  \(command)\n"
-            }
         }
 
         let logLines = logRingSnapshot()

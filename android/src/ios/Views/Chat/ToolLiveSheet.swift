@@ -193,7 +193,6 @@ fileprivate func attributedShellLine(_ text: String) -> AttributedString {
 private struct FloatingToolPreviewContainer: View {
     @ObservedObject var message: ChatMessage
     var toolSnapshots: [ToolSnapshotItem] = []
-    var browserPool: BrowserTabPool?
 
     private var toolBlocks: [AssistantBlock] {
         message.blocks.filter { $0.toolStatus != nil }
@@ -202,7 +201,7 @@ private struct FloatingToolPreviewContainer: View {
     var body: some View {
         let tools = toolBlocks
         if !tools.isEmpty {
-            FloatingToolBar(toolBlocks: tools, toolSnapshots: toolSnapshots, browserPool: browserPool)
+            FloatingToolBar(toolBlocks: tools, toolSnapshots: toolSnapshots)
         }
     }
 }
@@ -211,15 +210,8 @@ private struct FloatingToolPreviewContainer: View {
 struct FloatingToolBar: View {
     let toolBlocks: [AssistantBlock]
     var toolSnapshots: [ToolSnapshotItem] = []
-    var browserPool: BrowserTabPool?
-    var onBrowserTakeover: (() -> Void)?
-    var onTakeoverDone: (() -> Void)?
     @State private var selectedIdx: Int? = nil
     @State private var expanded = false
-    @AppStorage("toolPreviewEnabled") private var toolPreviewEnabled: Bool = true
-    // nanoMuse: in the Muse shell a glyph inside the bar stands in for the thumbnail (NanoMuseToolBar.swift)
-    private var nmShell: Bool { NanoMuseShellPrefs.shell } // nanoMuse:
-    private var showsThumbnail: Bool { toolPreviewEnabled && !nmShell } // nanoMuse:
 
     private var displayedIdx: Int {
         if let idx = selectedIdx, idx < toolBlocks.count { return idx }
@@ -235,14 +227,6 @@ struct FloatingToolBar: View {
         toolBlocks[displayedIdx]
     }
 
-    private static let thumbnailWidth: CGFloat = 100
-
-    /// The snapshot corresponding to the currently displayed tool block, matched by ID.
-    private var displayedSnapshot: ToolSnapshotItem? {
-        guard let blockId = displayedBlock.toolUseId else { return nil }
-        return toolSnapshots.first(where: { $0.id == blockId })
-    }
-
     var body: some View {
         // Collapsed: thumbnail (optional) + status bar
         ZStack(alignment: .bottomLeading) {
@@ -251,20 +235,9 @@ struct FloatingToolBar: View {
                 toolBlocks: toolBlocks,
                 displayedIdx: displayedIdx,
                 expanded: $expanded,
-                selectedIdx: $selectedIdx,
-                leadingInset: showsThumbnail ? Self.thumbnailWidth + 18 : 0, // nanoMuse: showsThumbnail
-                nmShell: nmShell // nanoMuse:
+                selectedIdx: $selectedIdx
             )
 
-            if showsThumbnail { // nanoMuse: showsThumbnail
-                ToolPreviewThumbnail(
-                    block: displayedBlock,
-                    snapshot: displayedSnapshot,
-                    browserPool: browserPool,
-                    onTap: { withAnimation { expanded = true } }
-                )
-                .offset(x: 10)
-            }
         }
         // .shadow(color: .black.opacity(0.2), radius: 12, x: 0, y: -4)
         .animation(.easeInOut(duration: 0.15), value: displayedIdx)
@@ -272,10 +245,7 @@ struct FloatingToolBar: View {
             ToolLiveSheet(
                 toolBlocks: toolBlocks,
                 initialIdx: displayedIdx,
-                toolSnapshots: toolSnapshots,
-                browserPool: browserPool,
-                onBrowserTakeover: onBrowserTakeover,
-                onTakeoverDone: onTakeoverDone
+                toolSnapshots: toolSnapshots
             )
         }
     }
@@ -312,39 +282,13 @@ struct ToolLiveSheet: View {
     let toolBlocks: [AssistantBlock]
     @State var currentIdx: Int
     var toolSnapshots: [ToolSnapshotItem] = []
-    var browserPool: BrowserTabPool?
-    var onBrowserTakeover: (() -> Void)?
-    var onTakeoverDone: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.chatSessionId) private var sessionId
 
-    @State private var browserSnapshot: UIImage?
-    @State private var snapshotTimer: Timer?
-    @State private var showTerminal = false
     @State private var navCopyDone = false
     /// Incremented when the current block publishes changes, forcing SwiftUI to re-render.
     @State private var blockUpdateTick = 0
-    /// Unified secondary-sheet state. A single `.sheet(item:)` routes both the
-    /// browser takeover and the tapped-URL link preview through one modifier,
-    /// sidestepping SwiftUI's "only one .sheet per view" limitation when
-    /// ToolLiveSheet is itself hosted inside a sheet.
-    @State private var activeSheet: ActiveSecondarySheet?
-
-    /// Describes which secondary sheet is currently presented on top of
-    /// ToolLiveSheet. Cases are mutually exclusive by construction — the user
-    /// either taps the browser-takeover button or taps a URL in shell output.
-    enum ActiveSecondarySheet: Identifiable {
-        case takeoverBrowser
-        case linkPreview(URL)
-
-        var id: String {
-            switch self {
-            case .takeoverBrowser: return "takeoverBrowser"
-            case .linkPreview(let url): return "linkPreview:\(url.absoluteString)"
-            }
-        }
-    }
-    @StateObject private var resourceMonitor = SystemResourceMonitor()
+    /// A link tapped in this sheet, shown on top of it.
+    @State private var linkPreview: URL?
 
     /// [T-ios-tool-result-lazy-render] Number of 40-line chunks currently
     /// revealed in the non-live (detail) text view. Large tool results
@@ -371,14 +315,10 @@ struct ToolLiveSheet: View {
     /// few very long lines (< 200 lines but > 10KB) still load incrementally.
     private static let lazyRenderInitialByteCap = 10 * 1024
 
-    init(toolBlocks: [AssistantBlock], initialIdx: Int, toolSnapshots: [ToolSnapshotItem] = [], browserPool: BrowserTabPool?,
-         onBrowserTakeover: (() -> Void)? = nil, onTakeoverDone: (() -> Void)? = nil) {
+    init(toolBlocks: [AssistantBlock], initialIdx: Int, toolSnapshots: [ToolSnapshotItem] = []) {
         self.toolBlocks = toolBlocks
         self._currentIdx = State(initialValue: initialIdx)
         self.toolSnapshots = toolSnapshots
-        self.browserPool = browserPool
-        self.onBrowserTakeover = onBrowserTakeover
-        self.onTakeoverDone = onTakeoverDone
     }
 
     /// Get snapshot for the current block (matched by toolUseId).
@@ -446,73 +386,19 @@ struct ToolLiveSheet: View {
         // On iPhone `.infinity` just fills the sheet detent as before.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(UIColor.systemGroupedBackground))
-        .onAppear {
-            startBrowserTimer()
-            if isLive && isCurrentShell { resourceMonitor.start() }
-            MinisOpenURLBroker.shared.toolSheetVisible = true
-        }
-        .onDisappear {
-            stopBrowserTimer()
-            resourceMonitor.stop()
-            MinisOpenURLBroker.shared.toolSheetVisible = false
-        }
-        // Auto-present an in-app browser preview when a shell tool emits an
-        // OSC MinisOpenURL marker while this sheet is visible.
-        //
-        // Only intercepts http/https/about: URLs — `minis://` chat-resource
-        // previews (images, markdown, QuickLook, ...) are left for
-        // AIChatView to handle since this sheet cannot host file previews.
-        //
-        // `.dropFirst()` skips the current value that `@Published` delivers
-        // to new subscribers on first attach — without it, opening the
-        // sheet after a previous OSC capture would immediately re-present
-        // a stale URL.
-        .onReceive(MinisOpenURLBroker.shared.$pendingURL.dropFirst().compactMap { $0 }) { url in
-            guard MinisOpenURLBroker.isWebScheme(url.scheme) else { return }
-            activeSheet = .linkPreview(url)
-            MinisOpenURLBroker.shared.consume()
-        }
-        .onChange(of: isLive) { live in
-            if live && isCurrentShell { resourceMonitor.start() } else { resourceMonitor.stop() }
-        }
         .onReceive(block.objectWillChange) { _ in
             blockUpdateTick += 1
         }
         .presentationDragIndicator(.hidden)
         // Tapping a URL in shell output (underlined via attributedShellLine)
-        // routes through `activeSheet` so it shares one `.sheet(item:)`
-        // modifier with the browser takeover below.
         .environment(\.openURL, OpenURLAction { url in
             if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-                activeSheet = .linkPreview(url)
+                linkPreview = url
                 return .handled
             }
             return .systemAction
         })
-        // Unified secondary-sheet presentation. SwiftUI only reliably presents
-        // one `.sheet` per view, and ToolLiveSheet is itself hosted inside a
-        // sheet — so we collapse the browser takeover and the URL preview
-        // into a single `.sheet(item:)` driven by `activeSheet`. The two
-        // cases are mutually exclusive by construction (takeover = button tap,
-        // link preview = URL tap).
-        .sheet(item: $activeSheet, onDismiss: {
-            // Only the takeover path needs to notify upstream when dismissed.
-            onTakeoverDone?()
-        }) { sheet in
-            switch sheet {
-            case .takeoverBrowser:
-                if let pool = browserPool {
-                    BrowserSheetView(pool: pool, isAgentBusy: false)
-                }
-            case .linkPreview(let url):
-                MinisLinkPreviewView(url: url, browserPool: browserPool)
-            }
-        }
-    }
-
-    private var isCurrentShell: Bool {
-        if case .shellTool = block.kind { return true }
-        return false
+        .sheet(item: $linkPreview) { MinisLinkPreviewView(url: $0) }
     }
 
     // MARK: - Top nav bar: X + title + device icon
@@ -543,37 +429,7 @@ struct ToolLiveSheet: View {
 
                 Spacer()
 
-                if isLive, onBrowserTakeover != nil, case .browserTool = block.kind {
-                    Button {
-                        onBrowserTakeover?()
-                        activeSheet = .takeoverBrowser
-                    } label: {
-                        ZStack {
-                            Image(systemName: "hand.point.up.left")
-                                .font(.system(size: 13, weight: .semibold))
-                                .offset(x: -2, y: -1)
-                            Image(systemName: "globe")
-                                .font(.system(size: 8, weight: .bold))
-                                .offset(x: 5, y: 5)
-                        }
-                        .foregroundStyle(ChatColors.primaryText)
-                        .frame(width: 32, height: 32)
-                        .background(ChatColors.secondaryBg)
-                        .clipShape(Circle())
-                        .accessibilityElement(children: .ignore) // nanoMuse
-                        .accessibilityLabel(Text(AppLocalized("Take over the browser")))
-                    }
-                } else if case .browserTool = block.kind, browserPool != nil {
-                    Button { activeSheet = .takeoverBrowser } label: {
-                        toolIcon
-                            .accessibilityLabel(Text(AppLocalized("Browser"))) // nanoMuse: an icon says nothing to VoiceOver
-                            .font(.system(size: 14))
-                            .foregroundStyle(ChatColors.primaryText)
-                            .frame(width: 32, height: 32)
-                            .background(ChatColors.secondaryBg)
-                            .clipShape(Circle())
-                    }
-                } else if case .fileWriteTool = block.kind {
+                if case .fileWriteTool = block.kind {
                     Button {
                         let text = block.streamingFileContent
                             ?? extractWriteContent()
@@ -651,16 +507,6 @@ struct ToolLiveSheet: View {
                             .background(ChatColors.secondaryBg)
                             .clipShape(Circle())
                     }
-                } else {
-                    Button { showTerminal = true } label: {
-                        toolIcon
-                            .accessibilityLabel(Text(AppLocalized("Open terminal"))) // nanoMuse: an icon says nothing to VoiceOver
-                            .font(.system(size: 14))
-                            .foregroundStyle(ChatColors.primaryText)
-                            .frame(width: 32, height: 32)
-                            .background(ChatColors.secondaryBg)
-                            .clipShape(Circle())
-                    }
                 }
             }
 
@@ -668,29 +514,6 @@ struct ToolLiveSheet: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Color(UIColor.systemBackground))
-        .fullScreenCover(isPresented: $showTerminal) {
-            NavigationStack {
-                // Pre-fill the shell command the tool is currently running,
-                // WITHOUT a trailing newline — the user can review/edit and
-                // press Enter themselves (intentional, not auto-run).
-                ISHTerminalView(
-                    sessionId: sessionId,
-                    showCloseButton: true,
-                    initCommand: terminalPrefillCommand
-                )
-            }
-        }
-    }
-
-    /// Command to pre-fill in the terminal when the top-right terminal button
-    /// is tapped. Only shell_execute tools carry a runnable command; all other
-    /// tool kinds fall through to no pre-fill so the terminal just opens on a
-    /// fresh prompt.
-    private var terminalPrefillCommand: String? {
-        if case .shellTool(let cmd) = block.kind, !cmd.isEmpty {
-            return cmd
-        }
-        return nil
     }
 
     /// Tool name + truncated parameters for the nav bar subtitle.
@@ -719,22 +542,6 @@ struct ToolLiveSheet: View {
 
     private func truncateParam(_ s: String) -> String {
         s.count > 100 ? String(s.prefix(100)) + "..." : s
-    }
-
-    @ViewBuilder
-    private var toolIcon: some View {
-        switch block.kind {
-        case .shellTool: Image(systemName: "terminal")
-        case .fileReadTool: Image(systemName: "doc.text")
-        case .fileWriteTool: Image(systemName: "doc.text.fill")
-        case .fileEditTool: Image(systemName: "square.and.pencil")
-        case .browserTool: Image(systemName: "globe")
-        case .readImageTool: Image(systemName: "photo")
-        case .memoryTool: Image(systemName: "brain.head.profile")
-        case .info: Image(systemName: "arrow.triangle.2.circlepath")
-        case .text: Image(systemName: "text.alignleft")
-        case .thinking: Image("ThinkingIcon")
-        }
     }
 
     // MARK: - Live content area
@@ -778,7 +585,7 @@ struct ToolLiveSheet: View {
                 fileDiffContent()
             case .fileWriteTool(let path), .fileReadTool(let path):
                 // Try reading actual file content from disk
-                let hostURL = RootfsManager.shared.dataPath.appendingPathComponent(String(path.dropFirst()))
+                let hostURL = PuckPhonePaths.host(path) // nanoMuse: also a file in the old Linux system
                 let diskContent = (try? String(contentsOf: hostURL, encoding: .utf8)) ?? ""
                 if !diskContent.isEmpty {
                     fileEditorContent(diskContent, toolResult: block.content)
@@ -1688,20 +1495,6 @@ struct ToolLiveSheet: View {
                     .padding(.bottom, isLive ? 24 : 14)
                     .frame(maxWidth: .infinity, minHeight: cardMinHeight, alignment: .topLeading)
                     .background(Color.black)
-                    .overlay(alignment: .bottom) {
-                        if isLive {
-                            HStack(spacing: 12) {
-                                Text(resourceMonitor.formattedCPU)
-                                    .foregroundStyle(.green)
-                                Text(resourceMonitor.formattedMem())
-                                    .foregroundStyle(.green)
-                            }
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .background(Color(white: 0.08))
-                        }
-                    }
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.25, alpha: 1) : UIColor(white: 0.82, alpha: 1) }), lineWidth: 0.5))
                     .padding(.horizontal, 12)
@@ -1776,7 +1569,7 @@ struct ToolLiveSheet: View {
         let script: String? = browserScriptFromArgs()
 
         return VStack(spacing: 0) {
-            if let img = browserSnapshot ?? block.imageFilePath.flatMap({ UIImage(contentsOfFile: $0) }) {
+            if let img = block.imageFilePath.flatMap({ UIImage(contentsOfFile: $0) }) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         // Action + URL capsules
@@ -1864,11 +1657,6 @@ struct ToolLiveSheet: View {
                     }
                     Spacer()
                 }
-            }
-        }
-        .onChange(of: block.imageFilePath) { path in
-            if let path, let img = UIImage(contentsOfFile: path) {
-                browserSnapshot = img
             }
         }
     }
@@ -2048,391 +1836,7 @@ struct ToolLiveSheet: View {
         return "\(mins)m \(secs)s"
     }
 
-    // MARK: - Browser snapshot timer
-
-    private func startBrowserTimer() {
-        guard case .browserTool = block.kind else { return }
-        takeBrowserSnapshot()
-        let timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
-            takeBrowserSnapshot()
-        }
-        snapshotTimer = timer
-    }
-
-    private func stopBrowserTimer() {
-        snapshotTimer?.invalidate()
-        snapshotTimer = nil
-    }
-
-    private func takeBrowserSnapshot() {
-        guard let manager = browserPool?.activeManager else { return }
-        Task { @MainActor in
-            let config = WKSnapshotConfiguration()
-            if let img = try? await manager.webView.takeSnapshot(configuration: config) {
-                browserSnapshot = img
-            }
-        }
-    }
 }
-
-/// Small preview thumbnail for the collapsed state.
-private struct ToolPreviewThumbnail: View {
-    @ObservedObject var block: AssistantBlock
-    var snapshot: ToolSnapshotItem?
-    var browserPool: BrowserTabPool?
-    var onTap: () -> Void
-    @State private var browserSnapshot: UIImage?
-    @State private var snapshotTimer: Timer?
-    @StateObject private var resourceMonitor = SystemResourceMonitor()
-
-    private var isLive: Bool {
-        if case .streaming = block.toolStatus { return true }
-        if case .running = block.toolStatus { return true }
-        return false
-    }
-
-    var body: some View {
-        Group {
-            // If we have a persisted snapshot, prefer using it for the thumbnail
-            if let snapshot, let snapshotImage = loadSnapshotImage(snapshot) {
-                Image(uiImage: snapshotImage)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 100, height: 65)
-                    .clipped()
-            } else if let snapshot, case .text = snapshot.snapshot.type, let text = snapshot.snapshot.text {
-                if case .fileEditTool = block.kind {
-                    diffPreview
-                } else {
-                    snapshotTextPreview(text)
-                }
-            } else {
-                switch block.kind {
-                case .browserTool:
-                    browserPreview
-                case .fileEditTool:
-                    diffPreview
-                default:
-                    textPreview
-                }
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color(UIColor.separator).opacity(0.4), lineWidth: 0.5)
-        )
-        .overlay(alignment: .bottom) {
-            if isLive && isShell {
-                Text("\(resourceMonitor.formattedCPU)  \(resourceMonitor.formattedMem(compact: true))")
-                    .font(.system(size: 5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.8))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.6))
-                    .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 8, bottomTrailingRadius: 8))
-            }
-        }
-        .shadow(color: .black.opacity(0.3), radius: 10, x: 0, y: 3)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-        .onAppear {
-            if isLive && isShell { resourceMonitor.start() }
-        }
-        .onDisappear { resourceMonitor.stop() }
-        .onChange(of: isLive) { live in
-            if live && isShell { resourceMonitor.start() } else { resourceMonitor.stop() }
-        }
-    }
-
-    /// Text preview from snapshot data (persisted last N lines).
-    private func snapshotTextPreview(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(previewHeader)
-                .font(.system(size: 6, weight: .bold, design: isShell ? .monospaced : .default))
-                .foregroundStyle(isShell ? .white : .white.opacity(0.45))
-                .lineLimit(1)
-                .padding(.horizontal, 4)
-                .padding(.top, 4)
-                .padding(.bottom, 1)
-
-            Text(lastLines(text, count: 12))
-                .font(.system(size: 4, design: .monospaced))
-                .foregroundStyle(accentColor.opacity(0.85))
-                .lineLimit(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
-                .padding(.bottom, 3)
-        }
-        .frame(width: 100, height: 65, alignment: .topLeading)
-        .clipped()
-        .background(Color(red: 0.12, green: 0.12, blue: 0.14))
-    }
-
-    /// Load image from a snapshot's mediaRef.
-    private func loadSnapshotImage(_ item: ToolSnapshotItem) -> UIImage? {
-        guard case .image = item.snapshot.type,
-              let ref = item.snapshot.mediaRef else { return nil }
-        let url = item.mediaResolver(ref)
-        // Use cached thumbnail if available (200px max for 100pt @2x)
-        let cacheKey = "thumb:\(url.path)"
-        if let cached = NativeMediaImageCache.shared.image(for: cacheKey) {
-            return cached
-        }
-        // Downsample synchronously on first access (small target = fast),
-        // then cache for subsequent scrolls.
-        guard let data = try? Data(contentsOf: url),
-              let thumb = downsampleImageData(data, maxPixelSize: 200) else {
-            return nil
-        }
-        NativeMediaImageCache.shared.set(thumb, for: cacheKey)
-        return thumb
-    }
-
-    private var textPreview: some View {
-        let displayText: String = {
-            let isFileStreamKind: Bool = {
-                if case .fileWriteTool = block.kind { return true }
-                if case .fileEditTool = block.kind { return true }
-                return false
-            }()
-            if isFileStreamKind, let liveContent = block.streamingFileContent, !liveContent.isEmpty {
-                return liveContent
-            }
-            return block.content
-        }()
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(previewHeader)
-                .font(.system(size: 6, weight: .bold, design: isShell ? .monospaced : .default))
-                .foregroundStyle(isShell ? .white : .white.opacity(0.45))
-                .lineLimit(1)
-                .padding(.horizontal, 4)
-                .padding(.top, 4)
-                .padding(.bottom, 1)
-
-            Text(lastLines(displayText, count: 12))
-                .font(.system(size: 4, design: .monospaced))
-                .foregroundStyle(accentColor.opacity(0.85))
-                .lineLimit(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
-                .padding(.bottom, 3)
-        }
-        .frame(width: 100, height: 65, alignment: .topLeading)
-        .clipped()
-        .background(Color(red: 0.12, green: 0.12, blue: 0.14))
-    }
-
-    /// Diff-style mini preview for file_edit thumbnails.
-    private var diffPreview: some View {
-        let editStrings: (oldString: String, newString: String)? = {
-            guard let json = block.toolInputArgs,
-                  let data = json.data(using: .utf8),
-                  let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let old = dict["old_string"] as? String,
-                  let new = dict["new_string"] as? String else { return nil }
-            return (old, new)
-        }()
-        let oldText = editStrings?.oldString ?? block.streamingFileContent ?? ""
-        let newText = editStrings?.newString ?? ""
-
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(previewHeader)
-                .font(.system(size: 6, weight: .bold))
-                .foregroundStyle(.white.opacity(0.45))
-                .lineLimit(1)
-                .padding(.horizontal, 4)
-                .padding(.top, 4)
-                .padding(.bottom, 1)
-
-            if !oldText.isEmpty {
-                Text(lastLines(oldText, count: 6).split(separator: "\n", omittingEmptySubsequences: false).map { "- " + $0 }.joined(separator: "\n"))
-                    .font(.system(size: 4, design: .monospaced))
-                    .foregroundStyle(Color(red: 1, green: 0.4, blue: 0.4).opacity(0.85))
-                    .lineLimit(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
-            }
-            if !newText.isEmpty {
-                Text(lastLines(newText, count: 6).split(separator: "\n", omittingEmptySubsequences: false).map { "+ " + $0 }.joined(separator: "\n"))
-                    .font(.system(size: 4, design: .monospaced))
-                    .foregroundStyle(Color(red: 0.4, green: 1, blue: 0.4).opacity(0.85))
-                    .lineLimit(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
-            }
-        }
-        .frame(width: 100, height: 65, alignment: .topLeading)
-        .clipped()
-        .background(Color(red: 0.12, green: 0.12, blue: 0.14))
-    }
-
-    private var browserPreview: some View {
-        Group {
-            if let img = browserSnapshot {
-                Image(uiImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 100, height: 65)
-                    .clipped()
-            } else {
-                ZStack {
-                    Color(red: 0.12, green: 0.12, blue: 0.14)
-                    Image(systemName: "globe")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.2))
-                }
-                .frame(width: 100, height: 65)
-            }
-        }
-        .onAppear {
-            startBrowserTimer()
-            loadThumbnailIfNeeded()
-        }
-        .onDisappear { stopBrowserTimer() }
-        .onChange(of: block.imageFilePath) { _ in
-            loadThumbnailIfNeeded()
-        }
-    }
-
-    /// Load a small thumbnail for the tool capsule preview asynchronously.
-    /// Downsample to 2x display size (200x130) to avoid GPU overdraw.
-    private func loadThumbnailIfNeeded() {
-        guard browserSnapshot == nil, let path = block.imageFilePath else { return }
-        // Check cache first
-        let cacheKey = "thumb:\(path)"
-        if let cached = NativeMediaImageCache.shared.image(for: cacheKey) {
-            browserSnapshot = cached
-            return
-        }
-        Task.detached(priority: .utility) {
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
-            // 200px = 100pt × 2x retina
-            guard let thumb = downsampleImageData(data, maxPixelSize: 200) else { return }
-            NativeMediaImageCache.shared.set(thumb, for: cacheKey)
-            await MainActor.run {
-                self.browserSnapshot = thumb
-            }
-        }
-    }
-
-    private func startBrowserTimer() {
-        takeBrowserSnapshot()
-        let timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
-            takeBrowserSnapshot()
-        }
-        snapshotTimer = timer
-    }
-
-    private func stopBrowserTimer() {
-        snapshotTimer?.invalidate()
-        snapshotTimer = nil
-    }
-
-    private func takeBrowserSnapshot() {
-        guard let manager = browserPool?.activeManager else { return }
-        Task { @MainActor in
-            let config = WKSnapshotConfiguration()
-            if let img = try? await manager.webView.takeSnapshot(configuration: config) {
-                browserSnapshot = img
-            }
-        }
-    }
-
-    private var previewHeader: String {
-        switch block.kind {
-        case .shellTool(let cmd): return cmd.isEmpty ? "$ shell" : "$ \(cmd)"
-        case .fileReadTool(let p):
-            let name = (p as NSString).lastPathComponent
-            return (!p.isEmpty && name != "/" && name.contains(".")) ? name : AppLocalized("Read file")
-        case .fileWriteTool(let p):
-            let name = (p as NSString).lastPathComponent
-            return (!p.isEmpty && name != "/" && name.contains(".")) ? name : AppLocalized("Write file")
-        case .fileEditTool(let p):
-            let name = (p as NSString).lastPathComponent
-            return (!p.isEmpty && name != "/" && name.contains(".")) ? name : AppLocalized("Edit file")
-        case .browserTool(let a): return a
-        case .readImageTool(let p):
-            let name = (p as NSString).lastPathComponent
-            return (!p.isEmpty && name != "/" && name.contains(".")) ? name : AppLocalized("Read image")
-        case .memoryTool(let a): return a
-        default: return ""
-        }
-    }
-
-    private var isShell: Bool {
-        if case .shellTool = block.kind { return true }
-        return false
-    }
-
-    private var accentColor: Color {
-        switch block.kind {
-        case .shellTool: return .green
-        case .fileReadTool: return .cyan
-        case .fileWriteTool: return .blue
-        case .fileEditTool: return .orange
-        case .browserTool: return .blue
-        case .readImageTool: return .purple
-        case .memoryTool: return .pink
-        case .info: return .secondary
-        case .text: return .primary
-        case .thinking: return .blue
-        }
-    }
-
-    private func lastLines(_ text: String, count: Int) -> String {
-        let lines = text.components(separatedBy: "\n")
-        return lines.suffix(count).joined(separator: "\n")
-    }
-}
-
-/// Bottom status bar: status icon + description + counter + expand chevron.
-/// Background for the collapsed floating tool-status bar.
-///
-/// iOS 26+: Liquid Glass. This bar floats over the live message list, so the
-/// material has real, moving content to sample — the case glass is actually for,
-/// and the opposite of `FolderSurface`, which had to fall back to a sampled
-/// constant precisely because it had nothing but flat list background behind it.
-///
-/// The hairline stroke and the hand-rolled shadow are both dropped on the glass
-/// path: the material renders its own edge and shadow, and stacking the old ones
-/// on top reads as a dark halo plus a doubled border (same finding as the FAB and
-/// composer conversions). Sub-26 keeps the original fill + stroke + shadow
-/// byte-for-byte.
-///
-/// The bar's content (status icon, title, pager) is *inside* the modified view,
-/// not `.overlay`-ed on it — `.glassEffect` composites the material above the
-/// view it modifies, so an overlay would be painted under the glass and vanish.
-/// That was the FAB regression; keeping the content as the modifier's `content`
-/// is what avoids it here.
-private struct ToolStatusBarSurface: ViewModifier {
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-    }
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: shape)
-        } else {
-            content
-                .background(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.15, alpha: 1) : UIColor.systemBackground }))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color(UIColor.separator).opacity(0.3), lineWidth: 0.5)
-                )
-                .shadow(color: Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.08, alpha: 0.75) : UIColor(white: 0, alpha: 0.12) }), radius: 8, x: 0, y: 4)
-        }
-    }
-}
-
-// nanoMuse: picks the shell's surface or upstream's, which stays private to this file.
-private struct NanoMuseToolStatusSurface: ViewModifier { // nanoMuse:
-    var nmShell: Bool // nanoMuse:
-    func body(content: Content) -> some View { // nanoMuse:
-        if nmShell { content.modifier(NanoMuseToolBarSurface()) } else { content.modifier(ToolStatusBarSurface()) } // nanoMuse:
-    } // nanoMuse:
-} // nanoMuse:
 
 private struct ToolStatusBar: View {
     @ObservedObject var block: AssistantBlock
@@ -2440,8 +1844,6 @@ private struct ToolStatusBar: View {
     let displayedIdx: Int
     @Binding var expanded: Bool
     @Binding var selectedIdx: Int?
-    var leadingInset: CGFloat = 0
-    var nmShell = false // nanoMuse: the Muse shell's bar (NanoMuseToolBar.swift)
 
     private func openSheet() { // nanoMuse: resign any active keyboard and open the live sheet on the first tap
         UIApplication.shared.sendAction(
@@ -2456,7 +1858,7 @@ private struct ToolStatusBar: View {
             // tapping anywhere across the bar opens the live sheet on the first try.
             Button(action: openSheet) {
                 HStack(spacing: 2) {
-                    if nmShell { NanoMuseToolGlyph(block: block).padding(.trailing, 4) } // nanoMuse: the kind of step, where the thumbnail stood
+                    NanoMuseToolGlyph(block: block).padding(.trailing, 4) // nanoMuse: the kind of step, where the thumbnail stood
                     statusIcon
 
                     // [T-step-timestamp v2 aa8b1128] Inline HH:mm:ss prefix removed
@@ -2518,11 +1920,11 @@ private struct ToolStatusBar: View {
                 }
             }
         }
-        .padding(.leading, leadingInset > 0 ? leadingInset : 12)
+        .padding(.leading, 12)
         .padding(.trailing, 12)
         .frame(minHeight: 38)
         .frame(maxWidth: .infinity)
-        .modifier(NanoMuseToolStatusSurface(nmShell: nmShell)) // nanoMuse: the composer's fill in the shell, upstream's surface otherwise
+        .modifier(NanoMuseToolBarSurface()) // nanoMuse: the composer's fill
     }
 
     @ViewBuilder

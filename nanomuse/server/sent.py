@@ -16,6 +16,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 #: the same shape the hub takes from a phone (nanomuse/hub/chat_turns.py)
 MID = re.compile(r"[a-z0-9][a-z0-9._:-]{3,63}")
@@ -33,8 +34,11 @@ class Receipt:
     digest: str
 
 
-def digest(thread: str, text: str, files: list[str], via: str) -> str:
-    raw = json.dumps([thread, text.strip(), files, via], ensure_ascii=False)
+def digest(
+    thread: str, text: str, files: list[str], via: str, about: dict[str, Any] | None = None
+) -> str:
+    said = [thread, text.strip(), files, via]
+    raw = json.dumps([*said, about] if about else said, ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 

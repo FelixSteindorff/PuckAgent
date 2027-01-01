@@ -3,10 +3,8 @@
 //  Puck
 //
 //  Links into the settings (`minis://settings/<page>`, `nanomuse://settings/<page>` from outside)
-//  while the shell is on screen. DeepLinkRouter reads them and leaves the page in
-//  DeepLinkCoordinator; upstream's ContentView takes it from there, and with the shell on that
-//  view is only there under "All settings". So the shell takes the page itself and opens it as a
-//  sheet, with the same views its own settings use. `minis://views/alarm`, the alarms set on this
+//  and from inside. DeepLinkRouter reads them and leaves the page in DeepLinkCoordinator; the
+//  shell takes it from there and opens it as a sheet, with the same views its own settings use. `minis://views/alarm`, the alarms set on this
 //  iPhone, goes the same way.
 //
 
@@ -15,8 +13,6 @@ import SwiftUI
 /// A page of the settings a link can open over the shell.
 enum PuckSettingsPage: Identifiable, Equatable {
     case target(SettingsDeepLinkTarget)
-    /// The Linux system's page is no settings target: upstream keeps it in a sheet of its own.
-    case linux
     /// The alarms and timers Puck set on this iPhone.
     case alarms
 
@@ -25,10 +21,6 @@ enum PuckSettingsPage: Identifiable, Equatable {
     /// What a link left behind, taken once. `home` is the shell's own settings sheet and not one of these.
     @MainActor
     static func take(from links: DeepLinkCoordinator) -> PuckSettingsPage? {
-        if links.pendingRootfsManagement {
-            links.pendingRootfsManagement = false
-            return .linux
-        }
         if links.showAlarmList {
             links.showAlarmList = false
             return .alarms
@@ -42,7 +34,6 @@ enum PuckSettingsPage: Identifiable, Equatable {
 /// Opens the page a link asks for. `makeRoom` closes the shell's other sheets, of which only one can
 /// be up, and says whether there was one; `onHome` opens the settings themselves.
 struct PuckSettingsLinks: ViewModifier {
-    var enabled: Bool
     var makeRoom: () -> Bool
     var onHome: () -> Void
 
@@ -53,13 +44,12 @@ struct PuckSettingsLinks: ViewModifier {
         content
             .onAppear(perform: take)
             .nmOnChange(of: links.pendingSettingsTarget) { _ in take() }
-            .nmOnChange(of: links.pendingRootfsManagement) { _ in take() }
             .nmOnChange(of: links.showAlarmList) { _ in take() }
             .sheet(item: $page) { PuckSettingsPageView(page: $0) }
     }
 
     private func take() {
-        guard enabled, let next = PuckSettingsPage.take(from: links) else { return }
+        guard let next = PuckSettingsPage.take(from: links) else { return }
         let closing = makeRoom() || page != nil
         page = nil
         // A sheet that is still going away swallows the next one.
@@ -93,29 +83,22 @@ private struct PuckSettingsPageView: View {
 
     @ViewBuilder private var content: some View {
         switch page {
-        case .linux: RootfsManagementView()
         case .alarms: EmptyView()
         case .target(let target):
             switch target {
             case .home: EmptyView()
             case .models: NanoMuseModelsView()
-            case .usage: UsageStatsView()
-            case .skills: SkillsManagementView()
             case .soul: SoulSettingsView()
             case .memory: MemoryManagementView()
             case .storage: StorageManagementView()
             case .mountedFolders: MountedFoldersSettingsView()
             case .sharedFolders: SharedFoldersSettingsView()
-            case .logs:
-                LogManagementView(initialTab: DeepLinkCoordinator.shared.pendingLogsTab ?? "logs")
-                    .onAppear { DeepLinkCoordinator.shared.pendingLogsTab = nil }
+            case .logs: LogManagementView()
             case .appearance: NanoMuseAppearanceView()
             case .background: EnhancedBackgroundSettingsView()
             case .about: AboutView()
             case .permissions: OffloadPermissionSettingsView()
-            case .environments: EnvironmentVariablesView()
-            case .mcpIntegrations: MCPIntegrationsView()
-            case .mcpServerDetail(let id): MCPIntegrationsView(initialEditServerId: id)
+            case .oldSecrets: PuckOldSecretsView()
             }
         }
     }

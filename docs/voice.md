@@ -34,7 +34,7 @@ Short forms: `ios/` is `android/src/ios/`, `web/` is `web/src/`, `relay/` is `cl
 
 The voice panel has few labels for VoiceOver, no announcements and no vibration. There is no CallKit and no WebRTC in the app.
 
-**Kept:** the audio session owner, the detector, the player, the text cleaner. **Moved to the server:** the choice of models. **Left alone:** the Chinese correction. It stays for the phone's own input and is not extended.
+**Kept:** the audio session owner, the detector, the player, the text cleaner. **Moved to the server:** the choice of models. **Removed in 1.2.0:** the voices and recognitions of providers set up on the phone, and the correction with its word lists. It collected nothing and needed a model on the phone.
 
 ### Web, Linux
 
@@ -265,7 +265,7 @@ Without reliable German and tools, neither can replace the chain. The setting *k
 - **Free address:** any service that speaks `/v1/audio/transcriptions` or `/v1/audio/speech`, as with chat models. Without a choice the task is off and the page says what is missing.
 - **What a model can do:** `nanomuse/llm/abilities.py` hides sound models today (`_OTHER`, line 27). They get the new needs instead.
 - **iPhone:** `NanoMuseModelsPage.swift` draws the tasks the server sends, so the same setting appears there. It needs the new words, and the choice of a voice. The phone's own voice settings go once the server's work.
-- **Words** for the web and the desktop are in `words.ts`, two identical copies, in four languages.
+- **Words** for the web and the desktop are in `words.ts`, in four languages.
 - **Speech going to the internet:** `_choose` (line 537) already asks before texts go to a provider. The same question says for speech: "What you say goes to OpenAI." For calls it adds the rough price of a minute, with the date of that price.
 - **Cost of a call:** limited by its length. At the limit Puck says so and hangs up; the work goes on. A minute before, it warns.
 
@@ -524,7 +524,7 @@ One more task, **Talking on a call**, with one list. (*Calls* alone is taken: th
 - **The question before it is chosen:** "What you say on a call goes to OpenAI, as sound. A minute costs about 5 cents, as of December 2026, and Puck's model besides."
 - **One limit instead of two:** the longest call, 30 minutes for a paid speech model unless changed. With the price of a minute it is the limit for the cost too, and nobody has to count tokens. Puck says so one minute before.
 - **When the speech model does not answer,** the call ends and says why. It does not change to the chain by itself, because that would be another voice and another provider than the person agreed to.
-- **Where:** the web app and the desktop plugin (`page.ts`, `words.ts`, two identical copies) and `NanoMuseModelsPage.swift`, which draws what the server sends and needs the words. Four languages.
+- **Where:** the web app (`page.ts`, `words.ts`) and `NanoMuseModelsPage.swift`, which draws what the server sends and needs the words. Four languages.
 - **Order:** the first two choices with or before 2.3, because they are small and help every caller. The third is stage 2b.
 
 ## Stages

@@ -6,9 +6,6 @@
 //
 
 #import "NativeOffloadUtils.h"
-#include "kernel/fs.h"
-#include "fs/fd.h"
-#include "fs/path.h"
 #include <unistd.h>
 #include <sys/select.h>
 
@@ -242,49 +239,12 @@ id _Nullable noff_dispatch_main_sync_timeout(NSTimeInterval timeoutSeconds,
     @synchronized (box) { return box.firstObject; }
 }
 
-// ── Read stdin ──
-
-// ── Guest stub creation ──
-
-void noff_ensure_guest_stub(const char *guest_path) {
-    // Ensure parent directories exist (e.g. /usr/local/bin)
-    char parent[256];
-    strncpy(parent, guest_path, sizeof(parent) - 1);
-    parent[sizeof(parent) - 1] = '\0';
-
-    // Walk through the path and mkdir each component
-    for (char *p = parent + 1; *p; p++) {
-        if (*p == '/') {
-            *p = '\0';
-            generic_mkdirat(AT_PWD, parent, 0755);
-            *p = '/';
-        }
-    }
-
-    // Create the stub file with execute permission.
-    // O_CREAT without O_EXCL: if it already exists, just opens it.
-    struct fd *fd = generic_open(guest_path, O_CREAT_ | O_WRONLY_, 0755);
-    if (fd && !IS_ERR(fd)) {
-        fd_close(fd);
-    }
-}
-
 // ── Path resolution ──
 
 NSString *_Nullable noff_resolve_host_path(NSString *guestPath) {
     if (guestPath.length == 0) return nil;
 
-    // Idempotence guard [T-offload-double-path-translate]: exec_handler
-    // (native_offload.c) translates every absolute-path argv entry
-    // guest→host (bind mounts first, then fakefs data root) BEFORE the
-    // in-process handler runs, so `--image <path>`-style arguments arrive
-    // here already host-side. Re-mapping such a path nests it under the
-    // data root a second time (…/data/private/var/…/data/…) and every
-    // read/write on it fails with ENOENT. Any path already inside the app
-    // sandbox or the shared app-group container is host-side — return it
-    // unchanged. Genuine guest paths (constructed strings, stdin-derived
-    // paths that never went through argv translation) still fall through
-    // to the mapping below.
+    // A path that already lies in the app or in its shared folder stays as it is.
     NSString *home = NSHomeDirectory();
     NSString *privateHome = [@"/private" stringByAppendingString:home];
     if ([guestPath hasPrefix:home] || [guestPath hasPrefix:privateHome] ||
@@ -293,10 +253,9 @@ NSString *_Nullable noff_resolve_host_path(NSString *guestPath) {
         return guestPath;
     }
 
-    // Documents/alpine-rootfs/data/ is the fakefs data root
-    NSString *documents = NSSearchPathForDirectoriesInDomains(
-        NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    NSString *dataRoot = [documents stringByAppendingPathComponent:@"alpine-rootfs/data"];
+    // nanoMuse: PuckPhonePaths.root
+    NSString *library = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *dataRoot = [library stringByAppendingPathComponent:@"MinisChat/root"];
 
     // Strip leading "/" from guest path and append to host data root
     NSString *relative = guestPath;
@@ -347,4 +306,34 @@ BOOL noff_try_objc(void (NS_NOESCAPE ^block)(void)) {
         NSLog(@"noff_try_objc: caught ObjC exception: %@ — %@", e.name, e.reason);
         return NO;
     }
+}
+
+// ── Location consent ── (nanoMuse)
+
+@interface NMLocationConsent : NSObject <CLLocationManagerDelegate>
+@property (nonatomic, strong) CLLocationManager *manager;
+@property (nonatomic, strong) dispatch_semaphore_t answered;
+@end
+
+@implementation NMLocationConsent
+- (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
+    // The first call only says where things stand when the delegate is set.
+    if (manager.authorizationStatus != kCLAuthorizationStatusNotDetermined) dispatch_semaphore_signal(self.answered);
+}
+@end
+
+CLAuthorizationStatus nm_location_consent(void) {
+    NMLocationConsent *consent = [[NMLocationConsent alloc] init];
+    consent.answered = dispatch_semaphore_create(0);
+    __block CLAuthorizationStatus status;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        consent.manager = [[CLLocationManager alloc] init];
+        status = consent.manager.authorizationStatus;
+        if (status != kCLAuthorizationStatusNotDetermined || nm_quiet_permissions()) return;
+        consent.manager.delegate = consent;
+        [consent.manager requestWhenInUseAuthorization];
+    });
+    if (status != kCLAuthorizationStatusNotDetermined || nm_quiet_permissions()) return status;
+    dispatch_semaphore_wait(consent.answered, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC));
+    return consent.manager.authorizationStatus;
 }

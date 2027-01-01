@@ -473,3 +473,32 @@ async def test_a_routine_goes_on_while_a_step_waits(settings: Settings):
     assert "tidy" in heard
     texts = [e["text"] for e in svc.timeline("main").events if e["type"] == "assistant"]
     assert texts[-1] == "Now that is done as well."
+
+
+def test_a_phone_begins_the_first_conversation_and_picks_the_name(world):
+    svc, ask = world
+    rooms = lambda: ask.client.get("/models/v1/rooms", headers=ask.device).json()  # noqa: E731
+    before = rooms()
+    assert before["firstrun"]["phase"] == "none"
+    ask("firstrun_pick", 410, name="Wren")  # nothing to choose yet
+    ask("firstrun_start", lang="de-DE")
+    after = rooms()
+    assert (after["firstrun"]["phase"], after["firstrun"]["opening"]) == ("ask_user_name", "user")
+    assert after["stamp"] != before["stamp"]  # the phone looks again
+    assert svc.firstrun.state.lang == "de"
+
+    svc.update_profile({"user_name": "Kim"})  # a name that is known is not asked for
+    state = rooms()["firstrun"]
+    assert state["phase"] == "ask_agent_name" and len(state["chips"]) == 2
+    ask("firstrun_pick", 400, name="  ")
+    ask("firstrun_pick", name=" Wren ")
+    assert svc.profile.name == "Wren" and rooms()["firstrun"]["phase"] == "named"
+    ask("firstrun_pick", 410, name="Juno")
+
+
+def test_a_phone_with_both_names_known_hears_no_question_for_one(world):
+    svc, ask = world
+    svc.update_profile({"user_name": "Kim", "name": "Wren"})
+    ask("firstrun_start", lang="fr")
+    state = ask.client.get("/models/v1/rooms", headers=ask.device).json()["firstrun"]
+    assert (state["phase"], state["opening"]) == ("done", "none")

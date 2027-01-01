@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { asIdea, catalogue } from "./index";
 
-// The four copies of the catalogue, as text.
+// The three copies of the catalogue, as text.
 const COPIES = import.meta.glob<string>(
   [
     "./ideas.*.json",
     "../../../android/src/android/app/src/main/assets/nanomuse/ideas.*.json",
     "../../../android/src/ios/NanoMuse/Resources/ideas.*.json",
-    "../../../harness/dsh-nanomuse/assets/ideas.*.json",
   ],
   { query: "?raw", import: "default", eager: true },
 );
@@ -15,32 +14,28 @@ const copy = (suffix: string) => Object.entries(COPIES).find(([k]) => k.endsWith
 
 /**
  * The copies as they are written, line endings aside. `.gitattributes` pins the Android and
- * iPhone assets and the whole harness tree to LF, while a `core.autocrlf=true` checkout
+ * iPhone assets to LF, while a `core.autocrlf=true` checkout
  * (Windows, the platform whose release is built there too) hands this tree's own copy over
- * with CRLF: the four files are one text, and the comparison is about the words in it.
+ * with CRLF: the files are one text, and the comparison is about the words in it.
  */
 const text = (body: string | undefined): string => (body ?? "").replace(/\r\n/g, "\n");
 
 describe("the Ideas catalogue", () => {
-  it.each(["en", "zh", "ja"])("ideas.%s.json matches both phones and the harness (contract C5)", (lang) => {
+  it.each(["en", "zh", "ja"])("ideas.%s.json matches both phones (contract C5)", (lang) => {
     const ours = copy(`/src/ideas/ideas.${lang}.json`) ?? copy(`./ideas.${lang}.json`);
     const android = copy(`/assets/nanomuse/ideas.${lang}.json`);
     const ios = copy(`/NanoMuse/Resources/ideas.${lang}.json`);
-    const harness = copy(`/dsh-nanomuse/assets/ideas.${lang}.json`);
     expect(ours, "our copy").toBeTruthy();
     expect(android, "the Android asset").toBeTruthy();
     expect(ios, "the iPhone asset").toBeTruthy();
-    expect(harness, "the harness asset").toBeTruthy();
     expect(text(ours) === text(android), `web/src/ideas/ideas.${lang}.json differs from the Android asset`).toBe(true);
     expect(text(ours) === text(ios), `web/src/ideas/ideas.${lang}.json differs from the iPhone asset`).toBe(true);
-    expect(text(ours) === text(harness), `web/src/ideas/ideas.${lang}.json differs from the harness asset`).toBe(true);
   });
 
-  it("ideas.de.json matches the iPhone and the harness", () => {
+  it("ideas.de.json matches the iPhone", () => {
     const ours = copy("./ideas.de.json");
     expect(ours).toBeTruthy();
     expect(text(ours) === text(copy("/NanoMuse/Resources/ideas.de.json")), "differs from the iPhone asset").toBe(true);
-    expect(text(ours) === text(copy("/dsh-nanomuse/assets/ideas.de.json")), "differs from the harness asset").toBe(true);
   });
 
   it("has six sections of four ideas in every language, with the same ids", () => {
@@ -61,6 +56,12 @@ describe("the Ideas catalogue", () => {
       expect(ja.sections[i].ideas.map((x) => x.id)).toEqual(s.ideas.map((x) => x.id));
     }
     expect(catalogue("fr")).toBe(en);
+    const marks = (c: typeof en) => c.sections.flatMap((s) => s.ideas.map(({ id, kind, category, time }) => ({ id, kind, category, time })));
+    for (const other of [zh, ja, de]) expect(marks(other), "a language changes the words, not what an idea does").toEqual(marks(en));
+    for (const idea of marks(en)) {
+      if (idea.kind === "ROUTINE") expect(idea.time, idea.id).toMatch(/^\d{2}:\d{2}$/);
+      if (idea.kind === "GOAL") expect(idea.category, idea.id).toBeTruthy();
+    }
   });
 
   it("turns a catalogue idea into the page's shape", () => {

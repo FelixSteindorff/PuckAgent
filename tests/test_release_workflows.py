@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,8 +38,7 @@ def runs_on_tags(said: dict[Any, Any]) -> bool:
 
 
 def test_a_tag_starts_the_release_and_the_tests_and_nothing_else() -> None:
-    # a merge of nanoMuse can bring the tags back into desktop-app.yml and harness.yml, and with
-    # them installers Puck does not publish
+    # a merge of nanoMuse can bring its own release workflows back
     names = [p.name for p in WORKFLOWS.glob("*.y*ml")]
     assert sorted(n for n in names if runs_on_tags(read(n))) == ["ci.yml", "release.yml"]
 
@@ -81,8 +79,3 @@ def test_a_tag_needs_its_version_a_date_and_a_text(tmp_path: Path) -> None:
     (tmp_path / "release" / "notes").mkdir(parents=True)
     (tmp_path / "release" / "notes" / "1.2.0.md").write_text("New.\n", "utf-8")
     assert module.problems("v1.2.0", tmp_path) == []
-
-
-@pytest.mark.parametrize("name", ["desktop-app.yml", "harness.yml"])
-def test_the_old_workflows_can_still_be_started_by_hand(name: str) -> None:
-    assert "workflow_dispatch" in triggers(read(name))

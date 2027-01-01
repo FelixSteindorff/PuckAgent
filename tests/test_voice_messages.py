@@ -561,3 +561,53 @@ def test_no_trace_of_a_spoken_answer_stays(server, speech: Service) -> None:
     client.post(f"/api/threads/{MAIN_THREAD}/send", json={"text": "bank.example"}, headers=WEB)
     wait_for(lambda: len(bubbles(service, kind="assistant")) == 2)
     assert not sentinel._spoken_answers and "bank.example" in sentinel._said[MAIN_THREAD]
+
+
+# ------------------------------------------------------------------ a reply
+@pytest.mark.parametrize("way", ["at once", "restart", "failed", "run again"])
+def test_a_spoken_reply_to_a_post_only_the_phone_has(server, speech: Service, files, way) -> None:
+    """All of the post reaches the model; the chat and the relay keep its beginning."""
+    client, service, llm, relay = server
+    post = "Bring the slides. " * 60
+    about = {"kind": "post", "id": "phone:1", "whole": True, "title": "Your day", "text": post}
+    llm.script += [LLMResponse(content="Ja.")] * 2
+    service.voice.set_keep(0)
+    if way == "failed":
+        speech.status = 401
+    if way == "restart":
+        speech.go.clear()
+    if way in ("restart", "failed"):
+        here = say(client, upload(client, tone()), reply_to=about)
+        if way == "failed":
+            wait_for(lambda: state(service, here) == "failed")
+        assert post.strip() in service.voice.path.read_text("utf-8")
+
+        async def restart() -> None:
+            service.voice.stop()
+            service.voice.kept = {}
+            service.voice._load()
+            speech.status = 200
+            speech.go.set()
+            service.voice.start()
+            if way == "failed":
+                service.voice.again(MAIN_THREAD, here["id"])
+
+        client.portal.call(restart)
+    else:
+        args = {**from_phone(files, tone()), "reply_to": about}
+        ask(relay, "chat.reply", args)
+        done(relay, args)
+        if way == "run again":
+            ask(relay, "chat.reply", {**args, "attempt": 1})
+            wait_for(lambda: len(llm.calls) == 2)
+            done(relay, args)
+    wait_for(lambda: bubbles(service, kind="assistant"))
+    note = next(
+        m for m in reversed(llm.calls[-1]["messages"]) if "Your day" in str(m.content or "")
+    )
+    assert post.strip() in str(note.content) and "not there any more" not in str(note.content)
+    bubble = bubbles(service)[0]
+    assert len(bubble["reply_to"]["text"]) <= 280 and "whole" not in bubble["reply_to"]
+    row = wait_for(lambda: service.sync.client.msgs.get(bubbles(service)[0].get("mid")))
+    assert post.strip() not in str(row)
+    wait_for(lambda: "Bring the slides" not in service.voice.path.read_text("utf-8"))

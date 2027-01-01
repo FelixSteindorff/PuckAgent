@@ -43,20 +43,20 @@ final class PuckVotesTests: XCTestCase {
     func testTheRotorRatesEveryReply() {
         let feedback = NanoMuseFeedback.shared, mid = NanoMuseFeedback.bubble + "test"
         defer { feedback.reset() }
-        func titles() -> [String] { NanoMuseReplyRating.actions(for: mid, session: "s").map(\.title) }
+        func titles() -> [String] { NanoMuseReplyRating.actions(for: mid).map(\.title) }
         XCTAssertEqual(titles().count, 2)
         XCTAssertEqual(NanoMuseReplyRating.value(feedback.votes[mid]), "")
-        NanoMuseReplyRating.actions(for: mid, session: "s")[1].run()
+        NanoMuseReplyRating.actions(for: mid)[1].run()
         XCTAssertEqual(feedback.votes[mid]?.vote, "down")
         XCTAssertEqual(titles().count, 2 + NanoMuseFeedback.downReasons.count, "a reason can be given, and need not be")
         let rated = NanoMuseReplyRating.value(feedback.votes[mid])
-        NanoMuseReplyRating.actions(for: mid, session: "s")[2].run()
+        NanoMuseReplyRating.actions(for: mid)[2].run()
         XCTAssertEqual(feedback.votes[mid], .init(vote: "down", reason: "wrong"), "the reason does not take the thumb back")
         XCTAssertTrue(NanoMuseReplyRating.value(feedback.votes[mid]).hasPrefix(rated + ", "))
         XCTAssertEqual(titles().count, 2)
-        NanoMuseReplyRating.actions(for: mid, session: "s")[1].run()
+        NanoMuseReplyRating.actions(for: mid)[1].run()
         XCTAssertNil(feedback.votes[mid], "the same again takes it back")
-        NanoMuseReplyRating.actions(for: mid, session: "s")[0].run()
+        NanoMuseReplyRating.actions(for: mid)[0].run()
         XCTAssertEqual(feedback.votes[mid]?.vote, "up")
     }
 

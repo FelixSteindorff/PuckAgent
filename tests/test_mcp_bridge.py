@@ -120,8 +120,8 @@ def test_with_a_host_secret_only_the_hosts_ticket_confirms(
 def test_the_plugins_ticket_with_the_step_words_confirms(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """What harness/dsh-nanomuse/src/cloud.ts `confirmTicket` signs after the person said
-    yes on the permission card: every argument but `confirmed`, the `step` words included
+    """What a client signs after the person said
+    yes on its permission card: every argument but `confirmed`, the `step` words included
     (the model writes them on each call). The server must take that ticket — 0.1.37
     checked one without `step` only, and every approved step came back "Not done"."""
     import hashlib

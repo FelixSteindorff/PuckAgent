@@ -36,12 +36,7 @@ struct ProviderConfig: Codable, Equatable {
     var voiceInputGroupId: String?
     /// Model group used for voice OUTPUT (text-to-speech). Same semantics.
     var voiceOutputGroupId: String?
-    /// [T-ios-vision-group #182] Model group used for IMAGE UNDERSTANDING when the
-    /// session's own model has no native vision. Same per-device, local-only
-    /// semantics as the voice group selectors — a plain pointer at an ordinary
-    /// ModelGroup, so the existing fallback/loadBalance routing is reused as-is
-    /// and `ModelGroup` needs no purpose/kind field. nil = feature off (a
-    /// non-vision model simply doesn't get the `read_image` tool, as before).
+    /// Read and written on, so a setup from before 1.2.0 keeps what it said.
     var visionGroupId: String?
     /// Per-session inference settings (thinking toggle, etc.).
     var sessionInferenceConfigs: [String: SessionInferenceConfig]
@@ -223,9 +218,7 @@ final class ProviderConfigStore: ObservableObject {
         self.config = loaded.config
         self.loadDegradation = loaded.degradation
         self.lastSavedSnapshot = self.config
-        if loaded.degradation == .none {
-            ensureVoiceTemplateModels()
-        } else {
+        if loaded.degradation != .none { // nanoMuse: no voice templates to bring up to date any more
             registerDegradedRecovery()
         }
         Self.setupDBAndMigrate(jsonURL: fileURL) { [weak self] db in
@@ -233,7 +226,6 @@ final class ProviderConfigStore: ObservableObject {
                 await self?.adoptDB(db)
             }
         }
-        registerKeychainSyncObserver()
         // [T-provider-sync-apply-interaction-defer] Timestamp foreground
         // activations so applyMergedConfigFromSync can hold its whole-store
         // publish out of the fragile post-foreground rebuild window.
@@ -251,11 +243,6 @@ final class ProviderConfigStore: ObservableObject {
     private func adoptDB(_ db: ProviderConfigDB?) async {
                 self.db = db
                 guard let db else { return }
-                // [T-thinking-rules-phase2] Prime the synchronous thinking-rule cache the
-                // resolver reads during request assembly. Done here because this is the
-                // first point where the DB is known-open; before this the cache is empty,
-                // which resolves to built-in behaviour rather than anything wrong.
-                await self.reloadThinkingRuleCache()
                 // [T-provider-entry-composite-key] Load the persisted
                 // legacyUuid→compositeKey map (normalization runs AFTER the
                 // authoritative config is loaded below, so it operates on the
@@ -325,7 +312,6 @@ final class ProviderConfigStore: ObservableObject {
                     logger.info("[CompositeKeyMigrate] init: normalizeReferences no-op (no uuid refs matched lmap; \(danglingBefore) dangling refs need a cloud entry record to normalize)")
                 }
                 logger.info("[GroupLoad] init: loaded authoritative config from V3 DB — groups=\(deduped.modelGroups.count) entries=\(deduped.modelEntries.count) groupMembers(json=\(jsonGroupMembers)→db=\(dbGroupMembers)) prunedDuplicates=\(prunedAtLoad.count)")
-                self.ensureVoiceTemplateModels()
                 self.objectWillChange.send()
                 if !prunedAtLoad.isEmpty {
                     let snapshot = deduped
@@ -338,29 +324,6 @@ final class ProviderConfigStore: ObservableObject {
                         Task { await ChatStore.shared.markDirty(recordType: "ProviderModelEntryV3", recordId: eid, operation: "delete") }
                     }
                 }
-    }
-
-    /// [T-new-session-hang-credential-cache] L2 invalidation hook #3: iCloud
-    /// Keychain sync. A `-25300` (item-not-synced) miss cached as `false` on
-    /// THIS device must be dropped once the sibling device's credential syncs
-    /// in, or routing would keep skipping a now-credentialed provider until
-    /// the 15s TTL. The sync event carries no instanceId, so clear all.
-    private func registerKeychainSyncObserver() {
-        CFNotificationCenterAddObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            Unmanaged.passUnretained(self).toOpaque(),
-            { _, _, _, _, _ in
-                ProviderCredentialCache.shared.invalidateAll()
-                // [T-ios-provider-row-keychain-in-body] The Providers-list row cache
-                // keys on `authRevision`, which a Keychain sync does NOT bump — clear
-                // it here too or the row would show stale credential state until its
-                // own TTL lapses.
-                ProviderRowCredentialCache.shared.invalidateAll()
-            },
-            "com.apple.security.view-change" as CFString,
-            nil,
-            .deliverImmediately
-        )
     }
 
     // MARK: - [T-ios-reboot-config-loss] Degraded-load guard
@@ -414,7 +377,6 @@ final class ProviderConfigStore: ObservableObject {
             loadDegradation = .none
             config = reloaded.config
             lastSavedSnapshot = reloaded.config
-            ensureVoiceTemplateModels()
             objectWillChange.send()
             logger.info("[RebootGuard] recovered provider config after unlock — instances=\(reloaded.config.instances.count) entries=\(reloaded.config.modelEntries.count) groups=\(reloaded.config.modelGroups.count)")
         case .unreadable:
@@ -500,8 +462,7 @@ final class ProviderConfigStore: ObservableObject {
         // would write the truncated list back to the V2 JSON *and* re-push a
         // truncated V3
         // group record, propagating the deletion to every device. A member
-        // that is a syntactically valid UUID but currently unresolved is the
-        // ModelGroupRouter's problem to filter at ROUTE time, NOT ours to
+        // that is a syntactically valid UUID but currently unresolved is NOT ours to
         // delete from the persisted group. We only rewrite legacy composite
         // keys → UUID; anything that already looks like a UUID is preserved
         // verbatim even when unresolved.
@@ -561,24 +522,6 @@ final class ProviderConfigStore: ObservableObject {
         // Restore default group pointer if lost (e.g. missing key in JSON) but groups exist.
         if config.defaultPrimaryGroupId == nil, let firstGroup = config.modelGroups.first {
             config.defaultPrimaryGroupId = firstGroup.id
-        }
-        // Infer output modalities from model names for entries that don't have modalityOverride yet.
-        for i in config.modelEntries.indices {
-            let entry = config.modelEntries[i]
-            let base = entry.baseModel
-            if base.modalityOverride == nil {
-                let inferred = base.withInferredModality()
-                if inferred.modalityOverride != nil {
-                    config.modelEntries[i] = ModelEntry(
-                        uuid: entry.id,
-                        providerInstanceId: entry.providerInstanceId,
-                        model: inferred,
-                        overrides: entry.overrides,
-                        isCustom: entry.isCustom,
-                        isHidden: entry.isHidden
-                    )
-                }
-            }
         }
         return config
     }
@@ -796,143 +739,11 @@ final class ProviderConfigStore: ObservableObject {
 
     var instances: [ProviderInstance] { config.instances }
 
+    // nanoMuse: no model list is asked for any more, neither from the provider nor from a catalogue
     func addInstance(_ instance: ProviderInstance) {
         config.instances.append(instance)
-        if instance.credentialType == .oauth {
-            // OAuth instances: pre-populate with static built-in list, enriched with models.dev data.
-            let builtIn: [LLMModel]
-            let hasManualToken = ProviderKeychainHelper.loadOAuthString(instanceId: instance.id, account: "manual-oauth-token") != nil
-            if instance.providerType == .openAI {
-                builtIn = ModelsDevAPI.enrichModels(LLMModel.allOpenAICodexOAuth)
-            } else if instance.providerType == .openRouter {
-                builtIn = ModelsDevAPI.enrichModels(instance.providerType.builtInModels)
-            } else {
-                builtIn = ModelsDevAPI.enrichModels(instance.providerType.builtInModels)
-            }
-            let entries = builtIn.map { model in
-                ModelEntry(providerInstanceId: instance.id, model: model)
-            }
-            config.modelEntries.append(contentsOf: entries)
-            logger.info("[ModelList] addInstance (OAuth): instance=\(instance.label) seeded \(entries.count) built-in entries: [\(entries.map { $0.baseModel.id }.prefix(10).joined(separator: ","))]")
-            // Manual OAuth tokens and OpenRouter OAuth can fetch models from the API
-            if hasManualToken || instance.providerType == .openRouter {
-                Task { await refreshModels(for: instance) }
-            }
-        } else if !VoiceProviderTemplate.mockEntries(for: instance).isEmpty {
-            let mock = VoiceProviderTemplate.mockEntries(for: instance)
-            config.modelEntries.append(contentsOf: mock)
-            logger.info("[ModelList] addInstance (voice): instance=\(instance.label) seeded \(mock.count) mock voice entries: [\(mock.map { $0.baseModel.id }.joined(separator: ","))]")
-            // Dual-purpose providers (MiMo, DashScope) also serve text models
-            // via /v1/models. Fetch them now; replaceEntries preserves the
-            // voice seeds above (T-mimo-shadow-voice guard).
-            if instance.credentialType == .apiKey {
-                Task { await refreshModels(for: instance) }
-            }
-        } else {
-            Task { await refreshModels(for: instance) }
-        }
         save()
         NanoMuseProviderSync.shared.changed(instance.id) // nanoMuse: sync own-key API providers across devices
-    }
-
-    /// Sync voice-template instances' model entries with the current template.
-    /// Adds new entries introduced in template updates and removes stale ones
-    /// that no longer exist in the template (e.g. the old generic "seed-tts-2.0"
-    /// Doubao entry replaced by per-speaker entries in 502a0854).
-    func ensureVoiceTemplateModels() {
-        var changed = false
-        for instance in config.instances {
-            guard let tpl = VoiceProviderTemplate.template(forBaseURL: instance.effectiveCustomBaseURL) else { continue }
-            // nanoMuse: repair voice IDs imported as chat models by older phones.
-            if tpl.id == "elevenlabs" {
-                let restored = NanoMuseElevenLabsVoices.isAccount(instance)
-                    ? NanoMuseElevenLabsVoices.reconcile(config.modelEntries, instanceId: instance.id)
-                    : config.modelEntries.filter {
-                        $0.providerInstanceId != instance.id || !NanoMuseElevenLabsVoices.retiredSeed($0)
-                    }
-                if restored != config.modelEntries {
-                    config.modelEntries = restored
-                    changed = true
-                }
-                continue
-            }
-            let templateById = Dictionary(tpl.mockModels.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            let templateIds = Set(templateById.keys)
-            let existingIds = Set(config.modelEntries
-                .filter { $0.providerInstanceId == instance.id }
-                .map { $0.baseModel.id })
-
-            // Only remove stale VOICE-TEMPLATE SEEDS not in the current template
-            // (seeds a previous template version added, e.g. Doubao's retired
-            // seed-tts-2.0). Never remove API-fetched models — dual-purpose
-            // vendors serve both template voice seeds and API models (from
-            // /v1/models) on one host, and the API models must survive launch.
-            //
-            // This guard distinguishes "template seed" from "API model" by
-            // modality SHAPE. Two prior attempts widened the shape too far:
-            //   - 9485394c scoped removal to "has .audioInput OR .audioOutput",
-            //     assuming API models never carry an audio modality. False for
-            //     MiMo, whose /v1/models returns audio-capable models.
-            //   - [T-mimo-launch-model-count-shrink] tightened to "audio AND NOT
-            //     .textInput", which spared API TTS ([.textInput,.audioOutput])
-            //     and chat-with-audio (has .textInput) — but NOT a future
-            //     API-fetched dedicated ASR model, which is [.audioInput,
-            //     .textOutput] (no .textInput) and would still be wrongly wiped
-            //     every launch once a vendor exposes one via /v1/models.
-            //
-            // Robust discriminator [T-voice-seed-shape-exact]: every template
-            // mockModel seed is authored as EXACTLY ONE modality flag —
-            // .audioOutput alone (TTS voices) or .audioInput alone (ASR). No
-            // API-derived model is ever a single audio flag: OpenAIModelsAPI /
-            // inferDedicatedVoiceModality always attach the paired text side
-            // (TTS → [.textInput,.audioOutput], ASR → [.audioInput,.textOutput],
-            // chat → text ∪ …), i.e. ≥2 flags. So only remove entries whose
-            // modality is EXACTLY .audioOutput or EXACTLY .audioInput — this
-            // still cleans up any retired single-flag template seed while
-            // sparing every API model regardless of its ASR/TTS/omni shape.
-            let seedShapes: [ModelModality] = [.audioOutput, .audioInput]
-            let voiceExistingIds = Set(config.modelEntries
-                .filter { $0.providerInstanceId == instance.id }
-                .filter { seedShapes.contains($0.baseModel.modalityOverride ?? []) }
-                .map { $0.baseModel.id })
-            let toRemove = voiceExistingIds.subtracting(templateIds)
-            let toAdd = templateIds.subtracting(existingIds)
-            if !toRemove.isEmpty {
-                config.modelEntries.removeAll { $0.providerInstanceId == instance.id && toRemove.contains($0.baseModel.id) }
-                changed = true
-                logger.info("[VoiceTemplateMigrate] \(instance.label): removed stale voice entries: \(toRemove.sorted())")
-            }
-            if !toAdd.isEmpty {
-                let newEntries = tpl.mockModels
-                    .filter { toAdd.contains($0.id) }
-                    .map { ModelEntry(providerInstanceId: instance.id, model: $0) }
-                config.modelEntries.append(contentsOf: newEntries)
-                changed = true
-                logger.info("[VoiceTemplateMigrate] \(instance.label): added \(newEntries.count) new entries: \(toAdd.sorted())")
-            }
-            // Heal corrupted modality: auto-refresh can overwrite template
-            // entries with text-only modality from /v1/models. Restore the
-            // template's authoritative modalityOverride for any entry whose
-            // baseModel modality diverged.
-            for i in config.modelEntries.indices {
-                let e = config.modelEntries[i]
-                guard e.providerInstanceId == instance.id,
-                      let tplModel = templateById[e.baseModel.id],
-                      e.baseModel.modalityOverride != tplModel.modalityOverride else { continue }
-                logger.info("[VoiceTemplateMigrate] \(instance.label): healing modality for \(e.baseModel.id): \(e.baseModel.modalityOverride?.rawValue ?? -1) → \(tplModel.modalityOverride?.rawValue ?? -1)")
-                config.modelEntries[i] = ModelEntry(
-                    uuid: e.uuid,
-                    providerInstanceId: e.providerInstanceId,
-                    model: tplModel,
-                    overrides: e.overrides,
-                    isCustom: e.isCustom,
-                    isHidden: e.isHidden,
-                    userModifiedAt: e.userModifiedAt
-                )
-                changed = true
-            }
-        }
-        if changed { save() }
     }
 
     // nanoMuse: import synced IDs together, including on accounts without voice list access.
@@ -977,35 +788,7 @@ final class ProviderConfigStore: ObservableObject {
         NanoMuseProviderSync.shared.changed(updated.id) // nanoMuse: sync own-key API providers across devices
     }
 
-    /// Persist the probed image-generation endpoint for an instance under `.auto` mode.
-    /// Called by `ModelUseOffloadBridge` after a successful image-gen call so subsequent
-    /// requests skip the probe and go straight to the working endpoint.
-    func setImageEndpointResolved(instanceId: String, endpoint: ImageEndpointMode) {
-        guard let idx = config.instances.firstIndex(where: { $0.id == instanceId }) else { return }
-        guard config.instances[idx].imageEndpointResolved != endpoint else { return }
-        config.instances[idx].imageEndpointResolved = endpoint
-        save()
-    }
-
-    /// Reorder provider instances. This order drives the display order in
-    /// SessionModelPicker and ProviderInstancesView. Unknown ids are dropped,
-    /// and any instances missing from newOrder are appended in their existing
-    /// relative order to keep state consistent.
-    func reorderInstances(_ newOrder: [String]) {
-        let existingById = Self.dictByIdLastWins(config.instances.map { ($0.id, $0) })
-        var seen = Set<String>()
-        var reordered: [ProviderInstance] = []
-        for id in newOrder {
-            guard !seen.contains(id), let inst = existingById[id] else { continue }
-            seen.insert(id)
-            reordered.append(inst)
-        }
-        for inst in config.instances where !seen.contains(inst.id) {
-            reordered.append(inst)
-        }
-        config.instances = reordered
-        save()
-    }
+    static let geminiClient = "__nanomuse_gemini_oauth_client__" // nanoMuse: where that client is in the keychain
 
     func removeInstance(_ instanceId: String) {
         let removedInstance = config.instances.first { $0.id == instanceId } // nanoMuse: capture before removal for sync tombstone
@@ -1055,6 +838,12 @@ final class ProviderConfigStore: ObservableObject {
         ProviderKeychainHelper.deleteOAuthString(instanceId: instanceId, account: "oauth-email")
         ProviderKeychainHelper.deleteOAuthString(instanceId: instanceId, account: "oauth-gcp-project")
         ProviderKeychainHelper.deleteOAuthString(instanceId: instanceId, account: "manual-oauth-token")
+        // nanoMuse: a Google client of one's own was kept once for all Gemini sign-ins; it goes with the last of them
+        if removedInstance?.providerType == .gemini, !config.instances.contains(where: { $0.providerType == .gemini }) {
+            for account in ["gemini-oauth-client-id", "gemini-oauth-client-secret"] {
+                ProviderKeychainHelper.deleteOAuthString(instanceId: Self.geminiClient, account: account)
+            }
+        }
         save()
         NanoMuseProviderSync.shared.removed(instanceId, snapshot: removedInstance) // nanoMuse: tombstone synced API provider
         // [T-icloud-provider-sync-consistency] Explicit V3 delete tombstones —
@@ -1086,409 +875,15 @@ final class ProviderConfigStore: ObservableObject {
         return config.instances.first { $0.id == id }
     }
 
-    func enabledInstances(for providerType: ProviderType) -> [ProviderInstance] {
-        config.instances.filter { $0.providerType == providerType && $0.isEnabled }
-    }
-
-    /// Export an instance as shareable JSON (includes API key if present).
-    func exportInstanceJSON(_ instanceId: String) -> String? {
-        guard let instance = instance(for: instanceId) else { return nil }
-        let entries = entries(for: instanceId)
-        var dict: [String: Any] = [
-            "providerType": instance.providerType.rawValue,
-            "label": instance.label,
-            "credentialType": instance.credentialType.rawValue,
-            "models": entries.map { entry -> [String: Any] in
-                // Export baseModel (API-reported values) for all metadata fields,
-                // and user overrides in a separate "overrides" object so the importing
-                // device preserves both layers and survives future API refreshes correctly.
-                let base = entry.baseModel
-                var m: [String: Any] = [
-                    "modelId": base.id,
-                    "displayName": base.displayName,
-                    "isHidden": entry.isHidden,
-                ]
-                if entry.isCustom { m["isCustom"] = true }
-                if let modality = base.modalityOverride {
-                    m["modalityOverride"] = modality.rawValue
-                }
-                if let ctx = base.contextWindow {
-                    m["contextWindow"] = ctx
-                }
-                if let maxOut = base.maxOutputTokens {
-                    m["maxOutputTokens"] = maxOut
-                }
-                if let reasoning = base.supportsReasoning {
-                    m["supportsReasoning"] = reasoning
-                }
-                if let field = base.interleavedReasoningField {
-                    m["interleavedReasoningField"] = field
-                }
-                if !entry.overrides.isEmpty {
-                    // [T-provider-export-model-overrides] Serialize the FULL
-                    // ModelOverrides layer (the user's manual edits), not just
-                    // displayName/maxOutputTokens. modalityOverride, contextWindow
-                    // and supportsReasoning were previously dropped on export, so a
-                    // hand-corrected proxied model lost those edits on round-trip.
-                    // Each key is additive + optional: older builds ignore unknown
-                    // keys, and import below reads each independently so a partial
-                    // override object restores exactly the fields present.
-                    var o: [String: Any] = [:]
-                    if let dn = entry.overrides.displayName { o["displayName"] = dn }
-                    if let mt = entry.overrides.maxOutputTokens { o["maxOutputTokens"] = mt }
-                    if let mod = entry.overrides.modalityOverride { o["modalityOverride"] = mod.rawValue }
-                    if let ctx = entry.overrides.contextWindow { o["contextWindow"] = ctx }
-                    if let sr = entry.overrides.supportsReasoning { o["supportsReasoning"] = sr }
-                    m["overrides"] = o
-                }
-                return m
-            },
-        ]
-        if let key = ProviderKeychainHelper.loadAPIKey(instanceId: instanceId) {
-            dict["apiKey"] = Data(key.utf8).base64EncodedString()
-        }
-        if let manualToken = ProviderKeychainHelper.loadOAuthString(instanceId: instanceId, account: "manual-oauth-token") {
-            dict["manualOAuthToken"] = Data(manualToken.utf8).base64EncodedString()
-        }
-        // [T-ios-provider-export-oauth-token] Export the structured OAuth-login
-        // credential (access + refresh + expiry) saved by the OAuth flow via
-        // ProviderKeychainHelper.saveOAuthToken<T:Codable>. This is a DIFFERENT
-        // keychain account ("oauth-token") than apiKey / manual-oauth-token, and
-        // was previously omitted — so an OAuth-logged-in Claude/OpenAI/Gemini/xAI
-        // provider exported with an empty credential and imported as
-        // hasCredential=false. We JSON-encode the typed token blob and base64 it
-        // (matching the apiKey / manualOAuthToken encoding) under "oauthToken".
-        let oauthTokenBlob: Data? = {
-            switch instance.providerType {
-            case .anthropic:
-                return ProviderKeychainHelper.loadOAuthToken(instanceId: instanceId, as: ClaudeTokenStorage.self).flatMap { try? JSONEncoder().encode($0) }
-            case .openAI:
-                return ProviderKeychainHelper.loadOAuthToken(instanceId: instanceId, as: CodexTokenStorage.self).flatMap { try? JSONEncoder().encode($0) }
-            case .gemini:
-                return ProviderKeychainHelper.loadOAuthToken(instanceId: instanceId, as: GeminiTokenStorage.self).flatMap { try? JSONEncoder().encode($0) }
-            case .xAI:
-                return ProviderKeychainHelper.loadOAuthToken(instanceId: instanceId, as: XAITokenStorage.self).flatMap { try? JSONEncoder().encode($0) }
-            case .kimiCode:
-                return ProviderKeychainHelper.loadOAuthToken(instanceId: instanceId, as: KimiTokenStorage.self).flatMap { try? JSONEncoder().encode($0) }
-            default:
-                return nil
-            }
-        }()
-        if let blob = oauthTokenBlob {
-            dict["oauthToken"] = blob.base64EncodedString()
-        }
-        // Gemini also stores the resolved account email + GCP project as separate
-        // OAuth strings; carry them so the imported instance can call the API.
-        if instance.providerType == .gemini {
-            if let email = ProviderKeychainHelper.loadOAuthString(instanceId: instanceId, account: "oauth-email") {
-                dict["oauthEmail"] = Data(email.utf8).base64EncodedString()
-            }
-            if let project = ProviderKeychainHelper.loadOAuthString(instanceId: instanceId, account: "oauth-gcp-project") {
-                dict["oauthGcpProject"] = Data(project.utf8).base64EncodedString()
-            }
-        }
-        if let url = instance.customBaseURL {
-            dict["customBaseURL"] = url
-        }
-        if !instance.appendV1Suffix {
-            dict["appendV1Suffix"] = false
-        }
-        // [T-provider-custom-user-agent] Additive + optional: only emitted when set.
-        // Old builds ignore the key; a new build reading an old export leaves it nil
-        // (default UA). No credential exposure — UA is not secret.
-        if let ua = instance.effectiveCustomUserAgent {
-            dict["customUserAgent"] = ua
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys]),
-              let json = String(data: data, encoding: .utf8) else { return nil }
-        return json
-    }
-
-    /// Import a provider from exported JSON. Returns the new instance label on success.
-    /// - Auto-renames on label conflict (appends " (2)", " (3)", etc.)
-    /// - Decodes base64-encoded API key and saves to Keychain
-    /// - Also supports plain-text API key for backward compatibility
-    @discardableResult
-    func importInstanceJSON(_ json: String) -> String? {
-        guard let data = json.data(using: .utf8),
-              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let providerTypeRaw = dict["providerType"] as? String,
-              let providerType = ProviderType(rawValue: providerTypeRaw),
-              let label = dict["label"] as? String else {
-            return nil
-        }
-
-        let credentialType: ProviderCredential
-        if let raw = dict["credentialType"] as? String, let ct = ProviderCredential(rawValue: raw) {
-            credentialType = ct
-        } else {
-            credentialType = .apiKey
-        }
-
-        // Resolve label conflict
-        let existingLabels = Set(config.instances.map(\.label))
-        var resolvedLabel = label
-        if existingLabels.contains(resolvedLabel) {
-            var suffix = 2
-            while existingLabels.contains("\(label) (\(suffix))") { suffix += 1 }
-            resolvedLabel = "\(label) (\(suffix))"
-        }
-
-        // Create instance
-        let customBaseURL = dict["customBaseURL"] as? String
-        let appendV1 = dict["appendV1Suffix"] as? Bool ?? true
-        // [T-provider-custom-user-agent] Optional; absent in old exports → nil (default UA).
-        let customUserAgent = dict["customUserAgent"] as? String
-        let instance = ProviderInstance(
-            label: resolvedLabel,
-            providerType: providerType,
-            credentialType: credentialType,
-            customBaseURL: customBaseURL,
-            appendV1Suffix: appendV1,
-            customUserAgent: customUserAgent
-        )
-
-        // Save credentials to Keychain BEFORE addInstance(), so that
-        // addInstance() can detect hasManualToken and skip built-in model population.
-
-        // Decode API key (base64 or plain text for backward compat)
-        if let keyValue = dict["apiKey"] as? String, !keyValue.isEmpty {
-            let apiKey: String
-            if let decoded = Data(base64Encoded: keyValue), let str = String(data: decoded, encoding: .utf8) {
-                apiKey = str
-            } else {
-                apiKey = keyValue // plain text fallback
-            }
-            ProviderKeychainHelper.saveAPIKey(apiKey, instanceId: instance.id)
-        }
-
-        // Decode manual OAuth token (base64 or plain text for backward compat)
-        if let tokenValue = dict["manualOAuthToken"] as? String, !tokenValue.isEmpty {
-            let token: String
-            if let decoded = Data(base64Encoded: tokenValue), let str = String(data: decoded, encoding: .utf8) {
-                token = str
-            } else {
-                token = tokenValue
-            }
-            ProviderKeychainHelper.saveOAuthString(token, instanceId: instance.id, account: "manual-oauth-token")
-        }
-
-        // [T-ios-provider-export-oauth-token] Restore the structured OAuth-login
-        // credential. Decode base64 → JSON → the provider-specific Codable token,
-        // then saveOAuthToken back to the keychain so the imported instance is
-        // authenticated. saveOAuthToken already calls notifyAuthChanged()
-        // (bumps authRevision), so the auth UI refreshes without extra work.
-        if let oauthB64 = dict["oauthToken"] as? String, !oauthB64.isEmpty,
-           let blob = Data(base64Encoded: oauthB64) {
-            switch providerType {
-            case .anthropic:
-                if let t = (try? JSONDecoder().decode(ClaudeTokenStorage.self, from: blob))
-                    ?? Self.decodeClaudeTokenFromRawOAuth(blob) {
-                    ProviderKeychainHelper.saveOAuthToken(t, instanceId: instance.id)
-                }
-            case .openAI:
-                if let t = (try? JSONDecoder().decode(CodexTokenStorage.self, from: blob))
-                    ?? Self.decodeCodexTokenFromRawOAuth(blob) {
-                    ProviderKeychainHelper.saveOAuthToken(t, instanceId: instance.id)
-                }
-            case .gemini:
-                if let t = (try? JSONDecoder().decode(GeminiTokenStorage.self, from: blob))
-                    ?? Self.decodeGeminiTokenFromRawOAuth(blob) {
-                    ProviderKeychainHelper.saveOAuthToken(t, instanceId: instance.id)
-                }
-            case .xAI:
-                if let t = (try? JSONDecoder().decode(XAITokenStorage.self, from: blob))
-                    ?? Self.decodeXAITokenFromRawOAuth(blob) {
-                    ProviderKeychainHelper.saveOAuthToken(t, instanceId: instance.id)
-                }
-            case .kimiCode:
-                if let t = try? JSONDecoder().decode(KimiTokenStorage.self, from: blob) {
-                    ProviderKeychainHelper.saveOAuthToken(t, instanceId: instance.id)
-                }
-            default:
-                break
-            }
-        }
-        // Gemini account email + GCP project (base64-encoded OAuth strings).
-        if providerType == .gemini {
-            if let b64 = dict["oauthEmail"] as? String, let d = Data(base64Encoded: b64),
-               let email = String(data: d, encoding: .utf8) {
-                ProviderKeychainHelper.saveOAuthString(email, instanceId: instance.id, account: "oauth-email")
-            }
-            if let b64 = dict["oauthGcpProject"] as? String, let d = Data(base64Encoded: b64),
-               let project = String(data: d, encoding: .utf8) {
-                ProviderKeychainHelper.saveOAuthString(project, instanceId: instance.id, account: "oauth-gcp-project")
-            }
-        }
-
-        // Append instance directly (skip addInstance to avoid built-in model
-        // population and async refreshModels — we already have models from the JSON).
-        config.instances.append(instance)
-        save()
-
-        // Import models
-        if let models = dict["models"] as? [[String: Any]] {
-            for m in models {
-                guard let modelId = m["modelId"] as? String else { continue }
-                let displayName = m["displayName"] as? String ?? modelDisplayName(from: modelId)
-                let isCustom = m["isCustom"] as? Bool ?? false
-                let isHidden = m["isHidden"] as? Bool ?? false
-                let modalityOverride = (m["modalityOverride"] as? Int).map { ModelModality(rawValue: $0) }
-                let contextWindow = m["contextWindow"] as? Int
-                let maxOutputTokens = m["maxOutputTokens"] as? Int
-                let supportsReasoning = m["supportsReasoning"] as? Bool
-                let interleavedReasoningField = m["interleavedReasoningField"] as? String
-                var model = LLMModel(
-                    id: modelId, displayName: displayName, provider: providerType.displayName,
-                    modalityOverride: modalityOverride,
-                    contextWindow: contextWindow,
-                    maxOutputTokens: maxOutputTokens,
-                    supportsReasoning: supportsReasoning,
-                    interleavedReasoningField: interleavedReasoningField
-                )
-                // Only run inference if no attributes were provided in the export
-                if modalityOverride == nil && contextWindow == nil && maxOutputTokens == nil && supportsReasoning == nil {
-                    model = model.withInferredModality()
-                }
-                // Ensure modalityOverride is never nil after import — a nil
-                // falls through to knownCapabilities["OpenAI"] = .vision,
-                // which includes .imageInput even for text-only models.
-                // Mirrors OpenAIModelsAPI.swift line 139 (always-write).
-                if model.modalityOverride == nil {
-                    model = LLMModel(id: model.id, displayName: model.displayName,
-                                     provider: model.provider,
-                                     modalityOverride: [.textInput, .textOutput],
-                                     contextWindow: model.contextWindow,
-                                     maxOutputTokens: model.maxOutputTokens,
-                                     supportsReasoning: model.supportsReasoning,
-                                     interleavedReasoningField: model.interleavedReasoningField)
-                }
-                var overrides = ModelOverrides()
-                if let o = m["overrides"] as? [String: Any] {
-                    // [T-provider-export-model-overrides] Restore the full
-                    // overrides layer. Each key is read independently with `as?`
-                    // so a missing key (old export, or a partial override object)
-                    // simply stays nil → the field falls back to the baseModel /
-                    // inferred default. modalityOverride is an OptionSet stored as
-                    // its Int rawValue (same encoding as the baseModel modality).
-                    overrides.displayName = o["displayName"] as? String
-                    overrides.maxOutputTokens = o["maxOutputTokens"] as? Int
-                    overrides.modalityOverride = (o["modalityOverride"] as? Int).map { ModelModality(rawValue: $0) }
-                    overrides.contextWindow = o["contextWindow"] as? Int
-                    overrides.supportsReasoning = o["supportsReasoning"] as? Bool
-                }
-                let entry = ModelEntry(
-                    providerInstanceId: instance.id,
-                    model: model,
-                    overrides: overrides,
-                    isCustom: isCustom,
-                    isHidden: isHidden
-                )
-                addEntry(entry)
-            }
-        }
-
-        let importedModelCount = config.modelEntries.filter { $0.providerInstanceId == instance.id }.count
-        logger.info("Imported provider '\(resolvedLabel)' (\(providerType.rawValue)) with \(importedModelCount) models")
-        // If the imported JSON had no `models` array (older exports / a
-        // bare-bones template), the new instance would be left with an
-        // empty model list — exactly the "empty list" symptom the user
-        // reported. Kick off the same refreshModels path addInstance()
-        // uses so the new provider ends up with a populated picker.
-        if importedModelCount == 0 {
-            Task { await refreshModels(for: instance) }
-        }
-        return resolvedLabel
-    }
-
     // MARK: - Model Entries
 
     // MARK: - Entry access (stable sort)
-    //
-    // The storage order of `config.modelEntries` is an implementation detail —
-    // it drifts as a side-effect of `replaceEntries` (which removes all entries
-    // for an instance and re-appends them at the end), concurrent auto-refresh
-    // finishing in non-deterministic order, and iCloud merge insertions. None
-    // of that should leak into the UI.
-    //
-    // All UI-facing reads go through these three getters, which apply a stable
-    // sort: by `instance.createdAt` (so entries of the same provider cluster
-    // together in a device-consistent order), then by `baseModel.id`
-    // (alphabetic within each provider). This gives the user a predictable
-    // layout that survives refreshes and syncs unchanged.
-    var modelEntries: [ModelEntry] {
-        sortedEntries(config.modelEntries)
-    }
 
-    /// All entries for one instance (hidden included), newest/most capable
-    /// first. [T-model-release-ranking] Shares `visibleEntries`' ordering so the
-    /// provider-detail list and the pickers can't disagree about which model is
-    /// "first" — see that method for why alphabetical was actively harmful.
+    /// All entries for one instance (hidden included), by id.
     func entries(for instanceId: String) -> [ModelEntry] {
         config.modelEntries
             .filter { $0.providerInstanceId == instanceId }
-            .sorted(by: Self.releaseRankOrder)
-    }
-
-    /// Entries a picker should show for one instance, newest/most capable first.
-    ///
-    /// [T-model-release-ranking] Deliberately NOT alphabetical. Sorting by
-    /// `baseModel.id` puts `gpt-5` above `gpt-5.6-sol` — i.e. it surfaces the
-    /// oldest model first, and in the Codex OAuth case the top of the list was
-    /// a model the account cannot even call (OpenMinis#83: the 400 renders as an
-    /// empty reply, so a new user reads it as "the app is broken"). Ranking by
-    /// release date, then output price, then context window puts the six
-    /// callable Codex models in the top six with no hand-maintained order.
-    /// Undated models keep their alphabetical order and sit at the end — they
-    /// are custom/local/relay entries, so they must stay visible.
-    func visibleEntries(for instanceId: String) -> [ModelEntry] {
-        config.modelEntries
-            .filter { $0.providerInstanceId == instanceId && !$0.isHidden }
-            .sorted(by: Self.releaseRankOrder)
-    }
-
-    /// O(M) visible model count with zero sorting or models.dev registry access — safe in SwiftUI row bodies.
-    func visibleEntryCount(for instanceId: String) -> Int {
-        var count = 0
-        for entry in config.modelEntries where entry.providerInstanceId == instanceId && !entry.isHidden {
-            count += 1
-        }
-        return count
-    }
-
-    /// [T-model-release-ranking] The shared comparator. Falls back to the model
-    /// id so the order is total and stable when two entries rank identically
-    /// (both undated, same price, same context) — otherwise `sorted` could
-    /// reshuffle equal elements between reads and the list would visibly jitter.
-    static func releaseRankOrder(_ a: ModelEntry, _ b: ModelEntry) -> Bool {
-        let ra = ModelReleaseIndex.rank(modelId: a.baseModel.id,
-                                        displayName: a.baseModel.displayName,
-                                        contextWindow: a.baseModel.contextWindow)
-        let rb = ModelReleaseIndex.rank(modelId: b.baseModel.id,
-                                        displayName: b.baseModel.displayName,
-                                        contextWindow: b.baseModel.contextWindow)
-        if ra < rb { return true }
-        if rb < ra { return false }
-        return a.baseModel.id < b.baseModel.id
-    }
-
-    /// Shared sort used by the flat-list getter. Clusters entries by provider
-    /// instance (in `createdAt` order), then alphabetizes by `baseModel.id`
-    /// within each cluster. Instances not found in the current config fall to
-    /// the end in a stable tail (handles the brief window where an entry exists
-    /// but its owning instance was just removed).
-    private func sortedEntries(_ entries: [ModelEntry]) -> [ModelEntry] {
-        var instanceOrder: [String: Int] = [:]
-        for (idx, inst) in config.instances.sorted(by: { $0.createdAt < $1.createdAt }).enumerated() {
-            instanceOrder[inst.id] = idx
-        }
-        let orphanRank = Int.max
-        return entries.sorted { a, b in
-            let ai = instanceOrder[a.providerInstanceId] ?? orphanRank
-            let bi = instanceOrder[b.providerInstanceId] ?? orphanRank
-            if ai != bi { return ai < bi }
-            return a.baseModel.id < b.baseModel.id
-        }
+            .sorted { $0.baseModel.id < $1.baseModel.id } // nanoMuse: no catalogue ranks them any more
     }
 
     func entry(for entryId: String) -> ModelEntry? {
@@ -1516,15 +911,6 @@ final class ProviderConfigStore: ObservableObject {
         return nil
     }
 
-    /// [T-ios-minis-config-entry-id-composite] Normalize an entry reference in
-    /// any historical form (composite key, legacy random uuid, legacy ":"
-    /// composite) to the entry's CURRENT id (the composite key). Returns the
-    /// input unchanged when nothing resolves — callers validate afterwards, so
-    /// a truly-unknown reference still fails their existence check.
-    func normalizeEntryRef(_ ref: String) -> String {
-        entry(for: ref)?.id ?? ref
-    }
-
     /// Add a model entry, deduplicating by providerInstanceId + baseModel.id across all entries.
     /// Returns `false` if a duplicate already exists.
     @discardableResult
@@ -1535,7 +921,7 @@ final class ProviderConfigStore: ObservableObject {
         // nanoMuse: neither an ElevenLabs ID nor its local nickname is a chat model name.
         let isVoice = NanoMuseElevenLabsVoices.isAccount(instance(for: entry.providerInstanceId))
         let inferredModel = isVoice ? NanoMuseElevenLabsVoices.voice(id: entry.baseModel.id, name: entry.baseModel.displayName)
-                                    : entry.baseModel.withInferredModality()
+                                    : entry.baseModel
         // Stamp userModifiedAt — addEntry is only called when the user explicitly
         // creates a custom entry (UI "Add Model" flow), so the entry carries user intent.
         // [T-provider-entry-composite-key] uuid param wants the random uuid,
@@ -1552,338 +938,12 @@ final class ProviderConfigStore: ObservableObject {
         return true
     }
 
-    func updateEntry(_ entry: ModelEntry) {
-        guard let idx = config.modelEntries.firstIndex(where: { $0.id == entry.id }) else { return }
-        // Stamp userModifiedAt on every UI-driven edit so iCloud merge can resolve
-        // same-field conflicts by last-write-wins. This is the single funnel for
-        // override edits from ProviderInstanceDetailView.
-        var stamped = entry
-        stamped.userModifiedAt = Date()
-        config.modelEntries[idx] = stamped
-        save()
-    }
-
-    func removeEntry(_ entryId: String) {
-        config.modelEntries.removeAll { $0.id == entryId }
-        // Also remove from groups — stamp a member-removal tombstone on each
-        // group so the removal survives the inbound union-merge on peers.
-        let now = Date()
-        for i in config.modelGroups.indices where config.modelGroups[i].memberEntryIds.contains(entryId) {
-            config.modelGroups[i].memberEntryIds.removeAll { $0 == entryId }
-            config.modelGroups[i].removedMembers[entryId] = now
-            config.modelGroups[i].addedMembers[entryId] = nil
-        }
-        // Remove from agent loop list
-        config.agentLoopModelEntryIds.removeAll { $0 == entryId }
-        Self.recordTombstone(in: &config.deletedModelEntries, ids: [entryId])
-        save()
-        // [T-icloud-provider-sync-consistency] emitV3MarkDirty no longer
-        // infers deletes from the snapshot diff, so an explicit removal must
-        // emit its own V3 delete tombstone here.
-        Task { await ChatStore.shared.markDirty(recordType: "ProviderModelEntryV3", recordId: entryId, operation: "delete") }
-    }
-
-    /// Replace model entries for an instance with fresh ones (e.g. after API fetch).
-    /// Reuses existing entry UUIDs by model ID so that group memberEntryIds remain valid.
-    /// Preserves user state across refreshes:
-    ///   - `overrides` (user edits like displayName / maxOutputTokens) carries forward
-    ///   - `isHidden` carries forward
-    /// When a built-in model matches a previously custom entry, the custom entry's UUID and
-    /// overrides are preserved and the entry is converted to non-custom (so the user's
-    /// selected model keeps working after refresh).
-    func replaceEntries(for instanceId: String, models rawModels: [LLMModel], caller: String = #function) {
-        // [T-icloud-provider-sync-consistency] Deduplicate the incoming model
-        // list by id BEFORE building entries. Some provider /v1/models
-        // endpoints (notably the OpenAI-compatible OAuth path) can return the
-        // same model id multiple times; without this guard each duplicate
-        // became its own entry row (one model showing up 2-3× in the picker).
-        // Keep first occurrence, preserve order.
-        var seenModelIds = Set<String>()
-        let models = rawModels.filter { seenModelIds.insert($0.id).inserted }
-        if models.count != rawModels.count {
-            logger.warning("[ModelList] replaceEntries caller=\(caller) instance=\(instanceId.prefix(8)) — provider returned \(rawModels.count - models.count) duplicate model id(s); deduped to \(models.count)")
-        }
-        let existing = config.modelEntries.filter { $0.providerInstanceId == instanceId }
-        // Capture UUIDs that existed before the refresh. Any that are absent afterward
-        // must be pruned from groups / agent-loop list so stale references don't linger.
-        let existingEntryIds = Set(existing.map(\.id))
-        let beforeIds = existing.map { $0.baseModel.id }.sorted()
-        let afterIds = models.map { $0.id }.sorted()
-        let beforeSet = Set(beforeIds)
-        let afterSet = Set(afterIds)
-        let added = afterSet.subtracting(beforeSet).sorted()
-        let removed = beforeSet.subtracting(afterSet).sorted()
-        let kept = beforeSet.intersection(afterSet).count
-        let instanceLabel = config.instances.first(where: { $0.id == instanceId })?.label ?? "?"
-        logger.info("[ModelList] replaceEntries caller=\(caller) instance=\(instanceLabel)(\(instanceId.prefix(8))) before=\(beforeIds.count) after=\(afterIds.count) kept=\(kept) added=\(added.count)[\(added.prefix(10).joined(separator: ","))] removed=\(removed.count)[\(removed.prefix(10).joined(separator: ","))]")
-
-        // Build a single lookup: baseModel.id → existing entry (prefer non-custom if both exist).
-        // Read baseModel.id here so lookup keys align with API-reported ids, not overridden names.
-        var existingByModelId: [String: ModelEntry] = [:]
-        for entry in existing {
-            if let prev = existingByModelId[entry.baseModel.id] {
-                // Prefer non-custom so its UUID is reused over a custom duplicate
-                if entry.isCustom && !prev.isCustom { continue }
-            }
-            existingByModelId[entry.baseModel.id] = entry
-        }
-
-        config.modelEntries.removeAll { $0.providerInstanceId == instanceId }
-
-        let refreshedModelIds = Set(models.map(\.id))
-        // Template-sourced voice models have authoritative modalityOverride that
-        // must never be overwritten by API-inferred modality (which typically lacks
-        // audio bits). Build a lookup: model.id → template's modalityOverride.
-        let templateModalityById: [String: ModelModality] = {
-            guard let tpl = VoiceProviderTemplate.template(forBaseURL: config.instances.first(where: { $0.id == instanceId })?.effectiveCustomBaseURL) else { return [:] }
-            var dict: [String: ModelModality] = [:]
-            for m in tpl.mockModels {
-                if let mod = m.modalityOverride, mod.contains(.audioInput) || mod.contains(.audioOutput) {
-                    dict[m.id] = mod
-                }
-            }
-            return dict
-        }()
-        let newEntries = models.map { model -> ModelEntry in
-            let prior = existingByModelId[model.id]
-            // nanoMuse: retain custom IDs and the account's explicit speech modality.
-            if model.provider == "elevenlabs", let prior, prior.isCustom { return NanoMuseElevenLabsVoices.repaired(prior) }
-            var resolved = model.provider == "elevenlabs" ? model : model.withInferredModality()
-            if let templateModality = templateModalityById[model.id] {
-                resolved = resolved.withModalityOverride(templateModality)
-            }
-            return ModelEntry(
-                uuid: prior?.uuid ?? UUID().uuidString,  // [composite-key] keep random uuid, not id(=compositeKey)
-                providerInstanceId: instanceId,
-                model: resolved,
-                overrides: prior?.overrides ?? ModelOverrides(),
-                isCustom: false,
-                isHidden: prior?.isHidden ?? false,
-                userModifiedAt: prior?.userModifiedAt
-            )
-        }
-        config.modelEntries.append(contentsOf: newEntries)
-
-        // Keep custom entries whose model ID was NOT covered by the refreshed list — enrich them too
-        let remainingCustom = existing.filter { $0.isCustom && !refreshedModelIds.contains($0.baseModel.id) }
-        // nanoMuse: repair old custom voice IDs even when a refresh returns an empty list.
-        let isElevenLabs = NanoMuseElevenLabsVoices.isAccount(instance(for: instanceId))
-        let enrichedCustom = remainingCustom.map { entry in
-            if isElevenLabs { return NanoMuseElevenLabsVoices.repaired(entry) }
-            return ModelEntry(
-                uuid: entry.uuid,
-                providerInstanceId: entry.providerInstanceId,
-                model: entry.baseModel.withInferredModality(),
-                overrides: entry.overrides,
-                isCustom: true,
-                isHidden: entry.isHidden,
-                userModifiedAt: entry.userModifiedAt
-            )
-        }
-        config.modelEntries.append(contentsOf: enrichedCustom)
-        if !enrichedCustom.isEmpty {
-            logger.info("[ModelList] replaceEntries caller=\(caller) instance=\(instanceLabel)(\(instanceId.prefix(8))) preserved \(enrichedCustom.count) custom entries: [\(enrichedCustom.map { $0.baseModel.id }.prefix(10).joined(separator: ","))]")
-        }
-
-        // [T-mimo-shadow-voice] Preserve AUDIO-modality template seed entries that
-        // the real /models list didn't return. Vendors like MiMo ride their ASR/TTS
-        // on /v1/chat/completions and never expose those models via /v1/models, so
-        // the voice seed entries (from VoiceProviderTemplate.mockModels) aren't in
-        // `refreshedModelIds` — without this they'd be wiped on every refresh (the
-        // dual-purpose DashScope bug), breaking the Voice Services shadow view. Keep
-        // any non-custom (custom already handled above) existing entry that is (a)
-        // absent from the refreshed list, (b) audio-modality, and (c) a member of
-        // this instance's voice template mockModels — so we only protect genuine
-        // template seeds, not stray audio entries.
-        if let tpl = VoiceProviderTemplate.template(forBaseURL: config.instances.first(where: { $0.id == instanceId })?.effectiveCustomBaseURL) {
-            let templateVoiceIds = Set(tpl.mockModels
-                .filter { ($0.modalityOverride ?? []).contains(.audioInput) || ($0.modalityOverride ?? []).contains(.audioOutput) }
-                .map { $0.id })
-            let preservedVoice = existing.filter { e in
-                !e.isCustom
-                && !refreshedModelIds.contains(e.baseModel.id)
-                && templateVoiceIds.contains(e.baseModel.id)
-            }
-            if !preservedVoice.isEmpty {
-                config.modelEntries.append(contentsOf: preservedVoice)
-                logger.info("[ModelList] replaceEntries caller=\(caller) instance=\(instanceLabel)(\(instanceId.prefix(8))) preserved \(preservedVoice.count) voice-template seed entries: [\(preservedVoice.map { $0.baseModel.id }.prefix(10).joined(separator: ","))]")
-            }
-        }
-
-        // Prune dangling references: any entry UUID that was for this instance before the
-        // refresh but is no longer present (because the provider dropped the model from its
-        // list and it wasn't a custom entry) is a candidate for removal from groups and the
-        // agent-loop list.
-        //
-        // SAFETY GUARD against API degradation (e.g. provider returns a temporarily shrunk
-        // list during an outage): if the new list is less than half the size of the old one
-        // AND the old list had at least 4 models, we skip the group/agent-loop prune. The
-        // now-stale entries are still removed from `modelEntries` (API is authoritative for
-        // what the provider exposes), so the router won't try to use them; but group and
-        // agent-loop references are left dangling so the UI can surface them as
-        // `staleMemberRow` and the user can decide. If the next refresh confirms the drop,
-        // the references remain visible until the user clears them or the model returns.
-        //
-        // Why this is safe with iCloud sync:
-        //   - `replaceEntries` is a local-only side effect of a device's own refresh; iCloud
-        //     merge never calls into it. So the skip decision is per-device and the guard
-        //     can't create cross-device reverberation.
-        //   - `memberEntryIds` IS synced. When device A prunes on a healthy refresh, device B
-        //     will also prune on its next healthy refresh (both APIs agree) — they converge
-        //     without needing to coordinate. When device A skips-prune on a degraded refresh,
-        //     it uploads unchanged memberEntryIds; device B also uploads unchanged on its own
-        //     skip — no flip-flop. The merge's union-of-members semantics means a member
-        //     removal only fully propagates when both devices have done a healthy refresh and
-        //     pruned the same UUIDs in their own local state, which is exactly the convergent
-        //     outcome we want.
-        //   - We never "un-prune" a reference we already removed: skip happens before removal,
-        //     not after. So a genuine local removal, once uploaded, is final.
-        let survivingEntryIds = Set(config.modelEntries.map(\.id))
-        let prunedEntryIds = existingEntryIds.subtracting(survivingEntryIds)
-        let suspiciousShrink = existing.count >= 4 && models.count * 2 < existing.count
-        if !prunedEntryIds.isEmpty {
-            if suspiciousShrink {
-                logger.warning("[ModelList] replaceEntries caller=\(caller) instance=\(instanceLabel)(\(instanceId.prefix(8))) SUSPICIOUS SHRINK before=\(existing.count) after=\(models.count) — stale entries removed from modelEntries but group/agent-loop references PRESERVED as stale (user will see them as unavailable)")
-            } else {
-                var affectedGroups: [String] = []
-                for i in config.modelGroups.indices {
-                    let before = config.modelGroups[i].memberEntryIds.count
-                    config.modelGroups[i].memberEntryIds.removeAll { prunedEntryIds.contains($0) }
-                    if config.modelGroups[i].memberEntryIds.count != before {
-                        affectedGroups.append(config.modelGroups[i].name)
-                    }
-                }
-                config.agentLoopModelEntryIds.removeAll { prunedEntryIds.contains($0) }
-                logger.info("[ModelList] replaceEntries caller=\(caller) instance=\(instanceLabel)(\(instanceId.prefix(8))) pruned \(prunedEntryIds.count) stale entries from groups=[\(affectedGroups.joined(separator: ","))]")
-            }
-        }
-
-        save()
-    }
-
     // MARK: - Model Groups
 
     var modelGroups: [ModelGroup] { config.modelGroups }
 
-    func addGroup(_ group: ModelGroup) {
-        config.modelGroups.append(group)
-        save()
-    }
-
-    func updateGroup(_ group: ModelGroup) {
-        guard let idx = config.modelGroups.firstIndex(where: { $0.id == group.id }) else { return }
-        // [T-icloud-provider-sync-consistency] Stamp per-member add/remove
-        // timestamps by diffing the prior member list against the new one, so
-        // the inbound union-merge on other devices can arbitrate concurrent
-        // edits. A member newly present → addedMembers[m]=now (and clear any
-        // stale removed tombstone). A member newly absent → removedMembers[m]=now
-        // (and clear its added entry). Carries forward existing timestamps for
-        // unchanged members.
-        let prior = config.modelGroups[idx]
-        var stamped = group
-        let now = Date()
-        let priorSet = Set(prior.memberEntryIds)
-        let newSet = Set(group.memberEntryIds)
-        var added = prior.addedMembers
-        var removed = prior.removedMembers
-        // Carry forward caller-supplied maps if it set any (UI usually doesn't).
-        for (k, v) in group.addedMembers { added[k] = v }
-        for (k, v) in group.removedMembers { removed[k] = v }
-        for m in newSet where !priorSet.contains(m) {   // newly added
-            added[m] = now
-            removed[m] = nil
-        }
-        for m in priorSet where !newSet.contains(m) {   // newly removed
-            removed[m] = now
-            added[m] = nil
-        }
-        // Prune maps to relevant ids (present → added only; absent → removed only).
-        stamped.addedMembers = added.filter { newSet.contains($0.key) }
-        stamped.removedMembers = removed.filter { !newSet.contains($0.key) }
-        config.modelGroups[idx] = stamped
-        save()
-    }
-
-    /// Reorder model groups. This order drives the display order in the
-    /// Model Groups list and SessionModelPicker. Unknown ids are dropped,
-    /// and any groups missing from newOrder are appended in their existing
-    /// relative order to keep state consistent.
-    func reorderGroups(_ newOrder: [String]) {
-        let existingById = Self.dictByIdLastWins(config.modelGroups.map { ($0.id, $0) })
-        var seen = Set<String>()
-        var reordered: [ModelGroup] = []
-        for id in newOrder {
-            guard !seen.contains(id), let group = existingById[id] else { continue }
-            seen.insert(id)
-            reordered.append(group)
-        }
-        for group in config.modelGroups where !seen.contains(group.id) {
-            reordered.append(group)
-        }
-        config.modelGroups = reordered
-        save()
-    }
-
-    func removeGroup(_ groupId: String) {
-        config.modelGroups.removeAll { $0.id == groupId }
-        if config.defaultPrimaryGroupId == groupId { config.defaultPrimaryGroupId = nil }
-        if config.defaultSubGroupId == groupId { config.defaultSubGroupId = nil }
-        // [T-ios-vision-group #182] Clear the vision pointer too, so deleting the
-        // group turns the feature off cleanly instead of leaving a dangling id
-        // that would keep `read_image` exposed to a non-vision model with no
-        // describer behind it. (The resolver also guards, but the tool-exposure
-        // gate reads the pointer directly.)
-        if config.visionGroupId == groupId { config.visionGroupId = nil }
-        config.agentLoopGroupIds.removeAll { $0 == groupId }
-        Self.recordTombstone(in: &config.deletedModelGroups, ids: [groupId])
-        save()
-        // [T-icloud-provider-sync-consistency] Explicit V3 delete tombstone —
-        // emitV3MarkDirty no longer diff-infers group deletions.
-        Task { await ChatStore.shared.markDirty(recordType: "ProviderModelGroupV3", recordId: groupId, operation: "delete") }
-    }
-
     func group(for id: String) -> ModelGroup? {
         config.modelGroups.first { $0.id == id }
-    }
-
-    // MARK: - Agent Loop Models
-
-    var agentLoopModelEntryIds: [String] {
-        get { config.agentLoopModelEntryIds }
-        set {
-            config.agentLoopModelEntryIds = newValue
-            save()
-        }
-    }
-
-    var agentLoopGroupIds: [String] {
-        get { config.agentLoopGroupIds }
-        set {
-            config.agentLoopGroupIds = newValue
-            save()
-        }
-    }
-
-    func addAgentLoopEntry(_ entryId: String) {
-        guard !config.agentLoopModelEntryIds.contains(entryId) else { return }
-        config.agentLoopModelEntryIds.append(entryId)
-        save()
-    }
-
-    func removeAgentLoopEntry(_ entryId: String) {
-        config.agentLoopModelEntryIds.removeAll { $0 == entryId }
-        save()
-    }
-
-    func addAgentLoopGroup(_ groupId: String) {
-        guard !config.agentLoopGroupIds.contains(groupId) else { return }
-        config.agentLoopGroupIds.append(groupId)
-        save()
-    }
-
-    func removeAgentLoopGroup(_ groupId: String) {
-        config.agentLoopGroupIds.removeAll { $0 == groupId }
-        save()
     }
 
     // MARK: - Voice group selectors (ASR / TTS)
@@ -1899,17 +959,6 @@ final class ProviderConfigStore: ObservableObject {
     var voiceOutputGroupId: String? {
         get { config.voiceOutputGroupId }
         set { config.voiceOutputGroupId = newValue; save() }
-    }
-
-    // MARK: - Vision group selector (image understanding fallback)
-    //
-    // [T-ios-vision-group #182] Same shape as the voice selectors: a pointer at
-    // an ordinary ModelGroup whose image-capable members describe images for a
-    // main model that can't see them. Local-only (per-device), not synced.
-
-    var visionGroupId: String? {
-        get { config.visionGroupId }
-        set { config.visionGroupId = newValue; save() }
     }
 
     /// Ensure a default Voice INPUT group exists and is bound when the user hasn't
@@ -1951,28 +1000,6 @@ final class ProviderConfigStore: ObservableObject {
         return group.id
     }
 
-    /// All unique model entries available in agent loop: individual entries + entries from groups.
-    var resolvedAgentLoopEntries: [ModelEntry] {
-        var seen = Set<String>()
-        var result: [ModelEntry] = []
-        // Individual entries first
-        for id in config.agentLoopModelEntryIds {
-            guard !seen.contains(id), let entry = entry(for: id) else { continue }
-            seen.insert(id)
-            result.append(entry)
-        }
-        // Then entries from groups
-        for groupId in config.agentLoopGroupIds {
-            guard let group = group(for: groupId) else { continue }
-            for entryId in group.memberEntryIds {
-                guard !seen.contains(entryId), let entry = entry(for: entryId) else { continue }
-                seen.insert(entryId)
-                result.append(entry)
-            }
-        }
-        return result
-    }
-
     // MARK: - Defaults
 
     var defaultPrimaryGroupId: String? {
@@ -1983,27 +1010,10 @@ final class ProviderConfigStore: ObservableObject {
         }
     }
 
-    var defaultSubGroupId: String? {
-        get { config.defaultSubGroupId }
-        set {
-            config.defaultSubGroupId = newValue
-            save()
-        }
-    }
-
     // MARK: - Session Bindings
-
-    func binding(for sessionId: String) -> SessionModelBinding? {
-        config.sessionBindings[sessionId]
-    }
 
     func setBinding(_ binding: SessionModelBinding, for sessionId: String) {
         config.sessionBindings[sessionId] = binding
-        save()
-    }
-
-    func removeBinding(for sessionId: String) {
-        config.sessionBindings.removeValue(forKey: sessionId)
         save()
     }
 
@@ -2011,16 +1021,6 @@ final class ProviderConfigStore: ObservableObject {
 
     func inferenceConfig(for sessionId: String) -> SessionInferenceConfig? {
         config.sessionInferenceConfigs[sessionId]
-    }
-
-    func setInferenceConfig(_ cfg: SessionInferenceConfig, for sessionId: String) {
-        config.sessionInferenceConfigs[sessionId] = cfg
-        save()
-    }
-
-    func removeInferenceConfig(for sessionId: String) {
-        config.sessionInferenceConfigs.removeValue(forKey: sessionId)
-        save()
     }
 
     // MARK: - Bulk Update (for migration)
@@ -2079,23 +1079,6 @@ final class ProviderConfigStore: ObservableObject {
     }
 
     func applyMergedConfigFromSync(_ newConfig: ProviderConfig) {
-        // Compute the set of instances that ended up with zero model
-        // entries after the merge. The remote ProviderConfig snapshot
-        // can be missing model rows when the peer hadn't refreshed yet
-        // (or pushed before its own model fetch completed). Without a
-        // follow-up refresh the model picker would be empty for those
-        // instances on this device.
-        let priorInstanceIds = Set(config.instances.map(\.id))
-        let instancesNeedingRefresh: [ProviderInstance] = newConfig.instances.filter { inst in
-            // Only instances that are either brand-new on this device
-            // (never seen before) OR have no model entries after the
-            // merge are worth refreshing — an existing instance with a
-            // populated picker should be left alone.
-            let entriesAfter = newConfig.modelEntries.filter { $0.providerInstanceId == inst.id }
-            return entriesAfter.isEmpty && (!priorInstanceIds.contains(inst.id) ||
-                                            !config.modelEntries.contains { $0.providerInstanceId == inst.id })
-        }
-
         // [T-icloud-provider-sync-consistency] Collapse cross-device duplicate
         // entries. Each device assigns a RANDOM uuid to a freshly-refreshed
         // model, so two devices refreshing the same instance produce two
@@ -2130,7 +1113,7 @@ final class ProviderConfigStore: ObservableObject {
         // refresh, skip the publish + disk + DB write entirely — the poll was
         // genuinely a no-op. Any real change (diff, prune, empty-picker
         // instance) still falls through to the full apply below.
-        if deduped == config, prunedEntryIds.isEmpty, instancesNeedingRefresh.isEmpty {
+        if deduped == config, prunedEntryIds.isEmpty {
             return
         }
 
@@ -2216,16 +1199,6 @@ final class ProviderConfigStore: ObservableObject {
             }
         }
 
-        // Fire-and-forget model refreshes for instances left empty.
-        // refreshModels handles errors internally and writes back via
-        // replaceEntries — which will markDirty for the next sync round
-        // (idempotent if the picker is genuinely empty).
-        if !instancesNeedingRefresh.isEmpty {
-            logger.info("[ModelList] applyMergedConfigFromSync: \(instancesNeedingRefresh.count) instance(s) have empty model lists, scheduling refresh")
-            for inst in instancesNeedingRefresh {
-                Task { await refreshModels(for: inst) }
-            }
-        }
     }
 
     /// [T-icloud-provider-sync-consistency] Collapse duplicate model entries
@@ -2435,654 +1408,6 @@ final class ProviderConfigStore: ObservableObject {
         }
     }
 
-    // MARK: - Shadow Voice Providers [T-mimo-shadow-voice]
-
-    /// True if `instance` has ANY model entry with an audio input/output modality.
-    /// This replaces the old base-URL `isVoiceOnlyProvider` whitelist: voice
-    /// ability is a per-MODEL concern, computed dynamically from the instance's
-    /// entries rather than hardcoded per vendor host.
-    func hasVoiceModels(for instanceId: String) -> Bool {
-        config.modelEntries.contains { e in
-            guard e.providerInstanceId == instanceId else { return false }
-            let m = e.baseModel.capabilities.supportedModalities
-            return m.contains(.audioInput) || m.contains(.audioOutput)
-        }
-    }
-
-    /// Per-instance UserDefaults flag: user hid this instance's shadow voice
-    /// entry ("I only want the text models, not the Voice Services row"). Nil
-    /// key = enabled (shadow shown) by default.
-    private static func voiceShadowDisabledKey(_ instanceId: String) -> String {
-        "voiceShadowDisabled.\(instanceId)"
-    }
-    func isVoiceShadowDisabled(_ instanceId: String) -> Bool {
-        UserDefaults.standard.bool(forKey: Self.voiceShadowDisabledKey(instanceId))
-    }
-    func setVoiceShadowDisabled(_ disabled: Bool, for instanceId: String) {
-        UserDefaults.standard.set(disabled, forKey: Self.voiceShadowDisabledKey(instanceId))
-        objectWillChange.send()
-    }
-
-    /// A read-only MIRROR of a Chat/OpenAI instance's voice capability, surfaced
-    /// in Voice Services. NOT a stored entity: it shares the underlying instance's
-    /// credential + endpoint and reads its audio-modality model entries. Pure
-    /// runtime view — building it writes nothing.
-    struct ShadowVoiceProvider: Identifiable {
-        let instanceId: String
-        var id: String { instanceId }
-        let displayName: String
-        let inputModels: [ModelEntry]   // audioInput entries (ASR)
-        let outputModels: [ModelEntry]  // audioOutput entries (TTS)
-    }
-
-    /// Normalize a base URL for cross-instance de-dup: lowercased, trailing
-    /// "/v1"/"/" stripped. Two instances pointing at the same MiMo host fold to
-    /// one shadow row.
-    static func normalizedShadowKey(_ baseURL: String?) -> String {
-        guard var s = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !s.isEmpty else { return "" }
-        while s.hasSuffix("/") { s.removeLast() }
-        if s.hasSuffix("/v1") { s = String(s.dropLast(3)) }
-        while s.hasSuffix("/") { s.removeLast() }
-        return s
-    }
-
-    /// All shadow voice providers to show in Voice Services: one per enabled
-    /// instance that has audio models and isn't shadow-disabled, then FOLDED by
-    /// normalized base URL so two instances on the same host show a single row
-    /// (representative = enabled first, then most-recently-modified, then oldest
-    /// createdAt, then id — deterministic across devices).
-    func shadowVoiceProviders() -> [ShadowVoiceProvider] {
-        // Candidate instances.
-        let candidates = config.instances.filter { inst in
-            inst.isEnabled
-            && hasVoiceModels(for: inst.id)
-            && !isVoiceShadowDisabled(inst.id)
-            && VoiceProviderFactory.make(for: inst) != nil
-        }
-        // Fold by normalized base URL (empty key = no custom base → keep separate by id).
-        var byKey: [String: [ProviderInstance]] = [:]
-        for inst in candidates {
-            let key = Self.normalizedShadowKey(inst.effectiveCustomBaseURL)
-            let bucket = key.isEmpty ? "id:\(inst.id)" : key
-            byKey[bucket, default: []].append(inst)
-        }
-        func mostRecentModified(_ instanceId: String) -> Date {
-            config.modelEntries
-                .filter { $0.providerInstanceId == instanceId }
-                .compactMap { $0.userModifiedAt }
-                .max() ?? .distantPast
-        }
-        var result: [ShadowVoiceProvider] = []
-        for (_, insts) in byKey {
-            // Representative selection — deterministic.
-            let rep = insts.sorted { a, b in
-                if a.isEnabled != b.isEnabled { return a.isEnabled }
-                let ma = mostRecentModified(a.id), mb = mostRecentModified(b.id)
-                if ma != mb { return ma > mb }
-                if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
-                return a.id < b.id
-            }.first!
-            let entries = config.modelEntries.filter { $0.providerInstanceId == rep.id }
-            let inputs = entries.filter { $0.baseModel.capabilities.supportedModalities.contains(.audioInput) }
-            let outputs = entries.filter { $0.baseModel.capabilities.supportedModalities.contains(.audioOutput) }
-            result.append(ShadowVoiceProvider(
-                instanceId: rep.id,
-                displayName: rep.label,
-                inputModels: inputs,
-                outputModels: outputs
-            ))
-        }
-        // Stable display order: by displayName then id.
-        return result.sorted { ($0.displayName, $0.id) < ($1.displayName, $1.id) }
-    }
-
-    /// True when ≥2 enabled instances share a normalized base URL AND have voice
-    /// models — the migration/dup case (场景 B). UI shows a non-destructive hint.
-    func hasFoldedShadowDuplicates() -> Bool {
-        var seen = Set<String>()
-        for inst in config.instances where inst.isEnabled && hasVoiceModels(for: inst.id) {
-            let key = Self.normalizedShadowKey(inst.effectiveCustomBaseURL)
-            guard !key.isEmpty else { continue }
-            if !seen.insert(key).inserted { return true }
-        }
-        return false
-    }
-
-    // MARK: - Model Refresh
-
-    /// Manual refresh: fetch models from the API (with models.dev fallback) and merge into entries.
-    /// Appends new models without removing user-added custom entries.
-    /// Errors are logged but not thrown (fire-and-forget friendly).
-    func refreshModels(for instance: ProviderInstance) async {
-        // nanoMuse: the server asks the providers; this app reads only its own server's list
-        guard instance.id == NanoMuseCloud.instance?.id else { return }
-        // [T-mimo-shadow-voice] No longer skipped for "voice-only" providers.
-        // Refresh ALWAYS runs the real /models fetch so a mixed vendor (e.g.
-        // MiMo: text chat + voice on one host) gets its text models; audio-modality
-        // template seed entries are preserved by replaceEntries (see below), so
-        // the voice models are never wiped by the text list.
-        do {
-            logger.info("[ModelList] refreshModels (MANUAL): instance=\(instance.label) starting fetch")
-            let result = try await Self.fetchModelsWithFallback(instance, forceRefresh: true)
-            replaceEntries(for: instance.id, models: result.models, caller: "refreshModels(manual)")
-            logger.info("[ModelList] refreshModels (MANUAL): instance=\(instance.label) source=\(result.source) count=\(result.models.count)")
-            for w in result.warnings { logger.warning("⚠️ \(w)") }
-        } catch {
-            logger.error("[ModelList] refreshModels (MANUAL): instance=\(instance.label) FAILED — \(error)")
-        }
-    }
-
-    /// Auto-refresh: fetch models for a single instance, skipping if user has custom models.
-    private func autoRefreshModels(for instance: ProviderInstance) async {
-        // [T-mimo-shadow-voice] No longer skipped for "voice-only" providers —
-        // audio-modality template seed entries survive replaceEntries.
-        let hasCustomModels = config.modelEntries.contains { $0.providerInstanceId == instance.id && $0.isCustom }
-        if hasCustomModels {
-            logger.info("[ModelList] autoRefreshModels (DAILY): instance=\(instance.label) SKIP — user has custom models")
-            return
-        }
-        do {
-            logger.info("[ModelList] autoRefreshModels (DAILY): instance=\(instance.label) starting fetch")
-            let result = try await Self.fetchModelsWithFallback(instance, forceRefresh: true)
-            replaceEntries(for: instance.id, models: result.models, caller: "autoRefreshModels(daily)")
-            logger.info("[ModelList] autoRefreshModels (DAILY): instance=\(instance.label) source=\(result.source) count=\(result.models.count)")
-        } catch {
-            logger.error("[ModelList] autoRefreshModels (DAILY): instance=\(instance.label) FAILED — \(error)")
-        }
-    }
-
-    /// [T-mimo-shadow-voice] One-time upgrade migration: existing users whose
-    /// mixed-modality provider (MiMo, DashScope/百炼, …) was mis-classified as
-    /// voice-only by the old base-URL whitelist have polluted model lists (text
-    /// models dropped, only voice mock left). Waiting for the next natural
-    /// refresh is a poor experience. On first launch after this fix ships, force
-    /// ONE real `refreshModels` for every third-party OpenAI-compatible instance
-    /// so the corrected logic (never-skip fetch + replaceEntries voice-seed
-    /// preservation) restores the correct model list. Runs once (guarded by a
-    /// UserDefaults flag), silently, in the background, per-instance failure
-    /// isolated. Once entries land, `shadowVoiceProviders()` recomputes off the
-    /// updated `modelEntries` and the store's `objectWillChange` (fired by
-    /// `save()` inside replaceEntries) refreshes the UI — no app restart needed.
-    private static let voiceModalityMigrationKey = "voiceModalityMigration.v1.done"
-    func migrateVoiceModalityIfNeeded() {
-        guard !UserDefaults.standard.bool(forKey: Self.voiceModalityMigrationKey) else { return }
-        UserDefaults.standard.set(true, forKey: Self.voiceModalityMigrationKey)
-
-        // Third-party OpenAI-compat instances are the affected population (covers
-        // MiMo/DashScope and any similar mixed vendor); official OpenAI/OpenRouter
-        // hosts were never mis-classified, so skip them.
-        let affected = config.instances.filter { inst in
-            inst.isEnabled
-            && (inst.providerType == .openAI || inst.providerType == .openAIResponses)
-            && Self.isThirdPartyOpenAICompat(inst)
-        }
-        guard !affected.isEmpty else {
-            logger.info("[VoiceMigrate] one-time refresh: no affected third-party OpenAI-compat instances")
-            return
-        }
-        logger.info("[VoiceMigrate] one-time refresh: FIRE for \(affected.count) instance(s): [\(affected.map { $0.label }.joined(separator: ","))]")
-        // Force the manual-refresh path (does NOT skip instances with custom
-        // models — the affected users often re-added custom text models). Each
-        // instance in its own Task so one failure never blocks the others.
-        for instance in affected {
-            Task { [weak self] in
-                await self?.refreshModels(for: instance)
-                logger.info("[VoiceMigrate] one-time refresh done: instance=\(instance.label) hasVoiceModels=\(self?.hasVoiceModels(for: instance.id) ?? false)")
-            }
-        }
-    }
-
-    /// Refresh models for all enabled provider instances.
-    /// Called on first daily launch to keep model lists up-to-date.
-    /// Skips instances where the user has manually added custom models.
-    func refreshAllModelsIfNeeded() {
-        let key = "lastModelsRefreshDate"
-        let lastRefresh = UserDefaults.standard.object(forKey: key) as? Date
-        let calendar = Calendar.current
-        let lastStr = lastRefresh.map { ISO8601DateFormatter().string(from: $0) } ?? "nil"
-
-        if let lastRefresh, calendar.isDateInToday(lastRefresh) {
-            logger.info("[ModelList] refreshAllModelsIfNeeded: SKIP — already refreshed today (lastRefresh=\(lastStr))")
-            return
-        }
-
-        let enabledInstances = config.instances.filter(\.isEnabled)
-        guard !enabledInstances.isEmpty else {
-            logger.info("[ModelList] refreshAllModelsIfNeeded: SKIP — no enabled instances")
-            return
-        }
-
-        logger.info("[ModelList] refreshAllModelsIfNeeded: FIRE — lastRefresh=\(lastStr) instanceCount=\(enabledInstances.count) instances=[\(enabledInstances.map { $0.label }.joined(separator: ","))]")
-        UserDefaults.standard.set(Date(), forKey: key)
-
-        for instance in enabledInstances {
-            Task {
-                await autoRefreshModels(for: instance)
-            }
-        }
-    }
-
-    /// For existing users who have providers but no model groups, silently create a "Default Models"
-    /// group using the past week's most-used model (or the first visible entry as fallback).
-    func createDefaultGroupIfNeeded() async {
-        guard !config.instances.isEmpty, config.modelGroups.isEmpty else { return }
-
-        let cutoff = Date().addingTimeInterval(-7 * 24 * 3600)
-        let topModelId = await ChatStore.shared.fetchMostUsedModelId(since: cutoff)
-
-        let entry: ModelEntry?
-        if let modelId = topModelId {
-            entry = config.modelEntries.first { !$0.isHidden && $0.model.id == modelId }
-        } else {
-            entry = config.modelEntries.first { !$0.isHidden }
-        }
-
-        guard let entry else { return }
-
-        let group = ModelGroup(
-            name: "Default Models",
-            memberEntryIds: [entry.id],
-            strategy: .fallback
-        )
-        config.modelGroups.append(group)
-        config.defaultPrimaryGroupId = group.id
-        save()
-        logger.info("Created default model group with \(entry.model.displayName)")
-    }
-
-    /// Fetch the model list from a provider's API for the given instance.
-    static func fetchModelsForInstance(_ instance: ProviderInstance, forceRefresh: Bool = false) async throws -> [LLMModel] {
-        let customBase = instance.effectiveCustomBaseURL
-        let appendV1 = instance.appendV1Suffix
-        // Custom UA only for custom-base OpenAI/Anthropic-compat instances (proxy/relay);
-        // OAuth-login paths keep their required client UA, so we never pass it there.
-        let ua = instance.supportsCustomUserAgent ? instance.effectiveCustomUserAgent : nil
-        switch (instance.providerType, instance.credentialType) {
-        case (.anthropic, .apiKey):
-            guard let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id) else {
-                throw ModelRefreshError.noCredential
-            }
-            return try await AnthropicModelsAPI.fetchModels(apiKey: key, baseURL: customBase, appendV1Suffix: appendV1, forceRefresh: forceRefresh, userAgent: ua)
-        case (.anthropic, .oauth):
-            if let manualToken = ProviderKeychainHelper.loadOAuthString(instanceId: instance.id, account: "manual-oauth-token") {
-                // Manual token — try Bearer auth first, fall back to x-api-key for compatibility
-                return try await AnthropicModelsAPI.fetchModels(bearerToken: manualToken, baseURL: customBase, appendV1Suffix: appendV1, forceRefresh: forceRefresh, userAgent: ua)
-            }
-            let token = try await ClaudeOAuthManager.shared.validAccessToken(instanceId: instance.id)
-            return try await AnthropicModelsAPI.fetchModels(oauthToken: token, baseURL: customBase, appendV1Suffix: appendV1, forceRefresh: forceRefresh)
-        case (.gemini, .apiKey):
-            guard let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id) else {
-                throw ModelRefreshError.noCredential
-            }
-            return try await GeminiModelsAPI.fetchModels(apiKey: key, customBaseURL: customBase, forceRefresh: forceRefresh)
-        case (.gemini, .oauth):
-            if let manualToken = ProviderKeychainHelper.loadOAuthString(instanceId: instance.id, account: "manual-oauth-token") {
-                return try await GeminiModelsAPI.fetchModels(apiKey: manualToken, customBaseURL: customBase, forceRefresh: forceRefresh)
-            }
-            let token = try await GeminiOAuthManager.shared.validAccessToken(instanceId: instance.id)
-            let projectID = GeminiOAuthManager.shared.gcpProjectID(instanceId: instance.id)
-            return try await GeminiModelsAPI.fetchModels(oauthToken: token, gcpProjectID: projectID ?? "", customBaseURL: customBase)
-        // nanoMuse: the chat protocol toggle does not change the ElevenLabs voice endpoint.
-        case (.openAI, .apiKey), (.openAIResponses, .apiKey):
-            guard let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id) else {
-                throw ModelRefreshError.noCredential
-            }
-            // nanoMuse: never substitute a global model list for the account's voice list.
-            if let endpoint = NanoMuseElevenLabsVoices.endpoint(customBase) {
-                guard !key.isEmpty else { throw ModelRefreshError.noCredential }
-                let voices = try await NanoMuseElevenLabsVoices.fetch(endpoint, apiKey: key)
-                guard ProviderKeychainHelper.loadAPIKey(instanceId: instance.id) == key,
-                      NanoMuseElevenLabsVoices.endpoint(shared.instance(for: instance.id)?.effectiveCustomBaseURL) == endpoint
-                else { throw CancellationError() }
-                return voices
-            }
-            return try await OpenAIModelsAPI.fetchModels(apiKey: key, baseURL: customBase, appendV1Suffix: appendV1, forceRefresh: forceRefresh, userAgent: ua)
-        case (.openAI, .oauth):
-            if let manualToken = ProviderKeychainHelper.loadOAuthString(instanceId: instance.id, account: "manual-oauth-token") {
-                return try await OpenAIModelsAPI.fetchModels(apiKey: manualToken, baseURL: customBase, appendV1Suffix: appendV1, forceRefresh: forceRefresh, userAgent: ua)
-            }
-            // nanoMuse: query live Codex OAuth models when signed in (#475)
-            let token = try? await CodexOAuthManager.shared.validAccessToken(instanceId: instance.id)
-            let accountId = CodexOAuthManager.shared.accountId(instanceId: instance.id)
-            return await OpenAIModelsAPI.fetchModelsOAuth(accessToken: token, accountId: accountId)
-        case (.antigravity, .apiKey):
-            // Antigravity only supports OAuth
-            return ModelsDevAPI.enrichModels(AntigravityModelsAPI.fetchModelsBuiltIn())
-        case (.antigravity, .oauth):
-            let token = try await AntigravityOAuthManager.shared.validAccessToken(instanceId: instance.id)
-            let projectID = AntigravityOAuthManager.shared.projectID(instanceId: instance.id) ?? ""
-            return try await AntigravityModelsAPI.fetchModels(oauthToken: token, projectID: projectID, forceRefresh: forceRefresh)
-        case (.openRouter, .apiKey):
-            guard let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id) else {
-                throw ModelRefreshError.noCredential
-            }
-            return try await OpenRouterModelsAPI.fetchModels(apiKey: key, forceRefresh: forceRefresh)
-        case (.openRouter, .oauth):
-            if let manualToken = ProviderKeychainHelper.loadOAuthString(instanceId: instance.id, account: "manual-oauth-token") {
-                return try await OpenRouterModelsAPI.fetchModels(apiKey: manualToken, forceRefresh: forceRefresh)
-            }
-            // OpenRouter OAuth produces a permanent API key stored via ProviderKeychainHelper.saveAPIKey
-            guard let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id) else {
-                throw ModelRefreshError.noCredential
-            }
-            return try await OpenRouterModelsAPI.fetchModels(apiKey: key, forceRefresh: forceRefresh)
-        case (.openAIResponses, .oauth):
-            // Responses API provider type only supports API key auth
-            return ModelsDevAPI.enrichModels(ProviderType.openAIResponses.builtInModels)
-        case (.xAI, .apiKey):
-            guard let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id) else {
-                throw ModelRefreshError.noCredential
-            }
-            let xaiBase = customBase ?? "https://api.x.ai/v1"
-            let xaiAppendV1 = customBase == nil ? false : appendV1
-            return try await OpenAIModelsAPI.fetchModels(apiKey: key, baseURL: xaiBase, appendV1Suffix: xaiAppendV1, forceRefresh: forceRefresh, userAgent: ua)
-        case (.xAI, .oauth):
-            let token: String
-            // Custom UA applies only to the manual-token (relay) sub-case; the xAI
-            // OAuth-login token keeps the default UA, matching the other OAuth paths.
-            var xaiUA: String? = nil
-            if let manualToken = ProviderKeychainHelper.loadOAuthString(instanceId: instance.id, account: "manual-oauth-token") {
-                token = manualToken
-                xaiUA = ua
-            } else {
-                token = try await XAIOAuthManager.shared.validAccessToken(instanceId: instance.id)
-            }
-            let xaiBase = customBase ?? "https://api.x.ai/v1"
-            let xaiAppendV1 = customBase == nil ? false : appendV1
-            return try await OpenAIModelsAPI.fetchModels(apiKey: token, baseURL: xaiBase, appendV1Suffix: xaiAppendV1, forceRefresh: forceRefresh, userAgent: xaiUA)
-        case (.kimiCode, .apiKey):
-            guard let key = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id) else {
-                throw ModelRefreshError.noCredential
-            }
-            let kimiBase = customBase ?? "https://api.kimi.com/coding"
-            let kimiAppendV1 = customBase == nil ? true : appendV1  // default base …/coding needs /v1 appended
-            return try await OpenAIModelsAPI.fetchModels(apiKey: key, baseURL: kimiBase, appendV1Suffix: kimiAppendV1, forceRefresh: forceRefresh, userAgent: ua)
-        case (.kimiCode, .oauth):
-            let token = try await KimiOAuthManager.shared.validAccessToken(instanceId: instance.id)
-            let kimiBase = customBase ?? "https://api.kimi.com/coding"
-            let kimiAppendV1 = customBase == nil ? true : appendV1  // default base …/coding needs /v1 appended
-            return try await OpenAIModelsAPI.fetchModels(apiKey: token, baseURL: kimiBase, appendV1Suffix: kimiAppendV1, forceRefresh: forceRefresh, userAgent: nil)
-        case (.unsupported, _):
-            // Synced from a newer build — can't fetch; keep whatever's stored.
-            return []
-        }
-    }
-
-    /// Result of a model fetch with fallback — includes diagnostic warnings for each step.
-    struct ModelFetchResult {
-        let models: [LLMModel]
-        let source: String            // "api", "models.dev", or "none"
-        let warnings: [String]        // Diagnostic messages from each failed step
-    }
-
-    /// Whether the instance uses a third-party (non-official) OpenAI-compatible base URL
-    /// (e.g. vLLM, Ollama, LiteLLM). For these endpoints, we must never fall back to
-    /// built-in GPT model lists when the API is unreachable — keep existing models instead.
-    /// Decode a raw OpenAI OAuth token response (snake_case keys, `expire_at`
-    /// as epoch-ms) into a `CodexTokenStorage`. Used when importing a provider
-    /// exported from Android, which stores the raw OAuth JSON rather than the
-    /// iOS-native camelCase `CodexTokenStorage` encoding.
-    private static func decodeCodexTokenFromRawOAuth(_ blob: Data) -> CodexTokenStorage? {
-        guard let json = try? JSONSerialization.jsonObject(with: blob) as? [String: Any],
-              let accessToken = json["access_token"] as? String else { return nil }
-        let refreshToken = json["refresh_token"] as? String
-        let idToken = json["id_token"] as? String
-        let expireDate = expireDateFromRawOAuth(json)
-        var accountId: String?
-        var planType: String?
-        if let idToken, let payload = CodexOAuthManager.decodeJWTPayload(idToken) {
-            let auth = payload["https://api.openai.com/auth"] as? [String: Any]
-            accountId = auth?["chatgpt_account_id"] as? String
-            planType = auth?["chatgpt_plan_type"] as? String
-        }
-        return CodexTokenStorage(
-            accessToken: accessToken,
-            refreshToken: refreshToken,
-            idToken: idToken,
-            expireDate: expireDate,
-            lastRefresh: Date(),
-            accountId: accountId,
-            planType: planType
-        )
-    }
-
-    /// Parse an Android-exported raw OAuth JSON into `ClaudeTokenStorage`.
-    private static func decodeClaudeTokenFromRawOAuth(_ blob: Data) -> ClaudeTokenStorage? {
-        guard let json = try? JSONSerialization.jsonObject(with: blob) as? [String: Any],
-              let accessToken = json["access_token"] as? String else { return nil }
-        return ClaudeTokenStorage(
-            accessToken: accessToken,
-            refreshToken: json["refresh_token"] as? String,
-            expireDate: expireDateFromRawOAuth(json),
-            lastRefresh: Date()
-        )
-    }
-
-    /// Parse an Android-exported raw OAuth JSON into `GeminiTokenStorage`.
-    private static func decodeGeminiTokenFromRawOAuth(_ blob: Data) -> GeminiTokenStorage? {
-        guard let json = try? JSONSerialization.jsonObject(with: blob) as? [String: Any],
-              let accessToken = json["access_token"] as? String else { return nil }
-        return GeminiTokenStorage(
-            accessToken: accessToken,
-            refreshToken: json["refresh_token"] as? String,
-            expireDate: expireDateFromRawOAuth(json),
-            lastRefresh: Date()
-        )
-    }
-
-    /// Parse an Android-exported raw OAuth JSON into `XAITokenStorage`.
-    private static func decodeXAITokenFromRawOAuth(_ blob: Data) -> XAITokenStorage? {
-        guard let json = try? JSONSerialization.jsonObject(with: blob) as? [String: Any],
-              let accessToken = json["access_token"] as? String else { return nil }
-        return XAITokenStorage(
-            accessToken: accessToken,
-            refreshToken: json["refresh_token"] as? String,
-            idToken: json["id_token"] as? String,
-            expireDate: expireDateFromRawOAuth(json),
-            lastRefresh: Date(),
-            tokenEndpoint: json["token_endpoint"] as? String,
-            email: json["email"] as? String,
-            displayName: json["display_name"] as? String ?? json["displayName"] as? String,
-            accountId: json["account_id"] as? String
-        )
-    }
-
-    private static func expireDateFromRawOAuth(_ json: [String: Any]) -> Date? {
-        if let ms = json["expire_at"] as? Double { return Date(timeIntervalSince1970: ms / 1000) }
-        if let secs = json["expires_in"] as? Double { return Date(timeIntervalSinceNow: secs) }
-        return nil
-    }
-
-    private static func isThirdPartyOpenAICompat(_ instance: ProviderInstance) -> Bool {
-        guard let custom = instance.effectiveCustomBaseURL?.lowercased() else { return false }
-        let officialHosts = ["api.openai.com", "chatgpt.com", "openrouter.ai"]
-        return !officialHosts.contains(where: { custom.contains($0) })
-    }
-
-    /// Fetch models from the provider API, falling back to models.dev when the API
-    /// returns an empty list or fails (e.g. custom base URL without /v1/models support).
-    static func fetchModelsWithFallback(_ instance: ProviderInstance, forceRefresh: Bool = false) async throws -> ModelFetchResult {
-        var warnings: [String] = []
-        let isThirdParty = isThirdPartyOpenAICompat(instance)
-
-        // Step 1: Try /v1/models API
-        do {
-            let models = try await fetchModelsForInstance(instance, forceRefresh: forceRefresh)
-            // nanoMuse: an account with no saved voices has a valid empty list.
-            if !models.isEmpty || NanoMuseElevenLabsVoices.isAccount(instance) {
-                return ModelFetchResult(models: models, source: "api", warnings: [])
-            }
-            let msg = "API returned empty model list"
-            warnings.append(msg)
-            logger.info("\(msg) for \(instance.label)")
-        } catch let error as ModelRefreshError {
-            throw error  // No credential — don't attempt fallback
-        } catch {
-            let msg = "API fetch failed: \(error.localizedDescription)"
-            warnings.append(msg)
-            logger.info("\(msg) for \(instance.label)")
-            // Third-party endpoints (vLLM, Ollama, etc.): do not fall back to
-            // built-in GPT models — keep the previously fetched list intact.
-            if isThirdParty {
-                logger.info("Third-party endpoint unreachable, preserving existing models for \(instance.label)")
-                throw ModelRefreshError.modelsDevNoMatch(warnings: warnings)
-            }
-        }
-
-        // Step 2: Try models.dev fallback (skip for third-party endpoints)
-        let baseURL = modelsDevBaseURL(for: instance)
-        guard let baseURL else {
-            let msg = "No base URL resolved, cannot try models.dev"
-            warnings.append(msg)
-            logger.info("\(msg) for \(instance.label)")
-            if isThirdParty {
-                throw ModelRefreshError.modelsDevNoMatch(warnings: warnings)
-            }
-            // Fall back to built-in models
-            let builtIn = ModelsDevAPI.enrichModels(instance.providerType.builtInModels)
-            if !builtIn.isEmpty {
-                logger.info("Using \(builtIn.count) built-in models for \(instance.label)")
-                return ModelFetchResult(models: builtIn, source: "built-in", warnings: warnings)
-            }
-            throw ModelRefreshError.modelsDevNoMatch(warnings: warnings)
-        }
-
-        logger.info("models.dev fallback: matching baseURL=\(baseURL) for \(instance.label)")
-        let fallbackModels = ModelsDevAPI.fetchModels(forBaseURL: baseURL)
-        if !fallbackModels.isEmpty {
-            logger.info("models.dev fallback returned \(fallbackModels.count) models for \(instance.label)")
-            return ModelFetchResult(models: fallbackModels, source: "models.dev", warnings: warnings)
-        }
-        let msg = "models.dev: no match for baseURL \(baseURL)"
-        warnings.append(msg)
-        logger.info("\(msg)")
-
-        // Step 3: Fall back to provider's built-in models (skip for third-party endpoints)
-        if isThirdParty {
-            logger.info("Third-party endpoint, skipping built-in fallback for \(instance.label)")
-            throw ModelRefreshError.modelsDevNoMatch(warnings: warnings)
-        }
-        let builtIn = ModelsDevAPI.enrichModels(instance.providerType.builtInModels)
-        if !builtIn.isEmpty {
-            logger.info("Using \(builtIn.count) built-in models for \(instance.label)")
-            return ModelFetchResult(models: builtIn, source: "built-in", warnings: warnings)
-        }
-
-        throw ModelRefreshError.modelsDevNoMatch(warnings: warnings)
-    }
-
-    /// Resolve the effective API base URL for an instance (for models.dev matching).
-    private static func modelsDevBaseURL(for instance: ProviderInstance) -> String? {
-        if let custom = instance.effectiveCustomBaseURL {
-            return custom
-        }
-        // Use the provider's well-known default base URL
-        switch instance.providerType {
-        case .anthropic: return "https://api.anthropic.com"
-        case .openAI, .openAIResponses: return "https://api.openai.com"
-        case .xAI: return "https://api.x.ai"
-        case .kimiCode: return "https://api.kimi.com/coding"
-        case .gemini: return "https://generativelanguage.googleapis.com"
-        case .openRouter: return "https://openrouter.ai/api"
-        case .antigravity: return nil // No public base URL
-        case .unsupported: return nil // synced from newer build
-        }
-    }
-
-    // MARK: - Thinking rules (Phase 2 §2)
-
-    /// Reload every instance's user-authored thinking rules into the synchronous cache
-    /// the resolver reads. Call after any mutation, and once at DB adoption.
-    func reloadThinkingRuleCache() async {
-        guard let db else { return }
-        var map: [String: [ThinkingRule]] = [:]
-        for inst in config.instances {
-            let rules = await db.loadThinkingRules(instanceId: inst.id)
-            if !rules.isEmpty { map[inst.id] = rules }
-        }
-        ThinkingRuleCache.shared.replaceAll(map)
-        logger.info("[ThinkingRules] cache primed: \(map.count) instance(s) with custom rules")
-    }
-
-    /// Rules for one instance, for the UI.
-    func thinkingRules(for instanceId: String) async -> [ThinkingRule] {
-        guard let db else { return [] }
-        return await db.loadThinkingRules(instanceId: instanceId)
-    }
-
-    /// Create or update one rule, then refresh the cache so the next request sees it.
-    ///
-    /// [T-icloud-thinking-rules-sync] Emits a per-record markDirty so the rule reaches
-    /// peer devices, exactly as instances / entries / groups do.
-    @discardableResult
-    func saveThinkingRule(_ rule: ThinkingRule, instanceId: String, sortOrder: Int) async -> Bool {
-        guard let db else { return false }
-        let ok = await db.upsertThinkingRule(rule, instanceId: instanceId, sortOrder: sortOrder)
-        await reloadThinkingRuleCache()
-        if ok {
-            await ChatStore.shared.markDirty(recordType: "ProviderThinkingRuleV3",
-                                             recordId: rule.id, operation: "upsert")
-        }
-        return ok
-    }
-
-    /// Delete one rule locally and propagate the deletion.
-    ///
-    /// [T-icloud-thinking-rules-sync] The row is really removed (no soft-delete column):
-    /// the anti-resurrection guarantee comes from the tombstone that `markDirty(op:
-    /// "delete")` writes into `deleted_record_tombstones`, which is the same generic
-    /// mechanism Skill / EnvVarItem / Folder / the other provider V3 types use. Without
-    /// it, a `fetchRecentV2` that races ahead of the cloud delete would re-pull the
-    /// still-live record and the merger would happily re-insert it.
-    ///
-    /// markDirty is emitted BEFORE the row is gone is NOT required — the tombstone is
-    /// keyed by id and the builder returning nil for a missing row is an accepted
-    /// outcome — but the delete op must be emitted regardless of whether the local row
-    /// still existed, so a peer's copy is removed even if ours was already gone.
-    @discardableResult
-    func deleteThinkingRule(id: String, instanceId: String) async -> Bool {
-        guard let db else { return false }
-        let ok = await db.deleteThinkingRule(id: id)
-        await reloadThinkingRuleCache()
-        await ChatStore.shared.markDirty(recordType: "ProviderThinkingRuleV3",
-                                         recordId: id, operation: "delete")
-        return ok
-    }
-
-    /// Reordering changes each affected rule's `sort_order`, and order IS priority
-    /// (first match wins), so every id in the list needs its own upsert — a single
-    /// record cannot express "the list moved".
-    @discardableResult
-    func reorderThinkingRules(instanceId: String, orderedIds: [String]) async -> Bool {
-        guard let db else { return false }
-        let ok = await db.reorderThinkingRules(instanceId: instanceId, orderedIds: orderedIds)
-        await reloadThinkingRuleCache()
-        if ok {
-            for rid in orderedIds {
-                await ChatStore.shared.markDirty(recordType: "ProviderThinkingRuleV3",
-                                                 recordId: rid, operation: "upsert")
-            }
-        }
-        return ok
-    }
-
-}
-
-// MARK: - Model Refresh Error
-
-enum ModelRefreshError: LocalizedError {
-    case noCredential
-    case modelsDevNoMatch(warnings: [String])
-
-    var errorDescription: String? {
-        switch self {
-        case .noCredential:
-            return "No API key configured for this provider instance."
-        case .modelsDevNoMatch(let warnings):
-            let detail = warnings.isEmpty ? "" : "\n" + warnings.joined(separator: "\n")
-            return "Could not fetch models from API or models.dev fallback.\(detail)"
-        }
-    }
 }
 
 // MARK: - Keychain Helper
@@ -3200,13 +1525,9 @@ enum ProviderKeychainHelper {
 
     // MARK: - OAuth Token (per-instance)
 
-    /// Called at the end of every credential write/delete. Bumps `authRevision`
-    /// (invalidates the L1 resolveCurrentEntry cache) and drops this instance's
-    /// L2 credential cache entry so the next `hasAnyCredential` re-reads Keychain.
-    /// [T-new-session-hang-credential-cache]
+    /// Called at the end of every credential write/delete. Bumps `authRevision`.
     // nanoMuse: keep manual voice IDs usable when a new key can synthesize but cannot list voices.
     private static func notifyAuthChanged(instanceId: String, discardAccountVoices: Bool = false) {
-        ProviderCredentialCache.shared.invalidate(instanceId)
         Task { @MainActor in
             let store = ProviderConfigStore.shared
             if discardAccountVoices {
@@ -3259,31 +1580,6 @@ enum ProviderKeychainHelper {
         var result: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
         return result as? Data
-    }
-
-    static func saveOAuthToken<T: Codable>(_ token: T, instanceId: String, caller: String = #function) {
-        guard let data = try? JSONEncoder().encode(token) else {
-            AppLogger(category: "Keychain").warning("write oauthToken instanceId=\(instanceId.prefix(8)) ENCODE FAILED caller=\(caller)")
-            return
-        }
-        let service = "\(AppIdentity.id).provider.\(instanceId)"
-        let acct = "oauth-token"
-        let deleteQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: acct,
-        ]
-        SecItemDelete(deleteQuery as CFDictionary)
-        var syncDelete = deleteQuery
-        syncDelete[kSecAttrSynchronizable as String] = true
-        SecItemDelete(syncDelete as CFDictionary)
-        var addQuery = deleteQuery
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        addQuery[kSecAttrSynchronizable as String] = true
-        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-        AppLogger(category: "Keychain").info("write oauthToken instanceId=\(instanceId.prefix(8)) blobLen=\(data.count) addStatus=\(addStatus) caller=\(caller)")
-        notifyAuthChanged(instanceId: instanceId)
     }
 
     static func loadOAuthToken<T: Codable>(instanceId: String, as type: T.Type, caller: String = #function) -> T? {

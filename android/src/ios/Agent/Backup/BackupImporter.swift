@@ -69,7 +69,6 @@ actor BackupImporter {
         var integrityFailed: [String] = []
         var rolledBack: [String] = []
         var wasEncrypted = false
-        var warnings: [String] = []
         var duration: TimeInterval = 0
 
         var totalImported: Int { categories.reduce(0) { $0 + $1.imported } }

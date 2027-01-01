@@ -2,9 +2,11 @@ import XCTest
 @testable import Minis
 
 final class NanoMuseServerConnectorsTests: XCTestCase {
-    /// The bundled catalogue is what the server answers, without the services at home.
+    /// The server answers with this file of the repository.
     private func github() throws -> NanoMuseServerService {
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "connectors", withExtension: "json"))
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { url.deleteLastPathComponent() }
+        url.appendPathComponent("nanomuse/connectors.json")
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let catalogue = NanoMuseServerCatalogue.parse(json)
         XCTAssertGreaterThan(catalogue.services.count, 50)

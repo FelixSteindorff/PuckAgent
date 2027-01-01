@@ -82,7 +82,6 @@ du -sh ~/Library/Caches/* 2>/dev/null | sort -rh | head; du -sh ~/Library/Develo
 # 3) iOS 原生依赖（第一次约一小时；docs/ios.md「Building on a Mac」）
 brew install ninja meson llvm lld libarchive pkg-config go libimobiledevice
 cd android && ./deps/build_lame.sh && ./deps/build_ffmpeg.sh && ./deps/build_ish.sh && ./deps/prepare_alpine_rootfs.sh && ./deps/build_rclone_ios.sh
-cp -n src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
 
 # 4) 真机 Debug 构建（原生库只有 device 版，模拟器链接不上）
 # Xcode 里打开 src/ios/Minis.xcodeproj，scheme Minis，Signing & Capabilities 选维护者的 team（工程里 DEVELOPMENT_TEAM 为空；

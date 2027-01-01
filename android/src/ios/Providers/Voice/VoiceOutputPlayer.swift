@@ -64,15 +64,10 @@ enum VoiceOutputPreferences {
 
 // MARK: - VoiceOutputPlayer
 //
-// Ordered, streaming TTS queue for reading replies aloud with a CONFIGURED cloud
-// voice model (Groq/MiniMax/Doubao/…). Text units (sentences / titles / tool
-// announcements) are enqueued in order; audio is generated ahead of time
+// Ordered, streaming TTS queue for reading a file or a selection aloud with a
+// voice of the phone. Text units are enqueued in order; audio is generated ahead of time
 // (pipelined, up to `maxPrefetch` concurrent synthesize requests) but PLAYED
 // strictly in enqueue order, so playback stays gapless and correctly sequenced.
-//
-// The offline System provider is NOT handled here — the AIChatViewModel keeps its
-// existing AVSpeechSynthesizer path for System (it already carries voice/rate/
-// pitch/volume + background keep-alive). This player is the cloud-model path.
 
 @MainActor
 final class VoiceOutputPlayer: NSObject, ObservableObject {
@@ -98,7 +93,6 @@ final class VoiceOutputPlayer: NSObject, ObservableObject {
         let key: String          // ModelEntry.id (stable identity for stickiness)
         let modelId: String?
         let label: String
-        let provider: any VoiceOutputCapable
     }
     /// STICKY cursor: the ModelEntry.id we're currently synthesizing with. Persists
     /// across units (and the whole reply) until that model fails, then advances.
@@ -352,20 +346,15 @@ final class VoiceOutputPlayer: NSObject, ObservableObject {
         guard slots > 0 else { return }
 
         // Ordered fail-over candidates from the configured output group (override
-        // first, then each usable group member). System voices are INCLUDED now —
-        // SystemVoiceProvider.synthesize() returns a valid WAV, so a System candidate
-        // plays through the same AVAudioPlayer path as any cloud model, which makes
-        // mixed groups (e.g. [Doubao, System]) fail over cloud→System correctly.
+        // first, then each usable group member).
         var candidates: [Candidate] =
-            VoiceProviderResolver.resolvedOutputCandidates().compactMap { entry in
-                guard let p = VoiceProviderResolver.outputProvider(for: entry) else { return nil }
-                return Candidate(key: entry.id, modelId: entry.model.id,
-                                 label: entry.model.displayName, provider: p)
+            VoiceProviderResolver.resolvedOutputCandidates().map { entry in
+                Candidate(key: entry.id, modelId: entry.model.id, label: entry.model.displayName)
             }
         // nanoMuse: nothing picked means the system voice, so reading a file or a selection aloud is never silent
         if candidates.isEmpty {
             candidates = [Candidate(key: VoiceProviderResolver.systemEntryId, modelId: VoiceProviderResolver.resolvedSystemOutputVoiceId(),
-                                    label: VoiceProviderResolver.outputModelLabel(), provider: SystemVoiceProvider.shared)]
+                                    label: VoiceProviderResolver.outputModelLabel())]
         }
         guard !candidates.isEmpty else { return }
         // STICKY fail-over (mirrors the agent loop): once we've moved to a model,
@@ -447,7 +436,7 @@ final class VoiceOutputPlayer: NSObject, ObservableObject {
         for (i, c) in candidates.enumerated() {
             if Task.isCancelled { throw CancellationError() }
             do {
-                let data = try await synthWithRetry(text: text, model: c.modelId, provider: c.provider, seq: seq)
+                let data = try await synthWithRetry(text: text, model: c.modelId, seq: seq)
                 if i > 0 { VoiceLog.log("TTS #\(seq): succeeded on fail-over model \(i + 1)/\(candidates.count) (\(c.label))") }
                 return (data, c)
             } catch is CancellationError {
@@ -467,14 +456,14 @@ final class VoiceOutputPlayer: NSObject, ObservableObject {
     /// synthesize+concatenate those (a too-long / partially-rejected batch often
     /// succeeds in smaller pieces). Throws only if even the split fallback fails.
     nonisolated private static func synthWithRetry(
-        text: String, model: String?, provider: any VoiceOutputCapable, seq: Int
+        text: String, model: String?, seq: Int
     ) async throws -> Data {
         var lastError: Error?
         // Phase 1: retry the same text.
         for attempt in 0...synthRetriesSameText {
             if Task.isCancelled { throw CancellationError() }
             do {
-                return try await provider.synthesize(VoiceOutputRequest(input: text, model: model))
+                return try await SystemVoiceProvider.shared.synthesize(VoiceOutputRequest(input: text, model: model))
             } catch {
                 lastError = error
                 VoiceLog.log("TTS synth retry #\(seq) attempt \(attempt + 1)/\(synthRetriesSameText + 1) failed: \(error.localizedDescription)")
@@ -492,7 +481,7 @@ final class VoiceOutputPlayer: NSObject, ObservableObject {
             var ok = false
             for attempt in 0...synthRetriesSameText {
                 do {
-                    let d = try await provider.synthesize(VoiceOutputRequest(input: chunk, model: model))
+                    let d = try await SystemVoiceProvider.shared.synthesize(VoiceOutputRequest(input: chunk, model: model))
                     pieces.append(d); ok = true; break
                 } catch {
                     lastError = error

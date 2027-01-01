@@ -320,7 +320,6 @@ final class MountedFoldersManager {
         AIChatViewModel.refreshMountedFolderSymlinks()
         // Register the new mount with the iSH kernel bind-mount table so the
         // shell can read/write it directly (no-op if kernel not booted).
-        pushExternalMountSnapshot()
         mountLog.info("added mount '\(entry.name)' -> \(pickedURL.lastPathComponent)")
         return entry
     }
@@ -333,7 +332,6 @@ final class MountedFoldersManager {
         guard entries[idx].userAllowWrite != allow else { return }
         entries[idx].userAllowWrite = allow
         save()
-        pushExternalMountSnapshot()
         mountLog.info("user allow-write for '\(entries[idx].name)' -> \(allow)")
     }
 
@@ -347,7 +345,6 @@ final class MountedFoldersManager {
         if entries[idx].isWritable != writable {
             entries[idx].isWritable = writable
             save()
-            pushExternalMountSnapshot()
             mountLog.info("refreshed writability for '\(entries[idx].name)' -> \(writable ? "R/W" : "read-only")")
         }
     }
@@ -372,7 +369,6 @@ final class MountedFoldersManager {
         // Remove old symlink; recreate all.
         removeMountSymlink(name: oldName)
         AIChatViewModel.refreshMountedFolderSymlinks()
-        pushExternalMountSnapshot()
     }
 
     /// Remove a mount. Releases its scope and removes the symlink.
@@ -392,7 +388,6 @@ final class MountedFoldersManager {
         entries.remove(at: idx)
         save()
         // Reconcile iSH bind-mount table so the removed entry is unbound.
-        pushExternalMountSnapshot()
         mountLog.info("removed mount '\(entry.name)'")
     }
 
@@ -414,7 +409,6 @@ final class MountedFoldersManager {
         let snapshot = entries
         mountLog.info("activateAll: \(snapshot.count) entries to resolve")
         guard !snapshot.isEmpty else {
-            pushExternalMountSnapshot()
             return
         }
         Task.detached(priority: .userInitiated) {
@@ -422,7 +416,6 @@ final class MountedFoldersManager {
                 await Self.resolveAndCommit(entry: entry)
             }
             await MainActor.run {
-                MountedFoldersManager.shared.pushExternalMountSnapshot()
             }
         }
     }
@@ -602,7 +595,6 @@ final class MountedFoldersManager {
                 if materialized {
                     mountLog.info("activate '\(name)' [\(idPrefix)] materialization OK — content now reachable, pushing snapshot")
                     // Re-push so the coordinator now sees a working host path.
-                    manager.pushExternalMountSnapshot()
                 } else {
                     mountLog.warning("activate '\(name)' [\(idPrefix)] materialization timed out — marking contentsUnavailable. User needs to open Files.app to wake the provider.")
                     manager.activationStates[id] = .contentsUnavailable
@@ -613,7 +605,6 @@ final class MountedFoldersManager {
                         dropped.stopAccessingSecurityScopedResource()
                     }
                     manager.canonicalMountPaths.removeValue(forKey: id)
-                    manager.pushExternalMountSnapshot()
                 }
             }
         }
@@ -719,69 +710,6 @@ final class MountedFoldersManager {
             return d
         }
         return nil
-    }
-
-    /// Build the current external-mount snapshot, write it to the shared
-    /// storage read by the iSH execution coordinator, and ask the coordinator
-    /// to apply it immediately (no-op if the kernel isn't booted yet —
-    /// performMount will pick up the snapshot on the next session mount).
-    func pushExternalMountSnapshot() {
-        var droppedNames: [String] = []
-        let snapshot: [ISHExecutionCoordinator.ExternalMountSpec] = entries.compactMap { entry in
-            guard let url = activeURLs[entry.id] else {
-                let state = activationStates[entry.id].map { "\($0)" } ?? "nil"
-                droppedNames.append("\(entry.name)[\(String(entry.id.uuidString.prefix(8)))]:state=\(state)")
-                return nil
-            }
-            let linuxDir = "\(AIChatViewModel.minisMountsLinuxDir)/\(entry.name)"
-            // Effective writable = source is actually writable AND user allows it.
-            return ISHExecutionCoordinator.ExternalMountSpec(
-                linuxDir: linuxDir,
-                hostPath: url.path,
-                readOnly: !entry.effectiveWritable
-            )
-        }
-        if droppedNames.isEmpty {
-            mountLog.info("pushExternalMountSnapshot: \(snapshot.count) active / \(entries.count) total")
-        } else {
-            mountLog.warning("pushExternalMountSnapshot: \(snapshot.count) active / \(entries.count) total — dropped (no activeURL): \(droppedNames.joined(separator: ", "))")
-        }
-        // [MOUNT-DIAG] Snapshot contents at push time, so we can correlate
-        // with the coordinator-side apply log. Each line includes whether the
-        // host path is currently reachable from this process — distinguishes
-        // "scope held + readable" from "scope held but XPC unresponsive" from
-        // "scope dropped".
-        //
-        // **Runs off the main thread.** This whole loop exists only to emit a
-        // log line, but `stat()` on a mount backed by a network share or
-        // another app's FileProvider is a synchronous XPC round-trip to the
-        // owning provider — on a slow or unreachable volume it parks the
-        // calling thread. This type is `@MainActor`, and several callers reach
-        // here from a detached task's `MainActor.run` tail (activateAll's
-        // completion, ensureContentsMaterialized), so the block landed on the
-        // main thread and tripped the 10s scene-update watchdog → SIGKILL
-        // (0x8BADF00D). Nothing below depends on these values, so deferring
-        // them is free.
-        let diagSnapshot = snapshot
-        Task.detached(priority: .utility) {
-            for (i, s) in diagSnapshot.enumerated() {
-                var st = stat()
-                let rc = stat(s.hostPath, &st)
-                // Capture errno immediately — any intervening call can clobber it.
-                let err = errno
-                if rc == 0 {
-                    mountLog.info("MOUNT-DIAG push [\(i)] \(s.linuxDir) -> \(s.hostPath) ro=\(s.readOnly) hostStat=OK mode=0o\(String(st.st_mode & 0o777, radix: 8))")
-                } else {
-                    let errStr = String(cString: strerror(err))
-                    mountLog.warning("MOUNT-DIAG push [\(i)] \(s.linuxDir) -> \(s.hostPath) ro=\(s.readOnly) hostStat=FAILED errno=\(err) (\(errStr))")
-                }
-            }
-        }
-        // Synchronous write to the thread-safe shared storage — visible to
-        // performMount immediately, no actor hop required.
-        ISHExecutionCoordinator.setExternalMountSnapshot(snapshot)
-        // Also ask the coordinator to reconcile now (async, no-op if not booted).
-        Task { await ISHExecutionCoordinator.shared.applyExternalMountSnapshot() }
     }
 
     /// Re-activate a single entry (used on add and manual reauth).
@@ -947,7 +875,7 @@ final class MountedFoldersManager {
 
     /// Remove the fakefs symlink for a mount by name. Safe to call when it doesn't exist.
     private func removeMountSymlink(name: String) {
-        let dataPath = RootfsManager.shared.dataPath
+        let dataPath = PuckPhonePaths.root
         let linkPath = dataPath
             .appendingPathComponent("var/minis/mounts", isDirectory: true)
             .appendingPathComponent(name)

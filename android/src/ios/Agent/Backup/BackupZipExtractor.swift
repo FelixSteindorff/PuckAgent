@@ -5,8 +5,7 @@ private let logger = AppLogger(category: "Backup")
 
 /// Full ZIP extraction for the backup importer.
 ///
-/// `BackupPackageReader` (stage 1) can only pull one small entry by name — it
-/// exists to read a manifest. Restoring needs every entry on disk, including
+/// Restoring needs every entry on disk, including
 /// multi-hundred-MB blobs, so this writes each entry out in chunks rather than
 /// materialising it in memory. iOS ships no unzip API, and no ZIP library is
 /// linked, so this is hand-rolled like the app's other two ZIP paths.

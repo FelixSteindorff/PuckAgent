@@ -25,7 +25,6 @@ final class NanoMuseFeedback: ObservableObject {
     /// The chat whose Stop is being asked about, and when it was pressed.
     struct StopAsk: Equatable {
         let sessionId: String
-        let turnNo: Int
         let at: Date
     }
 
@@ -51,11 +50,11 @@ final class NanoMuseFeedback: ObservableObject {
     func stopped(session: String) {
         guard !session.isEmpty else { return }
         stoppedSessions.insert(session)
-        NanoMuseClientEvents.turnEnded(session: session, ended: "aborted")
+        NanoMuseClientEvents.turnEnded(ended: "aborted")
         if NanoMuseSafetyLevel.current == .unattended {
             stopAsk = nil
         } else if NanoMuseProvenance.runOf(session: session) == NanoMuseProvenance.runPerson {
-            stopAsk = StopAsk(sessionId: session, turnNo: NanoMuseProvenance.turnNo(session: session), at: Date())
+            stopAsk = StopAsk(sessionId: session, at: Date())
         }
     }
 
@@ -64,7 +63,7 @@ final class NanoMuseFeedback: ObservableObject {
     /// next turn is the person's again (NanoMuseProvenance.turnEnded).
     func turnEnded(session: String, errored: Bool) {
         let wasStopped = stoppedSessions.remove(session) != nil
-        if !wasStopped, errored { NanoMuseClientEvents.turnEnded(session: session, ended: "error") }
+        if !wasStopped, errored { NanoMuseClientEvents.turnEnded(ended: "error") }
         NanoMuseProvenance.turnEnded(session: session)
     }
 
@@ -78,7 +77,7 @@ final class NanoMuseFeedback: ObservableObject {
     func answerStop(_ ask: StopAsk, reason: String?) {
         if stopAsk == ask { stopAsk = nil }
         let word = reason.flatMap { Self.stopReasons.contains($0) ? $0 : nil } ?? "skipped"
-        NanoMuseClientEvents.turnStopped(session: ask.sessionId, reason: word)
+        NanoMuseClientEvents.turnStopped(reason: word)
     }
 
     /// Drops the question without an answer (the moment passed; nothing is reported).
@@ -86,10 +85,10 @@ final class NanoMuseFeedback: ObservableObject {
         if stopAsk == ask { stopAsk = nil }
     }
 
-    /// A thumb on reply `messageId` of `session`: `up` or `down`, with a reason for a thumb down
+    /// A thumb on reply `messageId`: `up` or `down`, with a reason for a thumb down
     /// when one was picked (one of `downReasons`); the same thumb again takes it back (`none`),
     /// unless `keep` says the vote stands (the reason picked after the thumb).
-    func vote(session: String, messageId: String, _ vote: String, reason: String? = nil, keep: Bool = false) {
+    func vote(messageId: String, _ vote: String, reason: String? = nil, keep: Bool = false) {
         let current = votes[messageId]?.vote
         let next = (current == vote && !keep) ? "none" : vote
         let why = (next == "down") ? reason.flatMap { Self.downReasons.contains($0) ? $0 : nil } : nil
@@ -97,7 +96,7 @@ final class NanoMuseFeedback: ObservableObject {
         votes[messageId] = mark
         // The reply itself carries the mark, on every device; the server learns from it there.
         if !messageId.hasPrefix(Self.bubble) { NanoMuseSync.shared.rate(messageId, mark) }
-        NanoMuseClientEvents.turnFeedback(session: session, vote: next, reason: why)
+        NanoMuseClientEvents.turnFeedback(vote: next, reason: why)
     }
 
     /// What the synced chats know, after a pull, a change of account or a start.
@@ -120,7 +119,6 @@ final class NanoMuseFeedback: ObservableObject {
 /// one line of reasons, each a code, with Skip; a thumb up says "noted" for a moment. Nothing
 /// here reads the reply.
 struct NanoMuseThumbsRow: View {
-    var session: String
     var messageId: String
     @ObservedObject private var feedback = NanoMuseFeedback.shared
     @State private var asking = false
@@ -154,7 +152,7 @@ struct NanoMuseThumbsRow: View {
                         NanoMuseReasonPill(text: Self.downReasonText(reason)) {
                             asking = false
                             noted = true
-                            feedback.vote(session: session, messageId: messageId, "down", reason: reason, keep: true)
+                            feedback.vote(messageId: messageId, "down", reason: reason, keep: true)
                             fadeNote()
                         }
                     }
@@ -184,12 +182,12 @@ struct NanoMuseThumbsRow: View {
             if up {
                 asking = false
                 noted = vote != "up"
-                feedback.vote(session: session, messageId: messageId, "up")
+                feedback.vote(messageId: messageId, "up")
                 if noted { fadeNote() }
             } else {
                 noted = false
                 asking = vote != "down"
-                feedback.vote(session: session, messageId: messageId, "down")
+                feedback.vote(messageId: messageId, "down")
             }
         } label: {
             Image(systemName: up ? (on ? "hand.thumbsup.fill" : "hand.thumbsup") : (on ? "hand.thumbsdown.fill" : "hand.thumbsdown"))

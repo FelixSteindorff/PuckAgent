@@ -3,19 +3,18 @@
 Three backends do the same eight things — click (left, right, middle, double), move, drag,
 scroll, type, press keys, open an application:
 
-* ``desktop``: the nanoMuse Desktop app's own operator (UI-TARS-desktop's nut.js operator,
-  :mod:`nanomuse.computer.operator`), reached over loopback when the app started this
-  runtime (``NANOMUSE_OPERATOR_URL``). Preferred whenever it is there: the app is the
-  process the system grants input and screen capture to.
+* ``desktop``: an operator beside the runtime (:mod:`nanomuse.computer.operator`), reached over
+  loopback where ``NANOMUSE_OPERATOR_URL`` names one. Preferred whenever it is there: it is the
+  process the system grants input and screen capture to. Nothing sets the address today.
 * ``pyautogui`` (``pip install 'nanomuse[hands]'``): every platform; its fail-safe stays on,
   so throwing the mouse into a screen corner aborts whatever the hands were doing — a stop
   button that needs no window.
 * ``xdotool``: X11 only, no Python packages; also how non-ASCII text is typed on Linux when
   ``pyautogui`` cannot (it types by key codes, which have no 中文).
 
-Which one is used is ``[hands] backend``: ``auto`` takes the desktop operator when the app
-is around, then ``pyautogui`` when it is installed, then ``xdotool`` — except on macOS under
-the desktop app, where it is the operator or its reason (a fallback would mean a second TCC
+Which one is used is ``[hands] backend``: ``auto`` takes the operator when one
+is around, then ``pyautogui`` when it is installed, then ``xdotool`` — except on macOS with
+an operator, where it is the operator or its reason (a fallback would mean a second TCC
 prompt for the runtime; :func:`nanomuse.computer.operator.operator_owns_the_screen`). Every backend moves
 in its own screen space — X11 root pixels, macOS points, Windows physical pixels — and
 says how big that space is (``size()``) so :class:`~nanomuse.computer.link.ComputerLink`
@@ -414,8 +413,7 @@ def wayland_session(env: dict[str, str] | None = None) -> bool:
     all (no global pointer to move, a root grab that shows none of the native windows).
     ``XDG_SESSION_TYPE`` is what the login manager sets; a ``WAYLAND_DISPLAY`` without a
     ``DISPLAY`` is the same thing from a compositor started by hand. XWayland (both set,
-    session type wayland) counts: the X11 tools would reach X windows only. The desktop
-    app's operator (``harness/desktop/src/operator.ts``) draws the same line."""
+    session type wayland) counts: the X11 tools would reach X windows only."""
     if not _platform().startswith("linux"):
         return False
     e = os.environ if env is None else env

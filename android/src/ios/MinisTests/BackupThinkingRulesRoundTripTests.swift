@@ -65,8 +65,8 @@ final class BackupThinkingRulesRoundTripTests: XCTestCase {
     }
 
     /// The `allModels` scope leaves `scopePattern` nil; nil must stay nil
-    /// rather than becoming an empty string, because
-    /// `ThinkingRuleCoding.fromPersisted(kind:pattern:)` distinguishes them.
+    /// rather than becoming an empty string: the
+    /// two mean different things.
     func testAllModelsScopeKeepsNilPattern() throws {
         let record = BackupThinkingRuleRecord(
             id: "rule-2", instanceId: "inst-2", sortOrder: 0,

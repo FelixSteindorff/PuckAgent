@@ -4,7 +4,8 @@
 //
 //  The Appearance settings: how big the face is in the header (or hidden),
 //  whether the model shows under the name, whether the agent's steps show
-//  in the chat, the theme, and the two shell switches. Android:
+//  in the chat, how writing works, the text sizes, the theme, the icon and the
+//  language (PuckAppSettings.swift). Android:
 //  ui/settings/AppearanceScreen.kt + AvatarSize.
 //
 
@@ -75,9 +76,7 @@ struct NanoMuseAppearanceView: View {
     @AppStorage(NanoMuseVoicePrefs.finalOnlyKey) private var finalReplyOnly = NanoMuseVoicePrefs.defaultFinalOnly
     @AppStorage(NanoMuseVoicePrefs.showVoiceInputKey) private var showVoiceInput = NanoMuseVoicePrefs.defaultShowVoiceInput
     @AppStorage("appearanceMode") private var appearanceMode = 0
-    @AppStorage("nanomuse.shell.enabled") private var shellEnabled = true
     @AppStorage("nanomuse.header.enabled") private var museHeader = true
-    @State private var confirmWelcome = false
 
     var body: some View {
         NanoMusePage(title: AppLocalized("Appearance")) {
@@ -135,35 +134,20 @@ struct NanoMuseAppearanceView: View {
                 .padding(.vertical, 14)
             }
 
-            // The shell.
+            PuckWritingCard()
+            PuckTextSizeCard()
+            PuckAppIconCard()
+            PuckLanguageCard()
+
             VStack(alignment: .leading, spacing: 0) {
                 NanoMuseCard {
-                    NanoMuseToggleRow(title: AppLocalized("Muse home"), isOn: $shellEnabled)
-                    NanoMuseRowDivider()
                     NanoMuseToggleRow(title: AppLocalized("Face and name in the chat header"), isOn: $museHeader)
                     NanoMuseRowDivider()
                     // Where the chat put its composer, for a report from a device without a Mac.
                     NanoMuseLinkRow(title: AppLocalized("Composer check")) { NanoMuseComposerCheckView() }
                 }
-                NanoMuseCaption(text: AppLocalized("Muse home is the chat with the feed, ideas, goals and library as tabs. Off, the app opens on the classic OpenMinis chat list. The second switch puts the face and the name in the title of side chats; off, they show the model."))
+                NanoMuseCaption(text: AppLocalized("Puts the face and the name in the title of side chats. Off, they show the title of the chat."))
             }
-
-            // The welcome, once more.
-            VStack(alignment: .leading, spacing: 0) {
-                NanoMuseCard {
-                    NanoMuseActionRow(title: AppLocalized("Show the welcome again"), chevron: false) {
-                        confirmWelcome = true
-                    }
-                }
-                NanoMuseCaption(text: AppLocalized("Brings back the first-run pages and the first conversation on the next new chat. Nothing is deleted; the agent keeps its name."))
-            }
-        }
-        .confirmationDialog(AppLocalized("Show the welcome again?"), isPresented: $confirmWelcome, titleVisibility: .visible) {
-            Button(AppLocalized("Show it")) {
-                NanoMuseFirstRun.reset()
-                NanoMuseFirstConversation.shared.reset()
-            }
-            Button(AppLocalized("Cancel"), role: .cancel) {}
         }
     }
 }

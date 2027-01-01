@@ -344,7 +344,7 @@ async def test_text_beside_terminate_stands_in_for_a_missing_summary(
 
 async def test_summary_or_placeholder_is_used_when_there_is_no_text_to_prefer(settings: Settings):
     script = [
-        LLMResponse(content="One moment.", tool_calls=[tc("terminate", summary="It is 42.")]),
+        LLMResponse(tool_calls=[tc("terminate", summary="It is 42.")]),
         LLMResponse(content=" ", reasoning="It is 42.", tool_calls=[tc("terminate", summary=" ")]),
         # text from an earlier reply is not this reply's answer
         LLMResponse(content="Let me add.", tool_calls=[tc("add", a=1, b=1)]),
@@ -354,6 +354,28 @@ async def test_summary_or_placeholder_is_used_when_there_is_no_text_to_prefer(se
     assert await agent.run("1") == "It is 42."
     assert await agent.run("2") == PLACEHOLDER + "success"
     assert await agent.run("3") == PLACEHOLDER + "failure"
+
+
+async def test_a_person_gets_the_answer_and_not_the_note_about_it(settings: Settings):
+    reply = LLMResponse(
+        content="The train leaves at 8:14 from platform 3.",
+        tool_calls=[tc("terminate", summary="Answered the question about the train.")],
+    )
+    agent, *_ = make_agent(settings, [reply])
+    assert await agent.run("when?") == "The train leaves at 8:14 from platform 3."
+    assert agent._last_reply() == "The train leaves at 8:14 from platform 3."
+
+
+@pytest.mark.parametrize("run", ["schedule", "feed", "goal"])
+async def test_the_summary_of_a_run_nobody_waits_for_is_its_message(settings: Settings, run: str):
+    script = [
+        LLMResponse(content="Sending it now.", tool_calls=[tc("terminate", summary="Rain at 5.")]),
+        LLMResponse(content="Rain at 6.", tool_calls=[tc("terminate")]),
+    ]
+    agent, *_ = make_agent(settings, script)
+    assert await agent.run("go", run=run) == "Rain at 5."
+    assert agent._last_reply() == "Rain at 5."
+    assert await agent.run("go", run=run) == "Rain at 6."
 
 
 async def test_another_tool_that_ends_the_turn_keeps_its_output(settings: Settings):

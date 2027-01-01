@@ -305,7 +305,7 @@ final class PuckReaderTests: XCTestCase {
             AppLocalized("Delete From Here"), AppLocalized("Copy Screenshot"),
         ])
         XCTAssertEqual(answer.accessibilityCustomActions?.map(\.name), [
-            AppLocalized("Copy"), AppLocalized("Read from Start"), String(format: AppLocalized("Open image: %@"), "roof"), String(format: AppLocalized("Open link: %@"), "there"),
+            AppLocalized("Copy"), AppLocalized("Reply"), AppLocalized("Read from Start"), String(format: AppLocalized("Open image: %@"), "roof"), String(format: AppLocalized("Open link: %@"), "there"),
             AppLocalized("Read in parts"), String(format: AppLocalized("Show steps (%lld)"), 1), AppLocalized("Good reply"), AppLocalized("Bad reply"),
             AppLocalized("Copy Screenshot"),
         ])

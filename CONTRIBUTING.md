@@ -9,7 +9,7 @@ Open an issue or send a pull request; either one helps Puck get better: [github.
 ## Two trees
 
 - **`android/`**: the phone apps. A modified copy of [OpenMinis](https://github.com/OpenMinis/OpenMinis) 1.13 imported with `git subtree` (GPL-3.0): the Android app under `android/src/android`, the iOS app under `android/src/ios`. Upstream's rules apply here (below), so that the subtree stays pullable.
-- **Everything else is ours**: the Python runtime (`nanomuse/`), the relay (`cloud/`), the web console (`web/`), the desktop app (`harness/dsh-nanomuse/` and the Electron shell in `harness/desktop/`), the showcase (`demo/`), the docs (`docs/`, served by `website/`) and the scripts. One set of conventions, the ones in this file; [AGENTS.md](AGENTS.md) has the check command for each area and [docs/architecture.md](docs/architecture.md) explains how the pieces fit. [docs/roadmap.md](docs/roadmap.md) says which version brought what and where help is wanted.
+- **Everything else is ours**: the Python runtime (`nanomuse/`), the relay (`cloud/`), the web console (`web/`), the desktop app (`harness/desktop/`), the showcase (`demo/`), the docs (`docs/`, served by `website/`) and the scripts. One set of conventions, the ones in this file; [AGENTS.md](AGENTS.md) has the check command for each area and [docs/architecture.md](docs/architecture.md) explains how the pieces fit. [docs/roadmap.md](docs/roadmap.md) says which version brought what and where help is wanted.
 
 ## Licence and sign-off
 
@@ -33,9 +33,9 @@ Upstream is a mirror of a private tree, squashed roughly monthly, and does not t
 1. **Do not rename the Kotlin package** `com.openminis.app` or the Gradle `namespace`. Only the `applicationId` (`io.github.felixsteindorff.puck`) is ours.
 2. **Do not rename sandbox paths or CLI names** inside the root file system (`/var/minis`, `minis-global`, `minis-open`, `minis-mcp-cli`, `android-*`). They are upstream's contract with itself.
 3. **New code goes in new files**: package `io.github.nanomuse.*` or a new file next to the upstream one. When an upstream file must change, add a `// nanoMuse:` comment at the spot, and make one change per spot.
-4. **Rebranding is a script, not hand edits.** `scripts/rebrand.py` (names, ids, colours, links; Android and iOS), `scripts/gen-android-icons.py` and `scripts/gen-ios-icons.py` (icons) are idempotent; run them after every upstream pull. Do not fix a rebranding miss by hand; fix the script.
+4. **Rebranding is a script, not hand edits.** `scripts/rebrand.py` (names, ids, colours, links; Android and iOS), `scripts/puck_icons.py` (icons) are idempotent; run them after every upstream pull. Do not fix a rebranding miss by hand; fix the script.
 5. **Binary resources** (icon PNGs) are overwritten under the upstream name; on a pull conflict take ours (`git checkout --ours`).
-6. **iOS follows the same rules.** The iOS half of upstream lives at `android/src/ios` (see [docs/ios.md](docs/ios.md)); our Swift goes in `android/src/ios/NanoMuse/`, an edit inside an upstream Swift file carries a `// nanoMuse:` comment.
+6. **iOS no longer follows upstream.** Since 1.2.0 what served the agent on the phone is gone from `android/src/ios` (see [docs/ios.md](docs/ios.md)). A pull brings nothing for the iPhone by itself: look through upstream's changes and take over what fits. `python scripts/gone.py` names the files a pull brought back. Our Swift goes in `android/src/ios/NanoMuse/`, an edit inside an upstream Swift file carries a `// nanoMuse:` comment.
 
 Build steps are in [android/BUILDING.md](android/BUILDING.md) (upstream) and, for the toolchain this repository is built with, in `scripts/android/`: JDK 21, SDK CMake 3.22.1, NDK r27c, Go 1.25+, `gomobile`; `android/deps/build_proot.sh` builds proot from the `android/deps/proot` submodule (our fork; portable `awk`, no gawk needed) and must run before `android/scripts/prepare_android_sandbox.sh`.
 
@@ -46,7 +46,7 @@ git fetch openminis --tags
 git subtree pull --prefix=android openminis 1.14 -m "Merge OpenMinis 1.14"
 git checkout --ours -- 'android/src/android/app/src/main/res/mipmap-*' \
     'android/src/ios/Assets.xcassets/AppIcon.appiconset' 'android/src/ios/Resources/AlternateIcons'
-python scripts/rebrand.py && python scripts/gen-android-icons.py && python scripts/gen-ios-icons.py
+python scripts/rebrand.py && python scripts/puck_icons.py
 # resolve the remaining conflicts at the `// nanoMuse:` marks, build, run the smoke list
 ```
 
@@ -69,11 +69,11 @@ cd web && npm run check && npm run build       # if you touched web/; commit the
 cd cloud && pip install -e ".[dev]" && ruff check . && ruff format --check . && pytest   # if you touched the relay
 ```
 
-The desktop app, the Electron shell and the docs site have their own lines in [AGENTS.md](AGENTS.md). Guidelines that apply everywhere: everything that acts goes through the Sentinel with an honest `risk`; secrets never reach the model (`{{vault:NAME}}`); test with `MockLLM`; no internal endpoints or keys in the repo; Ruff, line length 100, type hints; docs are part of the change.
+The desktop app and the docs site have their own lines in [AGENTS.md](AGENTS.md). Guidelines that apply everywhere: everything that acts goes through the Sentinel with an honest `risk`; secrets never reach the model (`{{vault:NAME}}`); test with `MockLLM`; no internal endpoints or keys in the repo; Ruff, line length 100, type hints; docs are part of the change.
 
 ## Every string in every language
 
-Puck is used in more than one country, so a user-visible string is never added in one language. Write it in English first, then in 简体中文, then in every other locale the file already has: `res/values-*/nm_strings.xml` on Android (keys start with `nm_`; upstream's `strings.xml` is not ours to edit), `Localizable.xcstrings` on iOS, `en`, `zh` and `ja` in `harness/dsh-nanomuse/src/client/locales.ts` on the desktop, `zh-CN.ts` and `ja.ts` for the English keys in `web/src/i18n/`, the console and e-mail templates in `cloud/`. Dates, numbers and currency use the person's locale. Do not assume a +86 phone number, a Chinese app or Beijing time: SMS codes reach mainland-China numbers only, so a sign-in screen says that and offers e-mail. The voice is the same in every language (plain, specific, no marketing words, no exclamation marks), and Meta's own UI text is never copied verbatim. New text, in the apps and in the docs, has no em or en dashes: a comma, a colon, a pair of parentheses or a full stop does the work; a dash stays only where it is data (a number range in a table, a code sample, a quoted log line). Chinese copy is written as Chinese, not rendered word for word from the English, and does without 颠覆, 王炸, 保姆级, 一键 and 赋能; its terms are the glossary's below.
+Puck is used in more than one country, so a user-visible string is never added in one language. Write it in English first, then in 简体中文, then in every other locale the file already has: `res/values-*/nm_strings.xml` on Android (keys start with `nm_`; upstream's `strings.xml` is not ours to edit), `Localizable.xcstrings` on iOS, `zh-CN.ts` and `ja.ts` for the English keys in `web/src/i18n/`, the console and e-mail templates in `cloud/`. Dates, numbers and currency use the person's locale. Do not assume a +86 phone number, a Chinese app or Beijing time: SMS codes reach mainland-China numbers only, so a sign-in screen says that and offers e-mail. The voice is the same in every language (plain, specific, no marketing words, no exclamation marks), and Meta's own UI text is never copied verbatim. New text, in the apps and in the docs, has no em or en dashes: a comma, a colon, a pair of parentheses or a full stop does the work; a dash stays only where it is data (a number range in a table, a code sample, a quoted log line). Chinese copy is written as Chinese, not rendered word for word from the English, and does without 颠覆, 王炸, 保姆级, 一键 and 赋能; its terms are the glossary's below.
 
 ## Translating the docs
 
@@ -130,7 +130,7 @@ Every feature, number and count in a README, a docs page or a release note is so
 
 ## The READMEs
 
-`README.md` is the English one, `docs/readme/PUCK_de.md` a short German one; a change to one is made in the other too. nanoMuse's README in nine languages is not kept here, nor are its site, its promo film and the pages about its groups and its public relay. A merge from nanoMuse may bring them back; `scripts/puck_brand.py` takes them out again, and its `--check` names them.
+`README.md` is the English one, `docs/readme/PUCK_de.md` a short German one; a change to one is made in the other too. nanoMuse's README in nine languages is not kept here, nor are its site, its promo film and the pages about its groups and its public relay. A merge from nanoMuse may bring them back; `scripts/gone.py` names them, and takes them out again with `--remove`. The same goes for everything else Puck has taken out; the list is `scripts/gone.txt`.
 
 ## Commits and pull requests
 

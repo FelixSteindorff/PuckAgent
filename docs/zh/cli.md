@@ -232,7 +232,7 @@ nanomuse mcp                           # this computer's screen and hands as an 
 
 `nanomuse usage` 为每个模型和每种用途输出一句话。用途有 `chat`（聊天）、`call`（通话）、`routine`（例行任务）、`feed`、`goal`（目标）、`device`（其他设备通过 hub 发起）、`screen`（操作屏幕）和 `background`（标题、审核等辅助调用）。耗时取中位数，首字时间从发出请求算起；服务商没有报告缓存时会注明。数据保存在数据目录的 `usage.jsonl` 中，不含任何文字、标题或对话名称，也不会发送到任何地方。失败的调用，以及其他设备使用本服务器模型的调用，不在其中。
 
-`nanomuse mcp` 通过 MCP（让智能体接入外部工具的协议）向其他宿主提供 `computer_screen` 和 `computer_act`，工具描述与本运行时一致。用法见[在 DeepSeek Harness 中运行 Puck](harness.md)。对于回车、提交、可能产生较大影响的快捷键，以及涉及敏感词的点击，哨兵会拒绝执行并说明原因，直到调用包含 `confirmed: true`。模型只有在对话中得到用户同意后，才能设置该字段。
+`nanomuse mcp` 通过 MCP（让智能体接入外部工具的协议）向不使用本运行时的宿主（例如 DeepSeek Harness）提供 `computer_screen` 和 `computer_act`，工具描述与本运行时一致。对于回车、提交、可能产生较大影响的快捷键，以及涉及敏感词的点击，哨兵会拒绝执行并说明原因，直到调用包含 `confirmed: true`。模型只有在对话中得到用户同意后，才能设置该字段。
 
 排查问题时先运行 `nanomuse doctor`，提交错误报告时也可附上诊断结果。它会检查配置文件路径及未被程序使用的配置键、数据目录、模型与服务地址、密钥是否已设置、语义记忆检索与索引数量、网页搜索服务及其密钥或 URL、命令是否在沙箱中运行及未启用的原因、可用工具，以及邮箱、日历和通讯录的连接状态。沙箱是限制命令可访问资源的隔离环境。
 

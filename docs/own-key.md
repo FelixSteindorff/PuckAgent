@@ -1,5 +1,6 @@
 # Bring your own key
 
+> Where this page names Puck Desktop, or the desktop as a place with settings or an agent of its own, it means the former desktop app, the last of which is 1.1.0. The [desktop app](desktop.md) of today shows the web app of your server, so what is said of the web app goes for it.
 
 Puck is free. The model behind it costs money. A server can offer models to
 its accounts, within a limit its operator sets, if there is one.
@@ -344,10 +345,8 @@ nanomuse gemini login
 Set `[llm] provider = "gemini_oauth"` in `config.toml` (or run
 `nanomuse gemini proxy` to expose a loopback OpenAI-compatible endpoint for
 Desktop). Custom Android builds can supply `GEMINI_OAUTH_CLIENT_ID` and
-`GEMINI_OAUTH_CLIENT_SECRET` in `android/src/android/app/provider-customization.properties`,
-and custom iOS builds can provide `GeminiOAuthClientID` and
-`GeminiOAuthClientSecret` in `Info.plist`; public builds leave them empty and
-hide the OAuth button.
+`GEMINI_OAUTH_CLIENT_SECRET` in `android/src/android/app/provider-customization.properties`;
+public builds leave them empty and hide the OAuth button.
 
 ## When the provider cannot be reached
 
@@ -374,11 +373,7 @@ to the ChatGPT plan go through it; Puck Server, your computers and the local
 network never do. A *Test* row fetches `https://chatgpt.com/` through the proxy
 as entered and says whether it got through and in how many milliseconds. The
 same setting lives where each app keeps its keys: Android has it in the
-provider form; the desktop under **Settings → Puck Server → Network**, one
-address (`http://host:port` or `socks5://host:port`) that the app applies to its
-host process at the next start (*Restart now* is under the row), so every own
-key, the ChatGPT sign-in, the hands' runtime and whatever else the app sends out go
-through it, and Puck Server never does ([desktop.md](desktop.md)); the web app has the *Proxy* field in the
+provider form; the web app has the *Proxy* field in the
 own-key form; the runtime has `[llm] proxy` in `config.toml`
 ([configuration.md](configuration.md#llm)).
 
@@ -411,13 +406,9 @@ Anything that speaks the OpenAI API works; choose *Custom*:
 What a custom endpoint covers is yours to say: Puck takes it for chat, and
 the hands, picture and clip models count once their ids are filled in.
 
-**Several at once.** On the desktop app and in the web console the custom
+**Several at once.** In the web app the custom
 endpoints are a list, not one slot (#294): each one you add keeps its own key
-and its own models, and adding a second never replaces the first. On the
-desktop, *Settings → Account → Any OpenAI-compatible endpoint* shows one row
-per endpoint (its name over its host, with *Change key*, *Rename* and
-*Remove*) and an *Add an endpoint* row under them; the model pickers on
-*Settings → Models* list each endpoint as a group of its own. In the web
+and its own models, and adding a second never replaces the first. In the web
 app each is a provider on the page [*Models*](models.md). A custom
 endpoint set before the list existed becomes its first entry, key and all,
 the next time the app starts. The phones keep one slot per provider.

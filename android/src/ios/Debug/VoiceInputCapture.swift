@@ -153,8 +153,7 @@ final class CapturedVoiceInput {
     }
 }
 
-/// Thread-safe, bounded (last 5) ring of voice-transcription inputs, mirroring
-/// `AgentRequestTrace` / `LastAPIRequestBody`. `#if DEBUG` only; no disk, no
+/// Thread-safe, bounded (last 5) ring of voice-transcription inputs. `#if DEBUG` only; no disk, no
 /// effect on the realtime transcription path beyond one lock-guarded append.
 final class VoiceInputCapture: @unchecked Sendable {
     static let shared = VoiceInputCapture()

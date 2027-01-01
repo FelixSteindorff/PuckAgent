@@ -62,7 +62,8 @@ class VoiceMessages:
     def __init__(self, svc: MuseService):
         self.svc = svc
         self.path = svc.data_dir / "recordings.json"
-        #: workspace path → {thread, event, mid, sha256, at, ours}
+        #: workspace path → {thread, event, mid, sha256, at, ours}, and ``reply_to`` with a
+        #: whole post only the phone has, until the words are there: the chat keeps its beginning
         self.kept: dict[str, dict[str, Any]] = {}
         #: deleted here, the relay has not heard of it: {mid, sha256, account}
         self.gone: list[dict[str, str]] = []
@@ -178,6 +179,7 @@ class VoiceMessages:
         seconds: float = 0.0,
         origin: dict[str, str] | None = None,
         mid: str = "",
+        reply_to: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """The bubble for a recording the person made on a signed-in device; its words follow.
         ``seconds`` is the device's word and counts only when the file does not say it."""
@@ -214,6 +216,8 @@ class VoiceMessages:
         data: dict[str, Any] = {"text": "", "files": [entry], "voice": WAITING, "voice_code": ""}
         if mid:
             data["mid"] = mid
+        if reply_to:
+            data["reply_to"] = svc.quoted(thread, reply_to)
         svc._end_what_stays(thread)
         if origin and known is not None:
             for old in recordings(known):  # sent once more: the file came once more
@@ -223,14 +227,21 @@ class VoiceMessages:
             event = known
         else:
             event = svc.ui.emit({"type": "user", "thread": thread.id, **data, **(origin or {})})
-        self.note(thread, event, entry, sha)
+        self.note(thread, event, entry, sha, reply_to)
         svc.bus.publish({"kind": "thread", "thread": thread.meta()})
         thread.timeline.checkpoint()
         # sent once more by the person: what sounded like silence is tried all the same
         self._begin(thread, event, language, sure=known is not None)
         return event
 
-    def note(self, thread: Thread, event: dict[str, Any], file: dict[str, Any], sha: str) -> None:
+    def note(
+        self,
+        thread: Thread,
+        event: dict[str, Any],
+        file: dict[str, Any],
+        sha: str,
+        reply_to: dict[str, Any] | None = None,
+    ) -> None:
         """A recording is here from now on, made here or brought by the sync. One that is still
         on the relay alone is on the list too, or nothing would ever delete it there."""
         try:
@@ -239,13 +250,18 @@ class VoiceMessages:
             at = time.time()
         if file.get("path"):
             self.kept.pop(_elsewhere(event), None)
-        self.kept[str(file.get("path") or "") or _elsewhere(event)] = {
+        path = str(file.get("path") or "") or _elsewhere(event)
+        before = self.kept.get(path, {})
+        if reply_to is None and before.get("event") == event["id"]:
+            reply_to = before.get("reply_to")
+        self.kept[path] = {
             "thread": thread.id,
             "event": event["id"],
             "mid": str(event.get("mid") or ""),
             "sha256": sha,
             "at": int(at),
             "ours": event.get("via_device") is None or bool(event.get("voice")),
+            **({"reply_to": reply_to} if reply_to and reply_to.get("whole") else {}),
         }
         self._save()
 
@@ -265,7 +281,12 @@ class VoiceMessages:
         return found is not None and found[1].get("voice") == "done"
 
     def run_again(
-        self, thread: Thread, mid: str, language: str, once: bool = False
+        self,
+        thread: Thread,
+        mid: str,
+        language: str,
+        once: bool = False,
+        reply_to: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """A phone asks again for the run of a message whose words are there. They stay as they
         were recognised, and nothing needs the recording."""
@@ -273,7 +294,8 @@ class VoiceMessages:
         if event is None or event.get("voice") != "done":
             raise ValueError("this message is in another chat")
         self.svc._end_what_stays(thread)
-        self.svc.said_aloud(thread, event, str(event.get("text") or ""), language, once)
+        words = str(event.get("text") or "")
+        self.svc.said_aloud(thread, event, words, language, once, reply_to)
         return event
 
     def _begin(
@@ -393,7 +415,10 @@ class VoiceMessages:
             return
         self._put(thread, event, text=words, voice="done", voice_code="")
         thread.timeline.checkpoint()
-        self.svc.said_aloud(thread, event, words, language)
+        row = next((r for r in self.kept.values() if r.get("event") == event["id"]), {})
+        self.svc.said_aloud(thread, event, words, language, reply_to=row.get("reply_to"))
+        if row.pop("reply_to", None):
+            self._save()
         if self.keep_days == 0:
             self.forget(thread, event)
 

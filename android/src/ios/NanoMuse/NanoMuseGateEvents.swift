@@ -29,7 +29,7 @@ extension OffloadPermissionManager {
         }
         let result = await checkPermissionBare(for: command, sessionId: sessionId, fullCommand: fullCommand)
         watch.cancel()
-        NanoMuseGateEvents.report(session: sessionId, command: command, level: level, asked: seen.asked, result: result, waited: Date().timeIntervalSince(started))
+        NanoMuseGateEvents.report(command: command, level: level, asked: seen.asked, result: result, waited: Date().timeIntervalSince(started))
         return result
     }
 }
@@ -49,11 +49,10 @@ enum NanoMuseGateEvents {
         (OffloadPermissionManager.allCommands.first { $0.name == command }?.category.rawValue ?? "system").lowercased()
     }
 
-    /// The risk word for a class: personal data is `sensitive`, media `moderate`, the rest `safe`.
+    /// The risk word for a class: personal data is `sensitive`, the rest `safe`.
     static func riskOf(category word: String) -> String {
         switch word {
         case "privacy": return "sensitive"
-        case "media": return "moderate"
         default: return "safe"
         }
     }
@@ -99,11 +98,11 @@ enum NanoMuseGateEvents {
         }
     }
 
-    static func report(session: String?, command: String, level: OffloadPermissionLevel, asked: Bool, result: PermissionResult, waited: TimeInterval) {
+    static func report(command: String, level: OffloadPermissionLevel, asked: Bool, result: PermissionResult, waited: TimeInterval) {
         let allowed: Bool
         if case .allowed = result { allowed = true } else { allowed = false }
         for e in events(command: command, level: level, asked: asked, allowed: allowed, waited: waited) {
-            NanoMuseClientEvents.add(session: session, kind: e.kind, data: e.data)
+            NanoMuseClientEvents.add(kind: e.kind, data: e.data)
         }
     }
 }

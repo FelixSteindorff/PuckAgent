@@ -44,7 +44,7 @@ class FakeOperator:
         self.shots: list[dict[str, Any]] = []
         self.fail_next = ""
         # (status, error) the next /screenshot answers with — the operator's 403 on a Mac
-        # without Screen Recording (harness/desktop/src/operator.ts capture())
+        # without Screen Recording
         self.refuse_shot: tuple[int, str] | None = None
         # macOS: the app's helper as /info describes it ({present, running, ...}), and the
         # windows it lists for /windows; /window captures one of them at twice its points

@@ -1,6 +1,6 @@
-# electron-builder: the thin desktop app (docs/desktop-thin.md, src/thin/). A program
-# beside the one of electron-builder.yml: own id, name, command and data folder, no dsh, no agent. The helper that carries out
-# steps on this computer comes from scripts/desktop-app/build-helper.py.
+# electron-builder: the desktop app (docs/desktop.md, src/thin/), a window for the web app of
+# one's own server. Its id, name, command and data folder are not those of the app of before 1.2.0.
+# The helper that carries out steps on this computer comes from scripts/desktop-app/build-helper.py.
 # `npm run dist:thin` here, or release/linux-preview.sh, which also installs it for one user.
 appId: io.github.felixsteindorff.puck.preview
 productName: Puck
@@ -15,7 +15,7 @@ extraMetadata:
   main: out/thin/main.js
   desktopName: puck-preview.desktop
 # file by file: what the thin app loads and nothing else. tests/thin.test.mjs compares the list with
-# the imports. The packages of package.json belong to the other app.
+# the imports. No package of npm goes along.
 files:
   - package.json
   - out/thin/**

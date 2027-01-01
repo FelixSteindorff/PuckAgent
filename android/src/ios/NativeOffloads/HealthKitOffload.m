@@ -12,7 +12,6 @@
 #import <HealthKit/HealthKit.h>
 #import <UIKit/UIKit.h>
 #import "NativeOffloadUtils.h"
-#include "kernel/native_offload.h"
 #include <unistd.h>
 #include <pthread.h>
 
@@ -401,7 +400,7 @@ static BOOL requestHealthKitAccess(NSSet<HKObjectType *> *readTypes,
     if (!granted && outError) {
         NSString *reason = authError.localizedDescription ?: @"HealthKit access not granted";
         *outError = [NSString stringWithFormat:
-            @"%@. To grant access, open Settings > Health > Data Access & Devices > Minis "
+            @"%@. To grant access, open Settings > Health > Data Access & Devices > Puck "
              "and enable the required categories.", reason];
     }
     return granted;
@@ -2870,7 +2869,7 @@ static int cmd_log_blood_pressure(int argc, char **argv, int stdout_fd, BOOL com
         NSString *msg = saveErr.localizedDescription ?: @"Failed to save blood-pressure correlation";
         if (authDenied) {
             msg = [NSString stringWithFormat:
-                @"%@. Open Settings > Health > Data Access & Devices > Minis "
+                @"%@. Open Settings > Health > Data Access & Devices > Puck "
                  "and enable write access for 'Blood Pressure', then retry.", msg];
         }
         noff_emit_json(stdout_fd, noff_json_error(TOOL_NAME, @"log-blood-pressure",
@@ -2973,7 +2972,7 @@ static int cmd_log(int argc, char **argv, int stdout_fd, int stderr_fd, BOOL com
             NSString *msg = saveErr.localizedDescription ?: @"Failed to save sample";
             if (authDenied) {
                 msg = [NSString stringWithFormat:
-                    @"%@. Open Settings > Health > Data Access & Devices > Minis "
+                    @"%@. Open Settings > Health > Data Access & Devices > Puck "
                      "and enable write access for '%@', then retry.", msg, typeName];
             }
             noff_emit_json(stdout_fd, noff_json_error(TOOL_NAME, @"log",
@@ -3056,7 +3055,7 @@ static int cmd_log(int argc, char **argv, int stdout_fd, int stderr_fd, BOOL com
             NSString *msg = saveErr.localizedDescription ?: @"Failed to save category sample";
             if (authDenied) {
                 msg = [NSString stringWithFormat:
-                    @"%@. Open Settings > Health > Data Access & Devices > Minis "
+                    @"%@. Open Settings > Health > Data Access & Devices > Puck "
                      "and enable write access for '%@', then retry.", msg, typeName];
             }
             noff_emit_json(stdout_fd, noff_json_error(TOOL_NAME, @"log",
@@ -3251,7 +3250,7 @@ static int cmd_delete(int argc, char **argv, int stdout_fd, int stderr_fd, BOOL 
         NSString *msg = deleteErr.localizedDescription ?: @"Failed to delete samples";
         if (authDenied) {
             msg = [NSString stringWithFormat:
-                @"%@. Open Settings > Health > Data Access & Devices > Minis "
+                @"%@. Open Settings > Health > Data Access & Devices > Puck "
                  "and enable write access for '%@', then retry.", msg, typeName];
         }
         noff_emit_json(stdout_fd, noff_json_error(TOOL_NAME, @"delete",
@@ -4279,11 +4278,5 @@ static int healthkit_handler(int argc, char **argv,
 }
 
 void healthkit_offload_register(void) {
-    int err = native_offload_add_handler("apple-healthkit", healthkit_handler);
-    if (err == 0) {
-        noff_ensure_guest_stub("/usr/local/bin/apple-healthkit");
-        NSLog(@"NativeOffloads: apple-healthkit handler registered");
-    } else {
-        NSLog(@"NativeOffloads: failed to register apple-healthkit handler (err=%d)", err);
-    }
+    native_offload_add_handler("apple-healthkit", healthkit_handler); // nanoMuse: there is no guest to tell
 }

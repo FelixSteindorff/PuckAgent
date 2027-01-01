@@ -4,11 +4,13 @@
 #   sudo bash server/install.sh
 #
 # Asks for your e-mail address, the model provider and, if you have one, a domain; installs Docker
-# when it is missing; builds and starts everything; signs the server in to its own relay. Run it
-# again after `git pull` to update: it keeps every answer, key and all data.
+# when it is missing; starts everything; signs the server in to its own relay. Run it again after
+# `git pull` to update: it keeps every answer, key and all data. For a released version it downloads
+# the ready images; when none fits the files here, it builds them on this machine and says why.
 #
 # Without questions, for scripts: PUCK_EMAIL, PUCK_LLM_URL, PUCK_LLM_MODEL, PUCK_LLM_KEY,
 # PUCK_DOMAIN, PUCK_ADDRESS, PUCK_TRESOR and PUCK_VOICE (yes or no) in the environment and --yes.
+# PUCK_BUILD=yes always builds here; PUCK_IMAGES names another place for the ready images.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 YES=0; case "${1:-}" in --yes) YES=1 ;; -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;; "") ;; *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;; esac
@@ -80,6 +82,7 @@ GATEWAY="$(get NANOMUSE_GATEWAY_KEY app.env)"; GATEWAY="${GATEWAY:-$(secret)}"
 CLOUD_SECRET="$(get CLOUD_SECRET relay.env)"; CLOUD_SECRET="${CLOUD_SECRET:-$(secret)}"
 ADMIN="$(get CLOUD_ADMIN_TOKEN relay.env)"; ADMIN="${ADMIN:-$(secret)}"
 TRESOR_IDLE="$(get TRESOR_IDLE_MINUTES .env)"; TRESOR_MAX="$(get TRESOR_MAX_MINUTES .env)"; TRESOR_DAY="$(get TRESOR_PER_DAY .env)"
+WITH_BROWSER="${PUCK_WITH_BROWSER:-$(get WITH_BROWSER .env)}"; WITH_BROWSER="${WITH_BROWSER:-1}"
 VOICE_ADDRESS="${PUCK_VOICE_ADDRESS:-$(get VOICE_ADDRESS .env)}"
 ZONE="$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime | sed 's#.*/zoneinfo/##')"
 
@@ -91,7 +94,7 @@ BIND=$BIND
 APP_PORT=$APP_PORT
 RELAY_PORT=$RELAY_PORT
 COMPOSE_PROFILES=$PROFILE
-WITH_BROWSER=${PUCK_WITH_BROWSER:-1}
+WITH_BROWSER=$WITH_BROWSER
 TZ=${ZONE:-UTC}
 TRESOR_IDLE_MINUTES=${TRESOR_IDLE:-30}
 TRESOR_MAX_MINUTES=${TRESOR_MAX:-120}
@@ -164,8 +167,63 @@ else
 fi
 [ "$VOICE" = yes ] || docker compose --profile voice rm -sf voice >/dev/null 2>&1 || true
 
-say; say "Building and starting (the first time takes some minutes)…"
-docker compose up -d --build --remove-orphans
+# The ready images of a release carry the number of the source they were built from. One is taken only
+# when that is the number of the files here (image-source.sh), whatever its name says.
+IMAGES="${PUCK_IMAGES:-ghcr.io/felixsteindorff/puckagent}"
+TAG="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' ../nanomuse/version.json)_$(sed -n 's/^  "build": \([0-9]*\),$/\1/p' ../nanomuse/version.json)"
+fits() { [ "$(docker image inspect -f '{{index .Config.Labels "puck.source"}}' "$1" 2>/dev/null)" = "$2" ]; }
+own_files() { # Compose files of your own that may change what is built
+  [ -n "${COMPOSE_FILE:-}" ] || compgen -G 'compose.y*ml' >/dev/null || compgen -G 'compose.override.y*ml' >/dev/null ||
+    grep -qsE '^[^#]*(build|image)"?[[:space:]]*:' docker-compose.override.y*ml
+}
+ready() { # app, relay or voice: whether its ready image is here now, under the name in docker-compose.yml
+  local name number from="$IMAGES/$1:$TAG" said size
+  case "$1" in app) size=370 ;; relay) size=70 ;; *) size=180 ;; esac
+  name="$(sed -n "s/^    image: \(puck-$1[^ ]*\)\$/\1/p" docker-compose.yml)"; number="$(bash image-source.sh "$1")"
+  [ -n "$name" ] && [ -n "$number" ] || return 1
+  if fits "$name" "$number"; then say "  $1: the ready image is here already"; return 0; fi
+  # first a look at what it was built from, so that nothing large is downloaded for nothing
+  if docker buildx version >/dev/null 2>&1; then
+    if ! said="$(timeout 60 docker buildx imagetools inspect --format '{{json .Image}}' "$from" 2>&1)"; then
+      if grep -qiE 'not found|manifest unknown|name unknown|denied|unauthorized' <<<"$said"; then say "  $1: there is no ready image of $TAG"
+      else say "  $1: the ready images cannot be reached: $(tail -n 1 <<<"${said:-no answer in a minute}")"; fi
+      return 1
+    fi
+    if ! grep -qF "$number" <<<"$said"; then say "  $1: the files here are not those of the ready image $TAG (changed, or between two versions)"; return 1; fi
+  fi
+  say "  $1: downloading the ready image, about $size MB…"
+  if ! said="$(docker pull -q "$from" 2>&1)"; then say "  $1: the download failed: $(tail -n 1 <<<"$said")"; return 1; fi
+  if ! fits "$from" "$number"; then
+    say "  $1: the files here are not those of the ready image $TAG (changed, or between two versions)"
+    docker image rm "$from" >/dev/null 2>&1 || true; return 1
+  fi
+  if [ "$1" = app ]; then   # the browser is Google's and is not in the image: this machine fetches it
+    say "  $1: fetching the browser, about 350 MB…"   # quiet: a screen reader would read every bar
+    docker build -q --build-arg "READY=$from" --build-arg WITH_BROWSER=1 -t "$name" .. >/dev/null || { say "  $1: the browser could not be added"; return 1; }
+  else docker tag "$from" "$name"; fi
+  docker image rm "$from" >/dev/null 2>&1 || true   # only this second name
+  fits "$name" "$number"
+}
+
+say
+if [[ "${PUCK_BUILD:-}" = [YyJj1]* ]] || own_files; then
+  say "Building here$([[ "${PUCK_BUILD:-}" = [YyJj1]* ]] || echo ", because a Compose file of yours names images") and starting (the first time takes some minutes)…"
+  docker compose up -d --build --remove-orphans
+else
+  say "Looking for the ready images of Puck $TAG…"
+  BUILD=()
+  if [ "$WITH_BROWSER" != 1 ]; then say "  app: without the browser there is no ready image"; BUILD+=(app)
+  else ready app || BUILD+=(app); fi
+  ready relay || BUILD+=(relay)
+  [ "$VOICE" = no ] || ready voice || BUILD+=(voice)
+  if [ "$TRESOR" = yes ]; then say "  tresor: always built here (tresor/README.md)"; BUILD+=(tresor); fi
+  if [ ${#BUILD[@]} -gt 0 ]; then
+    say "Building here: ${BUILD[*]} (the first time takes some minutes)…"
+    docker compose build "${BUILD[@]}"
+  fi
+  say "Starting…"
+  docker compose up -d --no-build --remove-orphans
+fi
 wait_for() { for _ in $(seq 90); do curl -fsS --max-time 3 "$1" >/dev/null 2>&1 && return 0; sleep 2; done; docker compose ps; die "$1 does not answer; see: docker compose logs $2"; }
 wait_for "http://$BIND:$APP_PORT/api/health" app
 wait_for "http://$BIND:$RELAY_PORT/healthz" relay

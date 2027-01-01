@@ -1,9 +1,14 @@
-New:
-- When a model at home does not answer, Puck no longer asks one on the internet by itself. The chat then says which one did not answer, with "Allow this time", "Always allow" and "Retry". The switch for it is under "Models" and is off at first.
-- When another model answered, one line under the answer says so.
-- After hanging up, VoiceOver is back where you were before the call, and after the side menu it is in the chat you chose. After sending it stays on the button.
-- VoiceOver says the level of a list entry, "done" or "open" for a task, and for long code only how many lines it has. "Read in parts" has all of it.
-- Calls: a lost connection is noticed sooner, and during a call VoiceOver no longer reads answers over Puck's voice.
-- From the server: routines wait when their model at home cannot be reached, and run later.
+Version 1.2.0, build 36. New since build 35:
 
-Please try: call Puck from a chat and hang up. Is VoiceOver back where you were? During a call, turn airplane mode on for a moment and off again: does the call come back, and does Puck say so only once? Ask for a list with sub-items and a long piece of code, and read both with VoiceOver. About should say build 33 on all devices.
+- "Sign out on this phone" and "Sign out everywhere" ask again before they do it. Until now a tap only closed the settings.
+- The field for the sign-in code is still there after the app was restarted, for ten minutes. The button to sign in is over the keyboard as well.
+- "Look now" in the Feed shows what came of it on the screen too.
+- When the iPhone asks about the location, Puck waits up to 30 seconds for your answer.
+- Puck no longer uses the location in the background.
+
+Please try:
+- Sign out and in again. Close the app after you asked for the code and open it again: the field for the code should still be there.
+- Tap "Look now" in the Feed. Does VoiceOver say what came of it?
+- Ask Puck where you are, and take your time with the question about the location.
+- If a location arrow stays in the status bar after the update, restart the iPhone once. It should be gone then.
+- "About Puck" should say build 36.

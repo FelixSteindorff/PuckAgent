@@ -1,10 +1,8 @@
 /**
  * Which Puck a device runs, and whether there is a newer build for it. Every device tells the hub
- * its version as `1.1.0+18` (the desktop app with its own name in front); before 1.1.0 it had no
+ * its version as `1.1.0+18` (the desktop app of before 1.2.0 with its own name in front); before 1.1.0 it had no
  * build number. `builds` is the newest build made for each kind of device (nanomuse/version.json):
  * a delivery may leave one out, and then nobody is told to look for a build that does not exist.
- *
- * web/src/versions.ts and harness/dsh-nanomuse/src/versions.ts are the same file.
  */
 export type Platform = 'server' | 'linux' | 'ios'
 export type Builds = Partial<Record<Platform, number>>

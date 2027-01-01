@@ -1,5 +1,7 @@
 # The hub: every device is a Muse
 
+> Where this page names Puck Desktop, or the desktop as a place with settings or an agent of its own, it means the former desktop app, the last of which is 1.1.0. The [desktop app](desktop.md) of today shows the web app of your server, so what is said of the web app goes for it.
+
 Coding runs may include `resume_conflict: {process, continuation}` when a Codex session
 writer is occupied. This is an optional additive field in `coding.send` results and
 the runs returned by `coding.watch` / `coding.runs`; the run ends as `failed` without
@@ -37,7 +39,7 @@ ask any other for something, from any network. The web console has no hands of
 its own; it is a front door to the rest.
 
 ```
-phone ──┐                         ┌── computer (Puck Desktop)
+phone ──┐                         ┌── computer (runtime or helper)
         ├──▶  Puck Server  ◀───┤
 web  ───┘        /v1/hub          └── another phone / computer
 ```
@@ -45,8 +47,8 @@ web  ───┘        /v1/hub          └── another phone / computer
 Every device opens one outbound WebSocket to the relay and keeps it. Nothing
 listens on the device, nothing needs a port forwarded or a shared Wi-Fi; the
 relay only routes frames between devices of one account and never looks inside
-a task. This is the way to add a computer: install Puck Desktop on it and
-sign in with the same account; nothing to download by hand, no code to type.
+a task. This is the way to add a computer: run [`nanomuse serve`](app.md) on it and sign in with the same
+account, or switch on the helper of the [desktop app](desktop.md#the-helper-steps-on-this-computer).
 It is the only way in: the stand-alone host script that paired over the local
 network (0.1.13–0.1.23) is gone, so a computer that is missing from the phone's
 list has, nearly always, signed in with another account; *Settings → Computers*
@@ -77,10 +79,10 @@ On the phone, in any chat:
 - "让电脑把项目编译一遍，把日志发给我": `nanomuse-pc task "…" --on desk`
 - "电脑截个图给我看": `nanomuse-pc screen --on desk`
 
-On the computer, in Puck Desktop (or `nanomuse chat` in a terminal):
+On the computer, in the web app (or `nanomuse chat` in a terminal):
 
-- "on my phone, take a screenshot": `device_screen`
-- "tell the phone's Puck to read me the last notification": `delegate`
+- "on my Android phone, take a screenshot": `device_screen`
+- "tell the Android phone's Puck to read me the last notification": `delegate` (an iPhone offers neither)
 - "send the phone a notification: dinner's ready": `device_notify`
 
 In the web console (`/app`): pick a device, type. The task runs on that
@@ -93,7 +95,8 @@ Two kinds of request travel over the hub:
   caller* before it is sent, with the same ladder as a local command (the
   phone's ShellGuard, the desktop's `guard.py`): reads and builds go quietly,
   deleting / sending / paying / system commands wait for the approval card on
-  the device that asked.
+  the device that asked. An action the target does not announce is refused on the
+  caller at once, without a card, with the tools that do work there.
 - **Tasks.** `task {text, conversation?, language?, stream?}`: a whole job in words for the target device's own
   Muse, in a conversation of its own (`conversation` names it; the sender's id
   when absent). `language` (runtime 1.0.0, optional) is the BCP-47 tag of the
@@ -111,7 +114,7 @@ Two kinds of request travel over the hub:
   after the step in flight, answers `{stopped: true}`, and the `task` call
   itself then fails with `cancelled`. `{stopped: false}` means there was
   nothing of the caller's to stop; a device never stops another device's
-  task. The runtime, the desktop app and the phone all do this. A `task`
+  task. The runtime and the phone do this. A `task`
   for a conversation that is already running one fails at once with `busy`
   (the runtime): the caller waits for the first to answer, or stops it, and
   asks again. A task that has not answered within the hub's limit fails with
@@ -163,11 +166,11 @@ Two kinds of request travel over the hub:
 - **Coding agents.** `coding.agents`, `coding.sessions`, `coding.session`,
   `coding.send`, `coding.stop`, `coding.runs`: the Cursor / Codex / Claude Code
   sessions on a computer, read from disk and steered through the agents' own
-  CLIs by the runtime or the desktop app there. `coding.send {agent, text,
+  CLIs by the runtime there. `coding.send {agent, text,
   session_id?, workspace?, wait}` streams the run back as `event` frames
   (`started`, `text`, `tool`, `done`, `error`, each with the run id so the
   caller can `coding.stop`) and answers with the finished run. Only a computer
-  announces these actions: a runtime that has the module, or the desktop app.
+  announces these actions: a runtime that has the module.
   [coding-agents.md](coding-agents.md). Coding subprotocol 2 adds read-only
   `coding.projects`, `coding.project.validate`, `coding.item`, `coding.diff`,
   and snapshot `coding.watch`; agents announce per-feature capabilities.
@@ -209,8 +212,8 @@ The Python runtime sends `notify` titles and messages as literal data to the ope
 
 ### A computer with a helper
 
-A thin desktop app can offer a computer on which no Puck thinks: a helper that carries out single
-steps ([desktop-thin.md](desktop-thin.md#the-helper-steps-on-this-computer), `nanomuse/helper/`).
+The desktop app can offer a computer on which no Puck thinks: a helper that carries out single
+steps ([desktop.md](desktop.md#the-helper-steps-on-this-computer), `nanomuse/helper/`).
 It joins as a `computer` with a key the account's server fetched for it
 (`POST /api/computer/key`, [app.md](app.md)) and announces `info`, `shell`, `files`, `file.get`,
 `file.put`, `open`, `notify` and `level`. There is no `task`, so `delegate` refuses it and says
@@ -229,7 +232,7 @@ which tools to use instead.
 - Its questions go to the phones as [pushed cards](#a-computer-s-own-cards-on-the-phone) with
   `scopes: ["once"]`. It takes `approve` from phones only. The relay binds a key to one device
   and its kind, so the server's key, or one it fetches with it, cannot answer. A new sign-in as a
-  phone can: [what that means](desktop-thin.md#the-helper-steps-on-this-computer).
+  phone can: [what that means](desktop.md#the-helper-steps-on-this-computer).
 
 ### The account's server
 
@@ -247,6 +250,18 @@ written there runs in the same synced chat on the server, and the phone shows wh
   ended once more. The same `mid` with other words is a `conflict`. `via: "internet"` is the
   person's *Allow this time*: a model on the internet may answer this one message in place of the
   one at home ([models.md](models.md#from-home-to-the-internet)).
+- `chat.reply` is `chat.send` with `reply_to {kind: message | post, id}`: the message answers an
+  earlier message of the chat (its `mid`) or an entry of the Feed (its `id`). The server looks up
+  the words itself and tells the model what is answered; a post is material and allows nothing.
+  A post may come with `whole: true`, `title` and `text` (8,000 characters), which count only when
+  the server does not have it: the iPhone keeps some of its posts to itself.
+  While Puck waits for an answer to a question of its own, only a message without a reference, or
+  one that answers the question's card or the message right before it in the same run, is taken as
+  the answer. With a recording, the whole text of such a post stays in the server's list of
+  recordings until the words are there or the recording is deleted; the chat and the relay keep
+  280 characters. An older server answers
+  `unknown_action`, so the words never run without what they refer to: the phone says so and keeps
+  the message.
 - `chat.watch {mid}` replays the run's steps and follows it, ten minutes per call; the phone
   calls again while the state is `accepted`. A run itself has no time limit of the hub's. The
   `event` frames carry an `id`, so a repeated one changes a card and adds none. Stages: `status`,
@@ -440,7 +455,7 @@ the key in `hello` instead).
 
 ```
 → hello    {device:{id,name,kind,os,version,actions[],llm?}}   kind: phone | computer | web
-           version: `1.1.0+18`, version and build; the desktop app puts `dsh-nanomuse ` in front; no build before 1.1.0
+           version: `1.1.0+18`, version and build; the desktop app of before 1.2.0 put `dsh-nanomuse ` in front; no build before 1.1.0
            llm (relay 0.28, optional): {provider, model}, the ids the device runs its model under ("cloud",
            "openrouter", a model id); plain ids only, never a key or a URL; kept on the device row for the operator
 ← welcome  {device_id, devices:[…], server:{version,frame_limit,time,features?}}   features (relay 0.31): ["event_push"]
@@ -619,9 +634,7 @@ computer's own hands) is in [every-device.md](every-device.md).
   honoured), `HubService`
   (foreground, `remoteMessaging`). `nanomuse-pc` (`io.github.nanomuse.reach`)
   reaches the hub devices from the phone's sandbox shell.
-- Puck Desktop: [`harness/dsh-nanomuse/src/hub.ts`](../harness/dsh-nanomuse/src/hub.ts)
-  (the socket, reconnect), [`harness/dsh-nanomuse/src/actions.ts`](../harness/dsh-nanomuse/src/actions.ts)
-  (what this computer does for others, the card before a remote action); see [desktop.md](desktop.md).
+- The desktop app: no client of its own; its helper (`nanomuse/helper/`) uses the runtime's. See [desktop.md](desktop.md#the-helper-steps-on-this-computer).
 - iOS: [`NanoMuse/NanoMuseHub.swift`](../android/src/ios/NanoMuse/NanoMuseHub.swift):
   `info`, `open`, `notify`, `phone.tool`; `screen` is refused (`no_screen`), the shell and files
   actions and `task` with `not_supported`, since the phone does not think for itself

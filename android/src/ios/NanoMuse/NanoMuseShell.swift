@@ -4,8 +4,7 @@
 //
 //  The Muse shell on iPhone and iPad: one main chat pinned to the Chat tab,
 //  a bottom bar for Chat / Feed / Ideas / Goals / Library, and a side
-//  drawer with the other chats. The upstream split layout (ContentView)
-//  stays reachable from the drawer and from the Settings switch. The first
+//  drawer with the other chats. The first
 //  run (NanoMuseFirstRun) shows in front of it all until the account and a
 //  model are in. Android: ui/home/*.
 //
@@ -16,17 +15,7 @@ import Combine
 // MARK: - Preferences
 
 enum NanoMuseShellPrefs {
-    private static let shellKey = "nanomuse.shell.enabled"
     private static let headerKey = "nanomuse.header.enabled"
-
-    /// The Muse shell on phones (off → the upstream OpenMinis layout).
-    static var shell: Bool {
-        get { UserDefaults.standard.object(forKey: shellKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: shellKey) }
-    }
-
-    /// Whether this phone picks its own model. It does not: the server does (Settings, Models).
-    static let picksModels = false
 
     /// The face · name · status header in the chat's navigation bar.
     static var museHeader: Bool {
@@ -69,16 +58,11 @@ enum NanoMuseTab: String, CaseIterable, Identifiable {
 /// layout elsewhere. Also hosts the avatar studio sheet when the shell is
 /// not around to do it.
 struct NanoMuseRoot: View {
-    @AppStorage("nanomuse.shell.enabled") private var shellEnabled = true
     @ObservedObject private var store = ProviderConfigStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var hasSessions: Bool?
     @State private var setupDone = NanoMuseFirstRun.isDone
     @State private var showSetupSettings = false
-    @State private var showClassicSettings = false
-
-    /// The Muse shell on iPhone and iPad alike; off → the upstream layout.
-    private var usesShell: Bool { shellEnabled }
 
     /// The setup in front of everything until this phone is connected to a server (see NanoMuseFirstRun.needed).
     /// `nil` while the answer still hangs on the session list, so a fresh install never shows the
@@ -109,32 +93,16 @@ struct NanoMuseRoot: View {
                     onStart: { setupDone = true },
                     onSettings: { showSetupSettings = true }
                 )
-                // The gear opens Muse's settings page; the OpenMinis list is under "All settings".
                 .sheet(isPresented: $showSetupSettings) {
                     NavigationStack {
-                        NanoMuseSettingsHomeView(onAllSettings: {
-                            showSetupSettings = false
-                            showClassicSettings = true
-                        })
+                        NanoMuseSettingsHomeView()
                     }
                 }
-                .sheet(isPresented: $showClassicSettings) {
-                    NanoMuseClassicCover(wantsSettings: true)
-                }
-            } else if usesShell {
-                NanoMuseHomeView()
             } else {
-                ContentView()
-                    .safeAreaInset(edge: .top, spacing: 0) { NanoMuseAnnouncementBanner() }
-                    .nanoMuseStudioPresenter(enabled: true)
-                    .nanoMuseAgentPagePresenter(enabled: true, onOpenSession: { id in
-                        NotificationCenter.default.post(name: .openSessionFromIntent, object: nil, userInfo: ["sessionId": id])
-                    }, onPrefillChat: { text in
-                        NotificationCenter.default.post(name: .nanoMuseComposerPrefill, object: nil, userInfo: ["text": text])
-                    }, onOpenRoutines: nil)
+                NanoMuseHomeView()
             }
         }
-        // The card for a step another device's Muse asks about, over the shell and the upstream layout alike.
+        // The card for a step another device's Muse asks about.
         .nanoMuseRemoteApprovalPresenter()
         .nanoMuseTableViewerPresenter()
         .onAppear {
@@ -147,7 +115,6 @@ struct NanoMuseRoot: View {
             NanoMuseClientEvents.start() // what happened around a turn, as codes, to the account's record (relay 0.31)
             NanoMuseAnnouncements.shared.start()
         }
-        .nmOnChange(of: shellEnabled) { _ in NanoMuseDeadlineNotifications.shared.refresh() }
         .nmOnChange(of: scenePhase) { phase in
             NanoMuseDeadlineNotifications.shared.refresh()
             // C2: the release check, when stale.
@@ -173,7 +140,6 @@ struct NanoMuseRoot: View {
 
 /// Presents the agent's page when the header's face is tapped.
 struct NanoMuseAgentPagePresenter: ViewModifier {
-    var enabled: Bool
     var onOpenSession: (String) -> Void
     var onPrefillChat: (String) -> Void
     /// nil → the page's "Manage routines" opens the routines list in place.
@@ -184,7 +150,6 @@ struct NanoMuseAgentPagePresenter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onReceive(NotificationCenter.default.publisher(for: .nanoMuseOpenAgentPage)) { _ in
-                guard enabled else { return }
                 shown = true
             }
             .sheet(isPresented: $shown) {
@@ -207,20 +172,18 @@ struct NanoMuseAgentPagePresenter: ViewModifier {
 }
 
 extension View {
-    func nanoMuseAgentPagePresenter(enabled: Bool, onOpenSession: @escaping (String) -> Void, onPrefillChat: @escaping (String) -> Void, onOpenRoutines: (() -> Void)?) -> some View {
-        modifier(NanoMuseAgentPagePresenter(enabled: enabled, onOpenSession: onOpenSession, onPrefillChat: onPrefillChat, onOpenRoutines: onOpenRoutines))
+    func nanoMuseAgentPagePresenter(onOpenSession: @escaping (String) -> Void, onPrefillChat: @escaping (String) -> Void, onOpenRoutines: (() -> Void)?) -> some View {
+        modifier(NanoMuseAgentPagePresenter(onOpenSession: onOpenSession, onPrefillChat: onPrefillChat, onOpenRoutines: onOpenRoutines))
     }
 }
 
 /// Presents the avatar studio when the header's face is tapped.
 struct NanoMuseStudioPresenter: ViewModifier {
-    var enabled: Bool
     @State private var shown = false
 
     func body(content: Content) -> some View {
         content
             .onReceive(NotificationCenter.default.publisher(for: .nanoMuseOpenAvatarStudio)) { _ in
-                guard enabled else { return }
                 shown = true
             }
             .sheet(isPresented: $shown) {
@@ -230,8 +193,8 @@ struct NanoMuseStudioPresenter: ViewModifier {
 }
 
 extension View {
-    func nanoMuseStudioPresenter(enabled: Bool) -> some View {
-        modifier(NanoMuseStudioPresenter(enabled: enabled))
+    func nanoMuseStudioPresenter() -> some View {
+        modifier(NanoMuseStudioPresenter())
     }
 }
 
@@ -265,22 +228,35 @@ final class NanoMuseMainChat: ObservableObject {
             .store(in: &cancellables)
     }
 
-    func resolve() {
-        Task { @MainActor [self] in
-            let remembered = UserDefaults.standard.string(forKey: Self.key)
-            // C10: a remembered chat of another account is not shown (NanoMuseSync.shows)
-            if let remembered, NanoMuseSync.shared.shows(remembered), await ChatStore.shared.sessionExists(id: remembered) {
-                set(remembered, draft: false)
-                return
-            }
-            let sessions = NanoMuseSync.shared.visible(await ChatStore.shared.listSessions())
-            if let latest = sessions.filter({ !$0.isRemote }).max(by: { $0.updatedAt < $1.updatedAt }) {
-                UserDefaults.standard.set(latest.id, forKey: Self.key)
-                set(latest.id, draft: false)
-                return
-            }
-            set(Self.draftPrefix + UUID().uuidString, draft: true)
+    private var finding: Task<Void, Never>?
+
+    @discardableResult
+    func resolve() -> Task<Void, Never> {
+        let task = Task { @MainActor [self] in await find() }
+        finding = task
+        return task
+    }
+
+    /// The chat of the tab, found or begun when there is none yet.
+    func ready() async -> String {
+        if chatId == nil { await (finding ?? resolve()).value }
+        return liveId ?? chatId ?? ""
+    }
+
+    private func find() async {
+        let remembered = UserDefaults.standard.string(forKey: Self.key)
+        // C10: a remembered chat of another account is not shown (NanoMuseSync.shows)
+        if let remembered, NanoMuseSync.shared.shows(remembered), await ChatStore.shared.sessionExists(id: remembered) {
+            set(remembered, draft: false)
+            return
         }
+        let sessions = NanoMuseSync.shared.visible(await ChatStore.shared.listSessions())
+        if let latest = sessions.filter({ !$0.isRemote }).max(by: { $0.updatedAt < $1.updatedAt }) {
+            UserDefaults.standard.set(latest.id, forKey: Self.key)
+            set(latest.id, draft: false)
+            return
+        }
+        set(Self.draftPrefix + UUID().uuidString, draft: true)
     }
 
     /// C10: the account changed under the tab. The chat it showed for the account that came
@@ -306,6 +282,7 @@ final class NanoMuseMainChat: ObservableObject {
     /// C7: a synced main conversation takes the place of a draft that has not been sent yet.
     func adoptIfDraft(_ id: String) {
         guard isDraft else { return }
+        if let chatId { PuckReplies.shared.rebind(from: chatId, to: id) }
         pin(id)
     }
 
@@ -315,7 +292,12 @@ final class NanoMuseMainChat: ObservableObject {
         set(Self.draftPrefix + UUID().uuidString, draft: true)
     }
 
+    /// The chat in the tab, a draft as well, for what only the main chat shows.
+    private static var shown: String?
+    static func isMain(_ chat: String) -> Bool { chat == shown || chat == UserDefaults.standard.string(forKey: key) }
+
     private func set(_ id: String, draft: Bool) {
+        Self.shown = id
         isDraft = draft
         chatId = id
         liveId = draft ? nil : id
@@ -379,13 +361,14 @@ struct NanoMuseHomeView: View {
     @State private var deviceChatError: String?
     private let deviceChatPrefix = "__device__"
     @StateObject private var keyboard = NanoMuseKeyboardWatcher()
-    @ObservedObject private var browserHandOver = NanoMuseBrowserHandOver.shared
     @ObservedObject private var shareCoordinator = ShareCoordinator.shared
     @ObservedObject private var menuOrderStore = NanoMuseChatMenuOrderStore.shared
     /// The composer's voice panel stands in for the keyboard: the bottom bar leaves the same way.
     @ObservedObject private var voiceMode = VoiceModePreference.shared
     /// "Rename chat" from the main chat's ••• menu.
     @StateObject private var rename = NanoMuseRenamePrompt()
+    @ObservedObject private var lock = SessionLockStore.shared
+    @State private var exported: PuckChatFile?
 
     @State private var tab: NanoMuseTab = .chat
     @State private var libraryGeneration = 0
@@ -402,8 +385,6 @@ struct NanoMuseHomeView: View {
     @State private var chatPath: [String] = []
     /// The Muse header's measured height over the main chat (`nmTopOverlay`), without the status bar.
     @State private var chatHeaderHeight: CGFloat = 0
-    @State private var showClassic = false
-    @State private var classicWantsSettings = false
     @State private var showNanoMuseSettings = false
     @State private var showCoding = false
     @State private var showRoutines = false
@@ -488,13 +469,13 @@ struct NanoMuseHomeView: View {
     /// The chat on screen as the server names it (PuckServerApprovals).
     private var visiblePlace: String? {
         if visibleMainChat != nil { return "main" }
-        guard tab == .chat, let id = chatPath.last, !menuCovers, !showClassic, !showNanoMuseSettings, !showCoding, !showRoutines,
+        guard tab == .chat, let id = chatPath.last, !menuCovers, !showNanoMuseSettings, !showCoding, !showRoutines,
               editingRoutine == nil, !showDevices, !chooseChatDestination, !showSystemFiles, !showSharedFolders, !showChatFiles else { return nil }
         return NanoMuseSync.shared.cid(for: id)
     }
 
     private var visibleMainChat: String? {
-        guard tab == .chat, chatPath.isEmpty, !menuCovers, !showClassic, !showNanoMuseSettings,
+        guard tab == .chat, chatPath.isEmpty, !menuCovers, !showNanoMuseSettings,
               !showCoding, !showRoutines, editingRoutine == nil, !showDevices, !chooseChatDestination,
               !showSystemFiles, !showSharedFolders, !showChatFiles, !main.isDraft else { return nil }
         return main.chatId
@@ -591,7 +572,6 @@ struct NanoMuseHomeView: View {
                 onCoding: { showCoding = true },
                 onConnectors: { showConnectors = true },
                 onSystemFiles: { showSystemFiles = true },
-                onAllChats: { showClassic = true },
                 onSettings: { showNanoMuseSettings = true }
             )
     }
@@ -663,18 +643,13 @@ struct NanoMuseHomeView: View {
 
     var body: some View {
         home
-        .nanoMuseStudioPresenter(enabled: !showClassic)
+        .nanoMuseStudioPresenter()
         .nanoMuseAgentPagePresenter(
-            enabled: !showClassic,
             onOpenSession: { id in openSideChat(id) },
             onPrefillChat: { text in prefillMainChat(text) },
             onOpenRoutines: { showRoutines = true }
         )
-        .modifier(PuckSettingsLinks(enabled: !showClassic, makeRoom: closeSheets) { showNanoMuseSettings = true })
-        .sheet(isPresented: $showClassic) {
-            NanoMuseClassicCover(wantsSettings: classicWantsSettings)
-                .onDisappear { classicWantsSettings = false }
-        }
+        .modifier(PuckSettingsLinks(makeRoom: closeSheets) { showNanoMuseSettings = true })
         .sheet(isPresented: $showCoding) {
             NanoMusePageSheet(title: AppLocalized("Coding agents")) { NanoMuseCodingView() }
         }
@@ -684,6 +659,7 @@ struct NanoMuseHomeView: View {
         .sheet(item: $editingRoutine) { routine in
             NanoMuseRoutineEditor(routine: routine)
         }
+        .sheet(item: $exported) { MinisShareSheet(url: $0.url) }
         .sheet(isPresented: $showSystemFiles) {
             NanoMusePageSheet(title: AppLocalized("System files")) { NanoMuseSystemFilesView() }
         }
@@ -695,8 +671,7 @@ struct NanoMuseHomeView: View {
         }
         .sheet(isPresented: $showChatFiles) {
             NanoMusePageSheet(title: AppLocalized("Chat files")) {
-                let base = RootfsManager.shared.dataPath
-                FileBrowserView(rootPath: base, initialPath: base.appendingPathComponent("var/minis"), rootLabel: "/")
+                FileBrowserView(rootPath: PuckPhonePaths.minis, rootLabel: "/var/minis")
             }
         }
         .sheet(isPresented: $showDevices) {
@@ -718,11 +693,7 @@ struct NanoMuseHomeView: View {
         }
         .sheet(isPresented: $showNanoMuseSettings) {
             NavigationStack {
-                NanoMuseSettingsHomeView(onAllSettings: {
-                    showNanoMuseSettings = false
-                    classicWantsSettings = true
-                    showClassic = true
-                })
+                NanoMuseSettingsHomeView()
             }
         }
         .sheet(item: $modelChat) { NanoMuseChatModelSheet(chat: $0) }
@@ -765,16 +736,6 @@ struct NanoMuseHomeView: View {
             }
         }
         .nmOnChange(of: hub.connected) { _ in deviceChats.load() }
-        .nmOnChange(of: browserHandOver.pending) { pending in
-            guard pending != nil else { return }
-            closeMenu()
-            showNanoMuseSettings = false
-            showDevices = false
-            showCoding = false
-            showRoutines = false
-            showSystemFiles = false
-            tab = .chat
-        }
         .onReceive(NotificationCenter.default.publisher(for: .soulMdChanged)) { _ in
             agentName = Self.currentAgentName()
         }
@@ -828,13 +789,23 @@ struct NanoMuseHomeView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .newChatRequested)) { note in
             // *New Chat* in the ••• menu, ⌘N, the *Context Full* alert and the relay's refusal
-            // cards all post this; upstream's ContentView answers it, and in this layout that view
-            // is only on screen under the classic cover, so the tap did nothing (#392). A fresh
-            // draft side chat here, as the drawer's new chat button opens one; with the classic
-            // cover up, ContentView handles it inside the sheet.
-            guard !showClassic else { return }
+            // cards all post this (#392). A fresh draft side chat, as the drawer's new chat button
+            // opens one.
             if note.object as? String == "menu" { chooseNewChat() }
             else { startLocalChat() }
+        }
+        .onReceive(QuickActionRouter.shared.$newChatTrigger) { _ in
+            // The app icon's menu: a new chat, or one that listens or opens the camera at once.
+            guard QuickActionRouter.shared.takeNewChat() else { return }
+            let id = NanoMuseMainChat.draftPrefix + UUID().uuidString
+            _ = closeSheets()
+            openSideChat(id)
+            QuickActionWorkflow.shared.markHome()
+            QuickActionWorkflow.shared.attachTargetSession(id)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .moveInputToSession)) { note in
+            // *Move to…* over something shared: the chat it was moved to.
+            if let id = note.userInfo?["targetId"] as? String { openSideChat(id) }
         }
         .onReceive(NanoMuseVoicePrompt.shared.$pending) { request in
             // The Action Button's voice prompt with no chat named (#296): the main chat, on
@@ -856,7 +827,6 @@ struct NanoMuseHomeView: View {
 
     /// Route an incoming iOS Share Extension payload into the active chat composer when the Muse shell is frontmost.
     private func consumeShareIntoChatIfNeeded() {
-        guard !showClassic else { return }
         guard shareCoordinator.hasPendingShare || SharedContainerStore.loadPendingShare() != nil else { return }
         closeMenu()
         showNanoMuseSettings = false
@@ -945,7 +915,6 @@ struct NanoMuseHomeView: View {
 
     private func openDeadlineFeedIfNeeded() {
         if outreach.takeTap() {
-            showClassic = false
             showNanoMuseSettings = false
             showCoding = false
             showRoutines = false
@@ -1080,6 +1049,12 @@ struct NanoMuseHomeView: View {
             ForEach(menuOrderStore.items) { item in
                 chatMenuItemView(item)
             }
+            // Not one of the entries to put in order: it is only there while the main chat has a lock.
+            if let id = main.liveId, lock.canRemoveLock(id) {
+                Button { Task { @MainActor in await lock.unlockChat(id) } } label: {
+                    Label(AppLocalized("Remove the lock"), systemImage: "lock.open")
+                }
+            }
             Divider()
             Button { showChatMenuOrderSheet = true } label: {
                 Label(AppLocalized("Customize menu order"), systemImage: "arrow.up.arrow.down")
@@ -1099,6 +1074,14 @@ struct NanoMuseHomeView: View {
         case .rename:
             if let id = main.chatId, !main.isDraft {
                 Button { rename.open(id) } label: { Label(item.label, systemImage: item.systemImage) }
+            }
+        case .export:
+            if let id = main.liveId, !lock.isVisuallyLocked(id) {
+                Button {
+                    Task { @MainActor in
+                        if let file = await PuckChatSearch.export(id) { exported = PuckChatFile(url: file) }
+                    }
+                } label: { Label(item.label, systemImage: item.systemImage) }
             }
         case .model:
             if let id = main.chatId, !main.isDraft {
@@ -1126,8 +1109,6 @@ struct NanoMuseHomeView: View {
             }
         case .clearChat:
             Button(role: .destructive) { chatAction(.clearChat) } label: { Label(item.label, systemImage: item.systemImage) }
-        case .terminal:
-            Button { chatAction(.terminal) } label: { Label(item.label, systemImage: item.systemImage) }
         case .browser:
             Button { chatAction(.browser) } label: { Label(item.label, systemImage: item.systemImage) }
         case .files:
@@ -1159,8 +1140,8 @@ struct NanoMuseHomeView: View {
         case .feed:
             NanoMuseFeedRoom(
                 chrome: chrome,
-                onDiscuss: { post in discuss(title: post.title, opener: NanoMuseFeedFlow.discussOpener(post)) },
-                onDiscussRemote: { entry in discuss(title: entry.title, opener: NanoMuseFeedFlow.discussOpener(entry)) },
+                onReply: { reply(to: $0) },
+                onDiscuss: { discuss($0) },
                 onOpenSession: { id in openSideChat(id) }
             )
         case .ideas:
@@ -1215,15 +1196,26 @@ struct NanoMuseHomeView: View {
         editingRoutine = routine
     }
 
-    /// "Discuss" on a feed card: a side chat that opens on the post.
-    private func discuss(title: String, opener: String) {
+    /// *Reply* on a post: the main chat, where the next message answers it. What was begun there stays.
+    private func reply(to about: PuckReplyTo) {
+        let elsewhere = !chatPath.isEmpty
+        chatPath.removeAll()
+        tab = .chat
+        Task { @MainActor in
+            let id = await main.ready()
+            PuckReplies.shared.begin(about, in: id, said: elsewhere ? AppLocalized("You are in the main chat.") : "")
+        }
+    }
+
+    /// *Discuss in a new side chat*, which is named after the post.
+    private func discuss(_ about: PuckReplyTo) {
         Task { @MainActor in
             let vm = ViewModelCache.shared.createDraft()
             let id = await vm.ensureSessionReturningId()
-            await ChatStore.shared.updateSessionTitle(id, title: String(title.prefix(40)))
+            await ChatStore.shared.updateSessionTitle(id, title: String((about.title ?? "").prefix(40)))
             ViewModelCache.shared.cacheDraft(vm, sessionId: id)
             openSideChat(id)
-            vm.nmSendNow(opener)
+            PuckReplies.shared.begin(about, in: id, said: AppLocalized("You are in a new side chat."))
         }
     }
 
@@ -1238,24 +1230,6 @@ struct NanoMuseHomeView: View {
 extension Notification.Name {
     /// `object` is a session id (or a `__new__…` draft id): the shell shows it.
     static let nanoMuseOpenChat = Notification.Name("nanoMuse.openChat")
-}
-
-/// The upstream layout, presented from the drawer as a sheet (swipe down
-/// to come back). Opening Settings goes through the deep-link coordinator
-/// once the view is on screen.
-private struct NanoMuseClassicCover: View {
-    var wantsSettings: Bool
-
-    var body: some View {
-        ContentView()
-            .nanoMuseStudioPresenter(enabled: true)
-            .onAppear {
-                guard wantsSettings else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    DeepLinkCoordinator.shared.pendingSettingsTarget = .home
-                }
-            }
-    }
 }
 
 // MARK: - The column on a wide window
@@ -1632,7 +1606,6 @@ struct NanoMuseDrawer: View {
     var onCoding: () -> Void
     var onConnectors: () -> Void
     var onSystemFiles: () -> Void
-    var onAllChats: () -> Void
     var onSettings: () -> Void
 
     @ObservedObject private var hub = NanoMuseHub.shared
@@ -1641,6 +1614,12 @@ struct NanoMuseDrawer: View {
     @StateObject private var rename = NanoMuseRenamePrompt()
     @State private var sessions: [ChatSession] = []
     @State private var query = ""
+    @StateObject private var search = PuckChatSearch()
+    @ObservedObject private var lock = SessionLockStore.shared
+    /// A chat found on the server that is being fetched.
+    @State private var fetching: String?
+    @State private var notFetched = false
+    @State private var exported: PuckChatFile?
     @State private var dragOffset: CGFloat = 0
     @State private var deleteCandidate: String?
     @State private var deleteDeviceChat: NanoMuseDeviceConversations.Chat?
@@ -1710,13 +1689,9 @@ struct NanoMuseDrawer: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { titleFocused = true }
     }
 
-    /// The side chats: everything but the main chat, the search applied.
-    private var filtered: [ChatSession] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let own = sessions.filter { !$0.isRemote && $0.id != mainId }
-        guard !q.isEmpty else { return own }
-        return own.filter { ($0.title ?? "").lowercased().contains(q) || ($0.lastMessage ?? "").lowercased().contains(q) }
-    }
+    /// The side chats: everything but the main chat.
+    private var sideChats: [ChatSession] { sessions.filter { !$0.isRemote && $0.id != mainId } }
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var filteredDeviceChats: [NanoMuseDeviceConversations.Chat] {
         guard deviceChats.available else { return [] }
@@ -1726,7 +1701,8 @@ struct NanoMuseDrawer: View {
             let hasContent = !chat.turns.isEmpty || !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             if !hasContent && !isActive { return false }
             let name = deviceChats.device(for: chat.destination)?.name ?? chat.destination.name
-            return q.isEmpty || name.localizedCaseInsensitiveContains(q) || chat.title.localizedCaseInsensitiveContains(q)
+            return q.isEmpty || name.localizedCaseInsensitiveContains(q)
+                || chat.turns.contains { $0.prompt.localizedCaseInsensitiveContains(q) || $0.answer?.localizedCaseInsensitiveContains(q) == true }
         }
     }
 
@@ -1790,77 +1766,39 @@ struct NanoMuseDrawer: View {
                         }
                         .padding(.top, docked ? 10 : 14)
                     }
-                    plain { PuckMenuHeading(title: AppLocalized("Tabs")) }
-                    ForEach(NanoMuseTab.allCases.filter { $0 != .library }) { item in plain { tabRow(item) } }
-                    plain { PuckMenuDivider() }
-                    plain { PuckMenuHeading(title: AppLocalized("More")) }
-                    plain { tabRow(.library) }
-                    plain { pageRow(AppLocalized("Connectors"), symbol: "powerplug", open: onConnectors) }
-                    plain { pageRow(AppLocalized("Devices"), symbol: "laptopcomputer.and.iphone", value: devicesLine, open: onDevices) }
-                    // Android: the row shows once a computer that can list coding agents is online, with their count.
-                    if codingComputers > 0 {
-                        plain { pageRow(AppLocalized("Coding agents"), symbol: "terminal", value: "\(codingComputers)", open: onCoding) }
-                    }
-                    plain { pageRow(AppLocalized("System files"), symbol: "doc.text", open: onSystemFiles) }
-                    plain { PuckMenuDivider() }
-                    plain { PuckMenuHeading(title: AppLocalized("Side chats")) }
-                    if filtered.isEmpty && filteredDeviceChats.isEmpty {
-                        plain {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(AppLocalized("Start a side chat"))
-                                    .font(.body.weight(.medium))
-                                Text(AppLocalized("Side chats are an optional way to keep conversations organised by topic."))
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .accessibilityElement(children: .combine)
+                    if searching {
+                        found(width: width)
+                    } else {
+                        plain { PuckMenuHeading(title: AppLocalized("Tabs")) }
+                        ForEach(NanoMuseTab.allCases.filter { $0 != .library }) { item in plain { tabRow(item) } }
+                        plain { PuckMenuDivider() }
+                        plain { PuckMenuHeading(title: AppLocalized("More")) }
+                        plain { tabRow(.library) }
+                        plain { pageRow(AppLocalized("Connectors"), symbol: "powerplug", open: onConnectors) }
+                        plain { pageRow(AppLocalized("Devices"), symbol: "laptopcomputer.and.iphone", value: devicesLine, open: onDevices) }
+                        // Android: the row shows once a computer that can list coding agents is online, with their count.
+                        if codingComputers > 0 {
+                            plain { pageRow(AppLocalized("Coding agents"), symbol: "terminal", value: "\(codingComputers)", open: onCoding) }
                         }
-                    }
-                    deviceChatRows
-                    ForEach(filtered) { session in
-                        Button {
-                            close(to: .title)
-                            onOpenSession(session.id)
-                        } label: {
-                            row(session)
+                        plain { pageRow(AppLocalized("System files"), symbol: "doc.text", open: onSystemFiles) }
+                        plain { PuckMenuDivider() }
+                        plain { PuckMenuHeading(title: AppLocalized("Side chats")) }
+                        if sideChats.isEmpty && filteredDeviceChats.isEmpty {
+                            plain {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(AppLocalized("Start a side chat"))
+                                        .font(.body.weight(.medium))
+                                    Text(AppLocalized("Side chats are an optional way to keep conversations organised by topic."))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .accessibilityElement(children: .combine)
+                            }
                         }
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(
-                            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                .fill(session.id == currentId ? NanoMuseTones.tabIndicator : Color.clear)
-                                .padding(.horizontal, 6)
-                        )
-                        .contextMenu {
-                            Button {
-                                close(to: .title)
-                                onPinMain(session.id)
-                            } label: {
-                                Label(AppLocalized("Make this the main chat"), systemImage: "house")
-                            }
-                            Button {
-                                rename.open(session.id)
-                            } label: {
-                                Label(AppLocalized("Rename chat"), systemImage: "pencil")
-                            }
-                            Divider()
-                            Button(role: .destructive) {
-                                deleteCandidate = session.id
-                            } label: {
-                                Label(AppLocalized("Delete chat"), systemImage: "trash")
-                            }
-                        } preview: {
-                            // The default preview lifts the List cell, which the system lays out
-                            // wider than the drawer; the drawer then clips it at its edge and the
-                            // chat shows through. An explicit preview does not: the system sets it
-                            // 16 pt in from the edge, so it is the panel's width less 16 pt each side.
-                            row(session)
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 12)
-                                .frame(width: width - 32, alignment: .leading)
-                                .background(NanoMuseTones.surface)
-                        }
+                        deviceChatRows
+                        ForEach(sideChats) { chatRow($0, width: width) { row($0) } }
                     }
                 }
                 .listStyle(.plain)
@@ -1868,6 +1806,11 @@ struct NanoMuseDrawer: View {
                 .scrollContentBackground(.hidden)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     PuckMenuFoot(query: $query, onSettings: { close(); onSettings() }, onNewChat: { close(); onNewChat() })
+                }
+                .nmOnChange(of: query) { search.look(for: $0) }
+                .sheet(item: $exported) { MinisShareSheet(url: $0.url) }
+                .alert(AppLocalized("The chat could not be fetched from the server."), isPresented: $notFetched) {
+                    Button(AppLocalized("OK"), role: .cancel) {}
                 }
                 .nmRenameAlert(rename)
                 .alert(AppLocalized("Delete chat"), isPresented: Binding(get: { deleteCandidate != nil }, set: { if !$0 { deleteCandidate = nil } })) {
@@ -1937,7 +1880,171 @@ struct NanoMuseDrawer: View {
         }
     }
 
-    private func row(_ session: ChatSession) -> some View {
+    /// A side chat with its menu. VoiceOver has the menu's entries as actions.
+    private func chatRow<Row: View>(_ session: ChatSession, width: CGFloat, @ViewBuilder _ label: (ChatSession) -> Row) -> some View {
+        let shown = label(session)
+        return Button {
+            close(to: .title)
+            onOpenSession(session.id)
+        } label: {
+            shown
+        }
+        .listRowSeparator(.hidden)
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(session.id == currentId ? NanoMuseTones.tabIndicator : Color.clear)
+                .padding(.horizontal, 6)
+        )
+        .contextMenu {
+            chatMenu(session)
+        } preview: {
+            // The default preview lifts the List cell, which the system lays out
+            // wider than the drawer; the drawer then clips it at its edge and the
+            // chat shows through. An explicit preview does not: the system sets it
+            // 16 pt in from the edge, so it is the panel's width less 16 pt each side.
+            shown
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .frame(width: width - 32, alignment: .leading)
+                .background(NanoMuseTones.surface)
+        }
+        .accessibilityActions { chatMenu(session) }
+    }
+
+    @ViewBuilder private func chatMenu(_ session: ChatSession) -> some View {
+        let hidden = lock.isVisuallyLocked(session.id)
+        Button {
+            close(to: .title)
+            onPinMain(session.id)
+        } label: {
+            Label(AppLocalized("Make this the main chat"), systemImage: "house")
+        }
+        if !hidden {
+            Button {
+                rename.open(session.id)
+            } label: {
+                Label(AppLocalized("Rename chat"), systemImage: "pencil")
+            }
+            Button {
+                Task { @MainActor in
+                    if let file = await PuckChatSearch.export(session.id) { exported = PuckChatFile(url: file) }
+                }
+            } label: {
+                Label(AppLocalized("Export as text"), systemImage: "square.and.arrow.up")
+            }
+        }
+        if BiometricAuth.isAvailable {
+            if lock.canRemoveLock(session.id) {
+                Button {
+                    Task { @MainActor in await lock.unlockChat(session.id) }
+                } label: {
+                    Label(AppLocalized("Remove the lock"), systemImage: "lock.open")
+                }
+            } else {
+                Button {
+                    Task { @MainActor in await lock.lockChat(session.id) }
+                } label: {
+                    Label(AppLocalized("Lock chat"), systemImage: "lock")
+                }
+            }
+        }
+        Divider()
+        Button(role: .destructive) {
+            deleteCandidate = session.id
+        } label: {
+            Label(AppLocalized("Delete chat"), systemImage: "trash")
+        }
+    }
+
+    // MARK: What was found
+
+    @ViewBuilder private func found(width: CGFloat) -> some View {
+        let hits = PuckChatSearch.open(search.hits)
+        plain { PuckMenuHeading(title: AppLocalized("Found")) }
+        deviceChatRows
+        ForEach(hits) { hit in
+            if let session = sideChats.first(where: { $0.id == hit.session }) {
+                chatRow(session, width: width) { _ in hitRow(hit) }
+            } else {
+                Button { open(hit) } label: { hitRow(hit) }
+                    .disabled(fetching != nil)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+        }
+        plain {
+            VStack(alignment: .leading, spacing: 6) {
+                if search.asking {
+                    HStack(spacing: 8) { ProgressView(); Text(AppLocalized("Searching the server…")) }.accessibilityElement(children: .combine)
+                } else if hits.isEmpty && filteredDeviceChats.isEmpty {
+                    Text(AppLocalized("Nothing found."))
+                }
+                if search.onlyHere { Text(AppLocalized("The server could not be reached. Only the chats on this iPhone were searched.")) }
+                if !sync.sideChats { Text(AppLocalized("Side chats are not synced on this iPhone, so those of your other devices are not searched.")) }
+                if sessions.contains(where: { lock.isVisuallyLocked($0.id) }) { Text(AppLocalized("Locked chats are not searched.")) }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func hitRow(_ hit: PuckChatHit) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(hit.isMain ? AppLocalized("Main chat") : hit.title.isEmpty ? AppLocalized("New chat") : hit.title)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if !hit.excerpt.isEmpty {
+                    Text(hit.excerpt).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if hit.session == nil {
+                    Text(fetching == hit.id ? AppLocalized("Loading…") : AppLocalized("On the server")).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Text(Self.when(hit.at)).font(.caption2).foregroundStyle(.tertiary)
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// The chat found, on screen. What only the server has of it comes along: before, when the chat is
+    /// not here at all, else while it is open.
+    private func open(_ hit: PuckChatHit) {
+        if let session = hit.session {
+            close(to: .title)
+            if hit.isMain || session == mainId { onOpenMain() } else { onOpenSession(session) }
+            if let cid = hit.cid { Task { @MainActor in _ = try? await PuckChatSearch.bring(cid) } }
+            return
+        }
+        guard let cid = hit.cid, fetching == nil else { return }
+        fetching = hit.id
+        Task { @MainActor in
+            let session = try? await PuckChatSearch.bring(cid)
+            fetching = nil
+            guard let session else { notFetched = true; return }
+            close(to: .title)
+            onOpenSession(session)
+        }
+    }
+
+    @ViewBuilder private func row(_ session: ChatSession) -> some View {
+        if lock.isVisuallyLocked(session.id) {
+            HStack(spacing: 10) {
+                Image(systemName: "lock.fill").foregroundStyle(.secondary).accessibilityHidden(true)
+                Text(AppLocalized("Locked chat")).font(.body)
+                Spacer(minLength: 0)
+                Text(Self.when(session.updatedAt)).font(.caption2).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        } else {
+            openRow(session)
+        }
+    }
+
+    private func openRow(_ session: ChatSession) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text((session.title?.isEmpty == false ? session.title : nil) ?? AppLocalized("New chat"))

@@ -27,8 +27,6 @@ desktop:
   - changed-files:
       - any-glob-to-any-file:
           - "harness/**"
-          - ".github/workflows/desktop-app.yml"
-          - ".github/workflows/harness.yml"
 
 web:
   - changed-files:

@@ -168,11 +168,8 @@ def test_files_skip_a_dot_segment_inside_the_folder(tmp_path: Path):
 def test_shared_skill_creator_copies_are_current() -> None:
     root = Path(__file__).resolve().parents[1]
     source = (BUILTIN_DIR / "skill-creator" / "SKILL.md").read_text(encoding="utf-8")
-    for relative in (
-        "harness/dsh-nanomuse/assets/skill-creator.md",
-        "android/src/android/app/src/main/assets/nanomuse/skill-creator.md",
-    ):
-        assert (root / relative).read_text(encoding="utf-8") == source
+    copy = root / "android/src/android/app/src/main/assets/nanomuse/skill-creator.md"
+    assert copy.read_text(encoding="utf-8") == source
 
 
 def test_builtin_skills_are_well_formed():

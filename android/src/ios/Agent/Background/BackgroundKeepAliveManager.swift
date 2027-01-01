@@ -1,7 +1,6 @@
 import ActivityKit
 import AVFoundation
 import Combine
-import CoreLocation
 import Foundation
 import SwiftUI
 import UserNotifications
@@ -12,7 +11,7 @@ private let logger = AppLogger(category: "BackgroundKeepAlive")
 // MARK: - Background Keep Alive Manager
 
 @MainActor
-final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationManagerDelegate {
+final class BackgroundKeepAliveManager: NSObject, ObservableObject {
     static let shared = BackgroundKeepAliveManager()
 
     /// True when there are active sessions and enhanced background is enabled.
@@ -27,23 +26,12 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
     enum BackgroundSurvivalTier: Equatable {
         /// Only the standard iOS background grace window (~30 seconds).
         case short
-        /// Long-lived, via whichever legs are currently enabled:
-        /// location = enhanced background (coarse-location heartbeat, needs
-        /// permission); audio = background audio session (TTS / playback).
-        case extended(location: Bool, audio: Bool)
+        /// Long-lived: silent audio holds the app while an answer is awaited.
+        case extended
     }
 
-    /// Reactive: all inputs are @Published on this ObservableObject, so the
-    /// Settings row re-renders on toggle/permission changes automatically.
-    var survivalTier: BackgroundSurvivalTier {
-        let locationLeg = enhancedBackgroundEnabled
-            && (locationAuthStatus == .authorizedAlways || locationAuthStatus == .authorizedWhenInUse)
-        let audioLeg = backgroundSpeakEnabled
-        if locationLeg || audioLeg {
-            return .extended(location: locationLeg, audio: audioLeg)
-        }
-        return .short
-    }
+    // nanoMuse: no location any more, and the audio runs only with both switches on.
+    var survivalTier: BackgroundSurvivalTier { enhancedBackgroundEffective ? .extended : .short }
 
     @Published var enhancedBackgroundEnabled: Bool = UserDefaults.standard.bool(forKey: "enhancedBackgroundExecution") {
         didSet {
@@ -62,9 +50,6 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
         }
     }
 
-    @Published var locationTrackingEnabled: Bool = UserDefaults.standard.bool(forKey: "locationTrackingEnabled") {
-        didSet { UserDefaults.standard.set(locationTrackingEnabled, forKey: "locationTrackingEnabled") }
-    }
 
     /// [T-live-activity-toggle] User switch for the agent-progress Live
     /// Activity (Lock Screen / Dynamic Island). Defaults to ON — the key is
@@ -115,11 +100,6 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
     /// content — no session title, tool status/icon or reply summary. They
     /// degrade to a neutral progress report: completed/total task count plus the
     /// elapsed timer.
-    ///
-    /// Deliberately NOT related to the pre-existing `envvars.privacyMode`
-    /// (ConfigRegistry / EnvVarPrivacyStore), which masks environment-variable
-    /// values in the config UI — different concept, hence the distinct
-    /// `liveActivityPrivacyMode` key to avoid conflation.
     ///
     /// Defaults to OFF so existing installs keep their current behavior.
     @Published var liveActivityPrivacyMode: Bool =
@@ -172,36 +152,11 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
         return AVSpeechSynthesisVoice(language: lang)
     }
 
-    @Published private(set) var locationAuthStatus: CLAuthorizationStatus = .notDetermined
-
     /// Timer for periodic Live Activity updates.
     private var updateTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
-    /// [T-ios-scene-create-watchdog-corelocation] `lazy`, not a stored `let`:
-    /// allocating a CLLocationManager opens a connection to locationd, so a
-    /// plain stored property would drag that IPC into this singleton's `init()`
-    /// — i.e. into whatever thread first touches `.shared`. Created on first
-    /// real use (from `configureLocationManager()` onward), never at init.
-    private lazy var locationManager = CLLocationManager()
-    private var locationUpdating = false
-    private var locationTimer: Timer?
     private var appIsInBackground = false
 
-    // MARK: - CLBackgroundActivitySession (iOS 17+)
-    private var bgActivitySession: Any?
-    private var liveUpdatesTask: Task<Void, Never>?
-    private var lastLocationLAUpdate: Date = .distantPast
-    private static let locationLAMinInterval: TimeInterval = 5.0
-
-    /// [T-ios-bg-location-arm-delay] Gate for background location keep-alive.
-    /// Location updates + the CLBackgroundActivitySession only start once this
-    /// is true, which happens `backgroundLocationArmDelay` seconds AFTER the app
-    /// enters the background — so a brief background blip (or normal foreground
-    /// use) never spins up location at all. Reset to false on foreground return.
-    private var backgroundLocationArmed = false
-    private var backgroundLocationArmTimer: Timer?
-    /// How long to wait after backgrounding before arming location keep-alive.
-    private static let backgroundLocationArmDelay: TimeInterval = 15.0
 
     /// [T-ios-scenephase-active-sigkill] True between a `willEnterForeground`
     /// notification and its deferred (yielded) handler running. Replaces the
@@ -294,11 +249,10 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
         lastLifecycle = transition
         lastLifecycleAt = Date()
         let sessions = SessionActivityTracker.shared.activeSessions.count
-        let shellRunning = ShellCommandRingBuffer.hasRunningCommand
         let bgTask = isActive
         let remaining = UIApplication.shared.backgroundTimeRemaining
         let remainingStr = remaining > 99999 ? "unlimited" : String(format: "%.0fs", remaining)
-        logger.info("[BKA][Lifecycle] → \(transition) | isActive=\(self.isActive) bg=\(self.appIsInBackground) sessions=\(sessions) shellRunning=\(shellRunning) bgTask=\(bgTask) bgTaskRemaining=\(remainingStr) silentAudioPlaying=\(self.silentAudioIsPlaying) suspendCount=\(self.silentAudioSuspendCount) bgSpeak=\(self.backgroundSpeakEnabled) stopDebounceTimer=\(self.debounceTimerDescription())")
+        logger.info("[BKA][Lifecycle] → \(transition) | isActive=\(self.isActive) bg=\(self.appIsInBackground) sessions=\(sessions) bgTask=\(bgTask) bgTaskRemaining=\(remainingStr) silentAudioPlaying=\(self.silentAudioIsPlaying) suspendCount=\(self.silentAudioSuspendCount) bgSpeak=\(self.backgroundSpeakEnabled) stopDebounceTimer=\(self.debounceTimerDescription())")
     }
 
     /// When > 0, silent audio is suspended so media playback gets full volume.
@@ -328,66 +282,23 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
         }
     }
 
-    // [T-ios-scene-create-watchdog-corelocation] `init()` deliberately does NO
-    // CoreLocation work. Every CLLocationManager touch — the allocation itself
-    // and `authorizationStatus` — is a synchronous XPC round-trip to locationd.
-    // This is a `static let` singleton, so its init runs inside a dispatch_once
-    // on whichever thread first reads `.shared`; that turned out to be the main
-    // thread during SwiftUI's scene-create body evaluation, where a slow
-    // locationd blocks the watchdog's 10s budget. See `configureLocationManager()`.
     private override init() {
         super.init()
     }
 
     private var didSetup = false
 
-    /// Wire up the CLLocationManager. Split out of `init()` so no CoreLocation
-    /// IPC can ever run as a side effect of merely touching `.shared`; callers
-    /// reach this only from `setup()`, which runs after the scene exists.
-    private func configureLocationManager() {
-        locationManager.delegate = self
-        locationManager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
-        locationManager.pausesLocationUpdatesAutomatically = false
-        locationAuthStatus = locationManager.authorizationStatus
-    }
-
-    /// Read the current authorization status on demand, for UI that displays it
-    /// without having necessarily gone through `setup()` first. Safe to call
-    /// from a settings screen (the user is deep in the app by then, nowhere near
-    /// the scene-create watchdog window) but NEVER from a view-body/init path
-    /// that can run during launch — this performs synchronous locationd IPC.
-    func refreshLocationAuthStatus() {
-        locationAuthStatus = locationManager.authorizationStatus
-    }
-
     func setup() {
         guard !didSetup else { return }
         didSetup = true
-        configureLocationManager()
-        logger.info("[BackgroundKeepAlive] Setup: enabled=\(self.enhancedBackgroundEnabled), locationTracking=\(self.locationTrackingEnabled)")
+        logger.info("[BackgroundKeepAlive] Setup: enabled=\(self.enhancedBackgroundEnabled)")
 
-        // [T-ios-bgactivitysession-leak] A CLBackgroundActivitySession outlives
-        // app termination by design: if the previous process was force-killed
-        // without invalidating it, iOS keeps the system location indicator
-        // pinned to the Dynamic Island and relaunches us when the user taps it.
-        // Retract only when a persisted flag shows a prior run left a session active,
-        // avoiding unconditional blocking locationd XPC on every cold launch (#911).
-        retractOrphanedLocationSession(caller: "setup")
         AgentLiveActivityManager.shared.cleanupStaleActivities(source: "BKA.setup")
 
-        evaluateBackgroundActivitySession()
-
-        // [T-ish-bg-cpu-governor] Background LAUNCH coverage: a process
-        // relaunched directly into the background (RunningBoard after-life,
-        // push/location wake) never receives didEnterBackgroundNotification,
-        // so the governor sink below would leave background CPU unguarded —
-        // exactly the state a post-kill relaunch resumes into. Arm it here
-        // when setup finds the app already backgrounded (begin is idempotent;
-        // a later real didEnterBackground is a no-op).
+        // A process relaunched straight into the background never hears
+        // didEnterBackgroundNotification.
         if UIApplication.shared.applicationState == .background {
             appIsInBackground = true
-            ISHKernel.shared.beginBackgroundCPUGovernor()
-            logger.info("[BKA] launched in background — iSH CPU governor armed at setup")
         }
 
         // Observe app lifecycle
@@ -400,18 +311,7 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
                 // deferred willEnterForeground handler flip appIsInBackground.
                 self.pendingForegroundTransition = false
                 self.appIsInBackground = true
-                // [T-ish-bg-cpu-governor] Closed-loop governor replaces the
-                // old fixed 80% duty cycle (which sat exactly on the iOS
-                // background kill line and still measured 91% — see
-                // docs/ish-bg-cpu-governor-design.md).
-                ISHKernel.shared.beginBackgroundCPUGovernor()
-                logger.info("[BKA] iSH background CPU governor STARTED")
                 self.logLifecycleSnapshot("Background")
-                // [T-ios-bg-location-arm-delay] Don't start location keep-alive
-                // immediately on backgrounding — arm it after a delay so a brief
-                // bg blip never spins up location. evaluateLocationUpdates() runs
-                // inside scheduleBackgroundLocationArming() once disarmed → armed.
-                self.scheduleBackgroundLocationArming()
                 self.evaluateSilentAudio(caller: "didEnterBackground")
             }
             .store(in: &cancellables)
@@ -438,14 +338,8 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
                     guard self.pendingForegroundTransition else { return }
                     self.pendingForegroundTransition = false
                     self.appIsInBackground = false
-                    ISHKernel.shared.endBackgroundCPUGovernor()
-                    logger.info("[BKA] iSH background CPU governor STOPPED (foreground)")
                     self.logLifecycleSnapshot("Foreground")
-                    // [T-ios-bg-location-arm-delay] Unified location-state
-                    // cleanup on every foreground return — disarms, tears down
-                    // our own session/timer, and retracts any orphaned session
-                    // left pinned in the Dynamic Island (force-kill / crash).
-                    self.cleanupLocationStateOnForeground()
+                    self.updateLiveActivityIfNeeded(source: "foreground")
                     self.evaluateSilentAudio(caller: "willEnterForeground")
                 }
             }
@@ -462,10 +356,7 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
 
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.logLifecycleSnapshot("Active")
-                self?.retractOrphanedLocationSession(caller: "didBecomeActive")
-            }
+            .sink { [weak self] _ in self?.logLifecycleSnapshot("Active") }
             .store(in: &cancellables)
 
         // Re-evaluate keep-alive whenever sessions or toggle change
@@ -493,14 +384,6 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
             self?.refreshActiveTaskBadge(sessions: sessions, enabled: enabled)
         }
         .store(in: &cancellables)
-
-        // Re-evaluate location when location toggle changes
-        $locationTrackingEnabled
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.evaluateLocationUpdates()
-            }
-            .store(in: &cancellables)
 
         // Re-evaluate silent audio when background speak toggle changes
         $backgroundSpeakEnabled
@@ -666,77 +549,14 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
         evaluateSilentAudio(caller: "interruptionEnded")
     }
 
-    // MARK: - Location Permission
-
-    func requestLocationPermission() {
-        locationManager.requestAlwaysAuthorization()
-    }
-
     // MARK: - Termination
 
-    /// Called from `applicationWillTerminate` so a clean exit tears the location
-    /// session + Live Activity down. [T-ios-bgactivitysession-leak] Without this,
-    /// the CLBackgroundActivitySession outlives the process and keeps the system
-    /// location indicator pinned (and relaunches the app when tapped).
-    /// `applicationWillTerminate` isn't guaranteed on force-kill, so the cold-start
-    /// + foreground `retractOrphanedLocationSession(...)` paths are the backstop.
+    /// Called from `applicationWillTerminate` so a clean exit takes the Live Activity down.
     func prepareForTermination() {
-        logger.info("[BackgroundKeepAlive] prepareForTermination — stopping location session + Live Activity")
+        logger.info("[BackgroundKeepAlive] prepareForTermination — ending the Live Activity")
         // [T-ios-bg-idle-grace] Never carry a pending grace timer into termination.
         cancelIdleGrace(reason: "prepareForTermination")
-        disarmBackgroundLocation()
-        locationTimer?.invalidate()
-        locationTimer = nil
-        locationUpdating = false
-        if locationManager.allowsBackgroundLocationUpdates {
-            locationManager.stopUpdatingLocation()
-            locationManager.allowsBackgroundLocationUpdates = false
-        }
-        stopBackgroundActivitySession()
-        // Belt-and-suspenders: after tearing down our owned session, probe-retract
-        // so the system indicator is definitively cleared even if the handle was
-        // already lost.
-        retractOrphanedLocationSession(caller: "terminate")
         AgentLiveActivityManager.shared.endActivity()
-    }
-
-    // MARK: - CLLocationManagerDelegate
-
-    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let status = manager.authorizationStatus
-        Task { @MainActor in
-            self.locationAuthStatus = status
-            logger.info("[BackgroundKeepAlive] Authorization changed: \(status.rawValue)")
-            self.evaluateLocationUpdates()
-            self.evaluateBackgroundActivitySession()
-        }
-    }
-
-    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        if let loc = locations.last {
-            let lat = Self.maskCoordinate(loc.coordinate.latitude)
-            let lon = Self.maskCoordinate(loc.coordinate.longitude)
-            Task { @MainActor in
-                logger.info("[BackgroundKeepAlive] Location update: (\(lat), \(lon)) accuracy=\(loc.horizontalAccuracy)m")
-                // Piggyback Live Activity update on location callback —
-                // Timer may be suspended in background, but location callbacks keep firing.
-                self.updateLiveActivityIfNeeded(source: "location")
-            }
-        }
-    }
-
-    /// Mask a coordinate for privacy: keep first 2 and last 1 digits, replace middle with "..."
-    /// e.g. 39.9042 → "39...2", 116.4074 → "11...4"
-    nonisolated private static func maskCoordinate(_ value: Double) -> String {
-        let s = String(format: "%.4f", value)
-        guard s.count > 3 else { return s }
-        return "\(s.prefix(2))...\(s.suffix(1))"
-    }
-
-    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        Task { @MainActor in
-            logger.warning("[BackgroundKeepAlive] Location error: \(error.localizedDescription)")
-        }
     }
 
     // MARK: - Evaluate State
@@ -769,25 +589,13 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
             isActive = true
             AgentLiveActivityManager.shared.startActivity(sessions: buildSessionSnapshots())
             startUpdateTimer()
-            evaluateLocationUpdates()
-            evaluateBackgroundActivitySession()
             evaluateSilentAudio(caller: "reevaluate-activate")
         } else if !shouldBeActive && isActive {
             logger.info("[BackgroundKeepAlive] Deactivating keep-alive")
             stopUpdateTimer()
             isActive = false
-            // [T-ios-live-activity-soft-finish] STOP LOCATION FIRST, fully, before
-            // touching the Live Activity. The old order (end Live Activity, then
-            // tear down location) let the probe-retract race surface a "ghost"
-            // location arrow right as the task ended — it appeared and couldn't be
-            // dismissed even though nothing was locating. Quiescing location first
-            // closes that window. [T-ios-bgactivitysession-leak]
-            disarmBackgroundLocation()
-            evaluateLocationUpdates()
-            evaluateBackgroundActivitySession()
-            retractOrphanedLocationSession(caller: "deactivate")
             evaluateSilentAudio(caller: "reevaluate-deactivate")
-            // THEN soft-finish the Live Activity: flip to a completed state
+            // [T-ios-live-activity-soft-finish] Then soft-finish the Live Activity: flip to a completed state
             // (checkmark + last message) and leave it on screen; it's dismissed
             // when the user taps it and Minis foregrounds.
             Task { await AgentLiveActivityManager.shared.finishActivity() }
@@ -820,313 +628,6 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
                 logger.error("[Badge] setBadgeCount failed: \(err.localizedDescription)")
             }
         }
-    }
-
-    // MARK: - Background Task Notifications
-
-    /// Notification category for background task completion.
-    private static let bgTaskCategoryId = "BACKGROUND_TASK"
-
-    /// Post a local notification when a background task completes.
-    /// - Parameters:
-    ///   - sessionTitle: Session/conversation title (shown as notification title)
-    ///   - responseSummary: Truncated assistant response text (shown as notification body)
-    ///   - sessionId: The session ID for tap-to-open navigation
-    ///   - isError: Whether the task ended with an error
-    /// [T-ios-live-activity-privacy-mode] Content-free notification body:
-    /// "1 task completed · 2m 15s". The duration is appended only when a start
-    /// time is available (a Live Activity run was in flight); otherwise the body
-    /// degrades to just the count, per spec — no extra time tracking is added.
-    private static func privacyNotificationBody(isError: Bool, startedAt: Date?) -> String {
-        let base = isError
-            ? AppLocalized("1 task failed")
-            : AppLocalized("1 task completed")
-        guard let startedAt else { return base }
-        let elapsed = Int(Date().timeIntervalSince(startedAt).rounded())
-        guard elapsed > 0 else { return base }
-        let formatted: String
-        if elapsed >= 3600 {
-            formatted = String(format: "%dh %dm", elapsed / 3600, (elapsed % 3600) / 60)
-        } else if elapsed >= 60 {
-            formatted = String(format: "%dm %ds", elapsed / 60, elapsed % 60)
-        } else {
-            formatted = String(format: "%ds", elapsed)
-        }
-        return "\(base) · \(formatted)"
-    }
-
-    func postBackgroundTaskNotification(sessionTitle: String, responseSummary: String, sessionId: String, isError: Bool = false, wasBackground: Bool? = nil) {
-        guard backgroundNotificationsEnabled else { return }
-        // Use the caller-captured snapshot when available (the async Task in
-        // endBackgroundProcessing may not run until the app is already active).
-        // Fall back to the live check for other call sites.
-        let isBackground = wasBackground ?? (UIApplication.shared.applicationState != .active)
-        guard isBackground else { return }
-
-        let center = UNUserNotificationCenter.current()
-        if NanoMuseSafetyLevel.current != .unattended { // nanoMuse: no background permission prompts.
-            center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
-        }
-
-        let category = UNNotificationCategory(
-            identifier: Self.bgTaskCategoryId,
-            actions: [],
-            intentIdentifiers: []
-        )
-        PuckNotificationCategories.add(category) // Puck: one place, or the buttons of the server's questions would go.
-
-        let content = UNMutableNotificationContent()
-        if liveActivityPrivacyMode {
-            // [T-ios-live-activity-privacy-mode] Neutral report only: no session
-            // title, no reply summary. sessionId stays in userInfo below so the
-            // tap-to-open jump keeps working, and the badge logic is untouched.
-            content.title = isError
-                ? AppLocalized("❌ Task failed")
-                : AppLocalized("✅ Task completed")
-            content.body = Self.privacyNotificationBody(
-                isError: isError,
-                startedAt: AgentLiveActivityManager.shared.taskStartTime
-            )
-        } else {
-            content.title = "\(isError ? "❌" : "✅") \(sessionTitle)"
-            content.body = responseSummary
-        }
-        content.sound = .default
-        content.categoryIdentifier = Self.bgTaskCategoryId
-        content.userInfo = ["sessionId": sessionId]
-        logger.info("[BackgroundNotification] posting notification title=\(content.title.debugDescription) bodyLength=\(content.body.count) sessionId=\(sessionId)")
-
-        // Increment app badge count
-        let current = UIApplication.shared.applicationIconBadgeNumber
-        content.badge = NSNumber(value: current + 1)
-        UIApplication.shared.applicationIconBadgeNumber = current + 1
-
-        let request = UNNotificationRequest(
-            identifier: "bg-task-\(sessionId)-\(Date().timeIntervalSince1970)",
-            content: content,
-            trigger: nil // deliver immediately
-        )
-        center.add(request) { error in
-            if let error {
-                logger.error("[BackgroundNotification] Failed to post: \(error.localizedDescription)")
-            }
-        }
-    }
-
-    // MARK: - Background Location Arming (delay before keep-alive)
-
-    /// [T-ios-bg-location-arm-delay] Start the delay timer that arms background
-    /// location keep-alive `backgroundLocationArmDelay` seconds after the app
-    /// backgrounds. If the app returns to foreground first, `disarmBackgroundLocation`
-    /// cancels this and nothing ever spins up. Idempotent: a no-op if a timer is
-    /// already pending or location is already armed.
-    private func scheduleBackgroundLocationArming() {
-        guard appIsInBackground else { return }
-        guard !backgroundLocationArmed, backgroundLocationArmTimer == nil else { return }
-        let delay = Self.backgroundLocationArmDelay
-        logger.info("[BKA][LocationArm] scheduling location keep-alive in \(Int(delay))s")
-        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.backgroundLocationArmTimer = nil
-                // Re-check we're still backgrounded — a fg blip may have fired
-                // after the timer was created but the disarm beat us here.
-                guard self.appIsInBackground else {
-                    logger.info("[BKA][LocationArm] arm fired but no longer backgrounded — skip")
-                    return
-                }
-                self.backgroundLocationArmed = true
-                logger.info("[BKA][LocationArm] armed — starting location keep-alive now")
-                self.evaluateLocationUpdates()
-                self.evaluateBackgroundActivitySession()
-            }
-        }
-        backgroundLocationArmTimer = timer
-        RunLoop.current.add(timer, forMode: .common)
-    }
-
-    /// Cancel a pending arm timer and disarm immediately (foreground return).
-    private func disarmBackgroundLocation() {
-        backgroundLocationArmTimer?.invalidate()
-        backgroundLocationArmTimer = nil
-        if backgroundLocationArmed {
-            logger.info("[BKA][LocationArm] disarmed (foreground)")
-        }
-        backgroundLocationArmed = false
-    }
-
-    /// [T-ios-bgactivitysession-leak] Unified location-state cleanup run on every
-    /// foreground return. Order matters:
-    ///   1. disarm + stop the 5s requestLocation timer (foreground never needs it),
-    ///   2. evaluate the iOS17 session — now disarmed, this tears OUR session down,
-    ///   3. retract any ORPHANED session (a leak from a prior crash/force-kill that
-    ///      our handle can't reach) so a stale indicator never survives a relaunch,
-    ///   4. re-sync the Live Activity to the current session set.
-    /// This is the single place that guarantees: back in the foreground ⇒ no
-    /// location indicator, regardless of how the app last died.
-    private func cleanupLocationStateOnForeground() {
-        disarmBackgroundLocation()
-        // Stop the legacy requestLocation timer immediately (foreground).
-        locationTimer?.invalidate()
-        locationTimer = nil
-        locationUpdating = false
-        if locationManager.allowsBackgroundLocationUpdates {
-            locationManager.stopUpdatingLocation()
-            locationManager.allowsBackgroundLocationUpdates = false
-        }
-        // Tear down our own iOS17 session (disarmed ⇒ shouldRun is false).
-        evaluateBackgroundActivitySession()
-        // Retract any orphaned session our handle can't reach.
-        retractOrphanedLocationSession(caller: "foreground")
-        // Keep the Live Activity consistent with the live session set.
-        updateLiveActivityIfNeeded(source: "foregroundCleanup")
-    }
-
-    // MARK: - Location Updates
-
-    private func evaluateLocationUpdates() {
-        let shouldUpdate = isActive
-            && locationTrackingEnabled
-            && appIsInBackground
-            && backgroundLocationArmed
-            && (locationAuthStatus == .authorizedAlways || locationAuthStatus == .authorizedWhenInUse)
-            && liveUpdatesTask == nil
-
-        if shouldUpdate && !locationUpdating {
-            logger.info("[BackgroundKeepAlive] Starting location updates (5s interval)")
-            locationManager.allowsBackgroundLocationUpdates = true
-            locationManager.showsBackgroundLocationIndicator = false
-            locationUpdating = true
-            // Request location immediately, then every 5 seconds
-            locationManager.requestLocation()
-            locationTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.locationManager.requestLocation()
-                }
-            }
-            RunLoop.current.add(locationTimer!, forMode: .common)
-        } else if !shouldUpdate && locationUpdating {
-            logger.info("[BackgroundKeepAlive] Stopping location updates")
-            locationTimer?.invalidate()
-            locationTimer = nil
-            locationUpdating = false
-        }
-    }
-
-    // MARK: - Background Activity Session (iOS 17+)
-
-    private func evaluateBackgroundActivitySession() {
-        let hasPermission = locationAuthStatus == .authorizedAlways || locationAuthStatus == .authorizedWhenInUse
-        // `isActive` is false the moment no agent task is running (see
-        // reevaluate). So as soon as the last task finishes, shouldRun flips to
-        // false and the session below is torn down immediately — we never keep
-        // the location stream (or its system indicator) alive past the work.
-        //
-        // [T-ios-bg-location-arm-delay] Also gated on appIsInBackground +
-        // backgroundLocationArmed: the CLBackgroundActivitySession (and its
-        // system location indicator) only starts 15s AFTER backgrounding, never
-        // in the foreground. This gives a grace window so brief background blips
-        // don't flash the indicator, and keeps the foreground free of location.
-        let shouldRun = isActive && enhancedBackgroundEnabled && hasPermission
-            && appIsInBackground && backgroundLocationArmed
-
-        // Singleton by construction: this manager is a `.shared` instance and
-        // `liveUpdatesTask`/`bgActivitySession` are single-valued, so N
-        // concurrent background sessions still drive exactly ONE global
-        // CLBackgroundActivitySession + one liveUpdates stream — never one per
-        // chat session. The `liveUpdatesTask == nil` guard makes start idempotent.
-        if shouldRun && liveUpdatesTask == nil {
-            startBackgroundActivitySession()
-        } else if !shouldRun {
-            // Tear down whenever we shouldn't be running — even if liveUpdatesTask
-            // is already nil — so a session orphaned by a prior force-kill (task
-            // nil, but the system indicator still pinned) gets explicitly
-            // invalidated rather than lingering.
-            stopBackgroundActivitySession()
-        }
-    }
-
-    private static let activeLocationSessionKey = "bka.hasActiveLocationSession"
-
-    private func startBackgroundActivitySession() {
-        guard liveUpdatesTask == nil else { return }
-
-        if #available(iOS 17.0, *) {
-            UserDefaults.standard.set(true, forKey: Self.activeLocationSessionKey)
-            let session = CLBackgroundActivitySession()
-            bgActivitySession = session
-            logger.info("[BKA][LocationLA] CLBackgroundActivitySession created")
-
-            liveUpdatesTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                do {
-                    let updates = CLLocationUpdate.liveUpdates(.otherNavigation)
-                    for try await update in updates {
-                        guard !Task.isCancelled else { break }
-                        let now = Date()
-                        let elapsed = now.timeIntervalSince(self.lastLocationLAUpdate)
-                        guard elapsed >= Self.locationLAMinInterval else { continue }
-                        self.lastLocationLAUpdate = now
-                        let lat = update.location.map { Self.maskCoordinate($0.coordinate.latitude) } ?? "?"
-                        let lon = update.location.map { Self.maskCoordinate($0.coordinate.longitude) } ?? "?"
-                        logger.info("[BKA][LocationLA] tick (\(lat),\(lon)) — pushing LA update")
-                        self.updateLiveActivityIfNeeded(source: "locationLA")
-                    }
-                } catch {
-                    if !Task.isCancelled {
-                        logger.error("[BKA][LocationLA] liveUpdates stream error: \(error.localizedDescription)")
-                    }
-                }
-                logger.info("[BKA][LocationLA] stream ended")
-                self.liveUpdatesTask = nil
-            }
-            logger.info("[BKA][LocationLA] liveUpdates stream started")
-        }
-    }
-
-    private func stopBackgroundActivitySession() {
-        let hadSomething = liveUpdatesTask != nil || bgActivitySession != nil
-        liveUpdatesTask?.cancel()
-        liveUpdatesTask = nil
-        if #available(iOS 17.0, *) {
-            (bgActivitySession as? CLBackgroundActivitySession)?.invalidate()
-        }
-        bgActivitySession = nil
-        UserDefaults.standard.set(false, forKey: Self.activeLocationSessionKey)
-        if hadSomething {
-            logger.info("[BKA][LocationLA] stopped")
-        }
-    }
-
-    /// Retract a CLBackgroundActivitySession orphaned by a prior force-kill /
-    /// crash, clearing the pinned system location indicator.
-    ///
-    /// [T-ios-bgactivitysession-leak] When a previous process died without
-    /// invalidating its session, iOS keeps the location indicator pinned and
-    /// relaunches us on tap. That leaked session belongs to the dead process, so
-    /// our `bgActivitySession` is nil and `stopBackgroundActivitySession()`
-    /// can't reach it. The only reliable retraction is to create a fresh session
-    /// and immediately invalidate it: that hands iOS a live handle for *this*
-    /// process which we then explicitly end, clearing the "app is using
-    /// background location" status (and its indicator).
-    ///
-    /// `caller` is logged so we can tell which path (cold start / foreground)
-    /// actually cleared a leak. Safe to call whenever WE are not currently
-    /// running our own session — guarded on `liveUpdatesTask == nil &&
-    /// bgActivitySession == nil` so it never tears down a live, owned session.
-    /// Note: it intentionally does NOT skip when a task is active — a leaked
-    /// session must be retracted even mid-task; if keep-alive should genuinely
-    /// run, the subsequent `evaluateBackgroundActivitySession()` recreates a
-    /// fresh, owned session.
-    private func retractOrphanedLocationSession(caller: String) {
-        guard #available(iOS 17.0, *) else { return }
-        guard liveUpdatesTask == nil, bgActivitySession == nil else { return }
-        // #911: only touch locationd when a prior process actually left a location session armed.
-        guard UserDefaults.standard.bool(forKey: Self.activeLocationSessionKey) else { return }
-        let probe = CLBackgroundActivitySession()
-        probe.invalidate()
-        UserDefaults.standard.set(false, forKey: Self.activeLocationSessionKey)
-        logger.info("[BKA][LocationLA] retracted orphaned CLBackgroundActivitySession (caller=\(caller))")
     }
 
     // MARK: - Silent Audio Keep-Alive
@@ -1494,8 +995,7 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
 
     /// Shared method to push a Live Activity update. Called from:
     /// - updateTimer (foreground, every 2-10s)
-    /// - location callbacks (background with location tracking)
-    /// - audioUpdateTimer (background with silent audio, no location)
+    /// - audioUpdateTimer (background with silent audio)
     /// [T-ios-live-activity-audio-toggle] Entry point for audio-driven Live
     /// Activity changes. Unlike `updateLiveActivityIfNeeded` (gated on `isActive`,
     /// which is only true while an Agent task runs), this always forwards to the
@@ -1595,7 +1095,7 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
     // MARK: - Background Audio Update Timer
 
     /// A GCD timer that fires even when the main RunLoop is suspended,
-    /// as long as the process stays alive (via audio or location background mode).
+    /// as long as the process stays alive (via the audio background mode).
     private var audioUpdateTimer: DispatchSourceTimer?
 
     private func startAudioUpdateTimer() {
@@ -1622,201 +1122,5 @@ final class BackgroundKeepAliveManager: NSObject, ObservableObject, CLLocationMa
             startUpdateTimer()
             logger.info("[BackgroundKeepAlive] audioUpdateTimer stopped — fgTimer resumed")
         }
-    }
-}
-
-// MARK: - Background Interruption Tracker
-
-@MainActor
-final class BackgroundInterruptionTracker: ObservableObject {
-    static let shared = BackgroundInterruptionTracker()
-
-    @Published var showBanner = false
-
-    /// How many interruptions must accumulate before the banner is shown again.
-    /// Starts at 1 (remind on every interruption). Each "Remind me later" tap
-    /// doubles it, clamped to [minInterval, maxInterval] — true exponential
-    /// back-off: 1 → 2 → 4 → 8 → 10 (capped).
-    private static let minInterval = 1
-    private static let maxInterval = 10
-    private static let intervalKey = "enhancedBackgroundRemindInterval"
-    private static let countKey = "enhancedBackgroundInterruptionCount"
-
-    /// Current reminder frequency (show the banner once every `remindInterval`
-    /// interruptions). Defaults to 1 when unset.
-    var remindInterval: Int {
-        get {
-            let stored = UserDefaults.standard.integer(forKey: Self.intervalKey)
-            return stored <= 0 ? 1 : stored
-        }
-        set { UserDefaults.standard.set(newValue, forKey: Self.intervalKey) }
-    }
-
-    /// Accumulated interruptions since the last time the banner was shown or
-    /// the user tapped "Remind me later".
-    private var interruptionCount: Int {
-        get { UserDefaults.standard.integer(forKey: Self.countKey) }
-        set { UserDefaults.standard.set(newValue, forKey: Self.countKey) }
-    }
-
-    private var wasInterrupted = false
-    private var cancellables: Set<AnyCancellable> = []
-
-    // [T-ios-scene-create-watchdog-corelocation] This singleton is first touched
-    // from a SwiftUI view body (BackgroundInterruptionBanner, mounted at the app
-    // root), so its init runs on the main thread during scene-create. Reaching
-    // for `BackgroundKeepAliveManager.shared` HERE is what dragged that manager's
-    // own dispatch_once — and, before the fix, its CoreLocation IPC — onto that
-    // critical path. Keep this init free of cross-singleton work and subscribe
-    // lazily instead.
-    private init() {}
-
-    /// Auto-dismiss the banner once enhanced background is turned on, so the
-    /// user isn't left wondering what else they need to enable after tapping
-    /// "Enable" and flipping the switch. Deferred out of `init()` (see above);
-    /// idempotent, and only forces the keep-alive manager once the banner is
-    /// actually being observed.
-    private var didSubscribe = false
-    func startObservingIfNeeded() {
-        guard !didSubscribe else { return }
-        didSubscribe = true
-        BackgroundKeepAliveManager.shared.$enhancedBackgroundEnabled
-            .removeDuplicates()
-            .sink { [weak self] enabled in
-                guard let self, enabled, self.showBanner else { return }
-                self.showBanner = false
-            }
-            .store(in: &cancellables)
-    }
-
-    func recordInterruption() {
-        wasInterrupted = true
-    }
-
-    /// Called when app returns to foreground. Counts the interruption and only
-    /// surfaces the banner once the running count reaches `remindInterval`.
-    func checkOnForeground() {
-        guard wasInterrupted,
-              !BackgroundKeepAliveManager.shared.enhancedBackgroundEffective else {
-            wasInterrupted = false
-            return
-        }
-        wasInterrupted = false
-
-        interruptionCount += 1
-        guard interruptionCount >= remindInterval else { return }
-        // Threshold reached — reset the counter and show the banner.
-        interruptionCount = 0
-        showBanner = true
-    }
-
-    func dismiss() {
-        showBanner = false
-    }
-
-    /// "Remind me later" — back off the reminder frequency (double it, clamped
-    /// to [minInterval, maxInterval]), clear the accumulated count, and dismiss.
-    func remindLaterAndDismiss() {
-        let doubled = remindInterval * 2
-        remindInterval = min(max(doubled, Self.minInterval), Self.maxInterval)
-        interruptionCount = 0
-        showBanner = false
-    }
-}
-
-// MARK: - Background Interruption Banner
-
-struct BackgroundInterruptionBanner: View {
-    @ObservedObject private var tracker = BackgroundInterruptionTracker.shared
-    @State private var dragOffset: CGFloat = 0
-    @State private var showSettings = false
-
-    private let dismissThreshold: CGFloat = 40
-
-    var body: some View {
-        if tracker.showBanner {
-            bannerContent
-                .transition(.move(edge: .top).combined(with: .opacity))
-                .offset(y: min(dragOffset, 0))
-                .gesture(swipeToDismiss)
-                .animation(.spring(response: 0.35), value: tracker.showBanner)
-                .sheet(isPresented: $showSettings) {
-                    NavigationStack { EnhancedBackgroundSettingsView() }
-                }
-                // [T-ios-scene-create-watchdog-corelocation] Subscribe only once
-                // the banner is actually on screen — the subscription exists to
-                // auto-dismiss a VISIBLE banner, so there is nothing to observe
-                // before that. This keeps BackgroundKeepAliveManager.shared off
-                // the scene-create path (it is otherwise forced by setup(), well
-                // after the scene exists).
-                .onAppear { tracker.startObservingIfNeeded() }
-        }
-    }
-
-    private var bannerContent: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundColor(.white)
-                .font(.title3)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Background Task Interrupted")
-                    .font(.subheadline.bold())
-                    .foregroundColor(.white)
-                Text("Enable enhanced background to keep tasks running")
-                    .font(.caption)
-                    .foregroundColor(.white.opacity(0.85))
-            }
-
-            Spacer()
-
-            VStack(spacing: 6) {
-                Button {
-                    DeepLinkCoordinator.shared.setFocus(
-                        rawQueryValue: "enhancedBackgroundExecution:true,backgroundSpeakEnabled:true,locationTrackingEnabled:true")
-                    showSettings = true
-                    withAnimation { tracker.dismiss() }
-                } label: {
-                    Text("Enable")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(Color.white)
-                        .foregroundColor(.orange)
-                        .cornerRadius(14)
-                }
-
-                Button {
-                    withAnimation { tracker.remindLaterAndDismiss() }
-                } label: {
-                    Text("Remind me later")
-                        .font(.caption2)
-                        .foregroundColor(.white.opacity(0.8))
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .padding(.top, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color.orange.gradient)
-                .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
-        )
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-    }
-
-    private var swipeToDismiss: some Gesture {
-        DragGesture()
-            .onChanged { value in
-                dragOffset = value.translation.height
-            }
-            .onEnded { value in
-                if value.translation.height < -dismissThreshold {
-                    withAnimation { tracker.dismiss() }
-                }
-                dragOffset = 0
-            }
     }
 }

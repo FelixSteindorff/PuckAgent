@@ -54,17 +54,3 @@ enum NanoMuseSteps {
     }
 }
 
-/// The settings row for it, under Settings → Chat.
-struct NanoMuseStepsSection: View {
-    @AppStorage(NanoMuseSteps.key) private var showSteps: Bool = NanoMuseSteps.defaultValue
-
-    var body: some View {
-        Section {
-            Toggle(AppLocalized("Show the agent's steps"), isOn: $showSteps)
-        } header: {
-            Text(AppLocalized("Steps"))
-        } footer: {
-            Text(AppLocalized("Every tool it used stays as a capsule in the chat. Off, a finished message keeps to the conversation; the steps of a message still running show either way. This device only."))
-        }
-    }
-}

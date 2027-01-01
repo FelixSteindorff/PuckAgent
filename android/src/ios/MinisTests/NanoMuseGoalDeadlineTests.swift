@@ -11,10 +11,9 @@ final class NanoMuseGoalDeadlineTests: XCTestCase {
     }
 
     func testParsesOnlyRealExplicitDatesAndReadsLegacyGoals() throws {
-        let leap = try XCTUnwrap(NanoMuseGoal.from(block: ["title": "Renew membership", "due": "2028-02-29"]))
-        XCTAssertEqual(leap.goal.due, "2028-02-29")
+        XCTAssertEqual(goal("Renew membership", "2028-02-29").due, "2028-02-29")
         for invalid in ["tomorrow", "2026-02-29", "2026-13-05", "2026-3-01", "2026-03-00", "2026-03-01T09:00:00Z"] {
-            XCTAssertNil(NanoMuseGoal.from(block: ["title": "Renew membership", "due": invalid])?.goal.due)
+            XCTAssertNil(goal("Renew membership", invalid).due)
         }
         let encoded = try JSONEncoder().encode(goal("Existing", nil))
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
@@ -61,7 +60,8 @@ final class NanoMuseGoalDeadlineTests: XCTestCase {
     func testOptionalNoticePicksOnlyOneEligibleMorningAndDoesNotCatchUp() throws {
         let morning = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-02T16:00:00Z")) // 08:00 PST
         let afterNine = morning.addingTimeInterval(3601)
-        let first = try XCTUnwrap(NanoMuseGoal.from(block: ["title": "Today", "due": "2026-11-02", "scheduled_checks": false])).goal
+        var first = goal("Today", "2026-11-02")
+        first.scheduledChecks = false
         var later = goal("Later", "2026-11-03")
         later.scheduledChecks = false
         func plan(_ goals: [NanoMuseGoal], _ now: Date = morning, protected: Set<String> = [], checked: Set<String> = []) -> NanoMuseGoalDeadline.Notice? {

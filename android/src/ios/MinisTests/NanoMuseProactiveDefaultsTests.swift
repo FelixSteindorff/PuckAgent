@@ -57,7 +57,7 @@ final class NanoMuseProactiveDefaultsTests: XCTestCase {
             }
             for status in [UNAuthorizationStatus.authorized, .provisional, .ephemeral] {
                 XCTAssertTrue(NanoMuseDeadlineNotifications.permitsNotification(authorization: status, in: defaults))
-                for key in [NanoMuseGoalDeadline.notifyPreference, NanoMuseGoalDeadline.preference, "nanomuse.shell.enabled"] {
+                for key in [NanoMuseGoalDeadline.notifyPreference, NanoMuseGoalDeadline.preference] {
                     defaults.set(false, forKey: key)
                     XCTAssertFalse(NanoMuseDeadlineNotifications.permitsNotification(authorization: status, in: defaults), key)
                     defaults.removeObject(forKey: key)

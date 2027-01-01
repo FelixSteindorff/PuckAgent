@@ -88,7 +88,6 @@ struct MinisApp: App {
     @AppStorage("appLanguage") private var appLanguage: String = ""
     @StateObject private var shareCoordinator = ShareCoordinator.shared
     @ObservedObject private var fontSettings = FontSettings.shared
-    @ObservedObject private var configConfirmGate = ConfigConfirmationGate.shared
     /// [review S14] Drives the root-level restore sheet for a `.minisbak`
     /// opened from outside the app.
     @ObservedObject private var openRouter = BackupOpenRouter.shared
@@ -100,10 +99,6 @@ struct MinisApp: App {
     /// immersive WebView (back-edge swipe / programmatic dismiss).
     @State private var pendingWebAppPresentation: WebAppPresentation?
     @State private var pendingURLWhileLocked: URL?
-
-    #if DEBUG
-    let debugServer = DebugServer()
-    #endif
 
     /// Tracks when the app entered background for duration logging.
     @State private var backgroundEntryDate: Date?
@@ -133,25 +128,10 @@ struct MinisApp: App {
         // nanoMuse: routines and goal check-ins — the BGAppRefreshTask must be registered before launch finishes.
         NanoMuseScheduler.registerBackgroundTask()
         Task { @MainActor in PuckBars.install(); PuckCaret.shared.install() } // nanoMuse: a form's buttons and the line being written stay in sight
-        Task { @MainActor in NanoMuseHosts.refresh(); NanoMuseProxyRemains.delete() } // nanoMuse: the relay's host; what the former proxy setting kept
-        // [T-auto-grouping-default-on] Auto-grouping ships ON. `bool(forKey:)`
-        // returns false for an unregistered key, so the default has to be
-        // registered here rather than expressed at the (multiple) read sites —
-        // registration also leaves an explicit user choice untouched, which a
-        // read-site `?? true` would too, but only if every site remembered it.
-        //
-        // This reverses the original opt-in decision ("moves user data without
-        // being asked"). The concern is bounded: the feature only files a chat
-        // into a group the user already created, only when the model is
-        // confident, only once per chat, and never over a hand-filed session
-        // (setFolderIfUnfiled). Android defaults ON to match.
-        UserDefaults.standard.register(defaults: ["autoGroupingEnabled": true])
+        Task { @MainActor in NanoMuseProxyRemains.delete() } // nanoMuse: what the former proxy setting kept
         // [T-voice-input-mode-preference-ios] Pin the lazy static to the real
         // launch instant.
         _ = Self.processLaunchedAt
-        #if DEBUG
-        try? debugServer.start(port: 8321)
-        #endif
         // Install the NSTextContainer setSize: reentrancy guard before any
         // UITextView gets created. Breaks the iOS 26 TextKit1 fillLayoutHole
         // storm that has caused 0x8BADF00D scene-update watchdog kills on
@@ -195,10 +175,7 @@ struct MinisApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                NanoMuseRoot() // nanoMuse: the first run, then the Muse shell on iPhone and iPad; upstream ContentView when the shell is off and from the drawer
-                    .overlay(alignment: .top) {
-                        BackgroundInterruptionBanner()
-                    }
+                NanoMuseRoot() // nanoMuse: the first run, then the Muse shell
                     .modifier(PuckCallRoom()) // nanoMuse: room for the running call
                     .accessibilityElement(children: .contain) // nanoMuse: VoiceOver: the app first, then what floats over it
                     .accessibilitySortPriority(PuckReading.content) // nanoMuse:
@@ -233,19 +210,6 @@ struct MinisApp: App {
                 // Re-keying the root drops + re-mounts every descendant,
                 // re-running their bodies under the new languageBundle.
                 .id(appLanguage)
-                // Confirmation gate for every minis-config write. Mounted
-                // at the root so the sheet appears regardless of which
-                // screen is active when the agent triggers a change.
-                // Bind to the @ObservedObject's published `pending` so
-                // SwiftUI re-evaluates the sheet when the gate enqueues
-                // a request — a plain `Binding(get:)` on the singleton
-                // would not subscribe to the publisher.
-                .sheet(item: Binding(
-                    get: { configConfirmGate.pending },
-                    set: { _ in /* dismissal goes through gate.userReject() */ }
-                )) { _ in
-                    ConfigConfirmSheet(gate: configConfirmGate)
-                }
                 // [review S14] Restore flow for a `.minisbak` opened from
                 // Files / AirDrop / a share sheet. Mounted HERE rather than in
                 // BackupSettingsView, which was the only observer before: the
@@ -339,9 +303,6 @@ struct MinisApp: App {
                     }
                 }
                 .onAppear {
-                    // Populate ConfigRegistry once. Idempotent — every
-                    // appearance after the first is a no-op.
-                    ConfigRegistry.shared.registerBuiltinsIfNeeded()
                     // Register notification delegate for shortcut task tap-to-open
                     ShortcutNotificationDelegate.shared.register()
                     // Register App Shortcuts with the system so Siri and Spotlight discover them
@@ -392,18 +353,12 @@ struct MinisApp: App {
                     //     beginBackgroundTask before iOS suspends it.
                     // Ownership is enforced where it belongs, by the run token
                     // in BackupRunController.finished(token:).
-                    // Migrate legacy provider config on first launch after upgrade
-                    ProviderMigration.migrateIfNeeded(store: ProviderConfigStore.shared)
                     // nanoMuse: no daily refresh of model lists; the server keeps them
                     // nanoMuse: nor the one-time refresh of [T-mimo-shadow-voice], for the same reason
-                    // For existing users with no model groups, create a default group silently
-                    Task { await ProviderConfigStore.shared.createDefaultGroupIfNeeded() }
                     shareLog.info("[Share] onAppear — checking for pending share")
                     shareCoordinator.checkForPendingShare()
                     // Set up background keep-alive manager
                     BackgroundKeepAliveManager.shared.setup()
-                    // Monitor network changes to keep iSH DNS up to date
-                    NetworkMonitor.shared.start()
                     // Register FileProvider domain for shared files
                     Self.registerFileProviderDomain()
                     // Migrate legacy shared dir to App Group container
@@ -463,18 +418,6 @@ struct MinisApp: App {
             }
             backgroundEntryDate = nil
 
-            // [T-new-session-hang-credential-cache] L2 invalidation hook #4:
-            // foreground backstop. Credentials may have changed while backgrounded
-            // (another device edited a provider and it synced, a Keychain item
-            // rotated) in ways the precise hooks (#1-#3) might not have observed
-            // while suspended. Clear the credential cache once on resume so the
-            // first resolve re-reads truth.
-            ProviderCredentialCache.shared.invalidateAll()
-            // [T-ios-provider-row-keychain-in-body] Same backstop for the
-            // Providers-list row cache — foreground resume can follow a
-            // credential change that never bumped `authRevision`.
-            ProviderRowCredentialCache.shared.invalidateAll()
-
             // Unified audio re-assertion on foreground return: stop the background
             // keep-alive track and re-apply the correct session category for the
             // current intent (reply TTS / capture), fixing stale-category silence.
@@ -499,41 +442,7 @@ struct MinisApp: App {
                 CrashReporter.shared.onAppLaunch()
                 CrashReporter.shared.updateMarkerPhase(phase: "active")
 
-                _ = SessionBadgeStore.shared
-                // [T-ios-session-paused-badge-hardkill] Reconcile .paused badges
-                // against the DB's interrupted-session set. The background-expiry
-                // push only fires on a graceful task expiry; a hard kill (jetsam/
-                // SIGKILL) never runs it, so the badge would be missing after
-                // restart. The persisted message tail is the durable source of
-                // truth — scan it on the actor, reconcile on the main actor.
-                // [T-ios-group-pause-badge-reconcile-stamp] Carry each tail's
-                // own date so a restored marker is stamped with WHEN the
-                // session was interrupted, not with "now".
-                let interruptedWithDates = await ChatStore.shared.interruptedSessionsWithTailDate()
-                let interruptedSessions = Set(interruptedWithDates.keys)
-                // Exclude sessions that are actively streaming RIGHT NOW: a
-                // resumed/running session's DB tail still looks "interrupted"
-                // (mid-loop shape), but it is executing, not paused — flagging it
-                // would surface a ⏸ badge on a live, spinning session. Active ⇒
-                // never paused. (Mirrors the Android foreground reconcile.)
-                let activeNow = SessionActivityTracker.shared.activeSessions
-                // [T-ios-group-pause-badge-reconcile-stamp] One-time repair of
-                // stamps already polluted on existing installs, then reconcile.
-                // Order matters: repair first so a corrected stamp is in place
-                // before reconcile decides whether one "survives".
-                SessionBadgeStore.shared.repairPollutedPausedStamps(entryDates: interruptedWithDates)
-                SessionBadgeStore.shared.reconcileInterruptedSessions(
-                    interruptedSessions.subtracting(activeNow),
-                    entryDates: interruptedWithDates,
-                    trigger: "launch-or-foreground")
-                ISHKernel.shared.refreshDns()
-
-                #if DEBUG
-                debugServer.restartIfDead(port: 8321)
-                #endif
-
                 try? await UNUserNotificationCenter.current().setBadgeCount(0)
-                BackgroundInterruptionTracker.shared.checkOnForeground()
                 // [T-shortcuts-diag-and-pending] Scan for AppIntent runs that
                 // were marked pending but never cleared (i.e. the process was
                 // suspended before the completion path ran). Records where the
@@ -552,35 +461,8 @@ struct MinisApp: App {
                 AgentLiveActivityManager.shared.dismissFinishedActivityOnForeground()
                 SkillStore.shared.reload()
 
-                if #available(iOS 17.0, *) {
-                    SkillFilesystemNotifier.shared.drainIfDirtyAsync(reason: "scenePhase active")
-                }
-
                 Self.signalFileProvider()
                 MountedFoldersManager.shared.refreshAllWritability()
-
-                // Credential-presence diagnostic (Keychain reads off-main)
-                let credInstances: [(id: String, type: ProviderType, cred: String, enabled: Bool)] =
-                    ProviderConfigStore.shared.instances.map {
-                        ($0.id, $0.providerType, $0.credentialType.rawValue, $0.isEnabled)
-                    }
-                Task.detached(priority: .utility) {
-                    let logger = AppLogger(category: "Provider")
-                    for inst in credInstances {
-                        let hasKey = ProviderKeychainHelper.loadAPIKey(instanceId: inst.id) != nil
-                        let hasOAuthTok: Bool
-                        switch inst.type {
-                        case .anthropic: hasOAuthTok = ProviderKeychainHelper.loadOAuthToken(instanceId: inst.id, as: ClaudeTokenStorage.self) != nil
-                        case .gemini: hasOAuthTok = ProviderKeychainHelper.loadOAuthToken(instanceId: inst.id, as: GeminiTokenStorage.self) != nil
-                        case .openAI: hasOAuthTok = ProviderKeychainHelper.loadOAuthToken(instanceId: inst.id, as: CodexTokenStorage.self) != nil
-                        case .xAI: hasOAuthTok = ProviderKeychainHelper.loadOAuthToken(instanceId: inst.id, as: XAITokenStorage.self) != nil
-                        case .kimiCode: hasOAuthTok = ProviderKeychainHelper.loadOAuthToken(instanceId: inst.id, as: KimiTokenStorage.self) != nil
-                        default: hasOAuthTok = false
-                        }
-                        let hasManual = ProviderKeychainHelper.loadOAuthString(instanceId: inst.id, account: "manual-oauth-token") != nil
-                        logger.info("appPhase=active instanceId=\(inst.id.prefix(8)) type=\(inst.type.rawValue) cred=\(inst.cred) enabled=\(inst.enabled) hasApiKey=\(hasKey) hasOAuthToken=\(hasOAuthTok) hasManualOAuth=\(hasManual)")
-                    }
-                }
             }
             // Trigger iCloud sync on foreground resume: fetch remote changes + send local dirty records.
             // Route to whichever engine is active. v1 must stay quiet whenever
@@ -623,19 +505,6 @@ struct MinisApp: App {
             // BackgroundKeepAliveManager last fired while we were still
             // foreground (badge was forced to 0 by the .active branch).
             BackgroundKeepAliveManager.shared.refreshActiveTaskBadge()
-            // Drain any pending skill-filesystem rescan now that the
-            // app is leaving the foreground — last chance to run the
-            // heavier disk-scan + markDirty pass while we still have
-            // CPU before iOS suspends us.
-            if #available(iOS 17.0, *) {
-                SkillFilesystemNotifier.shared.drainIfDirtyAsync(reason: "scenePhase background")
-            }
-            // [T-config-audit-wal-loss] The config-audit DB runs in WAL mode and
-            // is NOT covered by ICloudBackupManager's checkpointing (it lives in
-            // its own file, deliberately outside minis.db). Without a checkpoint
-            // a jetsam can drop history that only ever reached the -wal sidecar.
-            // Cheap and synchronous — this is the last reliable moment to do it.
-            ConfigAuditLog.shared.checkpoint()
             // "Lock on exit" mode — drop every cached unlock
             // stamp so re-entering any locked session requires Face ID.
             // Per-session AIChatView observer only covers the session

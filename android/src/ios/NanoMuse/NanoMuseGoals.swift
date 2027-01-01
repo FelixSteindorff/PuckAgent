@@ -89,63 +89,6 @@ struct NanoMuseGoal: Codable, Identifiable, Equatable {
         return String(format: AppLocalized("Checks daily at %@"), NanoMuseDay.clock(hour: checkHour, minute: checkMinute))
     }
 
-    // MARK: From the model's block (pure, tested)
-
-    /// A goal from a `nanomuse-goal` block; nil when there is no usable title.
-    static func from(block o: [String: Any]) -> (goal: NanoMuseGoal, firstCheck: String)? {
-        let title = (o["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return nil }
-        let everyRaw = (o["check_every_hours"] as? NSNumber)?.intValue ?? Int(o["check_every_hours"] as? String ?? "") ?? 0
-        let every = min(max(everyRaw, 0), 24 * 7)
-        let time = NanoMuseDay.parseClock(o["check_time"] as? String) ?? parseLooseTime(o["check_time"] as? String) ?? (9, 0)
-        let steps = ((o["steps"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .prefix(6)
-            .map { NanoMuseGoalStep(text: $0) }
-        var goal = NanoMuseGoal(title: String(title.prefix(60)))
-        goal.why = (o["why"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        goal.category = .from(o["category"] as? String)
-        goal.scheduledChecks = o["scheduled_checks"] as? Bool
-        goal.checkEveryHours = every
-        goal.checkHour = time.hour
-        goal.checkMinute = time.minute
-        goal.steps = Array(steps)
-        goal.changeDue(to: o["due"] as? String)
-        let first = (o["first_check"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return (goal, first)
-    }
-
-    /// "9:00", "at 18:30" → the time inside.
-    private static func parseLooseTime(_ s: String?) -> (hour: Int, minute: Int)? {
-        guard let s, let regex = try? NSRegularExpression(pattern: "(\\d{1,2}):(\\d{2})") else { return nil }
-        let ns = s as NSString
-        guard let m = regex.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)),
-              let h = Int(ns.substring(with: m.range(at: 1))), let min = Int(ns.substring(with: m.range(at: 2))) else { return nil }
-        return (Swift.min(Swift.max(h, 0), 23), Swift.min(Swift.max(min, 0), 59))
-    }
-
-    /// What a `nanomuse-goal-update` block changes.
-    struct Update: Equatable {
-        var goalId: String?
-        var progress: Int?
-        var status: NanoMuseGoalStatus?
-        var note: String?
-
-        init?(block o: [String: Any]) {
-            goalId = (o["goal_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            if let n = o["progress"] as? NSNumber { progress = min(max(n.intValue, 0), 100) }
-            else if let s = o["progress"] as? String, let n = Int(s) { progress = min(max(n, 0), 100) }
-            switch (o["status"] as? String ?? "").lowercased() {
-            case "on_track", "active": status = .active
-            case "attention": status = .active
-            case "done": status = .done
-            case "paused": status = .paused
-            default: status = nil
-            }
-            note = (o["note"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-            if goalId == nil && progress == nil && status == nil && note == nil { return nil }
-        }
-    }
 }
 
 // MARK: - Store
@@ -181,7 +124,6 @@ final class NanoMuseGoalStore: ObservableObject {
     }
 
     func goal(id: String) -> NanoMuseGoal? { goals.first { $0.id == id } }
-    func forSession(_ sessionId: String) -> NanoMuseGoal? { goals.first { $0.sessionId == sessionId } }
 
     var tracking: [NanoMuseGoal] { goals.filter { $0.status != .done }.sorted { $0.createdAt > $1.createdAt } }
     var finished: [NanoMuseGoal] { goals.filter { $0.status == .done }.sorted { $0.updatedAt > $1.updatedAt } }
@@ -210,19 +152,6 @@ final class NanoMuseGoalStore: ObservableObject {
     func delete(_ id: String) {
         goals.removeAll { $0.id == id }
         save()
-    }
-
-    func applyUpdate(_ update: NanoMuseGoal.Update, fallbackGoalId: String?) {
-        guard let id = update.goalId ?? fallbackGoalId, var g = goal(id: id) else { return }
-        if let p = update.progress { g.progress = p }
-        if let s = update.status {
-            g.status = s
-            if s == .done { g.progress = 100 }
-        }
-        if let n = update.note { g.lastNote = n }
-        g.lastCheckedAt = Date()
-        upsert(g)
-        if g.status == .done, let rid = g.routineId { NanoMuseScheduler.shared.setEnabled(rid, false) }
     }
 }
 
@@ -259,48 +188,6 @@ enum NanoMuseGoalFlow {
         Do not describe the block or mention JSON; the app renders it as a card. Say nothing after the block.
         Later, checks for this goal will happen in their own conversation when the app is open; on the iPhone the app cannot run while it is asleep, so the person is reminded to open it.
         """
-    }
-
-    /// After every finished turn: goal blocks become goals, update blocks update them.
-    @MainActor
-    static func afterTurn(session: String, assistantText: String?) {
-        guard let text = assistantText, !text.isEmpty else { return }
-        let store = NanoMuseGoalStore.shared
-        if NanoMuseFences.contains(text, kind: blockGoal), let o = NanoMuseFences.lastObject(blockGoal, in: text) {
-            if NanoMuseSessionAddenda.has(session: session, tag: addendumTag) || !alreadyCreated(from: o) {
-                if let made = NanoMuseGoal.from(block: o) {
-                    var goal = made.goal
-                    goal.sourceSessionId = session
-                    store.upsert(goal)
-                    let first = made.firstCheck
-                    Task { @MainActor [goal] in
-                        if await NanoMusePlanHandover.move(goal, firstCheck: first) { return }
-                        await setUp(goal, firstCheck: first)
-                    }
-                }
-            }
-            NanoMuseSessionAddenda.remove(session: session, tag: addendumTag)
-        }
-        if NanoMuseFences.contains(text, kind: blockUpdate) {
-            for o in NanoMuseFences.objects(blockUpdate, in: text) {
-                guard let update = NanoMuseGoal.Update(block: o) else { continue }
-                if let id = update.goalId, store.goal(id: id) == nil, NanoMuseServerPlan.shared.plan.goals.contains(where: { $0.id == id }) {
-                    var change: [String: Any] = ["op": "goal_change", "id": id]
-                    if let note = update.note { change["note"] = note }
-                    if update.status == .done { change["status"] = "done" }
-                    if change.count > 2 { Task { @MainActor [change] in _ = try? await NanoMuseServerPlan.shared.change(change) } }
-                    continue
-                }
-                store.applyUpdate(update, fallbackGoalId: store.forSession(session)?.id)
-            }
-        }
-    }
-
-    @MainActor
-    private static func alreadyCreated(from o: [String: Any]) -> Bool {
-        let title = String((o["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
-        guard !title.isEmpty else { return true }
-        return NanoMuseGoalStore.shared.goals.contains { $0.title == title }
     }
 
     /// The goal's own conversation and its hidden check-in routine.
@@ -344,27 +231,6 @@ enum NanoMuseGoalFlow {
         if let first = firstCheck?.trimmingCharacters(in: .whitespacesAndNewlines), !first.isEmpty, goal.lastCheckedAt == nil {
             s += "\n" + String(format: AppLocalized("First time round: %@"), first)
         }
-        return s
-    }
-
-    /// The system-prompt addendum of a goal's conversation; nil for every other one.
-    @MainActor
-    static func systemAddendum(session: String) -> String? {
-        guard let goal = NanoMuseGoalStore.shared.forSession(session) else { return nil }
-        let cadence = goal.checkEveryHours > 0 ? "every \(goal.checkEveryHours) hour(s)" : "daily at \(NanoMuseDay.clock(hour: goal.checkHour, minute: goal.checkMinute))"
-        let steps = goal.steps.isEmpty ? "(none yet)" : goal.steps.enumerated().map { "\($0.offset + 1). [\($0.element.done ? "x" : " ")] \($0.element.text)" }.joined(separator: "\n")
-        var s = "## This conversation tracks a goal (Puck)\n"
-        s += "Goal: \(goal.title)\n"
-        if !goal.why.isEmpty { s += "Why: \(goal.why)\n" }
-        if let due = goal.due { s += "User's deadline (local date): \(due)\n" }
-        s += "Steps:\n\(steps)\n"
-        s += (goal.hasActiveChecks(in: NanoMuseScheduler.shared.checkedGoalIDs) ? "Checks run \(cadence)" : "Scheduled checks are off") + "; progress so far \(goal.progress)%" + (goal.lastNote.map { ", last note: \($0)" } ?? "") + ".\n\n"
-        s += "When a message asks you to check on the goal: find out where it stands right now with your tools "
-        s += "(shell, browser, MCP servers, memory) and take the next small step if it is safe and reversible. "
-        s += "Never pay, send messages or delete anything without asking. Then write the user a short update in "
-        s += "their language (at most six lines) and end with EXACTLY ONE fenced code block tagged `nanomuse-goal-update` "
-        s += "containing {\"goal_id\": \"\(goal.id)\", \"progress\": <0-100>, \"status\": \"on_track|attention|done\", \"note\": \"one line\"}. "
-        s += "In ordinary conversation here, answer normally and add that block only when the goal's progress actually changed."
         return s
     }
 

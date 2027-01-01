@@ -6,15 +6,7 @@
 //  Welcome (the account) → Password (only after a sign-in that created the
 //  account) → Notifications → Meet <name>. Android's
 //  Hands page does not exist on iPhone (no accessibility service to grant);
-//  the phone page asks for notifications instead, which routines need.
-//
-//  Then the first conversation (onboarding/FirstConversation.kt): no form.
-//  The app speaks first (scripted, zero tokens), asks what to call the
-//  person, and the model — not a regex — reads the answer and reports in a
-//  `nanomuse-naming` block; the app shows a name chooser under the model's
-//  question and writes the pick to SOUL.md on the spot. Everything the app
-//  shows on its own behalf is virtual: in the message list only, never in
-//  the database or the model's history.
+//  the phone page asks whether the server may notify it instead.
 //
 
 import Combine
@@ -161,9 +153,9 @@ struct NanoMuseFirstRunView: View {
         NanoMuseSetupPage(
             hero: { NanoMuseFaceView(mood: .idle, size: 104) },
             title: String(format: AppLocalized("Meet %@"), agentName),
-            subtitle: AppLocalized("A first conversation: it asks what to call you and picks its own name"),
+            subtitle: AppLocalized("Next comes your first conversation. Names that are not known yet are asked for there."),
             primaryLabel: AppLocalized("Start"),
-            onPrimary: { NanoMuseFirstRun.markDone(); onStart() },
+            onPrimary: { NanoMuseFirstRun.markDone(); NanoMuseFirstConversation.begin(); onStart() },
             finePrint: AppLocalized("Before anything it cannot take back, such as deleting, sending or paying, it stops and asks you first.")
         ) {
             EmptyView()
@@ -222,8 +214,8 @@ struct NanoMusePasswordPage: View {
     }
 }
 
-/// The phone page (Android has Hands here): notifications, so a routine coming due or a goal
-/// check-in can call the person back to the app. Continue asks iOS; Skip leaves it for later.
+/// The phone page: may the server notify this iPhone? The one place that asks; what is answered
+/// here is not asked again over the chat (PuckPush.offer).
 struct NanoMuseNotificationsPage: View {
     var onDone: () -> Void
     @State private var status: UNAuthorizationStatus = .notDetermined
@@ -235,16 +227,16 @@ struct NanoMuseNotificationsPage: View {
         NanoMuseSetupPage(
             hero: { NanoMuseBrandMark(size: 96) }, // the permission ask carries the app's mark, as the sign-in does (#224.6)
             title: AppLocalized("Notifications"),
-            subtitle: AppLocalized("Routines and goal check-ins run at a set time. On the iPhone the agent cannot wake itself, so a reminder brings you back when one is due."),
-            primaryLabel: granted ? AppLocalized("Continue") : AppLocalized("Allow notifications"),
-            onPrimary: { if granted { onDone() } else { ask() } },
-            secondaryLabel: granted ? nil : AppLocalized("Skip for now"),
-            onSecondary: onDone,
-            finePrint: AppLocalized("Everything else works without it. It lives under iOS Settings → Puck whenever you want it."),
+            subtitle: AppLocalized("Your server tells this iPhone when Puck needs you or has something for you, also while the app is closed."),
+            primaryLabel: AppLocalized("Allow notifications"),
+            onPrimary: ask,
+            secondaryLabel: AppLocalized("Skip for now"),
+            onSecondary: { PuckPush.shared.declined(); onDone() },
+            finePrint: AppLocalized("The text passes through Apple, for a mail its recipients and subject, and how its text begins only if you turn that on. You can change this under Background & notifications."),
             busy: busy
         ) {
-            NanoMuseFeatureRow(symbol: "clock", title: AppLocalized("Routines"), subtitle: AppLocalized("A message the agent sends itself at a set time: the feed every morning, anything you schedule."))
-            NanoMuseFeatureRow(symbol: "target", title: AppLocalized("Goal check-ins"), subtitle: AppLocalized("It asks how a goal is going, when you said it should."))
+            NanoMuseFeatureRow(symbol: "hand.raised", title: AppLocalized("When Puck needs you"), subtitle: AppLocalized("It asks before a step that needs your yes, and waits for the answer."))
+            NanoMuseFeatureRow(symbol: "checkmark.circle", title: AppLocalized("When something is ready"), subtitle: AppLocalized("A long answer, a routine or a goal that moved on."))
         }
         .task { await refresh() }
     }
@@ -258,13 +250,16 @@ struct NanoMuseNotificationsPage: View {
         busy = true
         Task { @MainActor in
             defer { busy = false }
-            if status == .notDetermined {
-                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
-            } else if let url = URL(string: UIApplication.openSettingsURLString) {
+            if status == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
                 _ = await UIApplication.shared.open(url)
+                await refresh()
+                return
             }
+            if !granted { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
             await refresh()
-            if granted { onDone() }
+            guard granted else { return }
+            await PuckPush.shared.agreed()
+            onDone()
         }
     }
 }
@@ -396,385 +391,5 @@ struct NanoMuseDots: View {
                     .frame(width: i == current ? 18 : 6, height: 6)
             }
         }
-    }
-}
-
-// MARK: - The first conversation
-
-/// What the model told the app in a `nanomuse-naming` block.
-struct NanoMuseNamingBlock: Equatable {
-    /// The block had a `user_address` key (nil value = the user wants no form of address).
-    var addressGiven: Bool
-    var userAddress: String?
-    /// Names the model suggests for itself, already cleaned.
-    var suggestions: [String]
-    /// The name the user gave the agent, if this block says so.
-    var agentName: String?
-}
-
-struct NanoMuseNamingCard: Equatable {
-    var suggestions: [String]
-    var chosen: String?
-}
-
-@MainActor
-final class NanoMuseFirstConversation: ObservableObject {
-    static let shared = NanoMuseFirstConversation()
-
-    nonisolated static let block = "naming"
-    nonisolated static let takenNames = "Siri, Alexa, Cortana, Jarvis, Muse, Gemini, Copilot, 小爱, 小度, 小艺, 天猫精灵, 豆包, 文心, 通义, 阿福"
-    nonisolated static let maxName = 16
-    nonisolated static let namePoolEN = ["Pip", "Wren", "Juno", "Remy", "Tilly", "Milo", "Sol", "Fig"]
-    nonisolated static let namePoolZH = ["豆丁", "小满", "团团", "叮叮", "小北", "一一", "小竹", "阿岳"]
-
-    enum Phase: String {
-        /// Never started; eligible on the next fresh draft if the name is still the default.
-        case none
-        /// The opening is on screen; the user is answering "what should I call you?".
-        case askUserName
-        /// The model asked for its name; the chooser card is showing.
-        case askAgentName
-        /// The name was just picked from the chooser; the model's next reply is its first as itself.
-        case named
-        /// Over — either completed or the user talked past it.
-        case done
-    }
-
-    private enum Keys {
-        static let phase = "nanomuse.first_conversation.phase"
-        static let session = "nanomuse.first_conversation.session"
-        static let address = "nanomuse.first_conversation.address"
-        static let suggestions = "nanomuse.first_conversation.suggestions"
-    }
-
-    @Published private(set) var card: NanoMuseNamingCard?
-    /// The virtual opening lines, by message id, so a reload can tell them from real ones.
-    private(set) var introIds: Set<UUID> = []
-
-    var phase: Phase {
-        get { UserDefaults.standard.string(forKey: Keys.phase).flatMap(Phase.init(rawValue:)) ?? .none }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: Keys.phase); objectWillChange.send() }
-    }
-
-    /// The session (draft key or real id) the conversation is bound to.
-    private(set) var sessionKey: String? {
-        get { UserDefaults.standard.string(forKey: Keys.session) }
-        set { UserDefaults.standard.set(newValue, forKey: Keys.session) }
-    }
-
-    /// Whether the intro belongs in `current`'s transcript — either it starts here or it already did.
-    func shouldShowIntro(current: String, hasOtherSessions: Bool) -> Bool {
-        if let bound = sessionKey, phase != .none {
-            // A dead draft (left before the first message) re-seeds in the next draft.
-            return bound == current || (phase == .askUserName && !Self.isRealSession(bound) && !Self.isRealSession(current))
-        }
-        return phase == .none && !hasOtherSessions && SoulStore.cachedMetadata.name == SoulMetadata.default.name
-    }
-
-    /// A draft's key starts with `__new__` (ContentView.makeNewSessionId) or is the bare "draft"; a real session's is its id.
-    nonisolated static func isRealSession(_ key: String) -> Bool {
-        !(key.hasPrefix("__new__") || key == "draft")
-    }
-
-    /// Bind to `current` and step into `.askUserName` if this is the start.
-    func start(current: String) {
-        sessionKey = current
-        if phase == .none { phase = .askUserName }
-        if phase == .askAgentName { card = NanoMuseNamingCard(suggestions: currentSuggestions()) }
-    }
-
-    /// The draft became a real session: keep following it.
-    func rebind(from draft: String, to real: String) {
-        if sessionKey == draft { sessionKey = real }
-    }
-
-    func isBound(to key: String) -> Bool { sessionKey == key && phase != .none }
-
-    /// The three opening paragraphs, in the app's language.
-    func intro() -> [String] {
-        [
-            AppLocalized("Hi, I'm Puck, the assistant that lives on your phone. Let me take a few things off your plate."),
-            AppLocalized("A bit about how I work:\n\n- I have my own computer, a Linux sandbox and a browser, so I can run commands, open websites and fill in forms.\n- I can read and organise the files and photos you share with me, and take care of reminders and scheduled tasks.\n- Your permission settings determine when I ask for confirmation.\n- Your messages go to the model you use. When chat sync is on, Puck Server also syncs your chats across devices. You can turn sync off in Data controls."),
-            AppLocalized("Before we start, what should I call you?"),
-        ]
-    }
-
-    /// Put the opening in the chat when this is where the first conversation starts (or where it already is).
-    func seedIfNeeded(vm: AIChatViewModel) async {
-        let key = vm.nmSessionKey
-        let hasSessions = !NanoMuseSync.shared.visible(await ChatStore.shared.listSessions()).isEmpty // C12: a new account meets the muse afresh
-        guard shouldShowIntro(current: key, hasOtherSessions: hasSessions) else { return }
-        start(current: key)
-        let present = vm.messages.contains { introIds.contains($0.id) }
-        if !present {
-            var fresh: [ChatMessage] = []
-            for text in intro() {
-                fresh.append(ChatMessage(role: .assistant, content: text, blocks: [AssistantBlock(kind: .text, content: text)]))
-            }
-            introIds = Set(fresh.map(\.id))
-            vm.messages.insert(contentsOf: fresh, at: 0)
-        }
-    }
-
-    /// What the person typed goes to the model as it is; the model says what it meant in a block.
-    func handle(_ text: String, in vm: AIChatViewModel) -> Bool {
-        false
-    }
-
-    /// The model's reply just finished. Reads its `nanomuse-naming` block, if any, and moves the
-    /// phase; a reply without one leaves the phase alone (the user talked about something else,
-    /// and the model steered back).
-    func afterTurn(session: String, assistantText: String?, vm: AIChatViewModel) {
-        guard isBound(to: session) else { return }
-        let block = Self.parseBlock(assistantText)
-        switch phase {
-        case .askUserName:
-            guard let block, block.addressGiven else { return }
-            if let address = block.userAddress { saveAddress(address) }
-            if !block.suggestions.isEmpty { UserDefaults.standard.set(block.suggestions.joined(separator: "\n"), forKey: Keys.suggestions) }
-            phase = .askAgentName
-            card = NanoMuseNamingCard(suggestions: currentSuggestions())
-        case .askAgentName:
-            if let name = block?.agentName {
-                // The model already replied as itself in this turn, so the ritual is over.
-                applyName(name)
-                phase = .done
-                card = nil
-            }
-        case .named:
-            phase = .done
-            card = nil
-        case .none, .done:
-            break
-        }
-    }
-
-    /// A chip was tapped: the name is saved at once; the model's next reply is its first as itself.
-    func pick(name: String) {
-        guard phase == .askAgentName else { return }
-        applyName(name)
-        phase = .named
-    }
-
-    /// The user moved on to something the app handles itself (an avatar change): drop the chooser.
-    func dismissChooser() {
-        if phase == .askAgentName {
-            phase = .done
-            card = nil
-        }
-    }
-
-    /// Forget the whole thing (the SOUL name stays): used when the person resets the setup.
-    func reset() {
-        for key in [Keys.phase, Keys.session, Keys.address, Keys.suggestions] { UserDefaults.standard.removeObject(forKey: key) }
-        card = nil
-        introIds = []
-        objectWillChange.send()
-    }
-
-    private func applyName(_ name: String) {
-        let current = SoulStore.load() ?? SoulMDParser.parse(SoulStore.defaultContent)
-        var file = current
-        file.metadata.name = name
-        try? SoulStore.save(file)
-        // C8: the name is the account's — the other devices hear it (debounced, with the face kept).
-        NanoMuseProfileSync.shared.nameChanged()
-        card = NanoMuseNamingCard(suggestions: card?.suggestions ?? currentSuggestions(), chosen: name)
-    }
-
-    /// The system-prompt addendum for the current phase; nil once it is over.
-    func systemAddendum(session: String) -> String? {
-        guard isBound(to: session) else { return nil }
-        let address = UserDefaults.standard.string(forKey: Keys.address)
-        let addressLine = address.map { " The user goes by \"\($0)\"; address them that way." } ?? ""
-        let fence = "```nanomuse-" + Self.block
-        switch phase {
-        case .askUserName:
-            var s = "First conversation. The app already showed the user this opening on your behalf:\n"
-            for line in intro() { s += "  > " + line.replacingOccurrences(of: "\n", with: "\n  > ") + "\n" }
-            s += "They are now replying to the last line (what should I call you?). Decide from their message what they meant:\n"
-            s += "(a) If it says how to address them (a name, a nickname, \"just call me boss\"), confirm it in one short sentence, "
-            s += "ask in one sentence what they would like to call you, and end the reply with exactly this fenced block:\n"
-            s += fence + "\n{\"user_address\": \"<how to address them>\", \"suggest\": [\"<name 1>\", \"<name 2>\"]}\n```\n"
-            s += "`suggest` holds two names for yourself the user could pick, in the language they write: two-character Chinese names "
-            s += "in the spirit of 豆丁 or 小满 (warm, a little playful, easy to say) when they write Chinese; short English names like Pip or Wren otherwise. "
-            s += "Never suggest the name of an existing assistant or product (\(Self.takenNames)), nor the user's own name. "
-            s += "The app renders the block as a chooser under your reply, so do not list the names in your text.\n"
-            s += "(b) If they say they would rather not be called anything in particular, do the same with \"user_address\": null.\n"
-            s += "(c) If the message is about something else (a question, a task, small talk), help with it first, in full, "
-            s += "and end with one light sentence bringing the question back (what should I call you?). No block in that case; the app keeps waiting.\n"
-            s += "Reply in the user's language; keep it short."
-            return s
-        case .askAgentName:
-            let chips = currentSuggestions()
-            var s = "First conversation. You asked what the user would like to call you; the app is showing a chooser under that question with "
-            s += chips.map { "\"\($0)\"" }.joined(separator: ", ") + " and \"something else\". Decide from their message:\n"
-            s += "(a) If it gives you a name, typed on its own, \"call you 豆丁\", \"the first one\" (meaning \"\(chips.first ?? "")\"): "
-            s += "that is your name from now on. Reply as yourself: one short line about the name, then three bullets with the most useful things you can do "
-            s += "for them right now on this phone (choose from: running commands in your Linux sandbox, browsing websites and filling forms, "
-            s += "reading and organising files and photos they share, setting reminders and scheduled tasks, searching the web), one concrete line each, no emoji; "
-            s += "end by asking what they want to try first. Then end the reply with exactly this fenced block:\n"
-            s += fence + "\n{\"agent_name\": \"<the name>\"}\n```\n"
-            s += "The app saves the name to SOUL.md from the block; do not call minis-config for it.\n"
-            s += "(b) If the message is about something else, help with it first, in full, and end with one light sentence bringing the naming back; "
-            s += "no block, the chooser stays.\n"
-            s += "Reply in the user's language." + addressLine
-            return s
-        case .named:
-            let name = SoulStore.cachedMetadata.name
-            return "First conversation. The user just named you \"\(name)\"; the app already saved it to SOUL.md, so it is your name now; do not call minis-config for it. "
-                + "Reply in the user's language: one short line about the name, then three bullets with the most useful things you can do for them right now on this phone "
-                + "(choose from: running commands in your Linux sandbox, browsing websites and filling forms, reading and organising files and photos they share, "
-                + "setting reminders and scheduled tasks, searching the web). One concrete line each, no emoji. End by asking what they want to try first." + addressLine
-        case .none, .done:
-            return nil
-        }
-    }
-
-    private func saveAddress(_ address: String) {
-        UserDefaults.standard.set(address, forKey: Keys.address)
-        let file = NanoMuseDirs.memory.appendingPathComponent("USER.md")
-        let current = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-        let updated = Self.withAddress(address, in: current)
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? updated.data(using: .utf8)?.write(to: file, options: .atomic)
-    }
-
-    /// "- Call them: X" under "## About the user" in GLOBAL.md; an existing line is replaced.
-    nonisolated static func withAddress(_ address: String, in current: String) -> String {
-        let line = "- Call them: \(address)"
-        let lines = current.components(separatedBy: "\n")
-        if lines.contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("- Call them:") }) {
-            return lines.map { $0.trimmingCharacters(in: .whitespaces).hasPrefix("- Call them:") ? line : $0 }.joined(separator: "\n")
-        }
-        if current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "## About the user\n\(line)\n"
-        }
-        var trimmed = current
-        while trimmed.hasSuffix("\n") || trimmed.hasSuffix(" ") { trimmed.removeLast() }
-        return trimmed + "\n\n## About the user\n\(line)\n"
-    }
-
-    /// The model's suggestions when it gave some; otherwise two from the bundled pool, in the app's language.
-    private func currentSuggestions() -> [String] {
-        if let saved = UserDefaults.standard.string(forKey: Keys.suggestions) {
-            let names = saved.components(separatedBy: "\n").filter { !$0.isEmpty }
-            if !names.isEmpty { return names }
-        }
-        return Self.poolPick(seed: sessionKey ?? "", chinese: NanoMuseLocale.isChinese)
-    }
-
-    /// Two names from the pool, stable for a given seed.
-    nonisolated static func poolPick(seed: String, chinese: Bool) -> [String] {
-        let pool = chinese ? namePoolZH : namePoolEN
-        var h: UInt64 = 1469598103934665603
-        for b in seed.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
-        let first = Int(h % UInt64(pool.count))
-        var second = Int((h >> 17) % UInt64(pool.count))
-        if second == first { second = (second + 1) % pool.count }
-        return [pool[first], pool[second]]
-    }
-
-    /// The last `nanomuse-naming` block in `text`, or nil when there is none or it is not JSON.
-    nonisolated static func parseBlock(_ text: String?) -> NanoMuseNamingBlock? {
-        guard let text, let o = NanoMuseFences.lastObject(block, in: text) else { return nil }
-        let suggestions = ((o["suggest"] as? [Any]) ?? []).compactMap { cleanName($0 as? String) }
-        var seen: [String] = []
-        for s in suggestions where !seen.contains(s) { seen.append(s) }
-        let addressGiven = o.keys.contains("user_address")
-        let address = o["user_address"] is NSNull ? nil : cleanName(o["user_address"] as? String)
-        let agent = o["agent_name"] is NSNull ? nil : cleanName(o["agent_name"] as? String)
-        return NanoMuseNamingBlock(addressGiven: addressGiven, userAddress: address, suggestions: Array(seen.prefix(3)), agentName: agent)
-    }
-
-    /// A usable name: one line, quotes and trailing punctuation gone, not absurdly long.
-    nonisolated static func cleanName(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let ns = raw as NSString
-        let t = nmNameQuoteEdges.stringByReplacingMatches(in: raw, range: NSRange(location: 0, length: ns.length), withTemplate: "").trimmingCharacters(in: .whitespaces)
-        if t.isEmpty || t.contains("\n") || t.count > maxName { return nil }
-        return t
-    }
-}
-
-/// Quotes and trailing punctuation around a name.
-private let nmNameQuoteEdges = try! NSRegularExpression(pattern: "^[\\s\"'“”‘’「」『』]+|[\\s\"'“”‘’「」『』。，、！!？?.]+$")
-
-// MARK: - The name chooser card
-
-/// Under the model's "what would you like to call me?": two names and "Something else…".
-struct NanoMuseNamingCardView: View {
-    @ObservedObject var vm: AIChatViewModel
-    @ObservedObject private var flow = NanoMuseFirstConversation.shared
-    @State private var custom = ""
-    @State private var writing = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        if let card = flow.card {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    NanoMuseFaceView(mood: .happy, size: 28, showsRing: false)
-                    Text(AppLocalized("Give me a name"))
-                        .font(.subheadline.weight(.semibold))
-                }
-                if let chosen = card.chosen {
-                    Label(chosen, systemImage: "checkmark.circle.fill")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(NanoMuseTones.action)
-                } else {
-                    NanoMuseFlowLayout(spacing: 8) {
-                        ForEach(card.suggestions, id: \.self) { name in
-                            Button {
-                                choose(name)
-                            } label: {
-                                Text(name)
-                                    .font(.subheadline.weight(.medium))
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(NanoMuseTones.fill, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        Button {
-                            writing = true
-                            focused = true
-                        } label: {
-                            Text(AppLocalized("Something else…"))
-                                .font(.subheadline.weight(.medium))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .overlay(Capsule().stroke(NanoMuseTones.hairline))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    if writing {
-                        HStack(spacing: 8) {
-                            TextField(AppLocalized("Write a name here"), text: $custom)
-                                .textFieldStyle(.roundedBorder)
-                                .focused($focused)
-                                .submitLabel(.done)
-                                .onSubmit { submitCustom() }
-                            Button(AppLocalized("Done")) { submitCustom() }
-                                .disabled(NanoMuseFirstConversation.cleanName(custom) == nil)
-                        }
-                    }
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(NanoMuseTones.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(NanoMuseTones.hairline))
-        }
-    }
-
-    private func submitCustom() {
-        guard let name = NanoMuseFirstConversation.cleanName(custom) else { return }
-        choose(name)
-    }
-
-    private func choose(_ name: String) {
-        flow.pick(name: name)
-        vm.nmSendNow(name)
     }
 }

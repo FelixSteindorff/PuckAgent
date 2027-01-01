@@ -1,8 +1,7 @@
 /**
  * The page *Models*: every provider and every task that needs a model, for the whole server
  * (`nanomuse/server/models_page.py`). The server keeps everything; this shows it and asks for one
- * change at a time. The same file in the web app and in the Linux plugin (see `words.ts`): each
- * brings its own look and its own way to the server.
+ * change at a time.
  *
  * Built for the ear as much as for the eye: a heading per section and per row, native labelled
  * selects, one status line that says what happened, and the focus stays where it was.

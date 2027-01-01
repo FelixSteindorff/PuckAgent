@@ -301,6 +301,7 @@ final class NanoMuseServerModelsTests: XCTestCase {
     func testAMenuOrderFromBeforeGetsTheNewEntry() {
         XCTAssertEqual(NanoMuseChatMenuOrderStore.parse("settings,rename").prefix(2), [.settings, .rename])
         XCTAssertTrue(NanoMuseChatMenuOrderStore.parse("settings,rename").contains(.model))
+        XCTAssertTrue(NanoMuseChatMenuOrderStore.parse("settings,rename").contains(.export))
     }
 
     func testARefusalIsSpokenAndAnOldServerSaysNo() async throws {

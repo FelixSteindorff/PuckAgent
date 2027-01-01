@@ -10,7 +10,6 @@
 #import <CoreLocation/CoreLocation.h>
 #import "NativeOffloadUtils.h"
 #import "CoordinateUtils.h"
-#include "kernel/native_offload.h"
 #include <unistd.h>
 
 static NSString *const TOOL_NAME = @"apple-location";
@@ -93,6 +92,20 @@ static int cmd_current(int argc, char **argv, int stdout_fd, BOOL compact, BOOL 
     // We dispatch to the main thread for setup and use semaphore for sync wait.
     delegate = [[NoffLocationDelegate alloc] init];
 
+    // nanoMuse: the question may stay open for a while, then the position gets its own 15 s.
+    CLAuthorizationStatus status = nm_location_consent();
+    if (status != kCLAuthorizationStatusAuthorizedWhenInUse && status != kCLAuthorizationStatusAuthorizedAlways) {
+        BOOL open = status == kCLAuthorizationStatusNotDetermined;
+        NSString *msg = open
+            ? @"Nobody has answered yet whether Puck may use the location. Ask the person to open Puck on "
+               "the iPhone and answer the question there, then try again."
+            : @"Location access denied. To grant access, open Settings > Privacy & Security > Location "
+               "Services and enable Puck.";
+        noff_emit_json(stdout_fd, noff_json_error(TOOL_NAME, @"current",
+            open ? NOFF_ERR_AUTHORIZATION_NOT_DETERMINED : NOFF_ERR_AUTHORIZATION_DENIED, msg), compact, quiet);
+        return NOFF_EXIT_AUTH_DENIED;
+    }
+
     dispatch_async(dispatch_get_main_queue(), ^{
         manager = [[CLLocationManager alloc] init];
         manager.delegate = delegate;
@@ -106,25 +119,7 @@ static int cmd_current(int argc, char **argv, int stdout_fd, BOOL compact, BOOL 
             manager.desiredAccuracy = kCLLocationAccuracyBest;
         }
 
-        CLAuthorizationStatus status = manager.authorizationStatus;
-        if (status == kCLAuthorizationStatusNotDetermined && !nm_quiet_permissions()) { // nanoMuse: no location sheet.
-            [manager requestWhenInUseAuthorization];
-            // Give the auth dialog a moment, then request location
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
-                           dispatch_get_main_queue(), ^{
-                [manager requestLocation];
-            });
-        } else if (status == kCLAuthorizationStatusAuthorizedWhenInUse ||
-                   status == kCLAuthorizationStatusAuthorizedAlways) {
-            [manager requestLocation];
-        } else {
-            delegate.error = [NSError errorWithDomain:@"NativeOffload" code:3
-                               userInfo:@{NSLocalizedDescriptionKey:
-                                   @"Location access denied. To grant access, open "
-                                    "Settings > Privacy & Security > Location Services "
-                                    "and enable Minis."}];
-            dispatch_semaphore_signal(delegate.semaphore);
-        }
+        [manager requestLocation]; // nanoMuse: the consent is settled above
     });
 
     // Wait up to 15s for a location fix
@@ -133,10 +128,9 @@ static int cmd_current(int argc, char **argv, int stdout_fd, BOOL compact, BOOL 
 
     if (delegate.error || !delegate.location) {
         NSString *msg = delegate.error.localizedDescription ?: @"Location request timed out";
-        NSString *code = delegate.error.code == 3 ? NOFF_ERR_AUTHORIZATION_DENIED : NOFF_ERR_NOT_AVAILABLE;
-        NSDictionary *err = noff_json_error(TOOL_NAME, @"current", code, msg);
+        NSDictionary *err = noff_json_error(TOOL_NAME, @"current", NOFF_ERR_NOT_AVAILABLE, msg); // nanoMuse: consent is settled above
         noff_emit_json(stdout_fd, err, compact, quiet);
-        return delegate.error.code == 3 ? NOFF_EXIT_AUTH_DENIED : NOFF_EXIT_NOT_AVAILABLE;
+        return NOFF_EXIT_NOT_AVAILABLE;
     }
 
     CLLocation *loc = delegate.location;
@@ -308,11 +302,5 @@ static int location_handler(int argc, char **argv,
 }
 
 void location_offload_register(void) {
-    int err = native_offload_add_handler("apple-location", location_handler);
-    if (err == 0) {
-        noff_ensure_guest_stub("/usr/local/bin/apple-location");
-        NSLog(@"NativeOffloads: apple-location handler registered");
-    } else {
-        NSLog(@"NativeOffloads: failed to register apple-location handler (err=%d)", err);
-    }
+    native_offload_add_handler("apple-location", location_handler); // nanoMuse: there is no guest to tell
 }

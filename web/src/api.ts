@@ -62,6 +62,7 @@ import type {
   UpcomingData,
   UpdateView,
   WsMessage,
+  ReplyTo,
 } from "./types";
 import { forgetWritten } from "./drafts";
 import { signedParams } from "./ticket";
@@ -329,10 +330,10 @@ export const api = {
   /** `language` is the locale of this console's screens; the reply is written in it. `via: "cloud"` is
    * *Use nanoMuse Cloud this time*: this one turn on the account's model (401 `signed_out` when signed out).
    * `mid` is the message's own id: the same one again is the same message (outbox.ts). */
-  send: (m: { thread: string; text: string; files: string[]; language: string; via: string; mid: string; voice?: boolean; seconds?: number }) =>
+  send: (m: { thread: string; text: string; files: string[]; language: string; via: string; mid: string; voice?: boolean; seconds?: number; reply_to?: ReplyTo }) =>
     inTime((signal) =>
       request<MessageState>(`/api/threads/${encodeURIComponent(m.thread)}/send`, {
-        ...json({ text: m.text, files: m.files, language: m.language, mid: m.mid, ...(m.via ? { via: m.via } : {}), ...(m.voice ? { voice: true, seconds: m.seconds } : {}) }),
+        ...json({ text: m.text, files: m.files, language: m.language, mid: m.mid, ...(m.via ? { via: m.via } : {}), ...(m.voice ? { voice: true, seconds: m.seconds } : {}), ...(m.reply_to ? { reply_to: { kind: m.reply_to.kind, id: m.reply_to.id } } : {}) }),
         signal,
       }),
     ),

@@ -352,13 +352,6 @@ final class SyncCore {
         }
         isSending = true; defer { isSending = false }
 
-        // Drain any pending file changes recorded by the iSH fakefs
-        // change tracker (shell tools writing under /var/minis/<subdir>)
-        // and translate them into SessionFile dirty rows. This must run
-        // BEFORE loadDirtyRecords so the freshly-marked rows are picked
-        // up in this push cycle. Cheap when nothing pending.
-        await drainSessionFileChangesIntoDirty()
-
         // Snapshot dirty rows.
         let dirty = await ChatStore.shared.loadDirtyRecords(v2Only: true)
         guard !dirty.isEmpty else {
@@ -804,55 +797,4 @@ final class SyncCore {
 
     // MARK: - SessionFile change tracker drain
 
-    /// Drain pending file changes from `SessionFileChangeTracker` (events
-    /// emitted by the iSH fakefs realfs hooks for any shell-tool write,
-    /// truncate, unlink, rename inside `/var/minis/<workspace|attachments|browser|offloads>/...`)
-    /// and turn them into SessionFile v2 dirty rows.
-    ///
-    /// Called from `sendNow` immediately before reading dirty rows so the
-    /// freshly-marked SessionFile rows are picked up in this same push.
-    /// Tracker is cleared atomically; events recorded between drain and
-    /// next sendNow stay in the next snapshot — never lost.
-    private func drainSessionFileChangesIntoDirty() async {
-        // Filter on host mtime: a recorded open(W) only converts to a
-        // dirty row if the file actually changed since (or just before)
-        // we observed the open. Suppresses false positives where a
-        // process opens write-mode but never writes. Entries whose
-        // mtime hasn't caught up yet stay in the tracker for the next
-        // push cycle — the actual write may still be in flight.
-        let baseURL = await ChatStore.shared.minisBaseURL
-        let snapshot = await SessionFileChangeTracker.shared.drainAllWithMtimeFilter(
-            minisBaseURL: baseURL)
-        guard !snapshot.isEmpty else { return }
-
-        var totalUpsert = 0, totalDelete = 0
-        var sampleRecordId: String? = nil
-        for (sid, files) in snapshot {
-            for (rel, change) in files {
-                let recordId = "\(sid):\(rel)"
-                if sampleRecordId == nil { sampleRecordId = recordId }
-                switch change.op {
-                case .upsert:
-                    totalUpsert += 1
-                    await ChatStore.shared.markDirty(
-                        recordType: "SessionFile",
-                        recordId: recordId,
-                        operation: "upsert",
-                        priority: 0
-                    )
-                case .delete:
-                    totalDelete += 1
-                    await ChatStore.shared.markDirty(
-                        recordType: "SessionFile",
-                        recordId: recordId,
-                        operation: "delete",
-                        priority: 0
-                    )
-                }
-            }
-        }
-        let totalFiles = totalUpsert + totalDelete
-        let sampleStr = sampleRecordId.map { String($0.prefix(80)) } ?? "?"
-        logger.info("[SyncCore] file-tracker → markDirty: sessions=\(snapshot.count) files=\(totalFiles) (upsert=\(totalUpsert) delete=\(totalDelete)) sample=\(sampleStr) — these will be pushed in this cycle")
-    }
 }

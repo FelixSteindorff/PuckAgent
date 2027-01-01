@@ -48,12 +48,15 @@ final class NanoMuseRemoteApprovalTests: XCTestCase {
     func testAYesIsNotRemembered() async {
         let approvals = NanoMuseRemoteApprovals.shared
         XCTAssertNil(UserDefaults.standard.data(forKey: "nanomuse.remote_approvals.always"))
+        let step = NanoMuseRemoteApprovals.Request(
+            id: "again", deviceId: "d", deviceName: "D", sessionId: "", risk: .other, wireRisk: "other",
+            preview: "Tap", reason: "", grantTarget: nil, timeout: 60
+        )
         for _ in 0 ..< 2 {
-            let asked = Task { await approvals.askLocalHandsApproval(preview: "Tap", reason: "", risk: .other, critical: false) }
+            let asked = Task { await approvals.mirror(step) }
             while approvals.current == nil { await Task.yield() }
-            approvals.answer(approvals.current?.id ?? "", .once)
-            let allowed = await asked.value
-            XCTAssertTrue(allowed)
+            approvals.answer(step.id, .once)
+            guard case .once = await asked.value else { return XCTFail("not the answer that was given") }
         }
     }
 

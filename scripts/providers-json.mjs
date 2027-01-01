@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copies the own-key provider catalogue (nanomuse/llm/providers.json, the source of truth;
-// contract C11) to the clients that cannot read the runtime's package data — the desktop
-// plugin's assets, the Android app's assets, the iPhone app's bundle — and to the relay,
+// contract C11) to the clients that cannot read the runtime's package data — the
+// Android app's assets, the iPhone app's bundle — and to the relay,
 // which orders it per region for its "ways on" guidance. Run after editing the catalogue:
 //
 //   node scripts/providers-json.mjs          # write
@@ -21,13 +21,11 @@
 // `models` is a regular expression over the model id (matched without regard to case, first
 // match wins), `levels` are from minimal | low | medium | high | xhigh | max and `default` is
 // one of them or `none` (the vendor thinks only when asked); `listed: true` when the endpoint's
-// model list names each model's levels (OpenRouter). A provider without the hint shows no
-// thinking control on the desktop; the phones ignore the field.
+// model list names each model's levels (OpenRouter). The phones ignore the field.
 // An optional `session_header` names the request header in which the vendor's docs ask a client
 // to send one stable id per conversation (OpenCode Go: `x-opencode-session`). The runtime sends
-// it with its own user agent; the desktop writes such an entry as its model adapter's catalog
-// route of the same id, which sends the header itself; the phones send it to OpenCode's host
-// (io.github.nanomuse.net.OpenCodeSession, NanoMuseOpenCodeSession.swift); the relay's guidance
+// it with its own user agent; the Android app sends it to OpenCode's host
+// (io.github.nanomuse.net.OpenCodeSession); the relay's guidance
 // lists such an entry apart, under `session_providers`, so the apps of before never offer it.
 // The copies are byte-identical to the source; the source is validated here so a typo never
 // reaches a client.
@@ -38,7 +36,6 @@ import { fileURLToPath } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const source = resolve(root, 'nanomuse/llm/providers.json')
 const targets = [
-  resolve(root, 'harness/dsh-nanomuse/assets/providers.json'),
   resolve(root, 'android/src/android/app/src/main/assets/nanomuse/providers.json'),
   resolve(root, 'android/src/ios/NanoMuse/Resources/providers.json'),
   // the relay builds the "ways on" guidance from the same facts (cloud/nanomuse_cloud/providers.py)
@@ -93,7 +90,7 @@ for (const p of catalogue.providers) {
   if (ids.has(p.id)) problems.push(`${where}: duplicate id`)
   ids.add(p.id)
   for (const k of ['name', 'name_zh', 'note', 'note_zh', 'note_de', 'verified']) {
-    if (typeof p[k] !== 'string') problems.push(`${where}: ${k} must be a string`)
+    if (typeof p[k] !== 'string' || !p[k].trim()) problems.push(`${where}: ${k} must be a text`)
   }
   if (!/^\d{4}-\d{2}$/.test(p.verified ?? '')) problems.push(`${where}: verified must be YYYY-MM`)
   if (!PROTOCOLS.has(p.protocol)) problems.push(`${where}: unknown protocol ${p.protocol}`)

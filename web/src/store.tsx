@@ -44,6 +44,7 @@ import type {
   TimelineEvent,
   WorkingPresence,
   WsMessage,
+  ReplyTo,
 } from "./types";
 
 /** Tab bar: chat · feed · ideas · tasks · library. Memory, devices, connections and settings live behind the avatar. */
@@ -679,11 +680,11 @@ interface StoreValue {
   dispatch: (a: Action) => void;
   /** Puts the message on the list of what this browser owes the server and sends it; what
    *  becomes of it shows in the chat, so there is nothing to wait for or to catch. */
-  send: (thread: string, text: string, files?: string[]) => Promise<void>;
+  send: (thread: string, text: string, files?: string[], about?: ReplyTo) => Promise<void>;
   /** *Use nanoMuse Cloud this time*: the words again, one turn on the account's model */
-  sendViaCloud: (thread: string, text: string, files?: string[]) => Promise<void>;
+  sendViaCloud: (thread: string, text: string, files?: string[], about?: ReplyTo) => Promise<void>;
   /** the words again, and this once a model on the internet may answer them */
-  sendViaInternet: (thread: string, text: string, files?: string[]) => Promise<void>;
+  sendViaInternet: (thread: string, text: string, files?: string[], about?: ReplyTo) => Promise<void>;
   /** *Try again* on a message that was refused, in this chat. */
   retryUnsent: (mid: string, thread: string) => void;
   dropUnsent: (mid: string) => void;
@@ -791,7 +792,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (e instanceof AuthError) dispatch({ type: "authError" });
         throw e;
       });
-      noteSpoken(box.add({ thread: item.thread, text: "", files: [file.path], language: getLocale(), via: "", voice: true, seconds: Math.round(item.seconds * 10) / 10 }).mid);
+      noteSpoken(box.add({ thread: item.thread, text: "", files: [file.path], language: getLocale(), via: "", voice: true, seconds: Math.round(item.seconds * 10) / 10, ...(item.about ? { reply_to: item.about } : {}) }).mid);
     };
     recorder.hooks.tell = (news, detail) => dispatch({ type: "toast", toast: voiceNews(t, news, localDetail(detail ?? "")) });
     calling.hooks.tell = (news) => dispatch({ type: "toast", toast: callNews(t, news) });
@@ -985,15 +986,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const setTab = useCallback((tab: Tab, view?: TasksView) => dispatch({ type: "tab", tab, view }), []);
   const setTasksView = useCallback((view: TasksView) => dispatch({ type: "tasksView", view }), []);
-  const queueMessage = useCallback((thread: string, text: string, files: string[], via: string) => {
+  const queueMessage = useCallback((thread: string, text: string, files: string[], via: string, about?: ReplyTo) => {
     if (!text.trim() && files.length === 0) return;
     // the locale of these screens rides along: the agent answers in it rather than
     // guessing from the script of one message
-    outbox.current?.add({ thread, text: text.trim(), files, language: getLocale(), via });
+    outbox.current?.add({ thread, text: text.trim(), files, language: getLocale(), via, ...(about ? { reply_to: about } : {}) });
   }, []);
-  const send = useCallback(async (thread: string, text: string, files: string[] = []) => queueMessage(thread, text, files, ""), [queueMessage]);
-  const sendViaCloud = useCallback(async (thread: string, text: string, files: string[] = []) => queueMessage(thread, text, files, "cloud"), [queueMessage]);
-  const sendViaInternet = useCallback(async (thread: string, text: string, files: string[] = []) => queueMessage(thread, text, files, "internet"), [queueMessage]);
+  const send = useCallback(async (thread: string, text: string, files: string[] = [], about?: ReplyTo) => queueMessage(thread, text, files, "", about), [queueMessage]);
+  const sendViaCloud = useCallback(async (thread: string, text: string, files: string[] = [], about?: ReplyTo) => queueMessage(thread, text, files, "cloud", about), [queueMessage]);
+  const sendViaInternet = useCallback(async (thread: string, text: string, files: string[] = [], about?: ReplyTo) => queueMessage(thread, text, files, "internet", about), [queueMessage]);
   const retryUnsent = useCallback((mid: string, thread: string) => outbox.current?.retry(mid, thread), []);
   const dropUnsent = useCallback((mid: string) => outbox.current?.remove(mid), []);
   const decide = useCallback(async (id: string, approved: boolean, reason = "") => {

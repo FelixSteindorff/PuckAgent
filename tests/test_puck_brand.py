@@ -1,6 +1,7 @@
 """``scripts/puck_brand.py`` renames the agent and leaves Meta's product its name."""
 
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -107,13 +108,16 @@ def test_what_puck_is_built_on_keeps_its_name_in_every_language() -> None:
         assert puck_brand.rebrand(line, ".ts") == line
 
 
-def test_pages_only_about_nanomuse_do_not_come_back() -> None:
-    # a merge from upstream brings them back; `python scripts/puck_brand.py` removes them again
-    root = _PATH.parent.parent
-    assert [name for name in puck_brand.tracked(*puck_brand.GONE) if (root / name).exists()] == []
-
-
 def test_the_files_without_a_usual_ending_are_covered() -> None:
     kinds = {puck_brand.kind_of(Path(name)) for name in puck_brand.TREES}
     assert {"Dockerfile", ".yml", ".toml", ".example", ".sh", ".md"} <= kinds
     assert kinds - {""} <= puck_brand.KINDS
+
+
+@pytest.mark.parametrize("given", ["--help", "--chek", "--ch", "web"])
+def test_a_wrong_word_changes_no_file(monkeypatch: pytest.MonkeyPatch, given: str) -> None:
+    monkeypatch.setattr(sys, "argv", ["puck_brand.py", given])
+    monkeypatch.setattr(puck_brand, "tracked", lambda *_: pytest.fail("it began"))
+    with pytest.raises(SystemExit) as end:
+        puck_brand.main()
+    assert end.value.code == (0 if given == "--help" else 2)

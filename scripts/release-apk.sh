@@ -66,7 +66,6 @@ check_version nanomuse/__init__.py "^__version__ = \"$version\""
 check_version pyproject.toml "^version = \"$version\""
 check_version web/package.json "\"version\": \"$version\""
 check_version CITATION.cff "^version: $version$"
-check_version harness/dsh-nanomuse/package.json "\"version\": \"$version\""
 check_version harness/desktop/package.json "\"version\": \"$version\""
 check_version android/src/ios/Minis.xcodeproj/project.pbxproj "MARKETING_VERSION = $version;"
 [ $versions_ok = 1 ] || { echo "the versions above disagree — bump them first" >&2; exit 1; }

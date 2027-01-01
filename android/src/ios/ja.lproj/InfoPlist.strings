@@ -1,26 +1,20 @@
 /* Info.plist permission strings — 日本語 */
 
-"NSLocationWhenInUseUsageDescription" = "Puck はセッション履歴のために、エージェントセッションの開始位置を記録します。";
-"NSLocationAlwaysAndWhenInUseUsageDescription" = "Puck はバックグラウンドでエージェントタスクを実行し続けるために、バックグラウンド位置情報を使用します。位置データはセッション接続履歴の記録にのみ使用されます。";
-"NSCalendarsUsageDescription" = "Puck はAIエージェントがあなたの予定を確認し、空き状況をチェックし、代わりにイベントを作成できるようにカレンダーへのアクセスを使用します。";
-"NSCalendarsFullAccessUsageDescription" = "Puck はAIエージェントがあなたの予定を確認し、空き状況をチェックし、代わりにイベントを作成できるようにカレンダーへのアクセスを使用します。";
-"NSRemindersUsageDescription" = "Puck はAIエージェントがリマインダーを検索・作成できるようにリマインダーへのアクセスを使用します。";
-"NSRemindersFullAccessUsageDescription" = "Puck はAIエージェントがリマインダーを検索・作成できるようにリマインダーへのアクセスを使用します。";
-"NSCameraUsageDescription" = "Puck はAI会話用の写真を撮影するためにカメラへのアクセスが必要です。";
-"NSPhotoLibraryUsageDescription" = "Puck はAI会話に画像を添付するためにフォトライブラリへのアクセスが必要です。";
-"NSPhotoLibraryAddUsageDescription" = "Puck は動画や画像をフォトライブラリに保存するための許可が必要です。";
-"NSHealthShareUsageDescription" = "Puck はAIエージェントが歩数、心拍数、睡眠、ワークアウトなどの健康データを読み取れるようにヘルスケアへのアクセスを使用します。";
-"NSHealthUpdateUsageDescription" = "Puck はAIエージェントが歩数、体重、水分摂取量などの健康データを記録できるようにヘルスケアの書き込みアクセスを使用します。";
-"NSContactsUsageDescription" = "Puck はAIエージェントが連絡先を検索、閲覧、管理できるように連絡先へのアクセスを使用します。";
-"NSAppleMusicUsageDescription" = "Puck はAIエージェントがミュージックライブラリを検索し、再生を操作できるようにメディアライブラリへのアクセスを使用します。";
+"NSLocationWhenInUseUsageDescription" = "Puck は、天気、近くの場所、場所に応じたリマインダーなど、回答に必要なときに現在地を調べます。位置情報はあなたのサーバーと、そのサーバーが使うモデルに送られます。";
+"NSCalendarsUsageDescription" = "Puck は予定を調べ、空き時間を見つけ、頼まれたときにイベントを追加、変更します。サーバーには、求めた内容が送られます。";
+"NSCalendarsFullAccessUsageDescription" = "Puck は予定を調べ、空き時間を見つけ、頼まれたときにイベントを追加、変更します。サーバーには、求めた内容が送られます。";
+"NSRemindersUsageDescription" = "Puck はリマインダーを調べ、頼まれたときに追加、変更、完了します。サーバーには、求めた内容が送られます。";
+"NSRemindersFullAccessUsageDescription" = "Puck はリマインダーを調べ、頼まれたときに追加、変更、完了します。サーバーには、求めた内容が送られます。";
+"NSCameraUsageDescription" = "Puck は、チャットで送る写真を撮るためにカメラを使います。";
+"NSPhotoLibraryUsageDescription" = "Puck は選んだ画像を添付し、写真について尋ねられたときに探して開きます。開いた写真は、あなたのサーバーと、そのサーバーが使うモデルに送られます。";
+"NSPhotoLibraryAddUsageDescription" = "Puck は、頼まれたときに画像やビデオをフォトライブラリに保存します。";
+"NSHealthShareUsageDescription" = "Puck は、尋ねられたときに歩数、心拍数、睡眠、ワークアウトなどの健康データを読み取ります。読み取った内容は、あなたのサーバーと、そのサーバーが使うモデルに送られます。";
+"NSHealthUpdateUsageDescription" = "Puck は、頼まれたときに体重、水分、ワークアウトなどの健康データを記録します。";
 "NSMicrophoneUsageDescription" = "Puck は、話している間のボイスメッセージの録音、Puck との通話、チャットでの音声テキスト入力にマイクを使います。";
-"NSSpeechRecognitionUsageDescription" = "Puck は音声をテキストメッセージに変換するために音声認識を使用します。";
-"NSHomeKitUsageDescription" = "Puck はAIエージェントがスマートホームアクセサリを操作・制御できるようにHomeKitへのアクセスを使用します。";
-"NSAlarmKitUsageDescription" = "Puck はAIエージェントがアラームやタイマーを設定できるようにAlarmKitを使用します。";
-"NSLocalNetworkUsageDescription" = "Puck は Puck との通話、デバッグサーバーのため、また AI エージェントがあなたのネットワーク上のサービスにアクセスできるようにローカルネットワークを使用します。"; /* Puck: the app has no VM; the sentence matches Info.plist */
+"NSSpeechRecognitionUsageDescription" = "Puck は、話した内容をメッセージ欄の文字に変換します。";
+"NSHomeKitUsageDescription" = "Puck は家のアクセサリとシーンを調べ、頼まれたときに操作します。";
+"NSAlarmKitUsageDescription" = "Puck は、頼まれたときにアラームとタイマーを設定します。";
+"NSLocalNetworkUsageDescription" = "Puck は Puck との通話のため、またあなたのネットワーク上のサーバーやモデルにアクセスするためにローカルネットワークを使用します。";
 
 /* Puck: the keys Info.plist declares but this file lacked, so the prompt is in the person's language */
-"NFCReaderUsageDescription" = "Puck は NFC を使用し、AI エージェントがあなたに代わって NFC タグを読み書きできるようにします。";
-"NSBluetoothAlwaysUsageDescription" = "Puck は Bluetooth を使用し、AI エージェントがあなたに代わって近くの BLE デバイスを検索・接続・通信できるようにします。";
-"NSBluetoothPeripheralUsageDescription" = "Puck は Bluetooth を使用し、AI エージェントがあなたに代わって近くの BLE デバイスを検索・接続・通信できるようにします。";
-"NSFaceIDUsageDescription" = "Puck は Face ID を使用して、保存済みのログイン情報の承認とロックされたチャットセッションの閲覧をあなただけが行えるようにします。";
+"NSFaceIDUsageDescription" = "Puck は Face ID を使い、保存済みのログイン、購入、完全な削除の承認と、ロックされたチャットを開くことを、あなただけができるようにします。";

@@ -8,12 +8,10 @@ import Foundation
 enum NanoMuseOwnScheme {
     /// What Info.plist registers; what the share extension opens.
     static let system = "nanomuse"
-    /// The MCP OAuth callback scheme Info.plist registers (the default redirect is a loopback URL).
-    static let systemMCP = "nanomuse-mcp"
     /// Upstream's in-app vocabulary; never registered with the system.
     static let internalScheme = "minis"
 
-    /// Both names are ours; `nanomuse-mcp` is a different callback and not a link of the app's.
+    /// Both names are ours.
     static func isOwn(_ scheme: String?) -> Bool {
         guard let s = scheme?.lowercased() else { return false }
         return s == internalScheme || s == system

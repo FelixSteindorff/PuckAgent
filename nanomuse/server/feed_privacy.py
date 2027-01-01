@@ -1,10 +1,14 @@
 """What keeps a Feed round (:mod:`nanomuse.server.discovery`) from carrying private things out.
 
-A round may ask the private services a person connected. From the moment it is let near one,
-nothing new leaves the house: no web search, no tool that fetches public content, no service on
-the internet beside the only one asked so far. Pages open only at addresses a public source gave
-before that. The Sentinel's own taint is not enough here: a search engine or a connected service
-is a place the owner chose, so it lets those through, and it can be switched off.
+A round may ask the private services a person connected. At the level *Independent* it may bring
+together what they say and what the web says, in any order (``OneWay(connects=True)``): what stays
+shut then is an address the model made itself and one only a private source gave.
+
+At the other levels, from the moment it is let near one, nothing new leaves the house: no web
+search, no tool that fetches public content, no service on the internet beside the only one asked so
+far. Pages open only at addresses a public source gave before that. The Sentinel's own taint is not
+enough here: a search engine or a connected service is a place the owner chose, so it lets those
+through, and it can be switched off.
 
 What cannot be seen from here is whether a server at home, or a program started on this machine,
 passes a request on to the internet itself (docs/app.md, "New finds in the Feed").
@@ -49,14 +53,21 @@ def offered(tools: list[BaseTool]) -> list[BaseTool]:
 
 
 class OneWay:
-    def __init__(self) -> None:
+    def __init__(self, connects: bool = False) -> None:
+        #: whether the round may go on outside after a private source
+        self.connects = connects
         #: the private servers a call was let through to
         self.asked: set[str] = set()
         self._home: dict[str, bool] = {}
 
     @property
-    def closed(self) -> bool:
+    def private(self) -> bool:
+        """Whether what is written from here on may hold what a private source said."""
         return bool(self.asked)
+
+    @property
+    def closed(self) -> bool:
+        return self.private and not self.connects
 
     async def refuses(self, tool: BaseTool) -> bool:
         """Whether the call could carry out what a private source said."""

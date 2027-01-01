@@ -10,6 +10,7 @@
 #ifndef NativeOffloadUtils_h
 #define NativeOffloadUtils_h
 
+#import <CoreLocation/CoreLocation.h> // nanoMuse:
 #import <Foundation/Foundation.h>
 
 // nanoMuse: the native CLI and the Swift tool gate share the on-device choice.
@@ -22,10 +23,10 @@ static inline BOOL nm_quiet_permissions(void) {
     return [mode isEqualToString:@"unattended"];
 }
 
-// nanoMuse: every command registers through NanoMuseDeviceCommands.m, which keeps its own list (so
-// the app can run one without the Linux system) and hands it on to the kernel as before.
-int nm_offload_add_handler(const char *_Nonnull name, int (*_Nonnull handler)(int, char *_Nullable *_Nonnull, int, int, int)); // nanoMuse:
-#define native_offload_add_handler nm_offload_add_handler // nanoMuse:
+// nanoMuse: every command registers with NanoMuseDeviceCommands.m; the Linux system that used to take
+// them is gone.
+typedef int (*native_handler_func)(int argc, char *_Nullable *_Nonnull argv, int stdin_fd, int stdout_fd, int stderr_fd); // nanoMuse:
+int native_offload_add_handler(const char *_Nonnull name, native_handler_func _Nonnull handler); // nanoMuse:
 
 // ── Error codes ──
 extern NSString *const NOFF_ERR_AUTHORIZATION_DENIED;
@@ -113,18 +114,10 @@ id _Nullable noff_dispatch_main_sync_timeout(NSTimeInterval timeoutSeconds,
                                               BOOL *_Nullable timedOut,
                                               id _Nullable (^_Nonnull block)(void));
 
-// ── Guest stub creation ──
-
-/// Create a stub executable in the guest filesystem so the shell can
-/// find the command via PATH. Call from *_offload_register() after
-/// registering the handler.  `guest_path` is e.g. "/usr/local/bin/apple-clipboard".
-/// Safe to call multiple times; existing files are left untouched.
-void noff_ensure_guest_stub(const char *guest_path);
-
 // ── Path resolution ──
 
-/// Convert a guest (Linux) absolute path to the corresponding host (iOS) path.
-/// e.g. "/var/minis/offloads" → "…/Documents/alpine-rootfs/data/var/minis/offloads"
+/// Convert a path as the commands name it to where it lies in the app (PuckPhonePaths.swift).
+/// e.g. "/var/minis/offloads" → "…/Library/MinisChat/root/var/minis/offloads"
 /// Returns nil if the path is empty.
 NSString *_Nullable noff_resolve_host_path(NSString *guestPath);
 
@@ -133,6 +126,13 @@ NSString *_Nullable noff_resolve_host_path(NSString *guestPath);
 /// Read all available data from stdin_fd (non-blocking, up to 1MB).
 /// Returns nil if stdin_fd < 0 or no data.
 NSString *_Nullable noff_read_stdin(int stdin_fd);
+
+// ── Location consent ──
+
+/// nanoMuse: may Puck use the location? Asks when nobody has answered yet and waits for the answer,
+/// as long as the calendar does. Not for the main thread. `notDetermined` when nobody answered, or
+/// when a run on its own may not ask.
+CLAuthorizationStatus nm_location_consent(void);
 
 // ── ObjC exception safety ──
 

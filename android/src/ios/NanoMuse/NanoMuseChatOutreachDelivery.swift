@@ -23,8 +23,7 @@ final class NanoMuseChatOutreach: ObservableObject {
     @Published private(set) var tapRevision = 0
 
     private var enabled: Bool {
-        (Self.chatEnabled() || !NanoMuseCalendarWatch.selected.isEmpty) &&
-        (UserDefaults.standard.object(forKey: "nanomuse.shell.enabled") as? Bool ?? true)
+        Self.chatEnabled() || !NanoMuseCalendarWatch.selected.isEmpty
     }
 
     func changeAccount(_ leaving: Bool) {
@@ -176,7 +175,6 @@ final class NanoMuseChatOutreach: ObservableObject {
             unreadMain = session
             showingMain(visibleMain)
             if unreadMain == session {
-                SessionBadgeStore.shared.pushFront(.unread, for: session)
                 // A separate 09:00 goal alert may already have been delivered for this goal.
                 if item.goalID == nil || !NanoMuseGoalDeadline.notificationsEnabled() {
                     let content = UNMutableNotificationContent()

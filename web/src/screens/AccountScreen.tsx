@@ -392,6 +392,19 @@ const EVENT_LABELS: Record<string, string> = {
   "profile.clear": "Agent's name and look cleared",
 };
 
+/** The events that come in many kinds, by how they begin. */
+const EVENT_FAMILIES: [string, string][] = [
+  ["docs.put", "Notes, goals and routines synced"],
+  ["docs.delete", "Synced notes deleted"],
+  ["providers.", "Sharing of providers or tool connections changed"],
+  ["profile.connectors", "Sharing of providers or tool connections changed"],
+  ["sync.deleted", "Synced chats deleted"],
+  ["sync.", "Chat sync changed"],
+];
+
+export const eventLabel = (kind: string) =>
+  EVENT_LABELS[kind] ?? EVENT_FAMILIES.find(([start]) => kind.startsWith(start))?.[1] ?? kind;
+
 function Timeline({ events }: { events: CloudEvent[] }) {
   const t = useT();
   const [all, setAll] = useState(false);
@@ -403,7 +416,7 @@ function Timeline({ events }: { events: CloudEvent[] }) {
           <li key={`${e.ts}-${i}`} className="flex gap-3 text-[12.5px]">
             <span className="w-[74px] shrink-0 text-muted">{relativeSeconds(e.ts)}</span>
             <span className="min-w-0 flex-1">
-              <span className="font-medium">{t(EVENT_LABELS[e.kind] ?? e.kind)}</span>
+              <span className="font-medium">{t(eventLabel(e.kind))}</span>
               {e.detail && <span className="ml-1.5 break-all text-muted">{e.detail}</span>}
             </span>
           </li>

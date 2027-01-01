@@ -49,36 +49,11 @@ struct LogManagementView: View {
     @State private var showDeleteAllConfirm = false
     @State private var showShareSheet = false
 
-    /// Selected top-level tab. Bound to a deep-link query string so
-    /// `minis://settings/logs?tab=config-audit` lands users straight on
-    /// the audit list. Stored as a String so the Picker can drive it.
-    @State var initialTab: String = "logs"
-    @State private var tab: String = "logs"
-
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Tab", selection: $tab) {
-                Text("Logs").tag("logs")
-                Text("Config Changes").tag("config-audit")
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-
-            if tab == "config-audit" {
-                ConfigAuditView()
-            } else {
-                logsBody
-            }
-        }
-        .navigationTitle("Logs")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            // "crashes" is no longer a tab — crash reports now live in a
-            // section of the Logs body. Fall back to "logs" for stale deep links.
-            tab = (initialTab == "crashes") ? "logs" : initialTab
-            vm.load()
-        }
+        logsBody
+            .navigationTitle("Logs")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { vm.load() }
     }
 
     @ViewBuilder
@@ -143,21 +118,6 @@ struct LogManagementView: View {
                 }
             }
 
-            if #available(iOS 17.0, *) {
-                Section {
-                    NavigationLink {
-                        SyncLogView()
-                    } label: {
-                        HStack {
-                            Label("iCloud Sync Logs", systemImage: "icloud.fill")
-                            Spacer()
-                            Text("\(SyncLogStore.shared.entries.count)")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-
             if !vm.logFiles.isEmpty {
                 Section {
                     Button(role: .destructive) {
@@ -176,7 +136,7 @@ struct LogManagementView: View {
             }
         }
         .toolbar {
-            if !vm.logFiles.isEmpty && tab == "logs" {
+            if !vm.logFiles.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showShareSheet = true

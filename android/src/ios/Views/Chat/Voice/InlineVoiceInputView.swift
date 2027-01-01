@@ -564,15 +564,13 @@ struct InlineVoiceInputView: View {
         }
         .sheet(isPresented: $showModelSelector) {
             NavigationStack {
-                UnifiedModelPicker(config: .voiceInput())
+                PuckVoicePicker(direction: .input)
             }
         }
     }
 
     private func refreshActiveLabels() {
-        // The chip shows "Group · Model" — the group name is rendered separately,
-        // so the model label omits the instance suffix to stay short.
-        activeModelLabel = VoiceProviderResolver.inputModelLabel(includeInstance: false)
+        activeModelLabel = VoiceProviderResolver.inputModelLabel()
         activeGroupName = VoiceProviderResolver.inputGroupName()
     }
 

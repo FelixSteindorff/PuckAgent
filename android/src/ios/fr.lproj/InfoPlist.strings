@@ -1,26 +1,20 @@
 /* Info.plist permission strings — Français */
 
-"NSLocationWhenInUseUsageDescription" = "Puck utilise votre position pour enregistrer le lieu de démarrage des sessions de l'agent dans votre historique.";
-"NSLocationAlwaysAndWhenInUseUsageDescription" = "Puck utilise la localisation en arrière-plan pour maintenir les tâches de l'agent en cours d'exécution. Les données de localisation servent uniquement à enregistrer l'historique des connexions.";
-"NSCalendarsUsageDescription" = "Puck accède au calendrier pour que l'agent AI puisse consulter votre emploi du temps, vérifier vos disponibilités et créer des événements en votre nom.";
-"NSCalendarsFullAccessUsageDescription" = "Puck accède au calendrier pour que l'agent AI puisse consulter votre emploi du temps, vérifier vos disponibilités et créer des événements en votre nom.";
-"NSRemindersUsageDescription" = "Puck accède aux rappels pour que l'agent AI puisse consulter et créer des rappels en votre nom.";
-"NSRemindersFullAccessUsageDescription" = "Puck accède aux rappels pour que l'agent AI puisse consulter et créer des rappels en votre nom.";
-"NSCameraUsageDescription" = "Puck a besoin de l'accès à l'appareil photo pour prendre des photos destinées aux conversations AI.";
-"NSPhotoLibraryUsageDescription" = "Puck a besoin de l'accès à la photothèque pour joindre des images aux conversations AI.";
-"NSPhotoLibraryAddUsageDescription" = "Puck a besoin de l'autorisation d'enregistrer des vidéos et images dans votre photothèque.";
-"NSHealthShareUsageDescription" = "Puck accède à HealthKit pour que l'agent AI puisse lire vos données de santé telles que les pas, la fréquence cardiaque, le sommeil et les entraînements.";
-"NSHealthUpdateUsageDescription" = "Puck accède en écriture à HealthKit pour que l'agent AI puisse enregistrer des données de santé telles que les pas, le poids et l'hydratation.";
-"NSContactsUsageDescription" = "Puck accède aux contacts pour que l'agent AI puisse rechercher, consulter et gérer vos contacts en votre nom.";
-"NSAppleMusicUsageDescription" = "Puck accède à la bibliothèque multimédia pour que l'agent AI puisse rechercher votre musique et contrôler la lecture.";
+"NSLocationWhenInUseUsageDescription" = "Puck consulte votre position quand une réponse en a besoin, par exemple pour la météo, des lieux à proximité ou un rappel lié à un lieu. Elle est envoyée à votre serveur et au modèle qu’il utilise.";
+"NSCalendarsUsageDescription" = "Puck consulte vos rendez-vous, trouve du temps libre et ajoute ou modifie des événements quand vous le demandez. Votre serveur reçoit ce qu’il demande.";
+"NSCalendarsFullAccessUsageDescription" = "Puck consulte vos rendez-vous, trouve du temps libre et ajoute ou modifie des événements quand vous le demandez. Votre serveur reçoit ce qu’il demande.";
+"NSRemindersUsageDescription" = "Puck consulte vos rappels et en ajoute, modifie ou termine quand vous le demandez. Votre serveur reçoit ce qu’il demande.";
+"NSRemindersFullAccessUsageDescription" = "Puck consulte vos rappels et en ajoute, modifie ou termine quand vous le demandez. Votre serveur reçoit ce qu’il demande.";
+"NSCameraUsageDescription" = "Puck utilise l’appareil photo pour les photos que vous prenez et envoyez dans la discussion.";
+"NSPhotoLibraryUsageDescription" = "Puck joint les images que vous choisissez, et cherche et ouvre des photos quand vous le demandez. Celles qu’il ouvre sont envoyées à votre serveur et au modèle qu’il utilise.";
+"NSPhotoLibraryAddUsageDescription" = "Puck enregistre des images et des vidéos dans votre photothèque quand vous le demandez.";
+"NSHealthShareUsageDescription" = "Puck lit des données de santé telles que les pas, la fréquence cardiaque, le sommeil et les entraînements quand vous le demandez. Ce qu’il lit est envoyé à votre serveur et au modèle qu’il utilise.";
+"NSHealthUpdateUsageDescription" = "Puck enregistre des données de santé telles que le poids, l’eau ou un entraînement quand vous le demandez.";
 "NSMicrophoneUsageDescription" = "Puck utilise le microphone pour enregistrer les messages vocaux pendant que vous parlez, pour les appels avec Puck et pour la saisie vocale dans le chat.";
-"NSSpeechRecognitionUsageDescription" = "Puck utilise la reconnaissance vocale pour convertir votre voix en messages texte.";
-"NSHomeKitUsageDescription" = "Puck accède à HomeKit pour que l'agent AI puisse interroger et contrôler vos accessoires domotiques.";
-"NSAlarmKitUsageDescription" = "Puck utilise AlarmKit pour que l'agent AI puisse régler des alarmes et des minuteries en votre nom.";
-"NSLocalNetworkUsageDescription" = "Puck utilise le réseau local pour les appels avec Puck, pour le serveur de débogage et pour que l'agent IA puisse joindre les services de votre propre réseau."; /* Puck: the app has no VM; the sentence matches Info.plist */
+"NSSpeechRecognitionUsageDescription" = "Puck transforme ce que vous dites en texte pour le champ de message.";
+"NSHomeKitUsageDescription" = "Puck consulte les accessoires et les scènes de votre domicile et les commande quand vous le demandez.";
+"NSAlarmKitUsageDescription" = "Puck règle des alarmes et des minuteurs quand vous le demandez.";
+"NSLocalNetworkUsageDescription" = "Puck utilise le réseau local pour les appels avec Puck et pour joindre un serveur ou un modèle de votre propre réseau.";
 
 /* Puck: the keys Info.plist declares but this file lacked, so the prompt is in the person's language */
-"NFCReaderUsageDescription" = "Puck utilise le NFC pour que l'agent IA puisse lire et écrire des tags NFC en votre nom.";
-"NSBluetoothAlwaysUsageDescription" = "Puck utilise le Bluetooth pour que l'agent IA puisse rechercher, connecter et communiquer avec des appareils BLE à proximité en votre nom.";
-"NSBluetoothPeripheralUsageDescription" = "Puck utilise le Bluetooth pour que l'agent IA puisse rechercher, connecter et communiquer avec des appareils BLE à proximité en votre nom.";
-"NSFaceIDUsageDescription" = "Puck utilise Face ID pour que toi seul puisses approuver les connexions enregistrées et voir les discussions verrouillées.";
+"NSFaceIDUsageDescription" = "Puck utilise Face ID pour que vous seul puissiez approuver les connexions enregistrées, les achats et les suppressions définitives, et ouvrir les discussions verrouillées.";

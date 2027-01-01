@@ -59,15 +59,14 @@ final class NanoMuseVoicePrompt: ObservableObject {
         pending = request
     }
 
-    /// The chat `key` takes the request meant for it, once; `unaddressed` says whether a
-    /// request that names no chat is for this one.
-    func take(for key: String, unaddressed: Bool) -> Bool {
+    /// The chat `key` takes the request meant for it, once.
+    func take(for key: String) -> Bool {
         guard let request = pending else { return false }
         if let at = requestedAt, Date().timeIntervalSince(at) > Self.staleAfter {
             pending = nil
             return false
         }
-        guard request.session == key || (request.session == nil && unaddressed) else { return false }
+        guard request.session == key else { return false }
         pending = nil
         return true
     }

@@ -12,7 +12,7 @@ The Python runtime keeps each `device_screen` screenshot in a separate file, inc
 ## One Muse per device, one shape
 
 Every device runs its own Muse (the phone its OpenMinis-based agent, the
-computer Puck Desktop with the Python runtime for the hands) and every one of them shows the same app. The
+computer the Python runtime) and every one of them shows the same app. The
 Android app is the reference; the others follow its shape, not its pixels:
 
 | On every device | Android today | Computer (this stage) |
@@ -26,13 +26,16 @@ Android app is the reference; the others follow its shape, not its pixels:
 | Devices: the account's other devices, online dots, *Remote control*, rename, forget, *ask this device* | `DevicesSection`, `ComputersScreen` | Devices page |
 | The stage while the hands work: a ring where the next tap lands, a capsule with the step and **Stop** | `HandsStage`, capsule | a live *Hands* card in the chat; the window adds an overlay |
 | First run: what it is, sign in to your server with an e-mail address, or your own key, the Hands permissions, meet | `FirstRunSetup` | the same four pages |
-| [Use your own clip](avatar.md#your-own-clip): up to 15 seconds and 30 MB, saved locally without conversion. H.264 in MP4 or MOV works across devices; Android and iPhone also accept animated GIFs | `OwnClip.kt` also recognizes animated GIFs, WebM files and HEVC, MPEG-4 Visual and VP9 video. Check playback in the preview | `own-clip.ts` and the preview: an HEVC clip the computer cannot decode is refused there |
+| [Use your own clip](avatar.md#your-own-clip): up to 15 seconds and 30 MB, saved locally without conversion. H.264 in MP4 or MOV works across devices; Android and iPhone also accept animated GIFs | `OwnClip.kt` also recognizes animated GIFs, WebM files and HEVC, MPEG-4 Visual and VP9 video. Check playback in the preview | the preview: an HEVC clip the computer cannot decode is refused there |
 
 Each device can also set a separate local clip for idle, working, waiting, happy and error in the avatar studio. These are optional: a mood without a clip uses the existing single clip when present, otherwise its built-in or studio animation. Each chosen clip keeps the same format, duration and size limits. Removing a mood override leaves the others unchanged. Neither the clips nor their preview images sync through Puck Server.
 
 ## Two roles
 
-Each device plays both, at the same time.
+Each device plays both, at the same time. The iPhone is the exception: your server thinks for it, and
+it offers the others only to open a link and to show a note, and the server its own data such as
+photos or the calendar. It has no shell, files, screen or tasks for them
+([hub.md](hub.md)).
 
 **An agent of its own.** It climbs the same ladder everywhere ([gui.md](gui.md)):
 a skill, a CLI or an MCP server first; a page fetched with your login; the
@@ -159,35 +162,9 @@ devices*, on by default; off tells the relay to delete the account's store, and
 every other device's switch follows. *Delete synced conversations* empties the
 store and keeps the switch. The phone and the web app map each local chat to a
 conversation id and apply the other devices' changes straight into their chat
-lists. **Puck Desktop (the dsh plugin)** keeps another device's turns in
-its own store (`$DSH_HOME/nanomuse/sync-remote.json`, by session; a dsh session
-log is append-only and owned by its agent loop, and a row written into it
-outside a turn is neither shown nor safe), shows them in the browser as the
-other device's bubbles (`client/RemoteBubbles.ts`), placed by time among the
-turns typed here, and hands the model what arrived as one note before its next
-step (`agent.inject`; the note is context, never a row, never pushed back). A side
-conversation pulled from the relay gets its dsh session at once (listed in
-*Side chats* though no turn ran here yet); the main chat is the session the
-account's main conversation lives in, and the first conversation starts in it
-when the account already has one. Its saved conversation mapping remains enough
-to accept a final reply if the cached conversation row has been cleared, before
-the pull cursor moves past that reply. The harness has no delete and a log forgets
-nothing: a message deleted elsewhere is hidden here, a chat deleted elsewhere
-is archived here. The plugin saves *Also sync side chats* on this computer.
-When it is off, the plugin requests `scope=main`, skips local side chats on
-upload and ignores incoming side chats. It fetches recent messages on the
-first pull and when you turn the switch back on. The other device's
-*kwai is working…* line is drawn under its last bubble from the hub's `working` frame (with the step's words or *waiting for
-you* when the frame carries `state` and `detail`, relay 0.31) and cleared by
-its reply, by `working: false` or after ten minutes; the remote rows are never in the
-session log, so the harness cannot take one for an unfinished turn. The host
-reads a session's log once per change (title, lines and prompt positions are
-kept until the session's next event) and turns a burst of `sync` frames into
-one pull a second, so a big account costs the chat nothing while idle.
-Code: the runtime's [`nanomuse/sync/`](../nanomuse/sync/)
+lists. Code: the runtime's [`nanomuse/sync/`](../nanomuse/sync/)
 (`ConversationSync`, `/api/sync/*` in [app.md](app.md#api)), the web app's
-`SyncControls` and the message captions in `web/src/`, the plugin's
-`src/sync.ts`, `client/RemoteBubbles.ts` and `tests/sync.test.mjs`, the relay's
+`SyncControls` and the message captions in `web/src/`, the relay's
 [`cloud/nanomuse_cloud/sync.py`](../cloud/nanomuse_cloud/sync.py).
 
 **Work on another device.** The default is always the device you are typing
@@ -200,7 +177,7 @@ of the turn tells this device's agent to hand it to that device with `delegate`
 page's *Ask this device* does the same. On the iPhone, which has no delegate
 tool, the mention goes to the hub directly (`task` to that device, its answer
 shown as a turn in the chat) and only devices that are online are matched.
-Which devices can be a target: **computers** (Puck Desktop, a runtime)
+Which devices can be a target: **computers** with a runtime
 whenever they are online, since their hub socket stays up; **phones** (Android
 and the iPhone) only while the Puck app is open, because the socket lives
 in the app and neither keeps it in the background. A device that is not online
@@ -252,12 +229,12 @@ refuses keeps it aside for the account's return. The table of every piece of
 state is [sync.md](sync.md). On the desktop and the web console
 the 0.1.39 rule above still holds, and the memory files are per device.
 Code: the runtime's `nanomuse/sync/engine.py` and the session list in
-`nanomuse/server/api.py`, the desktop's `harness/dsh-nanomuse/src/{sync,cloud}.ts`,
+`nanomuse/server/api.py`,
 Android's `io.github.nanomuse.sync.*`, the iPhone's `NanoMuse/NanoMuseSync.swift`.
 
-## The computer: Puck Desktop
+## The computer: the runtime
 
-The desktop is the Python runtime (`nanomuse serve`) with three front doors on
+On a computer Puck is the Python runtime (`nanomuse serve`) with three front doors on
 the same local service: the terminal (`nanomuse chat`), the browser (the web
 app it serves, also reachable from the phone on the same network) and a
 window. That is the shape OpenCode v2 and Codex take (a local service, a CLI
@@ -266,7 +243,7 @@ adds the hub, the Cloud account and the hands to it.
 
 ```
    nanomuse serve  ─ FastAPI + WebSocket, 127.0.0.1:8787 ─┬─ web/ (React) in a browser or on the phone
-      │ MuseAgent · Sentinel · tools                        ├─ nanomuse mcp → Puck Desktop (harness/, on DeepSeek Harness)
+      │ MuseAgent · Sentinel · tools                        ├─ nanomuse mcp → a host of your own that speaks MCP
       │ nanomuse/hub  ── wss://…/v1/hub ── the other devices └─ nanomuse chat (terminal)
       │ nanomuse/computer ── mss + pyautogui: the screen as a hand
       └ nanomuse/cloud ── the Puck Server account (e-mail code → key → models + hub)
@@ -285,19 +262,8 @@ adds the hub, the Cloud account and the hands to it.
   the approval card's tiers and *remember* pills, the Hands card with Stop,
   Settings → Hands, the Cloud sign-in in the first run and under Connections,
   the dragon as the default face. Built into `nanomuse/server/static/`.
-- **Window**: from 0.1.30 the window is [Puck Desktop](desktop.md) on
-  DeepSeek Harness (`harness/`): the harness's Host and web app in an Electron
-  shell of ours, Puck's account, face, Hands and Reach as plugins, and this
-  runtime bundled for the hands (`nanomuse mcp` over stdio). The Electron shell
-  around this runtime and the web app (`desktop/app`, 0.1.19–0.1.29; the
-  tray, the transparent stage window that drew the ring where the hands were
-  about to click, the global Stop and quick-chat shortcuts, *Start with the
-  computer*) is retired; those come back on the harness's seams
-  ([harness.md](harness.md), phase 7). The web app still lays itself out the
-  Muse way on a wide window for anyone who opens `nanomuse serve` in a browser.
-- **The standard-library binary** (`desktop/nanomuse_desktop`) was the
-  zero-install fallback for a machine without Python and the origin of
-  `nanomuse/hub`; dropped in 0.1.39, since Puck Desktop carries the runtime.
+- **Window**: the [desktop app](desktop.md) shows the web app of your server. It brings no runtime: on its
+  computer it has a helper for files, commands and opening things, and no hands yet.
 
 ### Hands on this computer
 
@@ -318,10 +284,8 @@ report, the same Stop. What differs is the dialect and the device:
   `GetForegroundWindow`) so the card and the log say *in Firefox*, not *on the
   screen*.
 - **Permissions.** macOS asks for Screen Recording and Accessibility once;
-  Settings → Hands says so and opens the panes. Under the desktop app both
-  belong to its helper *nanoMuse Computer Use*
-  ([desktop.md](desktop.md#macos-permissions)); a runtime run on its own is
-  attributed to whatever started it (the terminal, say). Linux
+  Settings → Hands says so and opens the panes. They are attributed to
+  whatever started the runtime (the terminal, say). Linux
   needs X11 (Wayland has no portable way to move the pointer yet; the page
   says so). Windows needs nothing.
 - **Asking.** Cautious and Balanced ask before the screen is used, once in a task; Independent
@@ -337,10 +301,8 @@ On a Mac the hands can work in **one application's window** instead of the
 whole screen (`[hands] mode`, and *Where* on the Hands card: *Auto* / *One
 window* / *Whole screen*; `nanomuse/computer/mac_window.py`):
 
-- the picture the model sees is that window only, taken by the desktop app's
-  helper *nanoMuse Computer Use* with ScreenCaptureKit on macOS 14 and later
-  (`POST /window` of the operator, [gui.md](gui.md#hands-on-the-computer-the-picture-is-the-unit)),
-  or by the runtime's own `CGWindowListCreateImage` when there is no helper,
+- the picture the model sees is that window only, taken by the runtime's own `CGWindowListCreateImage`, or by an operator when one is there
+  (`POST /window`, [gui.md](gui.md#hands-on-the-computer-the-picture-is-the-unit)),
   and scaled for the model; coordinates are pixels of that picture and are mapped
   back to the window's place on the screen;
 - clicks, drags, scrolls and keys are delivered to the application's process
@@ -445,8 +407,7 @@ the hands elsewhere; the hub is already enough for them.
 | GUI in the Android shape | reference | web app (sidebar on wide screens) + window (0.1.19) | the web app | console | since 0.1.34 |
 | Stage while the hands work | `HandsStage` | Hands card; the stage overlay in the window | — | — | — |
 
-Released with nanoMuse 0.1.19: the APK, the desktop installers (`Puck-Desktop-…`,
-[`.github/workflows/desktop-app.yml`](../.github/workflows/desktop-app.yml)),
+Released with nanoMuse 0.1.19: the APK, the desktop installers (`Puck-Desktop-…`),
 the terminal binary (dropped in 0.1.39), and Puck's demo in the browser.
 
 ## Debugging it all on one machine
@@ -479,8 +440,7 @@ env -u OPENAI_API_KEY -u DASHSCOPE_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_BASE_U
 
 # 3. sign both in with the same e-mail in the first run (the code is in relay.log:
 #    grep -i code /tmp/nm-dev/cloud/relay.log), pick "Use the Cloud model" on each.
-# 4. (0.1.19–0.1.29) the Electron window over Desk A came from desktop/app; now open
-#    http://127.0.0.1:8799/ in a browser, or sign Puck Desktop in as a third device.
+# 4. open http://127.0.0.1:8799/ in a browser
 ```
 
 Then on Desk A: *Devices* shows Laptop B online; *Ask* (or the chip under the

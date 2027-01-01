@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Webhook,
+  CornerUpLeft,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
@@ -26,6 +27,9 @@ import { MuseRoundButton } from "../components/MuseHeader";
 import { Sheet } from "../components/Sheet";
 import { TabHeader } from "../components/TabHeader";
 import { intlLocale, localLabel, t, useLocale, useT } from "../i18n";
+import { announce } from "../announce";
+import { toMessageField } from "../components/Reply";
+import { setReply, toPost } from "../replying";
 import { useStore } from "../store";
 import type { CalendarData, CalendarEvent, FeedFollowup, WaitingFollowup, FeedItem, FeedPost, FeedPostsData } from "../types";
 import { Toggle } from "../components/Form";
@@ -72,7 +76,7 @@ export function FeedScreen() {
 }
 
 function AccountFeed() {
-  const { state, send, draft, openGoal, openThread, openFile, markFeedSeen, setTab, changeRooms, toast } = useStore();
+  const { state, dispatch, draft, openGoal, openThread, openFile, markFeedSeen, setTab, changeRooms, toast } = useStore();
   const feedVersion = `${state.feedVersion}:${state.remindersVersion}`;
   const mainMessages = state.events?.main;
   const mainUserId = useMemo(() => mainMessages?.slice().reverse().find((e) => e.type === "user")?.id ?? "", [mainMessages]);
@@ -148,21 +152,34 @@ function AccountFeed() {
       setWriting(false);
     }
   };
-  /** "Discuss" on a post: the follow-up it suggested, or the post itself, into the main chat. */
   const handlePreparation = async (post: FeedPost) => {
     try {
       await api.handlePreparation(post.id);
       setPosts((old) => old && { ...old, posts: old.posts.filter((p) => p.id !== post.id) });
     } catch (e) { toast((e as Error).message); }
   };
-  const discuss = (p: FeedPost) => {
-    if (p.form) {
-      openThread("main");
-      draft(p.form === "draft" ? p.body : [p.prompt || p.title, p.body].join("\n\n"));
-      return;
-    }
-    send("main", p.prompt || `${t("About this post from my feed:")}\n\n**${p.title}**\n\n${p.body.slice(0, 1200)}`).catch((e: Error) => toast(e.message || t("Could not send")));
+  /** Into the main chat, where the next message answers the post. What was begun there stays. */
+  const reply = (p: Pick<FeedPost, "id" | "title" | "body">) => {
+    setReply("main", toPost(p));
+    if (state.activeThread !== "main") announce(t("You are in the main chat."));
     openThread("main");
+    toMessageField();
+  };
+  /** The same in a new side chat, named after the post. */
+  const discuss = async (p: Pick<FeedPost, "id" | "title" | "body">) => {
+    try {
+      const created = await api.createThread(p.title.slice(0, 60));
+      dispatch({ type: "ws", msg: { kind: "thread", thread: created } });
+      setReply(created.id, toPost(p));
+      announce(t("You are in a new side chat."));
+      openThread(created.id);
+      toMessageField();
+    } catch (e) { toast((e as Error).message); }
+  };
+  /** A preparation goes into the message field, to be changed before it is sent. */
+  const prepare = (p: FeedPost) => {
+    openThread("main");
+    draft(p.form === "draft" ? p.body : [p.prompt || p.title, p.body].join("\n\n"));
   };
   const postDays = useMemo(() => groupPostsByDay(posts?.posts ?? []), [posts]);
   const followups = state.profile?.proactive === false || posts?.followups_enabled === false ? [] : (upcoming?.followups ?? [])
@@ -310,7 +327,7 @@ function AccountFeed() {
               </FeedCard>
             )}
             {list.map((p) => (
-              <PostCard key={p.id} post={p} onDiscuss={() => discuss(p)} onInfo={() => setInfoPost(p)} onHandled={() => void handlePreparation(p)}
+              <PostCard key={p.id} post={p} onReply={() => reply(p)} onDiscuss={() => void discuss(p)} onPrepare={() => prepare(p)} onInfo={() => setInfoPost(p)} onHandled={() => void handlePreparation(p)}
                 saved={savedAs(p) !== undefined} onSave={() => void save(p)} onLike={() => void like(p)} />
             ))}
           </section>
@@ -375,7 +392,8 @@ function AccountFeed() {
               <h3 className="text-[16px] font-semibold leading-[22px]">{p.title}</h3>
               <div className="md mt-1 text-[15px] leading-[22px]"><Markdown text={p.body} pictures={p.pictures ?? original?.pictures} /></div>
               <div className="mt-2 flex flex-wrap items-center gap-2 text-[13.5px] font-medium">
-                <button type="button" onClick={() => { setSavedOpen(false); discuss({ ...p, prompt: "" }); }} className="rounded-full bg-surface px-3.5 py-1.5">{t("Discuss")}</button>
+                <button type="button" onClick={() => { setSavedOpen(false); reply({ ...p, id: original?.id ?? p.id }); }} aria-label={t("Reply: {title}", { title: p.title })} className="rounded-full bg-surface px-3.5 py-1.5">{t("Reply")}</button>
+                <button type="button" onClick={() => { setSavedOpen(false); void discuss({ ...p, id: original?.id ?? p.id }); }} className="rounded-full bg-surface px-3.5 py-1.5">{t("Discuss in a new side chat")}</button>
                 {original && <LikeButton title={p.title} liked={!!original.liked} onLike={() => void like(original)} />}
                 <button type="button" aria-label={t("Remove: {name}", { name: p.title })} className="rounded-full px-3.5 py-1.5 text-muted"
                   onClick={() => void save(p).then((ok) => { if (ok) setFocusNext({ list: "saved", at }); })}>{t("Remove")}</button>
@@ -524,8 +542,8 @@ function LikeButton({ title, liked, onLike }: { title: string; liked: boolean; o
 }
 
 /** Muse's post: an emoji tile, the title, the body, a footer of discuss · like · save · info. */
-function PostCard({ post, saved, onSave, onLike, onDiscuss, onInfo, onHandled }: {
-  post: FeedPost; saved: boolean; onSave: () => void; onLike: () => void; onDiscuss: () => void; onInfo: () => void; onHandled: () => void;
+function PostCard({ post, saved, onSave, onLike, onReply, onDiscuss, onPrepare, onInfo, onHandled }: {
+  post: FeedPost; saved: boolean; onSave: () => void; onLike: () => void; onReply: () => void; onDiscuss: () => void; onPrepare: () => void; onInfo: () => void; onHandled: () => void;
 }) {
   const t = useT();
   return (
@@ -554,9 +572,17 @@ function PostCard({ post, saved, onSave, onLike, onDiscuss, onInfo, onHandled }:
             )}
           </div>
         </div>
-        <div className="mt-1.5 flex items-center">
+        <div className="mt-1.5 flex flex-wrap items-center">
+          {post.form && (
+            <button type="button" onClick={onPrepare} className="rounded-full px-2 py-2 text-[14px] hover:bg-surface-2">
+              {post.form === "draft" ? t("Edit draft") : t("Prepare a follow-up")}
+            </button>
+          )}
+          <button type="button" onClick={onReply} aria-label={t("Reply: {title}", { title: post.title })} className="flex items-center gap-1.5 rounded-full px-2 py-2 text-[14px] hover:bg-surface-2">
+            <CornerUpLeft size={20} strokeWidth={1.8} aria-hidden /> {t("Reply")}
+          </button>
           <button type="button" onClick={onDiscuss} className="flex items-center gap-1.5 rounded-full px-2 py-2 text-[14px] hover:bg-surface-2">
-            <MessageCircle size={22} strokeWidth={1.8} /> {post.form === "draft" ? t("Edit draft") : post.form ? t("Prepare a follow-up") : t("Discuss")}
+            <MessageCircle size={20} strokeWidth={1.8} aria-hidden /> {t("Discuss in a new side chat")}
           </button>
           {post.form && <button type="button" onClick={onHandled} className="rounded-full px-2 py-2 text-sm text-muted hover:bg-surface-2">{t("Already handled")}</button>}
           <span className="ml-auto" />
@@ -699,6 +725,8 @@ function FeedSettingsSheet({
             <Toggle label={t("Look for new finds by itself")}
               hint={`${t("On the web and in the sources you connected, about what interests you.")} ${feedPace(state.profile?.proactivity ?? "default")}`}
               checked={data.discover} onChange={(v) => void routine({ discover: v })} />}
+          {data?.discover !== undefined &&
+            <p className="text-[12.5px] leading-snug text-muted">{t("At the level Independent, Puck may go on searching the web after it has asked your private sources, and bring both together. At Balanced and Cautious it searches no more after that.")}</p>}
           <Toggle
             label={t("A post about my day")}
             hint={state.profile?.proactivity === "off" ? t("Not while proactivity is off.")

@@ -10,8 +10,7 @@ steered back, and the phase stays. It does not stay for ever: a name that is kno
 not asked for (:func:`settle`), and after :data:`MAX_STRAYS` such replies, or a day, it is over.
 
 Phases: ``none → ask_user_name → ask_agent_name → named → done``. The same words, name
-pools and prompt as ``harness/dsh-nanomuse/src/firstrun.ts`` and
-``onboarding/FirstConversation.kt``; the pure machine is here, :class:`MuseService`
+pools and prompt as ``onboarding/FirstConversation.kt``; the pure machine is here, :class:`MuseService`
 applies it (the addendum for the bound thread only, ``after_turn`` when its reply ends).
 """
 

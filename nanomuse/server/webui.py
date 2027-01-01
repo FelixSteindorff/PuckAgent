@@ -119,6 +119,7 @@ class WebUI:
         #: the questions behind those cards, whole: what a yes given elsewhere is checked against
         self.asked: dict[str, ApprovalRequest] = {}
         self.pending_questions: dict[str, asyncio.Future[str]] = {}  # thread -> future
+        self.question_events: dict[str, str] = {}  # thread -> id of that question's card
         self.status: dict[str, dict[str, Any]] = {}
         # streaming state per thread
         self._stream_ids: dict[str, str] = {}
@@ -816,6 +817,7 @@ class WebUI:
         fut: asyncio.Future[str] = loop.create_future()
         self.pending_questions[thread] = fut
         ev = self.emit({"type": "question", "text": question, "status": "pending"})
+        self.question_events[thread] = ev["id"]
         self.set_status("waiting", "Waiting for your answer", thread)
         try:
             answer = await asyncio.wait_for(fut, timeout=self.approval_timeout)
@@ -823,6 +825,7 @@ class WebUI:
             answer = ""
         finally:
             self.pending_questions.pop(thread, None)
+            self.question_events.pop(thread, None)
         if answer:
             self.patch(thread, ev["id"], status="answered", answer=answer)
         else:
@@ -836,6 +839,17 @@ class WebUI:
             return False
         fut.set_result(text)
         return True
+
+    def open_question(self, thread: str) -> dict[str, Any] | None:
+        """The card of the question that waits in ``thread``."""
+        if not self.has_pending_question(thread):
+            return None
+        return self.get_timeline(thread).get(self.question_events.get(thread, ""))
+
+    def leave_question(self, thread: str) -> None:
+        """The person wrote about something else: the run goes on without an answer and reads
+        that instead of waiting."""
+        self.answer_question(thread, "")
 
     def has_pending_question(self, thread: str) -> bool:
         fut = self.pending_questions.get(thread)

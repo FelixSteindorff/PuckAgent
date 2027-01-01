@@ -300,52 +300,6 @@ final class EnvVarStore: ObservableObject {
         logger.info("Added env var: \(trimmedKey)")
     }
 
-    /// Update an entry. Pass `note: nil` to leave the existing note untouched
-    /// (used by the deep-link overwrite path which only updates the value).
-    func update(id: String, key: String, value: String, note: String? = nil) {
-        guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
-
-        let oldKey = entries[idx].key
-        let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard !trimmedKey.isEmpty, Self.isValidKey(trimmedKey) else { return }
-
-        // If key changed, delete old keychain entry and check for duplicates
-        if oldKey != trimmedKey {
-            guard !entries.contains(where: { $0.key == trimmedKey && $0.id != id }) else {
-                logger.warning("Cannot rename to duplicate key: \(trimmedKey)")
-                return
-            }
-            Self.deleteValue(forKey: oldKey)
-        }
-
-        let cleanValue = Self.sanitizeValue(value)
-        // Commit the new value FIRST; only mutate the entry (and persist the
-        // key rename) once the Keychain write succeeds, so a failed write
-        // never leaves the list pointing at a blanked value. On key rename the
-        // old value was already migrated/removed above; if the new write
-        // fails, re-log so the caller can retry.
-        guard Self.saveValue(cleanValue, forKey: trimmedKey) else {
-            logger.error("Update env var aborted — Keychain write failed for \(trimmedKey)")
-            return
-        }
-        entries[idx].key = trimmedKey
-        if let note { entries[idx].note = note }
-        saveEntries()
-        markEntryDirty(entryId: entries[idx].id, operation: "upsert")
-        logger.info("Updated env var: \(trimmedKey)")
-    }
-
-    /// Update only the human-readable note without touching the
-    /// Keychain-stored value. Used by minis-config so the agent can
-    /// annotate variables without ever seeing or overwriting the
-    /// secret.
-    func updateNote(id: String, note: String) {
-        guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
-        entries[idx].note = note
-        saveEntries()
-        markEntryDirty(entryId: id, operation: "upsert")
-    }
-
     func delete(id: String) {
         guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
         let key = entries[idx].key
@@ -357,10 +311,6 @@ final class EnvVarStore: ObservableObject {
         // entry UUID, not the key — same as upsert path.
         markEntryDirty(entryId: id, operation: "delete")
         logger.info("Deleted env var: \(key)")
-    }
-
-    func value(forKey key: String) -> String? {
-        Self.loadValue(forKey: key)
     }
 
     func entry(id: String) -> EnvVarEntry? {
@@ -440,21 +390,4 @@ final class EnvVarStore: ObservableObject {
         logger.info("[EnvVarStore] applyRemoteDeletion id=\(id.prefix(8)) key=\(key)")
     }
 
-    /// Returns all env vars as a dictionary for injection into shell execution.
-    nonisolated func allAsDict() -> [String: String] {
-        var dict: [String: String] = [:]
-        // Read entries from the JSON file directly (avoid MainActor requirement)
-        let libraryURL = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first!
-        let fileURL = libraryURL.appendingPathComponent("MinisChat/env-vars.json")
-        guard let data = try? Data(contentsOf: fileURL),
-              let entries = try? JSONDecoder().decode([EnvVarEntry].self, from: data) else {
-            return dict
-        }
-        for entry in entries {
-            if let val = Self.loadValue(forKey: entry.key) {
-                dict[entry.key] = val
-            }
-        }
-        return dict
-    }
 }

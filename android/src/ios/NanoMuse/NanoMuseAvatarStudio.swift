@@ -22,7 +22,7 @@ enum NanoMuseAvatarStyle: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .muse: return AppLocalized("3D toy (Muse)")
+        case .muse: return AppLocalized("3D toy")
         case .flat: return AppLocalized("Flat")
         case .clay: return AppLocalized("3D clay")
         case .watercolor: return AppLocalized("Watercolour")

@@ -1,7 +1,5 @@
 /**
- * The words of the page *Models*, all four languages in one place. This file and `page.ts` are the
- * same in the web app (`web/src/models-page/`) and in the Linux plugin
- * (`harness/dsh-nanomuse/src/client/models-page/`); a test there compares them.
+ * The words of the page *Models*, all four languages in one place.
  */
 export type Lang = 'en' | 'de' | 'zh' | 'ja'
 

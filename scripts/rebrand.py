@@ -376,13 +376,12 @@ def ios_ids() -> None:
 
 
 def ios_schemes() -> None:
-    """Same as `schemes()` for the phone's other half: Info.plist registers `nanomuse` and
-    `nanomuse-mcp`, the share extension opens `nanomuse://share`; `minis://` stays in-app."""
+    """Same as `schemes()` for the phone's other half: Info.plist registers `nanomuse`,
+    the share extension opens `nanomuse://share`; `minis://` stays in-app."""
     edit(
         IOS / "Info.plist",
         [
             (r"<string>minis</string>", f"<string>{SYSTEM_SCHEME}</string>"),
-            (r"<string>minis-mcp</string>", f"<string>{SYSTEM_SCHEME}-mcp</string>"),
         ],
     )
     edit(

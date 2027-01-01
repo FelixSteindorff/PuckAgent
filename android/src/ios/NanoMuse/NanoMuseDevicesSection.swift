@@ -32,17 +32,18 @@ struct NanoMuseDevicesSection: View {
                 LabeledContent(AppLocalized("This iPhone's name"), value: name)
             }
             .tint(.primary)
+            // On the row: what hangs on a section is attached to every row and opens more than once.
+            .alert(AppLocalized("This iPhone's name"), isPresented: $editingName) {
+                TextField(AppLocalized("Name"), text: $name)
+                Button(AppLocalized("OK")) { hub.name = name; name = hub.name }
+                Button(AppLocalized("Cancel"), role: .cancel) { name = hub.name }
+            }
         } header: {
             Text(AppLocalized("Devices"))
         } footer: {
-            Text(AppLocalized("Every device signed in to this account is a Muse: this iPhone, your computers running Puck Desktop, the web console. Each can ask the others for things, on any network, through Puck Server. On iOS the others can open links here and send notifications; the iPhone's own Muse works on the iPhone."))
+            Text(AppLocalized("The devices signed in to this account: this iPhone, your computers and your server. Through Puck Server, your server can open links here, send notifications and, while Puck is open, use this iPhone's own data."))
         }
         .task(id: hub.connected) { await builds.refresh() }
-        .alert(AppLocalized("This iPhone's name"), isPresented: $editingName) {
-            TextField(AppLocalized("Name"), text: $name)
-            Button(AppLocalized("OK")) { hub.name = name; name = hub.name }
-            Button(AppLocalized("Cancel"), role: .cancel) { name = hub.name }
-        }
 
         Section {
             if !hub.connected {
@@ -79,6 +80,14 @@ struct NanoMuseDevicesSection: View {
                         }
                     }
                     .accessibilityHint(d.online ? AppLocalized("Ask this device") : AppLocalized("Forget"))
+                    .confirmationDialog(forgetting?.name ?? "", isPresented: Binding(get: { forgetting?.id == d.id }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible) {
+                        Button(AppLocalized("Forget"), role: .destructive) {
+                            if let d = forgetting { hub.forget(d.id) }
+                            forgetting = nil
+                        }
+                    } message: {
+                        Text(AppLocalized("Take this device off the list. It comes back the next time it signs in with this account."))
+                    }
                     if let onDeviceChat {
                         Button { onDeviceChat(d) } label: {
                             Label(String(format: AppLocalized("Start a device chat with %@"), d.name), systemImage: "square.and.pencil")
@@ -92,14 +101,6 @@ struct NanoMuseDevicesSection: View {
             } else {
                 Text(AppLocalized("In a chat on your computer, just ask: “send my iPhone a notification”, “open this page on my iPhone”."))
             }
-        }
-        .confirmationDialog(forgetting?.name ?? "", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible) {
-            Button(AppLocalized("Forget"), role: .destructive) {
-                if let d = forgetting { hub.forget(d.id) }
-                forgetting = nil
-            }
-        } message: {
-            Text(AppLocalized("Take this device off the list. It comes back the next time it signs in with this account."))
         }
 
         Section {

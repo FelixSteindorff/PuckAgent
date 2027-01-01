@@ -6,7 +6,7 @@ Python 运行时（执行智能体和工具的后台程序）为每次 `device_s
 
 ## 各设备独立运行，使用一致的界面结构 {#one-muse-per-device-one-shape}
 
-每台设备都运行自己的 Muse：手机使用基于 OpenMinis 的智能体，电脑使用 Puck 桌面版及负责「手」的 Python 运行时。「手」是读取屏幕并执行点击、输入等操作的功能。各设备界面结构一致，以 Android 为参照，其他客户端沿用布局和交互方式，不要求像素完全相同：
+每台设备都运行自己的 Muse：手机使用基于 OpenMinis 的智能体，电脑使用 Python 运行时。「手」是读取屏幕并执行点击、输入等操作的功能。各设备界面结构一致，以 Android 为参照，其他客户端沿用布局和交互方式，不要求像素完全相同：
 
 | 每台设备上都有 | Android 现状 | 电脑（这个阶段） |
 |---|---|---|
@@ -31,7 +31,7 @@ Python 运行时（执行智能体和工具的后台程序）为每次 `device_s
 
 **为其他设备执行操作、接收任务**。 同一账号的设备通过 hub（设备互联）连接。各设备将可执行能力声明为 `shell`、`files`、`file.get`、`file.put`、`open`、`screen`、`notify`，也能用 `task` 接收完整任务。其他设备的智能体通过 `devices`、`device_shell`、`device_files`、`device_get`、`device_put`、`device_open`、`device_screen`、`device_notify` 调用这些能力，或用 `delegate` 将文字任务交给目标设备的 Muse。例如「在手机上找到订单号，填入 Mac 的表格」，可以在同一聊天完成：手机用「手」查找，Mac 写入文件，发起请求的人在原聊天中看到两部分进度。
 
-各设备可决定允许哪些远程操作。「远程控制」关闭时，只回答 `info` 设备信息请求，但仍可操作其他设备。开启后，其他设备在此运行命令、读写文件前，本机使用者仍需在屏幕卡片上选「是」，对这个任务和这类动作有效。完整 `task` 则由目标设备自己的哨兵（Sentinel，检查执行风险和授权的组件）处理；`notify` 通知不询问。Puck 桌面版这个开关默认关闭，含义是每台设备都先请求确认；打开后，同账号所有设备无需再确认即可操作。
+各设备可决定允许哪些远程操作。「远程控制」关闭时，只回答 `info` 设备信息请求，但仍可操作其他设备。开启后，其他设备在此运行命令、读写文件前，本机使用者仍需在屏幕卡片上选「是」，对这个任务和这类动作有效。完整 `task` 则由目标设备自己的哨兵（Sentinel，检查执行风险和授权的组件）处理；`notify` 通知不询问。
 
 ## 一个任务怎么流转 {#how-a-task-travels}
 
@@ -54,7 +54,7 @@ you, on the phone ──"编译一下项目，把日志发我"──▶ phone's 
 
 ## 到哪里都是同样的对话 {#the-same-conversations-everywhere}
 
-0.1.36 起，对话可随账号同步。登录后，设备会把本轮文字上传到中继的同步存储，再获取其他设备的消息，详见 [cloud.md](cloud.md#conversation-sync)。同步在启动、收到 hub 的 `sync` 通知以及每分钟触发一次。早上在手机开始的聊天，可到电脑继续，后续轮次由电脑执行，并把已同步的记录作为历史；回复再同步回其他设备。发给其他设备或替其他设备执行的聊天只留在执行设备。任何地方重命名或删除聊天，其他设备同步修改。此功能只同步文字，文件和图片留在创建它们的设备，其他设备只显示名称与大小。
+0.1.36 起，对话可随账号同步。登录后，设备会把本轮文字上传到中继的同步存储，再获取其他设备的消息，详见 [cloud.md](cloud.md#conversation-sync)。同步在启动、收到 hub 的 `sync` 通知以及每分钟触发一次。早上在手机开始的聊天，可到电脑继续，后续轮次由电脑执行，并把已同步的记录作为历史；回复再同步回其他设备。发给其他设备或替其他设备执行的聊天只留在执行设备。任何地方重命名或删除聊天，其他设备同步修改。运行时和 iPhone 会一并发送消息中的文件；其他 App 的文件和图片留在创建它们的设备，同步的消息只显示名称与大小。在 iPhone 上写的消息始终由账号的服务器执行（[ios.md](ios.md#your-own-server-does-the-work)）。
 
 0.1.37 起，主要聊天在各设备之间对应同一个对话。手机上发送的消息会按时间顺序出现在电脑和网页版主要聊天中，显示为只读气泡，下方标注「来自 Pixel 8」。无论下一轮在哪台设备回答，模型都能读到该消息。其他设备的旁聊下载后，也以同一标题和对话身份显示在本机，可继续聊天；聊天列表不标注来源，气泡标注。用户消息发出即同步，模型回答在整轮结束后同步。登录时会按从旧到新的顺序上传本机全部历史。
 
@@ -68,13 +68,9 @@ you, on the phone ──"编译一下项目，把日志发我"──▶ phone's 
 
 设置 → 数据控制 →「在我的设备之间同步对话」默认开启。关闭会删除中继上该账号的同步存储，其他设备的开关也会关闭。「删除已同步的对话」只清空数据，不改变开关。手机和网页版将本地聊天映射到对话 id，直接将其他设备的修改应用到聊天列表。
 
-**桌面版的同步实现**。 dsh 插件将远端轮次按会话保存在 `$DSH_HOME/nanomuse/sync-remote.json`。dsh 会话日志只允许智能体循环追加，在轮次之外写入既不安全也不会显示。`client/RemoteBubbles.ts` 将远端气泡按时间插入本机消息之间；下一步执行前，用 `agent.inject` 将新内容作为上下文备注交给模型。备注不是日志记录，也不会再次上传。下载的旁聊会立即建立 dsh 会话并列入「旁聊」，即使本机尚未执行过轮次。主要聊天使用账号主对话对应的会话，账号已有主对话时，首次引导也在其中进行。即使缓存的对话记录被清空，持久化映射仍能接收最终回复，然后才推进同步游标，避免跳过回答。
-
-harness 不提供删除，日志也不擦除内容：远端删除的消息在本机隐藏，远端删除的聊天在本机归档。插件在本机保存「同时同步旁聊」设置。关闭时，只请求 `scope=main`，跳过本机旁聊，也忽略收到的旁聊。首次同步和重新开启旁聊同步时，会先拉取最新消息。hub 的 `working` 消息将远端状态显示在其最后一条气泡下；中继 0.31 提供 `state`、`detail` 时，显示步骤或等待确认。收到回答、`working: false` 或十分钟后清除。远端记录不写入会话日志，所以 harness 不会把它误判为未完成轮次。Host 在会话变化时只读一次日志，将标题、消息行和提示位置缓存到下一个会话事件，并将密集 `sync` 通知合并为每秒一次获取，避免大账号空闲时反复占用聊天资源。
-
 代码位置：运行时 [`nanomuse/sync/`](../../nanomuse/sync/) 的 `ConversationSync`，接口 `/api/sync/*` 见 [app.md](app.md#api)；网页的 `SyncControls` 及 `web/src/` 消息来源说明；插件的 `src/sync.ts`、`client/RemoteBubbles.ts`、`tests/sync.test.mjs`；中继的 [`cloud/nanomuse_cloud/sync.py`](../../cloud/nanomuse_cloud/sync.py)。
 
-**将任务发给其他设备**。 默认任务在当前输入设备执行。单条消息要交给其他设备时，以 `@` 加 hub 列表中的名字开头，例如 `@Desk compile the project and send me the log`，支持不分大小写的前缀匹配。输入框会提示设备名，发送时删除正文中的提及，气泡显示「发给 Desk」。本轮前会加入备注，要求本机智能体通过 `delegate`，手机上通过 `nanomuse-pc task … --on`，交给目标设备并报告结果。「设备」页的「交给这台设备」相同。iPhone 没有 delegate 工具，因此提及会直接通过 hub 的 `task` 发送，回答作为聊天一轮显示，且只匹配在线设备。电脑，包括桌面版和运行时，只要在线便可作为目标，其 hub 连接持续保持；Android、iPhone 只在 App 打开时可接收，因为连接位于 App 内，不在后台保持。网页和桌面版仍允许选择离线目标，但会返回 `device_offline`。网页控制台不能作为执行目标。替其他设备执行的会话只存于执行设备，不同步。
+**将任务发给其他设备**。 默认任务在当前输入设备执行。单条消息要交给其他设备时，以 `@` 加 hub 列表中的名字开头，例如 `@Desk compile the project and send me the log`，支持不分大小写的前缀匹配。输入框会提示设备名，发送时删除正文中的提及，气泡显示「发给 Desk」。本轮前会加入备注，要求本机智能体通过 `delegate`，手机上通过 `nanomuse-pc task … --on`，交给目标设备并报告结果。「设备」页的「交给这台设备」相同。iPhone 没有 delegate 工具，因此提及会直接通过 hub 的 `task` 发送，回答作为聊天一轮显示，且只匹配在线设备。运行着运行时的电脑只要在线便可作为目标，其 hub 连接持续保持；Android、iPhone 只在 App 打开时可接收，因为连接位于 App 内，不在后台保持。网页版仍允许选择离线目标，但会返回 `device_offline`。网页控制台不能作为执行目标。替其他设备执行的会话只存于执行设备，不同步。
 
 ## 版本号 {#versions}
 
@@ -94,15 +90,15 @@ harness 不提供删除，日志也不擦除内容：远端删除的消息在本
 - **切换账号时重置当前同步状态**。 设备清除另一账号当前同步进度、缓存的远端气泡及在线提示，重新读取新账号设备列表。下一次先获取最新 300 条，与首次登录相同。切回 A 时，恢复 A 的聊天和同步位置。
 - **归属分类在本机完成**。 中继一直将账号存储隔离，不参与本机分类，旧版中继也适用。
 
-Muse 的名字、形象仍跟随账号。0.1.40 的约定 C12 为手机增加了更完整的隔离：每个聊天都分配归属，包括从未同步的聊天；退出时会移除该账号的聊天、记忆、动态、目标、例程和形象，除非开启「把这个账号的聊天留在这台设备上」。删除账号会全部清除；中继拒绝 key 时则先单独保存，等待原账号重新登录。完整数据表见 [sync.md](sync.md)。桌面版和网页控制台仍按上述 0.1.39 规则处理，记忆文件按设备保存。实现见运行时 `nanomuse/sync/engine.py`、`nanomuse/server/api.py` 的会话列表，桌面版 `harness/dsh-nanomuse/src/{sync,cloud}.ts`，Android `io.github.nanomuse.sync.*`，iPhone `NanoMuse/NanoMuseSync.swift`。
+Muse 的名字、形象仍跟随账号。0.1.40 的约定 C12 为手机增加了更完整的隔离：每个聊天都分配归属，包括从未同步的聊天；退出时会移除该账号的聊天、记忆、动态、目标、例程和形象，除非开启「把这个账号的聊天留在这台设备上」。删除账号会全部清除；中继拒绝 key 时则先单独保存，等待原账号重新登录。完整数据表见 [sync.md](sync.md)。网页控制台仍按上述 0.1.39 规则处理，记忆文件按设备保存。实现见运行时 `nanomuse/sync/engine.py`、`nanomuse/server/api.py` 的会话列表，Android `io.github.nanomuse.sync.*`，iPhone `NanoMuse/NanoMuseSync.swift`。
 
-## 电脑：Puck 桌面版 {#the-computer-nanomuse-desktop}
+## 电脑：运行时 {#the-computer-nanomuse-desktop}
 
-这部分桌面设计以 `nanomuse serve` 的 Python 运行时为共同本地服务，提供终端 `nanomuse chat`、浏览器网页以及桌面窗口三个入口。同一局域网中的手机也可打开网页。OpenCode v2 和 Codex 同样采用本地服务上接命令行与桌面应用的结构，Puck 运行时本来就支持此结构，本阶段加入 hub、Cloud 账号和屏幕操作。
+在电脑上，Puck 就是 Python 运行时（`nanomuse serve`），有三个入口：终端 `nanomuse chat`、浏览器网页和桌面窗口。同一局域网中的手机也可打开网页。OpenCode v2 和 Codex 同样采用本地服务上接命令行与桌面应用的结构。运行时另外接入 hub、Cloud 账号和屏幕操作。
 
 ```
    nanomuse serve  ─ FastAPI + WebSocket, 127.0.0.1:8787 ─┬─ web/ (React) in a browser or on the phone
-      │ MuseAgent · Sentinel · tools                        ├─ nanomuse mcp → Puck Desktop (harness/, on DeepSeek Harness)
+      │ MuseAgent · Sentinel · tools                        ├─ nanomuse mcp → a host of your own that speaks MCP
       │ nanomuse/hub  ── wss://…/v1/hub ── the other devices └─ nanomuse chat (terminal)
       │ nanomuse/computer ── mss + pyautogui: the screen as a hand
       └ nanomuse/cloud ── the Puck Server account (e-mail code → key → models + hub)
@@ -110,8 +106,7 @@ Muse 的名字、形象仍跟随账号。0.1.40 的约定 C12 为手机增加了
 
 - **运行时**（`nanomuse/`）：`cloud.py` 用邮箱或手机验证码登录 Cloud，将 key 存入保险库，也可让中继提供模型，手机的「登录，免费开始」使用相同方式。`hub/` 将旧桌面二进制 hub 客户端改为异步实现，保持单条连接；`hub/actions.py` 响应远程动作，收到 `task` 后在可见旁聊执行并转发审批，`device_*`、`delegate` 工具负责发出调用。`computer/` 负责本机屏幕操作。`[cloud]`、`[hub]`、`[hands]` 都可在 App 设置中切换。
 - **网页版**（`web/`）：提供设备页、指定设备的旁聊、分级审批卡片及记住授权按钮、带「停止」的手卡片、设置 →「手」、首次引导及「连接」中的 Cloud 登录，默认形象为小龙。构建产物位于 `nanomuse/server/static/`。
-- **桌面窗口**：0.1.30 起使用基于 DeepSeek Harness（`harness/`）的 [Puck 桌面版](desktop.md)，将 Host 和网页放入项目的 Electron 外壳，账号、形象、Hands、Reach 以插件提供，另捆绑运行时给「手」使用，通过标准输入输出 stdio 运行 `nanomuse mcp`。0.1.19–0.1.29 的 `desktop/app` 外壳已停用。其托盘、点击位置透明提示层、全局停止、快速唤起、开机启动等能力会在 harness 接口中重新实现，见 [harness.md](harness.md) 第 7 阶段。直接在浏览器打开 `nanomuse serve` 时，宽窗口仍使用 Muse 布局。
-- **标准库二进制**（`desktop/nanomuse_desktop`）：原先供未安装 Python 的机器免安装运行，也是 `nanomuse/hub` 的来源。桌面版自带运行时后，它于 0.1.39 移除。
+- **桌面窗口**：[桌面应用](desktop.md)显示你服务器的网页应用。它不带运行时；在所在的电脑上，它的助手可以处理文件、运行命令和打开内容，目前还没有「手」。
 
 ### 这台电脑上的手 {#hands-on-this-computer}
 
@@ -119,7 +114,7 @@ Muse 的名字、形象仍跟随账号。0.1.40 的约定 C12 为手机增加了
 
 - **动作格式**。 使用 Qwen `computer_use`：`left_click`、`double_click`、`right_click`、`left_click_drag`、`mouse_move`、`scroll`、`type`、`key`、`wait`，另有按应用名打开的 `open`，以及 `answer`、`ask_user`、`terminate`。坐标沿用手机的 0–999 网格，视觉模型可跨两端使用。回复格式 Thought / Action / 一个 `<tool_call>` 及解析器也与手机相同。
 - **截图与输入**。 各平台通过 `mss` 截图，并按模型要求缩放。通过 `pyautogui` 执行输入，安装命令为 `pip install "nanomuse[hands]"`。Linux 无 pyautogui 但有 `xdotool` 时使用后者。活动窗口标题由 `xdotool` / `osascript` / `GetForegroundWindow` 获取，使卡片、日志明确写出「在 Firefox 里」等应用名。
-- **系统权限**。 macOS 首次需授予「录屏」和「辅助功能」，设置 →「手」会说明并打开系统面板。桌面版权限授予辅助程序「nanoMuse Computer Use」，见 [desktop.md](desktop.md#macos-permissions)；独立运行时的权限则归启动它的程序，例如终端。Linux 必须使用 X11，Wayland 尚无可移植的指针控制方式，页面会说明。Windows 无需额外权限。
+- **系统权限**。 macOS 首次需授予「录屏」和「辅助功能」，设置 →「手」会说明并打开系统面板。权限归启动运行时的程序，例如终端。Linux 必须使用 X11，Wayland 尚无可移植的指针控制方式，页面会说明。Windows 无需额外权限。
 - **应用授权**。 选「谨慎」和「平衡」时，操作屏幕之前每个任务问一次；选「自主」时不问，见 [sentinel.md](sentinel.md#levels)。点击发送、购买或删除一类的按钮，每个级别每次都问。
 - **敏感信息由你输入**。 手不输入密码、PIN、卡号或验证码。操作器会显示「轮到你了」并解释原因，你输入后点「完成」，操作器再查看屏幕继续。
 
@@ -127,7 +122,7 @@ Muse 的名字、形象仍跟随账号。0.1.40 的约定 C12 为手机增加了
 
 Mac 支持只操作一个应用窗口，而非整个屏幕。通过 `[hands] mode` 或手卡片的「范围」选择「自动」「单个窗口」「整个屏幕」，实现位于 `nanomuse/computer/mac_window.py`：
 
-- **只截目标窗口**。 macOS 14 及以上由桌面辅助程序「nanoMuse Computer Use」用 ScreenCaptureKit 截图，操作器接口为 `POST /window`，见 [gui.md](gui.md#hands-on-the-computer-the-picture-is-the-unit)。没有辅助程序时，运行时用 `CGWindowListCreateImage` 截图。图像按模型需求缩放，动作坐标以该截图像素为单位，再映射到屏幕上的窗口位置。
+- **只截目标窗口**。 运行时用 `CGWindowListCreateImage` 截图；旁边有操作器时由它截图（`POST /window`，见 [gui.md](gui.md#hands-on-the-computer-the-picture-is-the-unit)）。图像按模型需求缩放，动作坐标以该截图像素为单位，再映射到屏幕上的窗口位置。
 - **将输入发给目标应用**。 点击、拖动、滚动和按键通过 `CGEventPostToPid` 发往应用进程，不移动系统光标，你可以同时在其他窗口工作。文字使用 Unicode 键盘事件，支持中文和 emoji。获得辅助功能授权后，可通过界面控件树的 `AXPress` 激活坐标处按钮，替代模拟点击。
 - **指定应用**。 可用 `computer_act` → `computer_target` 的 `app` 指定菜单栏应用名或 bundle id，也可在任何动作中传 `app`。`open_app` 将打开的应用设为目标。「自动」在已指定应用时使用窗口模式，未指定前使用整个屏幕。
 
@@ -170,7 +165,7 @@ iOS 支持 hub 的 `info`、`open`、`notify`、`task`，从 0.1.34 起采用相
 | 与 Android 一致的界面结构 | 参照 | 网页版（宽屏用侧栏）+ 窗口（0.1.19） | 网页版 | 控制台 | 0.1.34 起 |
 | 屏幕操作时的提示层 | `HandsStage` | 「手」卡片；窗口里的舞台悬浮层 | — | — | — |
 
-nanoMuse 0.1.19 发布时提供 APK、桌面安装包 `Puck-Desktop-…`，构建见 [`.github/workflows/desktop-app.yml`](../../.github/workflows/desktop-app.yml)，也提供终端二进制（0.1.39 移除）和 nanoMuse 的浏览器演示。
+nanoMuse 0.1.19 发布时提供 APK、桌面安装包 `Puck-Desktop-…`，也提供终端二进制（0.1.39 移除）和 nanoMuse 的浏览器演示。
 
 ## 在一台机器上调试整套东西 {#debugging-it-all-on-one-machine}
 

@@ -96,8 +96,7 @@ struct SessionMemoryView: View {
         let memDir = AIChatViewModel.minisMemoryPersistentDir
 
         // SOUL.md — listed first because it's the identity/personality
-        // layer that SystemPromptBuilder.identitySection() injects at
-        // the very top of every turn's system prompt. The Memory Sheet
+        // layer at the very top of every turn's system prompt. The Memory Sheet
         // previously only surfaced GLOBAL.md + daily logs, so users had
         // no way to confirm SOUL.md was reaching the model.
         let soulURL = memDir.appendingPathComponent("SOUL.md")
@@ -309,8 +308,8 @@ private struct MemoryContentView: View {
         do {
             try editedContent.write(to: url, atomically: true, encoding: .utf8)
             // SOUL.md needs the same side effects SoulStore.save() does:
-            // refresh the in-memory metadata cache (so the chat header /
-            // SystemPromptBuilder pick up the new identity) and mark it
+            // refresh the in-memory metadata cache (so the chat header
+            // picks up the new identity) and mark it
             // dirty for iCloud sync. Without these, edits in this sheet
             // would land on disk but the running app + peer devices
             // would keep using the stale identity until next launch.

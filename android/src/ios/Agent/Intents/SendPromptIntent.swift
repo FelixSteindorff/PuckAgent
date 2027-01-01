@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import UIKit // nanoMuse: no longer comes along with the bridging header
 import UniformTypeIdentifiers
 import UserNotifications
 
@@ -108,13 +109,6 @@ struct SendPromptIntent: AppIntent {
             vm = ViewModelCache.shared.createDraft()
             isNewSession = true
         }
-
-        // [T-shortcut-duplicate-completion-notification] This intent posts its
-        // own completion notification, so suppress the generic background one for
-        // this run. Set on BOTH branches — a shortcut continuing an existing
-        // session would otherwise still double-notify. Consumed by
-        // endBackgroundProcessing, so it never leaks into a later manual send.
-        vm.suppressGeneralCompletionNotification = true
 
         // For new sessions, create the DB record first
         if isNewSession {
@@ -353,11 +347,11 @@ enum ShortcutNotification {
 
 /// [T-notification-tap-vs-launch-session] Cold-launch handoff for a
 /// notification-tap navigation. On a cold launch the delegate's `didReceive`
-/// fires before ContentView has mounted its `.onReceive(.openSessionFromIntent)`
+/// fires before NanoMuseHomeView has mounted its `.onReceive(.openSessionFromIntent)`
 /// subscriber, so the posted NotificationCenter event is simply lost — and the
 /// Launch Session preference (e.g. "New Chat") then opens a fresh session
 /// instead of the tapped one. The delegate buffers the target here;
-/// ContentView's launch `.task` consumes it with top priority, and the warm
+/// NanoMuseHomeView's launch `.task` consumes it with top priority, and the warm
 /// path (`.onReceive` did navigate) marks it handled so the launch-screen
 /// logic yields either way.
 @MainActor
@@ -366,8 +360,6 @@ final class NotificationNavigationStore {
 
     private var pendingSessionId: String?
     private var pendingSetAt: Date?
-    private var handledAt: Date?
-
     /// Buffer a tap target (called from didReceive before posting the event).
     func setPending(_ sessionId: String) {
         pendingSessionId = sessionId
@@ -384,22 +376,6 @@ final class NotificationNavigationStore {
         return sid
     }
 
-    /// Warm path: `.onReceive` navigated directly — drop the buffered copy so
-    /// a later launch can't replay it, and remember when it happened so an
-    /// in-flight launch `.task` (post arrived during its await) doesn't
-    /// clobber the navigation with the Launch Session default.
-    func markHandled() {
-        pendingSessionId = nil
-        pendingSetAt = nil
-        handledAt = Date()
-    }
-
-    /// True when a notification navigation happened moments ago — the
-    /// launch-screen logic must not override it.
-    var handledRecently: Bool {
-        guard let t = handledAt else { return false }
-        return Date().timeIntervalSince(t) < 10
-    }
 }
 
 /// Handles notification tap → navigates to the session.
