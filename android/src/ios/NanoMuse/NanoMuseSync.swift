@@ -64,6 +64,16 @@ final class NanoMuseSync: ObservableObject {
         /// A recording of a voice message: its length, and whether it was deleted.
         var seconds: Double?
         var gone: Bool?
+        /// What a document calls itself (relay 0.43).
+        var title: String?
+
+        /// The words of its link in the chat. The title is somebody else's text, so it brings no
+        /// Markdown with it.
+        var linkLabel: String {
+            let own = (title ?? "").components(separatedBy: CharacterSet(charactersIn: "[]<>`*\\").union(.controlCharacters)).joined()
+                .trimmingCharacters(in: .whitespaces)
+            return own.isEmpty ? name.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "") : String(own.prefix(100))
+        }
     }
 
     /// A pulled text that could not be written yet (its chat was running a turn here).
@@ -269,6 +279,13 @@ final class NanoMuseSync: ObservableObject {
     func cid(for sessionId: String) -> String? {
         if !loaded { load() }
         return store.entries[sessionId]?.cid
+    }
+
+    /// The cids of those of these chats that the account shares; nil until its chats are read here.
+    func cids(of sessions: Set<String>) -> [String]? {
+        if !loaded { load() }
+        guard loaded, store.account == accountKey else { return active ? nil : [] }
+        return sessions.compactMap { store.entries[$0]?.cid }.sorted()
     }
 
     /// Whether a conversation of `kind` is this device's business under the switch.
@@ -1594,7 +1611,8 @@ final class NanoMuseSync: ObservableObject {
             let valid = sha?.count == 64 && sha?.allSatisfy(\.isHexDigit) == true
             let voice = raw["voice"] as? Bool == true
             return PendingAttachment(name: name, mime: mime, size: size, sha256: valid ? sha : nil,
-                                     seconds: voice ? (raw["seconds"] as? NSNumber)?.doubleValue ?? 0 : nil, gone: voice ? raw["gone"] as? Bool : nil)
+                                     seconds: voice ? (raw["seconds"] as? NSNumber)?.doubleValue ?? 0 : nil, gone: voice ? raw["gone"] as? Bool : nil,
+                                     title: raw["title"] as? String)
         }
         return out.isEmpty ? nil : out
     }
@@ -1751,8 +1769,7 @@ final class NanoMuseSync: ObservableObject {
                     let md = "![\(safeAlt)](minis://attachments/\(fileName))"
                     finalText = finalText.isEmpty ? md : finalText + "\n\n" + md
                 } else {
-                    let label = att.name.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
-                    let link = "[\(label)](minis://attachments/\(fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileName))"
+                    let link = "[\(att.linkLabel)](minis://attachments/\(fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileName))"
                     finalText = finalText.isEmpty ? link : finalText + "\n\n" + link
                 }
             } else {

@@ -34,6 +34,9 @@ GONE_NOTICE = "{model} is no longer available. This chat uses the model chosen u
 AWAY_NOTICE = (
     "{model} does not answer right now, so {other} does. This chat keeps {model} for later."
 )
+TOO_LONG_NOTICE = (
+    "This is too long for {model}, so {other} answers. This chat keeps {model} for later."
+)
 
 
 class ChatModels:
@@ -188,7 +191,7 @@ class ChatModels:
         return bool(names) and not {model, f"{model}:latest"} & set(names)
 
     # ------------------------------------------------------------------ away for now
-    def missed(self, who: str, other: str) -> None:
+    def missed(self, who: str, other: str, too_long: bool = False) -> None:
         """The model of a chat, or the one for ``CALLS``, did not answer, ``other`` did. Said once,
         until it answers again; the one for calls only outside the conversation."""
         row = self._row(who)
@@ -196,7 +199,11 @@ class ChatModels:
             return
         model = self._away[who] = row["model"]
         if who == CALLS:
-            self.untold_call_away = model
+            if not too_long:
+                self.untold_call_away = model
+            return
+        if too_long:
+            self._say(who, "chat_model_too_long", TOO_LONG_NOTICE, model=model, other=other)
             return
         self.untold_away.append(model)
         self._say(who, "chat_model_away", AWAY_NOTICE, model=model, other=other)
@@ -217,4 +224,12 @@ class ChatModels:
         )
 
 
-__all__ = ["AWAY_NOTICE", "CALLS", "CALL_PREFIX", "GONE_NOTICE", "PREFIX", "ChatModels"]
+__all__ = [
+    "AWAY_NOTICE",
+    "CALLS",
+    "CALL_PREFIX",
+    "GONE_NOTICE",
+    "PREFIX",
+    "TOO_LONG_NOTICE",
+    "ChatModels",
+]

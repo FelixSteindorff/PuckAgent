@@ -41,6 +41,7 @@ from nanomuse.llm.session import (
     session_id,
     takes_cache_key,
 )
+from nanomuse.llm.usage_log import again, counted
 from nanomuse.llm.vision import (
     content_parts,
     has_images,
@@ -204,6 +205,7 @@ class OpenAIResponsesLLM(BaseLLM):
         if settings.vision == "auto":
             self.vision_available = model_takes_images(settings.model)
 
+    @counted
     async def ask(
         self,
         messages: list[Message],
@@ -325,6 +327,7 @@ class OpenAIResponsesLLM(BaseLLM):
         ):
             with attempt:
                 if attempt.retry_state.attempt_number > 1:
+                    again()
                     logger.warning(
                         "LLM retry {}/{}",
                         attempt.retry_state.attempt_number - 1,

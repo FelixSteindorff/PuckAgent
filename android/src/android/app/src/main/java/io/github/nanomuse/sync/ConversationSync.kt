@@ -581,6 +581,7 @@ object ConversationSync {
                 _remoteRows.value = e.remoteRows()
                 TurnFeedback.show(e.votes().known)
             }
+            ChatLocksReport.look()
         }
     }
 

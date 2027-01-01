@@ -100,6 +100,41 @@ def test_release_check_asks_the_mirror_first_and_github_second(monkeypatch):
     )
 
 
+async def test_a_test_version_is_ahead_of_what_is_published(monkeypatch):
+    found = {"tag": "v1.2.0"}
+    agents: list[str] = []
+
+    class Client:
+        def __init__(self, **_kwargs: object) -> None: ...
+        async def __aenter__(self) -> Client:
+            return self
+
+        async def __aexit__(self, *_exc: object) -> None: ...
+        async def get(self, url: str, headers: dict[str, str], **_kwargs: object):
+            agents.append(headers["User-Agent"])
+            request = update.httpx.Request("GET", url)
+            return update.httpx.Response(200, json={"releases": [found]}, request=request)
+
+    now = [0.0]
+    monkeypatch.setattr(update.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(update.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(update, "enabled", lambda _setting: True)
+    check = update.UpdateCheck(True, current="1.3.0")
+    view = await check.view()
+    assert (view["latest"], view["ahead"], view["newer"]) == ("1.2.0", True, False)
+    assert agents == ["Puck/1.3.0"]
+    # the release of the test version is likely the next news: asked again after an hour
+    found["tag"] = "v1.3.0"
+    now[0] = update.RETRY_S - 1
+    assert (await check.view())["ahead"] is True
+    now[0] = update.RETRY_S + 1
+    view = await check.view()
+    assert (view["latest"], view["ahead"], view["newer"]) == ("1.3.0", False, False)
+    now[0] += update.CACHE_S - 1
+    await check.view()
+    assert len(agents) == 2
+
+
 def test_api_update_check_now(server, monkeypatch):
     client, _, _ = server
     monkeypatch.delenv("NANOMUSE_CLOUD_KEY", raising=False)

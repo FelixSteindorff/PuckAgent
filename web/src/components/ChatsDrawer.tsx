@@ -2,6 +2,7 @@ import { FileText, Home, MessageSquare, Monitor, MonitorSmartphone, Search, Sett
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { useStore } from "../store";
+import { ChatHits } from "./ChatHits";
 import { UnsentNote } from "./Unsent";
 import type { HubDevice, ThreadMeta } from "../types";
 import { chatTitle, intlLocale, useT } from "../i18n";
@@ -50,8 +51,8 @@ export function ChatsDrawer() {
   const computersOnline = others.some((d) => d.online && d.kind === "computer");
   const chatHere = state.tab === "chat";
 
-  const pick = (thread: string) => {
-    openThread(thread);
+  const pick = (thread: string, event?: string) => {
+    openThread(thread, event);
     setTab("chat");
     setDrawer(false);
   };
@@ -107,7 +108,8 @@ export function ChatsDrawer() {
             <div className="mt-1 text-[13px] leading-snug text-muted">{t("Side chats are an optional way to keep conversations organised by topic.")}</div>
           </div>
         ) : (
-          <ul className="min-h-0 flex-1 overflow-y-auto py-1">
+          <div className="min-h-0 flex-1 overflow-y-auto py-1">
+          <ul>
             {side.map((th) => (
               <SideRow
                 key={th.id}
@@ -123,6 +125,10 @@ export function ChatsDrawer() {
             ))}
             {side.length === 0 && <li className="px-5 py-3 text-[13px] text-muted">{t("No chats match.")}</li>}
           </ul>
+          <div className="mx-2">
+            <ChatHits query={query} onPick={pick} />
+          </div>
+          </div>
         )}
 
         {/* bottom strip: settings · search · new */}

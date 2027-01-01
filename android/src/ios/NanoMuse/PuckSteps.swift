@@ -98,7 +98,7 @@ enum PuckSteps {
     }
 
     /// The language the app is set to, which need not be the phone's.
-    static var locale: Locale {
+    nonisolated static var locale: Locale {
         let own = UserDefaults.standard.string(forKey: "appLanguage") ?? ""
         return own.isEmpty ? .current : Locale(identifier: own)
     }

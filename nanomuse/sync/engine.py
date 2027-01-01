@@ -69,7 +69,7 @@ from nanomuse.agent import notes
 from nanomuse.cloud import CloudError
 from nanomuse.links import canonical, known_pictures
 from nanomuse.logger import logger
-from nanomuse.schema import MAIN_THREAD, Message, now_iso
+from nanomuse.schema import MAIN_THREAD, Message, Role, now_iso
 from nanomuse.sync.client import SyncClient
 from nanomuse.sync.feed import FeedSync
 
@@ -1110,6 +1110,8 @@ class ConversationSync:
                     "mime": str(f.get("mime") or "")[:100],
                     "size": int(f.get("size") or 0),
                 }
+                if f.get("title"):
+                    item["title"] = str(f["title"])
                 if f.get("voice"):
                     item.update(voice=True, seconds=f.get("seconds") or 0)
                 if f.get("gone"):
@@ -1565,6 +1567,16 @@ class ConversationSync:
         if row.get("deleted"):
             if existing is not None:
                 self.svc.voice.drop([existing])
+                events = thread.timeline.events
+                thread.agent.forget_words(
+                    Role(existing["type"]),
+                    str(existing.get("text") or "").strip(),
+                    mid,
+                    newer=sum(
+                        e.get("type") == existing["type"] and e.get("text") == existing.get("text")
+                        for e in events[events.index(existing) + 1 :]
+                    ),
+                )
                 thread.timeline.remove(existing["id"])
                 self.svc.bus.publish(
                     {"kind": "event_removed", "thread": thread.id, "id": existing["id"]}

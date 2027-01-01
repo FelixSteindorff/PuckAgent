@@ -213,7 +213,7 @@ async def test_the_servers_own_question_goes_to_the_person(
 
         reply = ApprovalDecision(approved=False)
         result, _ = await call()
-        assert result.error == "Action canceled."
+        assert (result.error or "").startswith("Action canceled.")
 
         # the freest level does not answer for them either
         monkeypatch.setattr(sentinel.settings, "mode", "auto")

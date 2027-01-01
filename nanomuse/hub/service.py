@@ -152,6 +152,10 @@ class HubService:
     def _key(self) -> str:
         return self.svc.app.vault.get(CLOUD_KEY) or ""
 
+    def key_prefix(self, chars: int) -> str:
+        """This server's own sign-in, as the list of sign-ins names it."""
+        return self._key()[:chars]
+
     @property
     def signed_in(self) -> bool:
         return bool(self._key())

@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from nanomuse import apart
+from nanomuse import apart, fence
 from nanomuse.hub import actions
 from nanomuse.llm.vision import file_mime, image_data_url
 from nanomuse.server.api import OpenFileResponse
@@ -174,3 +174,27 @@ def test_the_stand_in_comes_before_the_command(active: Path) -> None:
     argv = apart.wrap(["sh", "-c", "x"], share=active)
     assert argv[1:4] == ["-I", "-S", "-B"] and argv[-4:] == ["--", "sh", "-c", "x"]
     assert argv[argv.index("--share") + 1] == str(active)
+
+
+def test_a_command_without_the_network_is_asked_for_only_where_it_can_be_had(
+    active: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nanomuse.config import SandboxSettings
+    from nanomuse.sandbox import Sandbox
+    from nanomuse.tools.shell import Shell
+
+    box = Sandbox(SandboxSettings(mode="off"), workspace=active)
+    shell = Shell(workspace=active, sandbox=box)
+    assert "--offline" not in apart.wrap(["ls"], network=False)
+    assert shell.assess({"command": "ls"}).egress, "as before where the rules are not set"
+    assert "without it" not in box.describe()
+
+    monkeypatch.setattr(apart, "_offline", True)
+    monkeypatch.setattr("nanomuse.fence._state", fence.Fence("on"))
+    argv = apart.wrap(["ls"], share=active, network=False)
+    assert argv[argv.index("run") + 1 :] == ["--offline", "--share", str(active), "--", "ls"]
+    assert "--offline" not in apart.wrap(["ls"])
+    assert not shell.assess({"command": "ls"}).egress
+    assert shell.assess({"command": "ls", "network": True}).egress
+    assert shell.assess({"command": "curl x"}).egress
+    assert "any other runs without it" in box.describe()

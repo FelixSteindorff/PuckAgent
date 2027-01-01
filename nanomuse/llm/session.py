@@ -376,6 +376,18 @@ def stepped_in() -> tuple[str, str] | None:
     return _stepped_in.get()
 
 
+#: and, where nobody answered, the model that was asked last
+ASKED = "X-Puck-Asked"
+
+
+def asked_header(model: str) -> dict[str, str]:
+    return {ASKED: quote(model)}
+
+
+def asked_model(headers: Any) -> str:
+    return unquote(str(headers.get(ASKED) or "")) if headers is not None else ""
+
+
 def note_own_turn(turn_id: str) -> None:
     """A turn sent up from the person's own key: its id, as the relay will know it."""
     _last_turn.set((_ident(turn_id), "own"))
@@ -406,6 +418,8 @@ __all__ = [
     "Trajectory",
     "Turn",
     "answering",
+    "asked_header",
+    "asked_model",
     "begin_turn",
     "cache_key",
     "clear_last_turn",

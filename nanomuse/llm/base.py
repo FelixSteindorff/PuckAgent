@@ -228,13 +228,16 @@ class CallContext:
 
 def begin_call(base_url: str | None) -> CallContext:
     """Count the call in its turn; the relay's headers when the slot is the relay."""
-    from nanomuse.llm import session
+    from nanomuse.llm import session, window
 
     number = session.next_call()
     session.clear_last_turn()
     to_cloud = session.is_cloud(base_url)
     where = session.provenance(number)
     headers = session.relay_headers(number) if to_cloud else {}
+    if window.shortens.get() and (base_url or "").startswith("http://127.0.0.1:"):
+        # the model gateway of this server; nobody else knows the word
+        headers[window.SHORTENS] = "1"
     return CallContext(to_cloud, number, headers, where)
 
 

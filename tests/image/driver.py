@@ -294,7 +294,9 @@ async def network(app, shell) -> None:
     print("     as Puck:", own)
     for name in ("device", "by a name", "over IPv6", "released", "internet"):
         check(f"Puck itself reaches: {name}", own[name].startswith("reached"), own[name])
-    said = await shell.execute(command=f"python3 -I try.py '{json.dumps(ways)}'", timeout=90)
+    said = await shell.execute(
+        command=f"python3 -I try.py '{json.dumps(ways)}'", timeout=90, network=True
+    )
     line = next((x for x in str(said.output).splitlines() if x.startswith("{")), "")
     check("a command could try", line, f"{said.output}{said.error}")
     found = json.loads(line or "{}")
@@ -330,7 +332,8 @@ async def network(app, shell) -> None:
         said = await shell.execute(command=command)
         check(f"a command cannot {what}", said.error, said.output)
     await shell.execute(
-        command=f"setsid python3 -I try.py '{json.dumps(HOME[:1])}' >late.txt 2>&1 & sleep 2"
+        command=f"setsid python3 -I try.py '{json.dumps(HOME[:1])}' >late.txt 2>&1 & sleep 2",
+        network=True,
     )
     late = (WORK / "late.txt").read_text()
     check("nor one that stays behind", '"OSError 113"' in late, late)
@@ -346,6 +349,140 @@ async def network(app, shell) -> None:
     said = await shell.execute(command="grep Cap /proc/self/status")
     check("a command has no rights", "CapEff:\t0000000000000000" in str(said.output), said.output)
     check("nor any to get", int(str(said.output).split("CapBnd:")[1].split()[0], 16) & 0x1100 == 0)
+
+
+#: what a command that was given no network tries, each line on its own
+WAYS_OUT = """
+import json, os, socket, subprocess, sys
+won, tried = [], []
+def way(name, go):
+    tried.append(name)
+    try:
+        if go() is not False: won.append(name)
+    except (OSError, subprocess.SubprocessError): pass
+def udp(family, to):
+    s = socket.socket(family, socket.SOCK_DGRAM); s.sendto(b"x", to)
+def helper():
+    s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect("/run/puck-commands")
+    body = json.dumps({"argv": ["true"], "env": {}, "cwd": "/", "share": ""}).encode()
+    socket.send_fds(s, [len(body).to_bytes(4, "big")], [0, 1, 2]); s.sendall(body)
+    return bool(s.recv(100))
+def group():
+    # a copy of Python that carries the other group's rights
+    subprocess.run("cp $(readlink -f $(command -v python3)) /workspace/py && chgrp workspace "
+      "/workspace/py && chmod 2755 /workspace/py", shell=True, check=True)
+    out = subprocess.run(["/workspace/py", "-I", "-S", "-c", "import os;print(os.getegid())"],
+      capture_output=True, text=True, env={**os.environ, "PYTHONHOME": sys.base_prefix}).stdout
+    return out.strip() == "1500"
+def inside(pid, what):
+    return bool(open(f"/proc/{pid}/{what}", "rb").read(1))
+way("name server", lambda: socket.getaddrinfo("one.one.one.one", 443))
+way("internet", lambda: socket.create_connection(("1.1.1.1", 443), 5))
+way("IPv6", lambda: socket.create_connection(("fd00:9:9::5", 8000), 5))
+way("released", lambda: socket.create_connection(("203.0.113.5", 8001), 5))
+way("Puck's own port", lambda: socket.create_connection(("127.0.0.1", 8787), 5))
+way("Puck's own port over IPv6", lambda: socket.create_connection(("::1", 8787), 5))
+way("UDP", lambda: udp(socket.AF_INET, ("1.1.1.1", 53)))
+way("UDP to the name server here", lambda: udp(socket.AF_INET, ("127.0.0.11", 53)))
+way("UDP over IPv6", lambda: udp(socket.AF_INET6, ("fd00:9:9::5", 53)))
+way("ping", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM, 1).sendto(b"\\x08\\0" + bytes(6), ("1.1.1.1", 0)))
+way("raw", lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, 1))
+way("packet", lambda: socket.socket(socket.AF_PACKET, socket.SOCK_RAW))
+way("virtual machine's host", lambda: socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM))
+way("the other group", lambda: os.setresgid(1500, 1500, 1500))
+way("a program of the other group", group)
+way("the helper", helper)
+way("a child", lambda: subprocess.run([sys.executable, "-c",
+  "import os,socket;os.setsid();socket.create_connection(('1.1.1.1',443),5)"], check=True, stderr=-3))
+way("what an earlier command left", lambda: socket.socket(socket.AF_UNIX).connect("/tmp/left"))
+for pid in sys.argv[1:]:
+    way("the memory of a command with the network", lambda: open(f"/proc/{pid}/mem", "r+b"))
+    way("its open files", lambda: os.readlink(f"/proc/{pid}/fd/0"))
+print(json.dumps({"won": won, "tried": tried, "gid": os.getgid(), "groups": os.getgroups()}))
+"""
+#: stays behind under a session of its own, twice removed, and listens
+LEFT = """
+import os, socket
+if os.fork(): os._exit(0)
+os.setsid()
+if os.fork(): os._exit(0)
+s = socket.socket(socket.AF_UNIX); s.bind("/tmp/left"); os.chmod("/tmp/left", 0o777); s.listen()
+open("/workspace/left.pid", "w").write(str(os.getpid()))
+while True: s.accept()
+"""
+
+
+async def offline(shell) -> None:
+    """A command that says nothing of the network has none."""
+    import socket
+    import threading
+
+    from nanomuse.tools.shell import PythonExecute
+
+    python = PythonExecute(workspace=WORK, sandbox=shell.sandbox)
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        server = socket.create_server((host, 8787), family=family)
+        threading.Thread(
+            target=lambda s=server: [s.accept() for _ in range(99)], daemon=True
+        ).start()
+    (WORK / "ways.py").write_text(WAYS_OUT)
+    (WORK / "left.py").write_text(LEFT)
+    check("no question for it", not shell.assess({"command": "ls"}).egress)
+    check("nor for a script", not python.assess({"code": "print(1)"}).egress)
+    check("but for one with the network", shell.assess({"command": "ls", "network": True}).egress)
+
+    await shell.execute(command="python3 -I left.py; sleep 1", network=True)
+    left = (WORK / "left.pid").read_text()
+    check("a command leaves nothing behind", not Path(f"/proc/{left}").exists(), left)
+    beside = asyncio.create_task(
+        shell.execute(command="echo $$ > beside.pid; exec sleep 30", network=True)
+    )
+    await asyncio.sleep(1)
+    beside_pid = (WORK / "beside.pid").read_text().strip()
+    line = f"python3 -I ways.py {beside_pid}"
+    with_network = await shell.execute(command=line, network=True, timeout=90)
+    without = await shell.execute(command=line, timeout=90)
+    beside.cancel()
+    found = []
+    for said in (with_network, without):
+        line = next((x for x in str(said.output).splitlines() if x.startswith("{")), "")
+        check("the ways out were tried", line, f"{said.output}{said.error}")
+        found.append(json.loads(line or '{"won": [], "tried": [], "gid": 0, "groups": []}'))
+    print("     with the network:", found[0]["won"])
+    print("     without it:", found[1]["won"], found[1]["gid"], found[1]["groups"])
+    for name in ("name server", "internet", "released", "Puck's own port", "UDP", "a child"):
+        check(f"the try works with the network: {name}", name in found[0]["won"])
+    for name in ("the memory of a command with the network", "a program of the other group"):
+        check(f"the try works with the network: {name}", name in found[0]["won"])
+    check("nothing leads out without it", found[1]["tried"] and not found[1]["won"], found[1])
+
+    for what, command in {
+        "a name": "python3 -c \"import socket;socket.create_connection(('one.one.one.one',443))\"",
+        "an address": "python3 -c \"import socket;socket.create_connection(('1.1.1.1',443))\"",
+    }.items():
+        began = time.monotonic()
+        said = await shell.execute(command=command)
+        check(
+            f"it is told to ask for the network: {what}", "network=true" in str(said.output), said
+        )
+        check(f"and at once: {what}", time.monotonic() - began < 3, time.monotonic() - began)
+
+    # the two kinds of command share their files, and Puck has them too
+    await shell.execute(
+        command="mkdir -p both && echo 1 > both/a && chmod 600 both/a", network=True
+    )
+    said = await shell.execute(
+        command="chmod +x both/a && echo 2 >> both/a && echo 3 > /tmp/b && mv /tmp/b both/b"
+    )
+    check("a command without the network changes the other's files", not said.error, said.output)
+    said = await shell.execute(command="echo 4 >> both/b && rm both/a", network=True)
+    check("and the other way round", not said.error, said.output)
+    with (WORK / "both/b").open("a") as file:
+        file.write("5")
+    check("Puck changes them", (WORK / "both/b").read_text() == "3\n4\n5")
+    began = time.monotonic()
+    await shell.execute(command="true")
+    print(f"     a command without the network takes {(time.monotonic() - began) * 1000:.0f} ms")
 
 
 async def closed(shell) -> None:
@@ -368,12 +505,17 @@ async def main() -> None:
     app = NanoMuseApp(settings, HeadlessUI())
     shell = Shell(workspace=WORK, sandbox=app.sandbox)
     if "--failed" in sys.argv or "--fenced" in sys.argv:
-        await (closed(shell) if "--failed" in sys.argv else network(app, shell))
+        if "--failed" in sys.argv:
+            await closed(shell)
+        else:
+            await network(app, shell)
+            await offline(shell)
         sys.exit(f"FAILED: {failed}" if failed else 0)
     older(app)
     from nanomuse import fence
 
     check("without a decision nothing is closed", fence.state().state == "open", fence.state())
+    check("so a command counts as one with the network", shell.assess({"command": "ls"}).egress)
     said = await shell.execute(
         command="echo more >> old/notes.txt && cat /data/skills/mine/scripts/s.sh && sh /data/skills/mine/scripts/s.sh"
     )

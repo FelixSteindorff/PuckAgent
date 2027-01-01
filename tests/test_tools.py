@@ -797,7 +797,11 @@ def test_every_tool_takes_the_step_words_and_keeps_them_for_the_person(tmp_path:
 
     shell = Shell(workspace=tmp_path)
     schema = shell.to_param()["function"]["parameters"]
-    assert "step" in schema["properties"] and "step" not in schema.get("required", [])
+    assert schema["properties"]["step"] == {"type": "string"}
+    assert schema["required"] == ["command", "step"] and shell.parameters["required"] == ["command"]
+    # over MCP it is explained and may be left out
+    shown = with_step(shell.parameters)
+    assert "description" in shown["properties"]["step"] and shown["required"] == ["command"]
     assert "step" not in shell.parameters["properties"], "the tool's own schema is left alone"
     assert with_step({"type": "object"}) == {"type": "object"}  # nothing to add to
     call = ToolCall(

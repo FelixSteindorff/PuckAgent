@@ -40,7 +40,7 @@ import { AVATAR_COLORS } from "../components/AvatarPicker";
 import { IdentityForm, identityBody, identityOf, type Identity } from "../components/IdentityForm";
 import { PageBar } from "../components/BackBar";
 import { CommunityNotice } from "../components/CommunityNotice";
-import { DeviceVersions, puckLabel } from "../components/PuckVersion";
+import { DeviceVersions, HowToUpdate, puckLabel } from "../components/PuckVersion";
 import { DataControls, PRIVACY_URL } from "../components/DataControls";
 import { LOCALES, setLocaleSetting, useLocaleSetting, useT } from "../i18n";
 import { isMainland, ownKeyWay } from "../region";
@@ -613,8 +613,8 @@ const SECTION_IDS: SectionId[] = ["who", "sentinel", "proactivity", "notificatio
 
 /**
  * The Version card (contract C2): the installed release, and the latest one as the runtime
- * found it on nanomuse.cn/dl or GitHub — "you have it", "x is out" with Update, or "could
- * not check" with a try again. Permanent: both lines are there whatever the answer. A phone
+ * found it on GitHub: "you have it", "a test version", "x is out" with Update, or "could not
+ * check" with a try again. Permanent: both lines are there whatever the answer. A phone
  * shell checks on its own, so the latest line says so instead.
  */
 /** Whether commands reach the home network, as the server's container has it, and what to do. */
@@ -654,7 +654,7 @@ function CommandsAndTheNetwork({ network }: { network: NonNullable<SettingsView[
   );
 }
 
-function VersionRows({ installed, base, release, checking, onCheck }: { installed: string; base?: string; release: UpdateView | null; checking: boolean; onCheck: () => void }) {
+export function VersionRows({ installed, base, release, checking, onCheck }: { installed: string; base?: string; release: UpdateView | null; checking: boolean; onCheck: () => void }) {
   const t = useT();
   const phone = Boolean(androidApp());
   const checkNow = (
@@ -676,14 +676,19 @@ function VersionRows({ installed, base, release, checking, onCheck }: { installe
         </a>
       </>
     );
-  else if (release?.latest) latest = <>{t("Latest {version}; you have it", { version: release.latest })} · {checkNow}</>;
+  else if (release?.latest)
+    latest = (
+      <>
+        {t(release.ahead ? "You have a test version; {version} is published" : "Latest {version}; you have it", { version: release.latest })} · {checkNow}
+      </>
+    );
   else latest = <>{t("Could not check")} · {checkNow}</>;
   return (
     <div className="rounded-2xl bg-surface-2/60 px-3.5 py-2.5 text-[13px]">
       <div className="font-medium">{installed}</div>
       {base && <div className="mt-0.5 text-muted">{t("Based on {base}", { base })}</div>}
       <div className="mt-0.5 text-muted">{latest}</div>
-      {!phone && release?.latest && release.newer && <div className="mt-1 text-[12px] text-muted">{t("To update: pip install -U nanomuse, pull the new image, or use the desktop app's Update.")}</div>}
+      {!phone && release?.latest && release.newer && <HowToUpdate container={release.container} />}
       {!phone && release?.checked_at && <div className="mt-1 text-[12px] text-muted">{t("Checked {when}", { when: relativeTime(release.checked_at) })}</div>}
     </div>
   );

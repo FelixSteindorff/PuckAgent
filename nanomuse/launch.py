@@ -53,16 +53,22 @@ def main() -> None:
         if agent:
             if not sys.flags.isolated:
                 raise SystemExit("nanomuse: start it with python -I")
+            import grp
             import pwd
             from pathlib import Path
 
             from nanomuse import apart, fence
 
             config = Path(os.environ.get("NANOMUSE_CONFIG", "config/config.toml"))
-            refused = fence.set_up(pwd.getpwnam(agent).pw_uid, config, pwd.getpwnam(user).pw_uid)
+            offline = next((g.gr_gid for g in grp.getgrall() if g.gr_name == apart.OFFLINE), 0)
+            refused = fence.set_up(
+                pwd.getpwnam(agent).pw_uid, config, pwd.getpwnam(user).pw_uid, offline
+            )
+            if fence.state().state != "on":
+                offline = 0  # no rules, so a command without the network cannot be had
             # from here on nobody in the container can change those rules
             fence.give_up()
-            apart.start(agent, user, refused)
+            apart.start(agent, user, refused, offline)
             group = apart.GROUP
         key = ""
         # only an isolated Python: without -I its modules could be the agent's

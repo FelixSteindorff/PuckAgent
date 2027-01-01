@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ModelsPage, type Look, type PageView, type TaskView } from "./page";
+import { ModelsPage, type Look, type PageView, type TaskView, type Usage } from "./page";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const none = { provider: "", model: "" };
@@ -46,7 +46,7 @@ afterEach(() => {
 
 it("starts with chat and background, then folded groups, then the providers", async () => {
   await show(view());
-  expect(headings()).toEqual(["Chat and background", "Speech", "More abilities", "Advanced", "Providers"]);
+  expect(headings(), "no usage from a server from before").toEqual(["Chat and background", "Speech", "More abilities", "Advanced", "Providers"]);
   expect(host.querySelectorAll("select[id*=task]").length).toBe(2);
   expect(host.textContent).toContain("Recognise speech: Off, Read aloud: speak-model");
   const levels = Array.from(host.querySelectorAll("h1,h2,h3,h4")).map((e) => Number(e.tagName[1]));
@@ -115,4 +115,21 @@ it("has one switch for a model at home, a named checkbox outside the folds", asy
   root = createRoot(host);
   await show(view());
   expect(host.querySelector("input[type=checkbox]")).toBeNull();
+});
+
+const usage = (over: Partial<Usage> = {}): Usage => ({ calls: 12, in: 1234567, out: 800, cached_percent: 91, first_word_s: 1.4, total_s: 3, retries: 0, errors: {}, instead: {}, ...over });
+
+it("says at the end what the models were asked, in sentences", async () => {
+  const row = { ...usage({ calls: 1, retries: 2, errors: { busy: 2, later: 1 }, instead: { small: 1 } }), model: "big", kind: "chat" };
+  await show(view({ usage: { today: { all: usage(), each: [row, { ...usage(), model: "unknown", kind: "feed" }] } } }));
+  expect(headings().slice(-1)).toEqual(["Usage"]);
+  expect(host.textContent).toContain("Today: All together: 12 answers. 1,230,000 tokens read, 800 written. 91 percent of what was read came from the cache.");
+  expect(host.textContent).not.toContain("The last seven days");
+  await act(async () => button("Usage").click());
+  const spans = Array.from(host.querySelectorAll("h3")).map((e) => e.textContent).slice(-2);
+  expect(spans).toEqual(["Today", "The last seven days"]);
+  const rows = Array.from(host.querySelectorAll("li")).map((e) => e.textContent).slice(-4);
+  expect(rows[1]).toMatch(/^big, Chat: 1 answer\..*Stepped in for small: 1\. Asked again after a failed try: 2\. No answer: 3 \(too busy 2, another reason 1\)\.$/);
+  expect(rows[2]).toContain("a model without a name, Feed: 12 answers.");
+  expect(rows[3]).toBe("No model was asked.");
 });

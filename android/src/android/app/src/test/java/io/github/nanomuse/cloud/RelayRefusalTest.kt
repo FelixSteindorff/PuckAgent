@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * docs/parity.md, item 35: every code the relay sends today lands on one kind — the one the
+ * docs/archive/parity.md, item 35: every code the relay sends today lands on one kind — the one the
  * chat turns into a plain sentence and the right button — and the stored line round-trips.
  */
 class RelayRefusalTest {

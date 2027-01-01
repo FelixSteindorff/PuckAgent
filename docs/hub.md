@@ -268,7 +268,7 @@ written there runs in the same synced chat on the server, and the phone shows wh
   `tool`, `tool_result`, `text {text, growing, pictures?}` (the whole text so far; empty takes a draft
   away; [`pictures`](cloud.md#pictures) comes with the finished text), `question {text, pending}`, `approval`, `approval_result`.
 - `chat.status {mid}` answers `{state, attempt}`, where `state` is `unknown`, `accepted`,
-  `completed` (with the answer's `mid`, `text`, `attachments` and `pictures`, and `stays_here: true` when it
+  `completed` (with the answer's `mid`, `text`, `attachments` (each with the document's `title` where it has one) and `pictures`, and `stays_here: true` when it
   holds something very personal; `stood_in {model, instead}` when another model answered than the one
   that was asked), `failed` (with `error` and the sentence `text`; where that has names in it also
   `say`, the sentence with `{name}` in their place, and `names`; `home_only` means that only a model on the

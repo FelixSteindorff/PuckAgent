@@ -82,8 +82,8 @@ both. MobileGym's phone has 27 apps of its own (nanoMuse is the 28th) and every 
 has an English interface (`res/strings.en.ts`), but the seeded data is Chinese: the contacts,
 the chats, the bills, the SMS threads. So the English lines go where that shows least: Spotify, Weather, Reddit,
 X, and the Messages thread where the tap that sends is the point. The Chinese set keeps to
-what the simulator is for: 微信 and 铁路12306 as re-creations, no 支付宝 statements
-([docs/showcase.md](../../docs/showcase.md#never-in-public-material) says why). The texts are in
+what the simulator is for: 微信 and 铁路12306 as re-creations, no 支付宝 statements,
+because data like that should not be in a demo. The texts are in
 `site/page/index.html` (`.chip.en` / `.chip.zh`, the text in `data-text`); the switch at the
 top shows one set, and the Muse answers in that language.
 

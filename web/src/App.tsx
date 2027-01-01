@@ -258,7 +258,7 @@ export default function App() {
       </div>
       <LiveNews />
       <ChatsDrawer />
-      <FileViewer path={state.viewer} onClose={() => openFile(null)} />
+      <FileViewer path={state.viewer?.path ?? null} title={state.viewer?.title} onClose={() => openFile(null)} />
       <TresorApproval />
       <ConfirmStep />
       {firstSteps}

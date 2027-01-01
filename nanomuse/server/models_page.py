@@ -27,6 +27,7 @@ import contextlib
 import ipaddress
 import time
 from collections.abc import Awaitable, Callable, Iterator
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -42,7 +43,7 @@ from nanomuse.config import (
     same_server,
 )
 from nanomuse.hub.provider_sync import COMPATIBLE, sync_id
-from nanomuse.llm import catalogue
+from nanomuse.llm import catalogue, usage_log
 from nanomuse.llm.abilities import abilities, narrowed, read_facts
 from nanomuse.llm.chatgpt import ChatGPTError
 from nanomuse.llm.factory import llm_ready
@@ -129,6 +130,7 @@ class ModelsPage:
         self._voices: dict[tuple[str, str], dict[str, Any]] = {}
         #: provider → how the last reading of its list went
         self._lists: dict[str, dict[str, Any]] = {}
+        self._counted: tuple[Any, dict[str, Any]] | None = None
         self._reading: asyncio.Task[None] | None = None
         self._read_at: float | None = None
         self._made_at = time.monotonic()
@@ -569,6 +571,7 @@ class ModelsPage:
         signin = self.svc.chatgpt.status()
         return {
             "on": True,
+            "usage": self._usage(),
             "providers": providers,
             "tasks": [
                 self._task(t, rows)
@@ -611,6 +614,19 @@ class ModelsPage:
             "standin_internet": self.svc.roles.internet_ok,
             "chat": self._chat_view(),
         }
+
+    def _usage(self) -> dict[str, Any]:
+        """What the models were asked and what it took (:mod:`nanomuse.llm.usage_log`). The page is
+        asked for again and again while something runs: the file is read only when it has grown."""
+        path = self.settings.data_dir / usage_log.FILE
+        try:
+            there = path.stat()
+        except OSError:
+            return {}
+        now = (there.st_size, there.st_mtime_ns, datetime.now().date())
+        if self._counted is None or self._counted[0] != now:
+            self._counted = (now, usage_log.overview(path))
+        return self._counted[1]
 
     def _chat_view(self) -> dict[str, Any] | None:
         """How the chat's provider is reached; None while the config file's model has it."""

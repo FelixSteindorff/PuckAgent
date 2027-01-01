@@ -33,7 +33,7 @@ import { setReply, toPost } from "../replying";
 import { useStore } from "../store";
 import type { CalendarData, CalendarEvent, FeedFollowup, WaitingFollowup, FeedItem, FeedPost, FeedPostsData } from "../types";
 import { Toggle } from "../components/Form";
-import { cx, readStorage, relativeTime, timeShort, writeStorage } from "../util";
+import { WHOLE_CARD, cx, readStorage, relativeTime, timeShort, writeStorage } from "../util";
 
 /** What is news: a result or a file. What waits, runs or found nothing is under Tasks, or nowhere. */
 export function isNews(item: FeedItem): boolean {
@@ -907,11 +907,9 @@ function FeedRow({ item, unseen, onOpen }: { item: FeedItem; unseen: boolean; on
       <Sparkles size={18} />
     );
   return (
-    <button
-      type="button"
-      onClick={onOpen}
+    <div
       className={cx(
-        "w-full text-left rounded-3xl border bg-surface shadow-sm px-4 py-3 active:scale-[0.99] transition",
+        "relative w-full text-left rounded-3xl border bg-surface shadow-sm px-4 py-3 active:scale-[0.99] transition",
         unseen ? "border-accent/40" : "border-border/70",
       )}
     >
@@ -919,7 +917,9 @@ function FeedRow({ item, unseen, onOpen }: { item: FeedItem; unseen: boolean; on
         <div aria-hidden="true" className="mt-0.5 rounded-2xl bg-surface-2 p-2 text-muted">{icon}</div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <div className="font-semibold text-[14.5px] leading-snug truncate">{localLabel(item.title)}</div>
+            <button type="button" onClick={onOpen} className={cx("min-w-0 truncate text-left font-semibold text-[14.5px] leading-snug", WHOLE_CARD, "after:rounded-3xl")}>
+              {localLabel(item.title)}
+            </button>
             {unseen && <span className="h-2 w-2 rounded-full bg-accent shrink-0" />}
           </div>
           {item.text && <div className="mt-0.5 text-[13.5px] text-muted leading-snug line-clamp-3 whitespace-pre-wrap">{plain(item.text)}</div>}
@@ -927,14 +927,14 @@ function FeedRow({ item, unseen, onOpen }: { item: FeedItem; unseen: boolean; on
             <span>{relativeTime(item.ts)}</span>
             <span>·</span>
             <span className="truncate">{item.device_name ? t("From {device}", { device: item.device_name }) : item.thread === "main" ? t(item.thread_title) : item.thread_title}</span>
-            <span className="ml-auto flex items-center gap-1 text-accent font-medium">
+            <span aria-hidden="true" className="ml-auto flex items-center gap-1 text-accent font-medium">
               {item.kind === "artifact" ? t("Open") : item.thread ? t("Open chat") : t("Read")}
               <ArrowRight size={13} />
             </span>
           </div>
         </div>
       </div>
-    </button>
+    </div>
   );
 }
 

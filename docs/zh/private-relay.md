@@ -9,9 +9,9 @@ Puck 没有默认中继，由你或你信任的人运行。中继终结 TLS，�
 ## 适用范围
 
 中继地址是运行时的设置。它从 `config.toml` 的 `[cloud].base_url` 读取，或从环境变量
-`NANOMUSE_CLOUD_BASE_URL` 读取，所以凡是能配置的运行时都能改：电脑上的 `nanomuse serve`、
-Docker 镜像，以及 dsh 插件（中继地址是插件的 `config.baseURL`）。手机在自己的应用里跑运行时，
-设置里没有中继地址这一项，所以自建中继先服务电脑和网页控制台。把地址开放给手机是另一件事。
+`NANOMUSE_CLOUD_BASE_URL` 读取，所以凡是能配置的运行时都能改：电脑上的 `nanomuse serve` 和
+Docker 镜像。iPhone 和 Android 应用在登录前会询问服务器地址。用 `server/install.sh` 安装时，中继和服务器
+已经连接好；离开家时，手机也需要开启 VPN。
 
 ## 1. 在私有地址上启动中继
 

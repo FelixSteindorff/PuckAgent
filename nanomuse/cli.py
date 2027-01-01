@@ -1677,6 +1677,14 @@ def usage(
             said.append(f"first word after {e['first_word_s']} seconds")
         if e["total_s"] is not None:
             said.append(f"whole answer after {e['total_s']} seconds")
+        if e["instead"]:
+            stood = ", ".join(f"{model} {n}" for model, n in e["instead"].items())
+            said.append(f"stepped in for {stood}")
+        if e["retries"]:
+            said.append(f"asked again {e['retries']}")
+        if e["errors"]:
+            why = ", ".join(f"{code} {n}" for code, n in e["errors"].items())
+            said.append(f"no answer {sum(e['errors'].values())} ({why})")
         typer.echo(f"{e['model']}, {e['kind']}: {'; '.join(said)}.")
 
 

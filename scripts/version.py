@@ -85,7 +85,6 @@ def rules(v: dict[str, Any]) -> dict[str, list[Rule]]:
         ],
         "NOTICE": [(r"(Puck is a modified version of nanoMuse )\S+(\n)", base, 1)],
         "README.md": [(r"(nano-muse/nanoMuse\) )\d+\.\d+\.\d+( and shares)", base, 1)],
-        "docs/readme/PUCK_de.md": [(r"(nano-muse/nanoMuse\) )\d+\.\d+\.\d+(\.)", base, 1)],
         "cloud/nanomuse_cloud/console/app.js": [(r'(const VERSION = ")[^"]+(";)', version, 1)],
         "web/package.json": npm,
         "web/package-lock.json": lock,

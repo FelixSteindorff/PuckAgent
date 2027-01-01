@@ -836,6 +836,7 @@ struct PreviewTitleToggle: View {
             .truncationMode(.middle)
             .contentShape(Rectangle())
             .onTapGesture { showFullPath.toggle() }
+            .accessibilityAddTraits(.isHeader) // nanoMuse: the document's name
     }
 }
 
@@ -892,6 +893,7 @@ struct MinisTextPreviewView: View {
                     Button { dismiss() } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(ChatColors.secondaryText)
+                            .accessibilityLabel(Text(AppLocalized("Close"))) // nanoMuse: an icon says nothing to VoiceOver
                     }
                 }
                 ToolbarItem(placement: .principal) {
@@ -1015,6 +1017,7 @@ struct MinisMarkdownPreviewView: View {
                     Button { dismiss() } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(ChatColors.secondaryText)
+                            .accessibilityLabel(Text(AppLocalized("Close"))) // nanoMuse: an icon says nothing to VoiceOver
                     }
                 }
                 ToolbarItem(placement: .principal) {
@@ -1102,6 +1105,7 @@ struct MinisHTMLPreviewView: View {
                         Button { dismiss() } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(ChatColors.secondaryText)
+                                .accessibilityLabel(Text(AppLocalized("Close"))) // nanoMuse: an icon says nothing to VoiceOver
                         }
                     }
                     ToolbarItem(placement: .principal) {
@@ -1117,6 +1121,7 @@ struct MinisHTMLPreviewView: View {
                             .truncationMode(.middle)
                             .contentShape(Rectangle())
                             .onTapGesture { showFullPath.toggle() }
+                            .accessibilityAddTraits(.isHeader) // nanoMuse: the document's name
                     }
                     ToolbarItem(placement: .primaryAction) {
                         WebPreviewMoreMenu(

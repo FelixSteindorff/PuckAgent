@@ -1,5 +1,7 @@
 # Research
 
+This page is nanoMuse's: the work of the nanoMuse team that the project Puck is built on comes from. It is not about using Puck.
+
 **nanoMuse Team**
 
 How can we build efficient personal agents that reliably handle complex tasks across applications and devices while continually learning from experience?

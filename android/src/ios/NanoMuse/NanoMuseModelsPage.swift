@@ -162,7 +162,42 @@ struct NanoMuseModelsPage: Decodable, Equatable {
         let provider: String
     }
 
+    /// What the models were asked and what it took: of all, or of one model for one purpose.
+    struct Usage: Decodable, Equatable {
+        let calls: Int
+        let read: Int
+        let out: Int
+        let cached_percent: Int?
+        let first_word_s: Double?
+        let total_s: Double?
+        /// Asked once more after a failed try.
+        let retries: Int
+        /// Why nobody answered → how often.
+        let errors: [String: Int]
+        /// The model it answered for → how often.
+        let instead: [String: Int]
+        /// Of one model for one purpose only.
+        var model: String?
+        var kind: String?
+        enum CodingKeys: String, CodingKey {
+            case calls, read = "in", out, cached_percent, first_word_s, total_s, retries, errors, instead, model, kind
+        }
+    }
+
+    struct UsageSpan: Decodable, Equatable {
+        let all: Usage
+        let each: [Usage]
+    }
+
+    /// Empty while nothing was asked.
+    struct UsageSpans: Decodable, Equatable {
+        var today: UsageSpan?
+        var week: UsageSpan?
+    }
+
     let on: Bool
+    /// nil on a server from before.
+    var usage: UsageSpans?
     let providers: [Provider]
     let tasks: [Job]
     let vendors: [Vendor]
@@ -308,6 +343,49 @@ extension NanoMuseModelsPage {
 
     static func automatic(_ effort: Effort) -> String {
         effort.automatic.isEmpty ? say("effortAuto") : say("effortAutoIs", ["level": level(effort.automatic)])
+    }
+
+    /// Three figures are enough to hear.
+    private static func figure(_ n: Int) -> String {
+        n.formatted(.number.precision(.significantDigits(1...3)).locale(PuckSteps.locale))
+    }
+
+    private static func seconds(_ s: Double) -> String {
+        s.formatted(.number.precision(.fractionLength(0...1)).locale(PuckSteps.locale))
+    }
+
+    /// The most frequent first, and always in the same order.
+    private static func sorted(_ row: [String: Int]) -> [(String, Int)] {
+        row.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map { ($0.key, $0.value) }
+    }
+
+    /// One row of the usage, in whole sentences.
+    static func usageText(_ what: String, _ usage: Usage) -> String {
+        var out = [usage.calls == 1 ? say("usageOne", ["what": what]) : say("usageMany", ["what": what, "n": figure(usage.calls)])]
+        if usage.calls > 0 { out.append(say("usageTokens", ["in": figure(usage.read), "out": figure(usage.out)])) }
+        if let percent = usage.cached_percent { out.append(say("usageCached", ["percent": String(percent)])) }
+        if let first = usage.first_word_s { out.append(say("usageFirst", ["s": seconds(first)])) }
+        if let whole = usage.total_s { out.append(say("usageWhole", ["s": seconds(whole)])) }
+        out += sorted(usage.instead).map { say("usageInstead", ["model": $0.0, "n": String($0.1)]) }
+        if usage.retries > 0 { out.append(say("usageRetries", ["n": String(usage.retries)])) }
+        if !usage.errors.isEmpty {
+            let why = sorted(usage.errors).map { code, n in
+                let reason = known("u_" + code)
+                return "\(reason.isEmpty ? say("u_unknown") : reason) \(n)"
+            }
+            out.append(say("usageErrors", ["n": String(usage.errors.values.reduce(0, +)), "why": why.joined(separator: ", ")]))
+        }
+        return out.joined(separator: " ")
+    }
+
+    /// The rows of a span: all together first, where there is more than one.
+    static func usageRows(_ span: UsageSpan?) -> [String] {
+        guard let span, !span.each.isEmpty else { return [say("usageNone")] }
+        let all = span.each.count > 1 ? [usageText(say("usageAll"), span.all)] : []
+        return all + span.each.map { row in
+            let id = row.kind ?? "", kind = known("k_" + id), model = row.model ?? "unknown"
+            return usageText(say("usageOf", ["model": model == "unknown" ? say("unknownModel") : model, "kind": kind.isEmpty ? id : kind]), row)
+        }
     }
 
     static func taskWhy(_ id: String) -> String { known("w_" + id) }

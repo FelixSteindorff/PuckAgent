@@ -108,6 +108,16 @@ def test_the_rules_close_what_is_near_and_come_after_what_is_released(
     assert "nas" in fence.notice()
 
 
+def test_a_command_without_the_network_reaches_nothing(here: SimpleNamespace) -> None:
+    here.config.write_text("[network]\nguard_commands = true\n")
+    assert fence.set_up(1500, here.config, offline=1501) == ""
+    lines = [line.strip() for line in here.text.splitlines()]
+    nothing = lines.index("meta skgid 1501 reject with icmpx type no-route")
+    assert nothing < lines.index("meta skuid 1500 jump commands"), "before anything is let through"
+    fence.set_up(1500, here.config)
+    assert "skgid" not in here.text, "no group for it, no rule"
+
+
 @pytest.mark.parametrize(
     ("config", "state"),
     [(None, "open"), ("", "open"), ("[network]\nguard_commands = false\n", "off")],

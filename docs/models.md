@@ -17,7 +17,8 @@ The page begins with chat and background. Below, folded, are *Speech*, *More abi
 at actions), each with a line that says what is chosen inside. Then come the providers, with
 connecting one and the search for local models. When a model in a folded part does not answer,
 or is missing from its provider's list, *Needs attention* at the top says so and leads there.
-Pictures you send are read by the chat's model; there is no separate choice for that.
+Pictures you send are read by the chat's model; there is no separate choice for that. At the end is
+[*Usage*](#usage), folded as well.
 
 ## Providers
 
@@ -232,6 +233,25 @@ How long recordings stay, and when answers are read aloud, is set under
 [Settings → Voice messages](app.md#voice-messages).
 
 *More about the chat model* holds the proxy and how tools are handed over.
+
+## Usage {#usage}
+
+*Usage* says what your server asked of the models, today and in the last seven days: first all
+together, then a few sentences for each model and each purpose (the chat, calls, routines, the
+Feed, goals, tasks from other devices, using screens, and small work on the side such as titles).
+They name
+
+- the answers, and the tokens read and written,
+- how much of what was read came from the provider's cache, where the provider says so,
+- after how many seconds the first word came and the answer was complete, each as the median,
+- how often a model answered in another one's place, and for which,
+- how often a request was sent again after a failed try,
+- how often no answer came, and why: not reachable, too busy, the key was refused.
+
+Large numbers are rounded to three figures. Only numbers are kept, in `usage.jsonl` on the server:
+no text, no title and nothing that says which chat it was. What other devices ask of this server's
+models by themselves is not counted, and neither are pictures, videos and speech. The same numbers
+are in [`nanomuse usage`](cli.md).
 
 ## Find local models
 

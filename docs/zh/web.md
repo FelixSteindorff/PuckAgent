@@ -50,7 +50,7 @@
 
 ## 首次设置与聊天开场 {#the-first-run-and-the-chat-s-opening}
 
-首次设置按「接一个模型 → 连接邮箱、日历、联系人（可选）→ 开始」进行，没有单独的起名页。「开始」调用 `POST /api/firstrun/start {lang}`，标记首次设置完成并打开第一次聊天。开场与手机、桌面版一致，遵循 [parity.md](parity.md) 中的约定 C4：
+首次设置按「接一个模型 → 连接邮箱、日历、联系人（可选）→ 开始」进行，没有单独的起名页。「开始」调用 `POST /api/firstrun/start {lang}`，标记首次设置完成并打开第一次聊天。开场与手机、桌面版一致，遵循约定 C4：
 
 1. **App 先显示三句话**。 它以智能体身份、用控制台当前语言打招呼，介绍如何在这台电脑上工作，包括读取你指定的文件、操作前询问和消息发送去向，再问如何称呼你。这三句不消耗 token（模型输入输出的计量单位），也不会作为消息发给模型，只显示在历史开头。`GET /api/firstrun?lang=` 的 `intro` 返回这些文字。
 2. **模型询问你的称呼**。 你回答或拒绝后，模型在回复末尾的 ```` ```nanomuse-naming ```` 块中报告结果，使用桌面版和手机共用的 JSON 字段 `user_address`、`suggest`、`agent_name`，解析位于 `nanomuse/fences.py`。运行时管理 `none → ask_user_name → ask_agent_name → named → done` 阶段，代码为 `nanomuse/server/firstrun.py`，状态存入资料旁的 `firstrun.json`。你的称呼会写入资料和记忆中的 `Call them: …`，并通过 socket 的 `firstrun` 消息通知页面。socket 是保持实时通信的连接。命名代码块不会显示，即使尚未接收完整也不会露出。

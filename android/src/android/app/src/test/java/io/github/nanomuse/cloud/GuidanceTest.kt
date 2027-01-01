@@ -8,7 +8,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * docs/parity.md, item 34: the ways-on card lists what the relay sent (`spend.guidance`,
+ * docs/archive/parity.md, item 34: the ways-on card lists what the relay sent (`spend.guidance`,
  * contract C11) first — its order, its plans for this client, its caveat — and the bundled
  * catalogue only when the relay sent none.
  */

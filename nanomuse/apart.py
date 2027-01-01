@@ -16,8 +16,16 @@ Three small roles, all in this file:
   sets the permissions of the shared and the private folders at every start.
 
 Outside the container nothing here is active. There is no way back to Puck's user when the
-helper fails: the command fails. Only the standard library is imported, because the helper is
-root and the stand-in starts with every command.
+helper fails: the command fails.
+
+A command that says nothing of the network runs without it, where the rules for that are set
+(nanomuse/fence.py): same user, another group, and the kernel refuses whatever that group sends.
+The group also keeps it out of the processes that have the network: one may look into another
+only when user and group are the same. So that no command leaves one behind that would carry
+something out for a later command, what a command started ends with it.
+
+Only the standard library is imported, because the helper is root and the stand-in starts with
+every command.
 """
 
 from __future__ import annotations
@@ -31,12 +39,15 @@ import stat
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 SOCKET = "/run/puck-commands"
 #: the group that Puck and the agent's user share; it owns the workspace
 GROUP = "workspace"
+#: the group of a command without the network
+OFFLINE = "offline"
 MAX_REQUEST = 16 * 1024 * 1024
 GRACE_S = 0.5
 SHARE_TIMEOUT_S = 20.0
@@ -45,6 +56,7 @@ _FORWARD = (1, 2, 15)  # hangup, interrupt, terminate
 PROGRAMS, SKILLS = "connectors", "skills"
 
 _on = False
+_offline = False
 _profile: Path | None = None
 _open: tuple[Path, ...] = ()
 
@@ -59,12 +71,20 @@ def browser_profile() -> Path | None:
     return _profile
 
 
-def wrap(argv: list[str], share: Path | None = None) -> list[str]:
+def cuts_network() -> bool:
+    """Whether a command can be run without the network here."""
+    return _offline
+
+
+def wrap(argv: list[str], share: Path | None = None, network: bool = True) -> list[str]:
     """The command line that runs ``argv`` as the agent's user. ``share``: a folder in which
-    Puck gets access to what the command made without it."""
+    Puck gets access to what the command made without it. ``network``: False takes it away,
+    where :func:`cuts_network`."""
     if not _on:
         return argv
     extra = ["--share", str(share)] if share is not None else []
+    if _offline and not network:
+        extra = ["--offline", *extra]
     return [*_python(), "run", *extra, "--", *argv]
 
 
@@ -73,10 +93,11 @@ def _python() -> list[str]:
 
 
 # ------------------------------------------------------------------ at the start, still root
-def start(agent: str, puck: str, refused: str = "") -> None:
+def start(agent: str, puck: str, refused: str = "", offline: int = 0) -> None:
     """Start the helper. Call as root; from here on :func:`wrap` is active. ``refused``: why
-    it is to start no command at all (nanomuse/fence.py)."""
-    global _on
+    it is to start no command at all (nanomuse/fence.py). ``offline``: the group the kernel
+    refuses the network, 0 when there is none."""
+    global _on, _offline
     if sys.platform == "linux":
         import pwd
 
@@ -95,6 +116,7 @@ def start(agent: str, puck: str, refused: str = "") -> None:
             "home": them.pw_dir,
             "name": agent,
             "refused": refused,
+            "offline": offline,
             "alive": alive_r,
             "ready": ready_w,
         }
@@ -111,7 +133,7 @@ def start(agent: str, puck: str, refused: str = "") -> None:
         if os.read(ready_r, 1) != b"1":
             raise SystemExit("nanomuse: the helper that runs commands did not start")
         os.close(ready_r)
-        _on = True
+        _on, _offline = True, bool(offline)
     else:
         raise SystemExit("nanomuse: commands get a user of their own on Linux only")
 
@@ -187,8 +209,10 @@ if sys.platform == "linux":  # users, signals and descriptors as only Linux has 
                 os.close(fd)
             conn.sendall(json.dumps({"code": 126, "problem": cfg["refused"]}).encode() + b"\n")
             return
+        if cfg["offline"]:
+            _prctl(36)  # PR_SET_CHILD_SUBREAPER: what loses its parent becomes a child of ours
         said_r, said_w = os.pipe()
-        pid = _fork_as_agent(cfg)
+        pid = _fork_as_agent(cfg, offline=bool(request.get("offline")))
         if pid == 0:
             code = 127
             try:
@@ -202,6 +226,8 @@ if sys.platform == "linux":  # users, signals and descriptors as only Linux has 
         for fd in fds:
             os.close(fd)
         ended = _watch(conn, pid)
+        if cfg["offline"]:
+            _end_the_rest()
         if ended is None:
             return
         with os.fdopen(said_r, "rb") as pipe:
@@ -210,16 +236,51 @@ if sys.platform == "linux":  # users, signals and descriptors as only Linux has 
             _share(str(request["share"]), cfg)
         conn.sendall(json.dumps({"code": ended, "problem": problem}).encode() + b"\n")
 
-    def _fork_as_agent(cfg: dict[str, Any]) -> int:
+    def _prctl(option: int) -> None:
+        if _libc.prctl(option, 1, 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), "prctl")
+
+    def _end_the_rest() -> None:
+        """End whatever the command started that outlived it, also what left its session."""
+        while True:
+            left = _children(os.getpid())
+            for number in left:
+                os.kill(number, signal.SIGKILL)  # not waited for yet, so the number is its own
+            try:
+                # the children of one that ended are ours now: go on until there are none
+                if not os.waitpid(-1, 0 if left else os.WNOHANG)[0]:
+                    time.sleep(0.01)
+            except ChildProcessError:
+                return
+
+    def _children(parent: int) -> list[int]:
+        found = []
+        for name in os.listdir("/proc"):
+            if name.isdigit():
+                try:
+                    with open(f"/proc/{name}/stat", "rb") as file:
+                        line = file.read()
+                except OSError:
+                    continue
+                if int(line[line.rindex(b")") + 2 :].split()[1]) == parent:
+                    found.append(int(name))
+        return found
+
+    def _fork_as_agent(cfg: dict[str, Any], offline: bool = False) -> int:
         """Fork; the child has given root up for good and leads a session of its own."""
         pid = os.fork()
         if pid == 0:
             try:
                 os.setsid()
-                os.setgroups([])
-                os.setresgid(cfg["gid"], cfg["gid"], cfg["gid"])
+                gid = cfg["gid"]
+                if offline:
+                    # without the network, or not at all
+                    gid = cfg["offline"] or os._exit(126)
+                    _prctl(38)  # PR_SET_NO_NEW_PRIVS: no program with the setgid bit leads back
+                os.setgroups([cfg["gid"]] if offline else [])
+                os.setresgid(gid, gid, gid)
                 os.setresuid(cfg["uid"], cfg["uid"], cfg["uid"])
-                if set(os.getresuid()) != {cfg["uid"]} or set(os.getresgid()) != {cfg["gid"]}:
+                if set(os.getresuid()) != {cfg["uid"]} or set(os.getresgid()) != {gid}:
                     os._exit(126)
             except BaseException:
                 os._exit(126)
@@ -280,7 +341,7 @@ if sys.platform == "linux":  # users, signals and descriptors as only Linux has 
                 pass
 
     def _open_up(folder: str) -> list[list[str]]:
-        """The two ``find`` calls that give the group what the owner has below ``folder``."""
+        """The ``find`` calls that give the group what the owner has below ``folder``."""
         find = ["find", folder, "-xdev", "-user", str(os.getuid())]
         return [
             [*find, "-type", "d", "!", "-perm", "-2070", "-exec", "chmod", "g+rwxs", "{}", "+"],
@@ -293,7 +354,13 @@ if sys.platform == "linux":  # users, signals and descriptors as only Linux has 
         pid = _fork_as_agent(cfg)
         if pid == 0:
             try:
-                for call in _open_up(folder):
+                find = ["find", folder, "-xdev", "-user", str(cfg["uid"]), "!", "-type", "l"]
+                # moved there from a folder that gave it the group of a command without network
+                strays = [*find, "-group", str(cfg["offline"]), "-exec", "chgrp", str(cfg["gid"])]
+                for call in [
+                    *([[*strays, "{}", "+"]] if cfg["offline"] else []),
+                    *_open_up(folder),
+                ]:
                     subprocess.run(
                         call,
                         env={"PATH": "/usr/bin:/bin"},
@@ -309,7 +376,9 @@ if sys.platform == "linux":  # users, signals and descriptors as only Linux has 
 
     # ------------------------------------------------------------------ the stand-in (Puck's user)
     def _run(args: list[str]) -> int:
-        share = ""
+        share, offline = "", args[:1] == ["--offline"]
+        if offline:
+            args = args[1:]
         if args[:1] == ["--share"]:
             share, args = args[1], args[2:]
         argv = args[1:]
@@ -325,9 +394,8 @@ if sys.platform == "linux":  # users, signals and descriptors as only Linux has 
             conn.connect(SOCKET)
             if peer(conn) != 0:
                 raise ConnectionError("another program answers in the helper's place")
-            body = json.dumps(
-                {"argv": argv, "env": dict(os.environ), "cwd": os.getcwd(), "share": share}
-            ).encode()
+            request = {"argv": argv, "env": dict(os.environ), "cwd": os.getcwd(), "share": share}
+            body = json.dumps({**request, "offline": offline}).encode()
             socket.send_fds(conn, [struct.pack("!I", len(body))], [0, 1, 2])
             conn.sendall(body)
         except OSError as exc:
@@ -496,6 +564,9 @@ def let_read(path: Path) -> None:
 
 if __name__ == "__main__" and sys.platform == "linux":
     if sys.argv[1] == "serve":
+        import ctypes  # not for the stand-in, which starts with every command
+
+        _libc = ctypes.CDLL(None, use_errno=True)
         _serve(json.loads(sys.argv[2]))
     else:
         sys.exit(_run(sys.argv[2:]))

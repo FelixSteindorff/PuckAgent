@@ -2,7 +2,7 @@
 //  NanoMuseCatalogue.swift
 //  nanoMuse
 //
-//  The own-key catalogue on the phone (contract C11, docs/parity.md items 32–34): the vendors
+//  The own-key catalogue on the phone (contract C11, docs/archive/parity.md items 32–34): the vendors
 //  a person can bring a key of their own from, what each key covers (chat · screen · pictures ·
 //  clips), the plans a person may already pay for (ChatGPT, Claude, Kimi, OpenRouter), the
 //  servers one runs on a computer of one's own. Two sources, one shape: the relay's

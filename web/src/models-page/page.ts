@@ -74,8 +74,29 @@ export interface Found {
   models: string[]
   needs_key: boolean
 }
+/** What the models were asked and what it took: of all, or of one model for one purpose. */
+export interface Usage {
+  calls: number
+  in: number
+  out: number
+  cached_percent: number | null
+  first_word_s: number | null
+  total_s: number | null
+  /** asked once more after a failed try */
+  retries: number
+  /** why nobody answered → how often */
+  errors: Record<string, number>
+  /** the model it answered for → how often */
+  instead: Record<string, number>
+}
+export interface UsageSpan {
+  all: Usage
+  each: (Usage & { model: string; kind: string })[]
+}
 export interface PageView {
   on: boolean
+  /** empty while nothing was asked; absent on a server from before */
+  usage?: { today?: UsageSpan; week?: UsageSpan }
   providers: ProviderView[]
   tasks: TaskView[]
   /** the providers' model lists are being read again */
@@ -157,6 +178,36 @@ export const troubled = (task: TaskView): boolean => task.state === 'failed' || 
 export function summary(say: Say, tasks: readonly TaskView[]): string {
   const what = (t: TaskView) => (t.state === 'off' || (t.state === 'none' && SPEECH.includes(t.id)) ? say('offSpeech') : t.model || say('sumNone'))
   return tasks.map((t) => `${taskName(say, t.id)}: ${what(t)}`).join(', ')
+}
+
+/** Three figures are enough to hear. */
+const figure = (lang: string, n: number): string => Number(n.toPrecision(3)).toLocaleString(lang)
+
+/** One row of the usage, in whole sentences. */
+export function usageText(say: Say, lang: string, what: string, usage: Usage): string {
+  const times = (row: Record<string, number>, name: (key: string) => string) => Object.entries(row).map(([key, n]) => `${name(key)} ${n}`).join(', ')
+  const failed = Object.values(usage.errors).reduce((sum, n) => sum + n, 0)
+  return [
+    usage.calls === 1 ? say('usageOne', { what }) : say('usageMany', { what, n: figure(lang, usage.calls) }),
+    usage.calls > 0 && say('usageTokens', { in: figure(lang, usage.in), out: figure(lang, usage.out) }),
+    usage.cached_percent !== null && say('usageCached', { percent: usage.cached_percent }),
+    usage.first_word_s !== null && say('usageFirst', { s: usage.first_word_s.toLocaleString(lang) }),
+    usage.total_s !== null && say('usageWhole', { s: usage.total_s.toLocaleString(lang) }),
+    ...Object.entries(usage.instead).map(([model, n]) => say('usageInstead', { model, n })),
+    usage.retries > 0 && say('usageRetries', { n: usage.retries }),
+    failed > 0 && say('usageErrors', { n: failed, why: times(usage.errors, (code) => say(say.has(`u_${code}`) ? (`u_${code}` as Word) : 'u_unknown')) }),
+  ].filter(Boolean).join(' ')
+}
+
+/** The rows of a span: all together first, where there is more than one. */
+export function usageRows(say: Say, lang: string, span: UsageSpan | undefined): string[] {
+  const each = span?.each ?? []
+  if (!span || !each.length) return [say('usageNone')]
+  const kind = (id: string) => (say.has(`k_${id}`) ? say(`k_${id}` as Word) : id)
+  return [
+    ...(each.length > 1 ? [usageText(say, lang, say('usageAll'), span.all)] : []),
+    ...each.map((row) => usageText(say, lang, say('usageOf', { model: row.model === 'unknown' ? say('unknownModel') : row.model, kind: kind(row.kind) }), row)),
+  ]
 }
 
 export const taskName = (say: Say, id: TaskId): string => say(`t_${id}`)
@@ -351,6 +402,14 @@ export function ModelsPage(props: PageProps): ReactNode {
     setOpen((now) => ({ ...now, [group]: true }))
     focus(`${place(task)}-model`)
   }
+  // a button in the heading: found by headings, and it says whether it is open
+  const fold = (id: 'speech' | 'more' | 'advanced' | 'usage') => h(big, look.heading, button({
+    ...look.fold,
+    id: `${base}-${id}`,
+    'aria-expanded': open[id] === true,
+    'aria-controls': `${base}-${id}-in`,
+    onClick: () => setOpen({ ...open, [id]: !open[id] }),
+  }, say(`g_${id}`)))
   return h('div', null,
     h('p', look.muted, say('intro')),
     // always there, so that a screen reader hears what is put into it
@@ -371,14 +430,7 @@ export function ModelsPage(props: PageProps): ReactNode {
         view.chat && h(ChatMore, { chat: view.chat, ...shared }),
       ),
       folded.map((group) => h('section', { key: group.id, ...look.section, 'aria-labelledby': `${base}-${group.id}` },
-        // a button in the heading: found by headings, and it says whether it is open
-        h(big, look.heading, button({
-          ...look.fold,
-          id: `${base}-${group.id}`,
-          'aria-expanded': open[group.id] === true,
-          'aria-controls': `${base}-${group.id}-in`,
-          onClick: () => setOpen({ ...open, [group.id]: !open[group.id] }),
-        }, say(`g_${group.id}`))),
+        fold(group.id),
         !open[group.id] && h('p', look.muted, summary(say, group.tasks)),
         h('div', { id: `${base}-${group.id}-in`, hidden: !open[group.id] }, open[group.id] && rows(group.tasks)),
       )),
@@ -390,6 +442,17 @@ export function ModelsPage(props: PageProps): ReactNode {
           : h('p', look.text, say('noProviders')),
         h(Connect, { view, vendor, setVendor, ids, ...shared }),
         h(Scan, { view, byHand, ...inner }),
+      ),
+      view.usage && h('section', { ...look.section, 'aria-labelledby': `${base}-usage` },
+        fold('usage'),
+        !open.usage && h('p', look.muted, usageRows(say, props.lang, view.usage.today).slice(0, 1).map((text) => `${say('usageToday')}: ${text}`)),
+        h('div', { id: `${base}-usage-in`, hidden: !open.usage }, open.usage && [
+          h('p', { key: 'why', ...look.muted }, say('usageWhy')),
+          ...(['today', 'week'] as const).map((span) => h('div', { key: span, ...look.row },
+            h(shared.small, look.rowHeading, say(span === 'today' ? 'usageToday' : 'usageWeek')),
+            h('ul', look.list, usageRows(say, props.lang, view.usage?.[span]).map((text, i) => h('li', { key: i }, h('p', look.text, text)))),
+          )),
+        ]),
       ),
     ),
   )

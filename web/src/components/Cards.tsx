@@ -46,7 +46,7 @@ import type {
   RiskLevel,
   ToolEvent,
 } from "../types";
-import { cx, fileKind, timeShort } from "../util";
+import { WHOLE_CARD, cx, documentName, fileKind, timeShort } from "../util";
 import { useCardFocus } from "./useCardFocus";
 
 // ------------------------------------------------------------------ helpers
@@ -592,12 +592,7 @@ export function BrowserCard({ event, onOpen }: { event: BrowserEvent; onOpen: (i
   }
   return (
     <div className="rise flex justify-start pr-8">
-      <button
-        type="button"
-        onClick={() => onOpen(event.id)}
-        aria-label={t("Browser: {title}", { title: event.title || host })}
-        className="w-full max-w-[340px] overflow-hidden rounded-3xl rounded-tl-lg border border-border bg-surface shadow-sm hover:bg-surface-2 transition text-left"
-      >
+      <div className="relative w-full max-w-[340px] overflow-hidden rounded-3xl rounded-tl-lg border border-border bg-surface shadow-sm hover:bg-surface-2 transition text-left">
         <div className="relative aspect-[16/10] bg-surface-2">
           {gone ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-muted">
@@ -608,7 +603,7 @@ export function BrowserCard({ event, onOpen }: { event: BrowserEvent; onOpen: (i
             <img
               key={event.frame}
               src={frameUrl(event.thread, event.frame)}
-              alt={event.title || host}
+              alt=""
               onError={() => setGone(true)}
               className="absolute inset-0 h-full w-full object-cover object-top"
             />
@@ -627,14 +622,21 @@ export function BrowserCard({ event, onOpen }: { event: BrowserEvent; onOpen: (i
         </div>
         <div className="flex items-center gap-2 px-3.5 py-2.5">
           <div className="min-w-0 flex-1">
-            <div className="text-[13.5px] font-medium truncate">{event.title || host}</div>
+            <button
+              type="button"
+              onClick={() => onOpen(event.id)}
+              aria-label={t("Browser: {title}", { title: event.title || host })}
+              className={cx("block w-full truncate text-left text-[13.5px] font-medium", WHOLE_CARD, "after:rounded-3xl after:rounded-tl-lg")}
+            >
+              {event.title || host}
+            </button>
             <div className="text-[12px] text-muted truncate">
               {event.by_user && event.action.startsWith("You") ? t("You") + event.action.slice(3) : event.action} · {host}
             </div>
           </div>
           <ChevronRight size={16} className="text-muted shrink-0" />
         </div>
-      </button>
+      </div>
     </div>
   );
 }
@@ -888,50 +890,62 @@ export function describeHandsStep(last: NonNullable<HandsEvent["last"]>, t: (s: 
 }
 
 // ------------------------------------------------------------------ artifact
-/** A file the agent made. Opens in the in-app viewer (pages render sandboxed, never with the app's origin). */
-export function ArtifactCard({ event, onOpen }: { event: ArtifactEvent; onOpen: (path: string) => void }) {
+/**
+ * A file the agent made. Opens in the in-app viewer (pages render sandboxed, never with the app's
+ * origin). The card has one button, named after the document; it spreads over the whole card, so
+ * a click on the picture of the page lands on it as well.
+ */
+export function ArtifactCard({ event, onOpen }: { event: ArtifactEvent; onOpen: (path: string, title?: string) => void }) {
   const t = useT();
   const kind = fileKind(event.name);
   const what =
     kind === "html" ? t("Page") : kind === "image" ? t("Image") : kind === "data" ? t("Data") : kind === "code" ? t("Code") : kind === "event" ? t("Event") : t("Document");
   const label = event.action === "update" ? `${what} · ${t("updated")}` : what;
   const preview = kind === "html" || kind === "image";
+  const title = documentName(event.path, event.title);
   return (
     <div className="rise flex justify-start pr-8">
-      <button
-        type="button"
-        onClick={() => onOpen(event.path)}
+      <div
         className={cx(
-          "max-w-full overflow-hidden rounded-[20px] border border-border bg-surface text-left shadow-[0_4px_20px_-12px_rgba(0,0,0,0.2)] transition hover:bg-surface-2",
+          "relative max-w-full overflow-hidden rounded-[20px] border border-border bg-surface text-left shadow-[0_4px_20px_-12px_rgba(0,0,0,0.2)] transition hover:bg-surface-2",
           preview ? "w-[300px]" : "",
         )}
       >
         {preview && <ArtifactPreview path={event.path} kind={kind} />}
         <div className="flex items-center gap-3 px-4 py-3">
           {!preview && (
-            <div className="rounded-2xl bg-accent/12 p-2.5 text-accent">
+            <div aria-hidden="true" className="rounded-2xl bg-accent/12 p-2.5 text-accent">
               {kind === "code" ? <Code2 size={20} /> : kind === "event" ? <CalendarDays size={20} /> : <FileText size={20} />}
             </div>
           )}
           <div className="min-w-0 flex-1">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{label}</div>
-            <div className="truncate text-[14.5px] font-medium">{event.name}</div>
+            <button
+              type="button"
+              onClick={() => onOpen(event.path, event.title)}
+              aria-label={t("Open {title}", { title })}
+              className={cx("block w-full truncate text-left text-[14.5px] font-medium", WHOLE_CARD, "after:rounded-[20px]")}
+            >
+              {title}
+            </button>
             <div className="truncate text-[12px] text-muted">{event.path}</div>
           </div>
-          <ChevronRight size={16} className="ml-1 shrink-0 text-muted" />
+          <ChevronRight aria-hidden="true" size={16} className="ml-1 shrink-0 text-muted" />
         </div>
-      </button>
+      </div>
     </div>
   );
 }
 
-/** A small, non-interactive look at a page or picture the agent made — the file itself opens on tap. */
+/** A small look at a page or picture the agent made, for the eyes only: a screen reader and the
+ *  keyboard pass it by, with everything in it. */
 function ArtifactPreview({ path, kind }: { path: string; kind: "html" | "image" }) {
   if (kind === "image") {
-    return <img src={fileUrl(path)} alt="" loading="lazy" className="h-40 w-full object-cover" />;
+    return <img src={fileUrl(path)} alt="" aria-hidden="true" loading="lazy" className="h-40 w-full object-cover" />;
   }
   return (
-    <div className="pointer-events-none relative h-40 w-full overflow-hidden bg-white">
+    // React 18 does not know `inert` yet and passes it on as it is
+    <div aria-hidden="true" {...{ inert: "" }} className="pointer-events-none relative h-40 w-full overflow-hidden bg-white">
       <iframe
         title={path}
         src={fileUrl(path)}

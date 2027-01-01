@@ -82,6 +82,7 @@ _TOOL_LABELS = {
     "goals": ("Updating goals", "正在更新目标"),
     "remember": ("Saving a memory", "正在记下来"),
     "recall": ("Recalling", "正在回忆"),
+    "chats": ("Looking through the chats", "正在查找对话"),
 }
 
 
@@ -155,6 +156,7 @@ class ChannelManager(ChannelBus):
         self._pump: asyncio.Task[None] | None = None
         # thread id -> (channel, chat_id)
         self.routes: dict[str, tuple[str, str]] = {}
+        svc.open_to_all = self.open_to_all
         self._live: dict[str, _Live] = {}
         # "channel:chat" -> approval ids waiting for a word from that chat (latest last)
         self._asks: dict[str, list[str]] = {}
@@ -303,6 +305,11 @@ class ChannelManager(ChannelBus):
         if "*" in cfg.allow_from or msg.sender_id in cfg.allow_from:
             return True
         return self.pairing.is_approved(msg.channel, msg.sender_id)
+
+    def open_to_all(self, thread: str) -> bool:
+        """Whether anyone at all may write in this conversation."""
+        route = self.routes.get(thread)
+        return route is not None and "*" in self.store.config(route[0]).allow_from
 
     async def _handle_inbound(self, msg: InboundMessage) -> None:
         channel = self.channels.get(msg.channel)

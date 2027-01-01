@@ -1,22 +1,26 @@
 """What the model calls cost: tokens, the share read from the provider's cache, and time.
 
-One line of numbers per answered call in ``<data_dir>/usage.jsonl``, read by ``nanomuse usage``.
-It holds the model, what the call was for (:data:`KINDS`) and its number within the turn; no
-text, no title and nothing that names a chat. It stays on this computer. The file is kept
-under :data:`MAX_BYTES`: the oldest lines go first.
+One line of numbers per call in ``<data_dir>/usage.jsonl``, read by ``nanomuse usage`` and the
+page *Models*. It holds the model, what the call was for (:data:`KINDS`) and its number within the
+turn, how often it was asked again, whose place the model took, and the reason in one word when
+nobody answered; no text, no title and nothing that names a chat. It stays on this computer. The
+file is kept under :data:`MAX_BYTES`: the oldest lines go first.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import statistics
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable, Coroutine, Iterable
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 from nanomuse.llm import session
 from nanomuse.logger import logger
@@ -29,6 +33,10 @@ _KIND_OF_RUN = {"person": "chat", "schedule": "routine", "hub": "device"}
 
 _path: Path | None = None
 _lock = threading.Lock()
+#: the call being made in this context, until its line is written
+_open: ContextVar[Measured | None] = ContextVar("nanomuse_measured", default=None)
+P = ParamSpec("P")
+T = TypeVar("T")
 
 
 def keep_in(data_dir: Path) -> None:
@@ -47,13 +55,15 @@ def _kind() -> str:
 
 
 class Measured:
-    """One model call from its start; :meth:`done` writes the line."""
+    """One model call from its start; :meth:`done` writes the line, or :meth:`failed`."""
 
     def __init__(self, step: int) -> None:
         self.step = step
         self.kind = _kind()
         self.started = time.monotonic()
         self.first: float | None = None
+        self.retries = 0
+        _open.set(self)
 
     def heard(self, on_delta: Callable[[str], None] | None) -> Callable[[str], None] | None:
         """``on_delta`` as before, noting when the first word came."""
@@ -68,17 +78,33 @@ class Measured:
         return delta
 
     def done(self, asked: str, answered: str | None, usage: dict[str, Any] | None) -> None:
+        stood = session.stepped_in()
+        instead = {"instead": _model(stood[1], None)} if stood is not None else {}
+        self._write(_model(asked, answered), {**tokens(usage or {}), **instead})
+
+    def failed(self, asked: str, exc: BaseException) -> None:
+        """Nobody answered. The own address names the model it asked."""
+        from nanomuse.server.failures import reason_of
+
+        answer = getattr(exc, "response", None)
+        named = session.asked_model(getattr(answer, "headers", None))
+        self._write(_model(asked, named), {"error": reason_of(exc)})
+
+    def _write(self, model: str, facts: dict[str, Any]) -> None:
+        _open.set(None)
         seconds = time.monotonic() - self.started
         if _path is None:
             return
         line: dict[str, Any] = {
             "ts": datetime.now(UTC).isoformat(timespec="seconds"),
-            "model": _model(asked, answered),
+            "model": model,
             "kind": self.kind,
         }
         if self.step:
             line["step"] = self.step
-        line.update(tokens(usage or {}))
+        line.update(facts)
+        if self.retries:
+            line["retries"] = self.retries
         if self.first is not None:
             line["first_word_s"] = round(self.first, 2)
         line["total_s"] = round(seconds, 2)
@@ -86,6 +112,33 @@ class Measured:
             _append(_path, json.dumps(line, ensure_ascii=False) + "\n")
         except OSError as exc:  # a full disk is no reason to lose the answer
             logger.debug("usage not written: {}", exc)
+
+
+def again() -> None:
+    """The call being made is asked once more, because the last try failed."""
+    if (call := _open.get()) is not None:
+        call.retries += 1
+
+
+def counted(ask: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, Coroutine[Any, Any, T]]:
+    """Around a client's ``ask``: a call that ends in an error is written down too. One that was
+    broken off is none, and neither is finding out that a model takes no tools."""
+
+    @functools.wraps(ask)
+    async def asked(*args: P.args, **kwargs: P.kwargs) -> T:
+        from nanomuse.llm.base import ToolsUnsupported
+
+        _open.set(None)
+        try:
+            return await ask(*args, **kwargs)
+        except ToolsUnsupported:
+            raise
+        except Exception as exc:
+            if (call := _open.get()) is not None:
+                call.failed(str(args[0].settings.model), exc)  # type: ignore[attr-defined]
+            raise
+
+    return asked
 
 
 def _model(asked: str, answered: str | None) -> str:
@@ -148,31 +201,67 @@ def read(path: Path, days: float = 0) -> list[dict[str, Any]]:
 
 
 def summary(lines: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One entry per model and kind, the most used first. The share from the cache counts only
-    the calls whose provider spoke of a cache; the times are medians."""
+    """One entry per model and kind, the most used first."""
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for line in lines:
         key = (str(line.get("model", "unknown")), str(line.get("kind", "background")))
         groups.setdefault(key, []).append(line)
     out = []
     for (model, kind), calls in groups.items():
-        told = [c for c in calls if "cached" in c and c.get("in")]
-        read_in = sum(c["in"] for c in told)
-        entry: dict[str, Any] = {
-            "model": model,
-            "kind": kind,
-            "calls": len(calls),
-            "in": sum(c.get("in", 0) for c in calls),
-            "out": sum(c.get("out", 0) for c in calls),
-            "cached_percent": round(100 * sum(c["cached"] for c in told) / read_in)
-            if read_in
-            else None,
-        }
-        for field in ("first_word_s", "total_s"):
-            values = [c[field] for c in calls if field in c]
-            entry[field] = round(statistics.median(values), 1) if values else None
-        out.append(entry)
+        out.append({"model": model, "kind": kind, **together(calls)})
     return sorted(out, key=lambda e: (-e["in"], e["model"], e["kind"]))
 
 
-__all__ = ["FILE", "KINDS", "MAX_BYTES", "Measured", "keep_in", "read", "summary", "tokens"]
+def together(calls: list[dict[str, Any]]) -> dict[str, Any]:
+    """The numbers of these calls as one. ``calls`` counts the answered ones, ``errors`` the others
+    by their reason, and ``instead`` the answers given in another model's place. The share from the
+    cache counts only the calls whose provider spoke of a cache; the times are medians."""
+    answered = [c for c in calls if "error" not in c]
+    told = [c for c in answered if "cached" in c and c.get("in")]
+    read_in = sum(c["in"] for c in told)
+    entry: dict[str, Any] = {
+        "calls": len(answered),
+        "in": sum(c.get("in", 0) for c in answered),
+        "out": sum(c.get("out", 0) for c in answered),
+        "cached_percent": round(100 * sum(c["cached"] for c in told) / read_in)
+        if read_in
+        else None,
+    }
+    for field in ("first_word_s", "total_s"):
+        values = [c[field] for c in answered if field in c]
+        entry[field] = round(statistics.median(values), 1) if values else None
+    entry["retries"] = sum(c.get("retries", 0) for c in calls)
+    entry["errors"] = dict(Counter(str(c["error"]) for c in calls if "error" in c).most_common())
+    entry["instead"] = dict(
+        Counter(str(c["instead"]) for c in calls if "instead" in c).most_common()
+    )
+    return entry
+
+
+def overview(path: Path) -> dict[str, Any]:
+    """For the page *Models*: today since midnight and the last seven days, all in one and by model
+    and kind."""
+    week = read(path, 7)
+    midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    since = midnight.astimezone(UTC).isoformat()
+    today = [line for line in week if line["ts"] >= since]
+    return {
+        name: {"all": together(lines), "each": summary(lines)}
+        for name, lines in (("today", today), ("week", week))
+    }
+
+
+__all__ = [
+    "FILE",
+    "KINDS",
+    "MAX_BYTES",
+    "Measured",
+    "again",
+    "counted",
+    "keep_in",
+    "overview",
+    "read",
+    "summary",
+    "together",
+    "tokens",
+]

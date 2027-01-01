@@ -7,10 +7,10 @@ const FOCUSABLE =
 /**
  * Keeps keyboard focus inside a dialog while it is open and gives it back to whatever had
  * it before when the dialog closes. The first focusable element (or the dialog itself)
- * takes focus on open; Tab and Shift+Tab wrap at the ends. With a dialog on top of another
- * one the upper holds the Tab key.
+ * takes focus on open, or `start` where the dialog is something to read; Tab and Shift+Tab wrap
+ * at the ends. With a dialog on top of another one the upper holds the Tab key.
  */
-export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean): void {
+export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean, start?: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     if (!active) return;
     const root = ref.current;
@@ -19,7 +19,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
     const focusables = () => Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null || el === document.activeElement);
     // an autofocused field inside the dialog keeps its focus; otherwise the first control
     if (!root.contains(document.activeElement)) {
-      const first = focusables()[0];
+      const first = start?.current ?? focusables()[0];
       if (first) first.focus();
       else {
         root.tabIndex = -1;
@@ -51,5 +51,5 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
       document.removeEventListener("keydown", onKey, true);
       if (before && before.isConnected && typeof before.focus === "function") before.focus();
     };
-  }, [ref, active]);
+  }, [ref, active, start]);
 }

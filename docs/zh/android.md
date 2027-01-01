@@ -1,5 +1,7 @@
 # Android App
 
+> **Puck 尚未提供 Android 应用下载。** 目前只自动构建，还没有在真实设备上试用。它仍是 nanoMuse 的形式，在手机上运行自己的智能体，并有自己的安全等级。让它像 iPhone 应用一样连接你的服务器，已列入[计划](roadmap.md#puck)。在 Android 手机上可以用浏览器打开服务器的网页版。本页关于下载和托管模型的内容来自 nanoMuse；你的服务器只提供你自己设置的模型。
+
 在**设置 → 权限 → 安全等级**选择谨慎、均衡或免打扰。全新安装默认使用免打扰，覆盖升级沿用原安全等级，点「全部重置」会恢复均衡。免打扰模式不弹权限审批卡或普通提问卡。只有本机对话缺少登录信息或验证码时，才会请你接管。需要新授权的步骤会跳过，其他已获许可的操作继续执行，任务结束时会说明跳过的原因。后台、定时和远程任务不会请求接管。 支付、下单和删除等受保护的操作不会自动放行。旧版用户可以重新选择免打扰以允许首次操作。
 
 你从聊天发起的屏幕任务，在 Hands 点到「发送」等按钮时也会沿用这轮聊天的安全等级。「后台屏」用于选择操作在哪块屏幕上进行。任务会汇报已完成的部分，并说明哪一步需要另外授权。
@@ -34,7 +36,7 @@
 
 应用 id 为 `io.github.nanomuse.app`，系统用 `nanomuse://` 这一 URL scheme（唤起 App 的链接前缀）识别它，避免与同机安装的 OpenMinis 争用前缀。App 内仍使用上游的 `minis://…`，以兼容沙箱、系统提示词和模型。系统传入的 `nanomuse://` 会按 `minis://` 处理；App 打开自身链接时，直接指定 `MainActivity`，不交给系统选择处理程序，实现见 `io.github.nanomuse.deeplink.OwnScheme`。
 
-沙箱的 offload 抽象套接字用于 proot 与 App 通信，也采用专用名称 `io.github.nanomuse.app.native-offload`，而非上游的 `native-offload`。抽象套接字名称在整台设备共享，同名会让后启动的 App 失败。如果专用名称仍被 Puck 的旧进程占用，服务端会改用带进程标识的名称，并通知 proot，见 `io.github.nanomuse.sandbox.OffloadSocketName`。相关选择见 [roadmap.md](roadmap.md)。早期 WebView 包装 Python 服务、提供两种 APK 的方案只作为历史记录保存在 [archive/android-python-line.md](../archive/android-python-line.md)，当前下载版本不再采用。
+沙箱的 offload 抽象套接字用于 proot 与 App 通信，也采用专用名称 `io.github.nanomuse.app.native-offload`，而非上游的 `native-offload`。抽象套接字名称在整台设备共享，同名会让后启动的 App 失败。如果专用名称仍被 Puck 的旧进程占用，服务端会改用带进程标识的名称，并通知 proot，见 `io.github.nanomuse.sandbox.OffloadSocketName`。早期用 WebView 包装 Python 服务的方案已经移除，历史见更新日志。
 
 每个版本只提供 `Puck-<version>-arm64.apk`，适用于 arm64-v8a、Android 8.0 / API 26 及以上，`targetSdk` 为 35。各版本使用同一签名密钥，新 APK 可覆盖安装并保留数据。App 未上架 Play 商店。设置 → 版本 会对照已安装版本和最新版，先查询 `releases/latest/download/index.json`，再查询仓库 GitHub Releases，显示「最新 0.1.x，你用的就是它」或「0.1.x 已发布，点此更新」，并提供下载。
 
@@ -464,7 +466,7 @@ Android 等待设备任务的上限为十五分钟，与中继期限相同。发
 
 开启、解除保护，导出、复制已锁聊天，或根据正文重新生成标题，都需验证。复制品继承保护，但必须单独解锁。保护新对话时先保存聊天；若取消验证，草稿保持原样。两种布局、通知、深链接入口都使用此检查，受保护聊天不显示预览，也隐藏正文搜索命中。
 
-手动备份若包含锁定聊天，会先请求确认，授权只针对该次备份，不会解锁所有聊天。定时备份、同步、后台工作照常进行。保护信息在本机跨重启保存，解锁状态不保存；二者均不通过聊天同步或备份传输，也不加密聊天存储。
+手动备份若包含锁定聊天，会先请求确认，授权只针对该次备份，不会解锁所有聊天。定时备份、同步、后台工作照常进行。保护信息在本机跨重启保存，解锁状态不保存；二者均不通过聊天同步或备份传输，也不加密聊天存储。服务器只会收到受保护聊天的编号，以便[它的搜索](app.md#searching-the-chats)略过这些聊天。
 
 ## 连接器 OAuth 登录 {#connector-oauth}
 

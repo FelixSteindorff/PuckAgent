@@ -50,6 +50,12 @@ def test_pure_helpers():
     assert clean_attachments([{"name": "a.pdf", "mime": "application/pdf", "size": "1234"}, "junk", {}]) == [
         {"name": "a.pdf", "mime": "application/pdf", "size": 1234}
     ]
+    page = {"name": "rent.html", "mime": "text/html", "size": 9}
+    assert clean_attachments([{**page, "title": " Rent\n and power "}, {**page, "title": "x" * 300}]) == [
+        {**page, "title": "Rent and power"},
+        {**page, "title": "x" * 100},
+    ]
+    assert clean_attachments([{**page, "title": " "}, {**page, "title": 7}]) == [page, page]
 
 
 async def test_state_is_on_by_default_and_round_trips_changes():

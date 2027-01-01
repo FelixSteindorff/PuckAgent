@@ -73,7 +73,7 @@ timeout_ms = 30000
 
 每次改变页面的动作都会向聊天发送一帧画面，包含网页 JPEG、标题、URL 和简短操作说明，例如「点击了登录」。画面尺寸与当前配置的视口 CSS 像素尺寸一致，图片上的坐标可直接映射到页面，接管功能据此实现。画面在会话期间保留在服务器内存中，每段聊天保留最近约十二帧。
 
-手机沙箱中的脚本可以用 `nanomuse-browser <action> …` 调用同一工具，见 [local-runtime.md](local-runtime.md#the-python-side-on-a-phone)。例如 `nanomuse-browser fetch https://example.com/api/orders` 就是从 shell 使用第二级访问方式，同样受哨兵检查。
+手机沙箱中的脚本可以用 `nanomuse-browser <action> …` 调用同一工具。例如 `nanomuse-browser fetch https://example.com/api/orders` 就是从 shell 使用第二级访问方式，同样受哨兵检查。
 
 Python 运行时将明确请求保存的截图放入 `<workspace>/screenshots/`，文件名带时间戳。同一秒生成的截图会分配不同名称，例如 `20260101-120000-2.jpg`，不会覆盖之前的图片。
 

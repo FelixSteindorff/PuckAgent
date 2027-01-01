@@ -120,11 +120,11 @@ async def test_a_person_who_asks_gets_it(make: Any) -> None:
 
 
 @pytest.mark.parametrize("source", ["goal", "reminder", "trigger", "routine", "feed", "device"])
-async def test_no_other_run_sees_it_or_can_call_it(make: Any, source: str) -> None:
+async def test_every_other_run_is_refused_before_it_runs(make: Any, source: str) -> None:
     svc, session, llm = make(READ, say("done"))
     await turn(svc, "Look into the archive", source=source)
-    assert TOOL not in offered(llm, 0)
-    assert TOOL not in told(llm, 0)
+    # it is offered like everything else, because every run of a chat has the same tools
+    assert TOOL in offered(llm, 0)
     assert session.calls == []
     assert "only when the person asks for it in the chat" in told(llm)
 
@@ -138,7 +138,6 @@ async def test_a_background_message_does_not_ride_along_with_a_persons_run(make:
 
     llm.script = [queue, say("first"), say("second")]
     await turn(svc, "Hello")
-    assert [TOOL in offered(llm, n) for n in range(3)] == [True, True, False]
     assert "Standing work" not in told(llm, 1)
 
 

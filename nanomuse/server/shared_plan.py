@@ -116,6 +116,7 @@ class SharedPlan:
             "routine_delete": self._routine_delete,
             "routine_run": self._routine_run,
             "interest_new": self._interest_new,
+            "locks": self.svc.chat_locks.told,
             "interest_level": self._interest_level,
             "interest_delete": self._interest_delete,
             **self.svc.rooms.ops(),

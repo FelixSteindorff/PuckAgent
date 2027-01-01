@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from nanomuse.config import CHATGPT_PROVIDER, LLMSettings, Settings
+from nanomuse.llm import session as llm_session
 from nanomuse.server import create_app
 from nanomuse.server.service import MuseService
 
@@ -552,3 +553,13 @@ def test_a_chosen_kimi_stays_when_another_one_is_suggested(world: Any) -> None:
             assert again.roles.chosen(role).model == "kimi-k2.6"
             _ask(again, TestClient(create_app(again.settings, again)), role)
             assert upstream.asked[-1][:2] == ("api.moonshot.ai", "kimi-k2.6")
+
+
+@pytest.mark.parametrize("status", [429, 0])
+def test_an_error_names_the_model_that_was_asked(world: Any, status: int) -> None:
+    """For the count of it: the chat's own name in the request is no model."""
+    svc, upstream, client = world
+    upstream.status["192.0.2.5"] = status
+    answer = _ask(svc, client, "chat")
+    assert answer.status_code >= 400
+    assert llm_session.asked_model(answer.headers) == "qwen"

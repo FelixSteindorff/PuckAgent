@@ -164,14 +164,17 @@ struct NanoMuseSettingsHomeView: View {
                 openURL(NanoMuseLinks.newIssue())
             }
             NanoMuseRowDivider()
-            // C2: the installed build and the latest release (NanoMuseUpdateCheck); "Update" when a newer one is out.
+            // C2: the installed build and the latest release (NanoMuseUpdateCheck). A tap looks again, and VoiceOver says what came of it.
             NanoMuseActionRow(
                 title: AppLocalized("Version"),
                 value: updates.installedLine,
                 titleColor: .primary,
                 chevron: false
             ) {
-                if updates.latestIsNewer { openURL(updates.releasePage) } else { Task { @MainActor in await updates.checkNow() } }
+                Task { @MainActor in
+                    await updates.checkNow()
+                    UIAccessibility.post(notification: .announcement, argument: updates.latestLine)
+                }
             }
             HStack(spacing: 8) {
                 Text(updates.latestLine)
@@ -179,12 +182,6 @@ struct NanoMuseSettingsHomeView: View {
                     .foregroundStyle(updates.latestIsNewer ? NanoMuseTones.action : Color.secondary)
                     .lineLimit(2)
                 Spacer(minLength: 8)
-                if updates.latestIsNewer {
-                    Button(AppLocalized("Update")) { openURL(updates.releasePage) }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(NanoMuseTones.action)
-                        .buttonStyle(.plain)
-                }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 12)

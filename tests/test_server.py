@@ -2526,6 +2526,30 @@ def test_any_tool_that_writes_a_file_yields_one_artifact_card(server, settings: 
     assert client.get("/api/feed").json() == []  # your own request is not "while you were away"
 
 
+def test_an_artifact_card_has_the_title_of_its_document(server, settings: Settings):
+    client, service, _ = server
+    ws = settings.agent.workspace
+    (ws / "rent.html").write_text("<title>Rent <b>2027</b></title>", "utf-8")
+    (ws / "data.csv").write_text("a,b", "utf-8")
+    outside = ws.parent / "private.md"
+    outside.write_text("# Nobody else's business", "utf-8")
+    (ws / "link.md").symlink_to(outside)
+    for name in ("rent.html", "data.csv", "link.md"):
+        service.ui._announce_artifact("main", name, "write")
+    # written in parts: the card takes the title over when it is there
+    (ws / "data.csv").unlink()
+    (ws / "rent.html").write_text("<title>Rent and power</title>", "utf-8")
+    service.ui._announce_artifact("main", "rent.html", "update")
+    cards = events_of(client, kind="artifact")
+    assert [c["title"] for c in cards] == ["Rent and power", "", ""]
+
+    assert client.get("/api/file-title/rent.html").json() == {"title": "Rent and power"}
+    assert client.get("/api/file-title/gone.html").json() == {"title": ""}
+    assert client.get("/api/file-title/link.md").status_code == 403
+    client.headers.pop("Authorization")
+    assert client.get("/api/file-title/rent.html").status_code == 401
+
+
 def test_workspace_scan_ignores_only_excludes_inside_it(tmp_path: Path):
     from nanomuse.server.events import EventBus
     from nanomuse.server.webui import WebUI
@@ -3680,6 +3704,9 @@ def test_update_endpoint(server, monkeypatch):
     monkeypatch.setenv("NANOMUSE_NO_UPDATE_CHECK", "1")  # no network in tests
     view = client.get("/api/update").json()
     assert view["enabled"] is False and view["newer"] is False and view["current"]
+    for inside in (True, False):  # decides what is said about updating
+        monkeypatch.setattr("nanomuse.server.api.in_container", lambda inside=inside: inside)
+        assert client.get("/api/update").json()["container"] is inside
     assert TestClient(client.app).get("/api/update").status_code == 401
 
 

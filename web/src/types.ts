@@ -179,6 +179,8 @@ export interface ArtifactEvent extends BaseEvent {
   type: "artifact";
   path: string;
   name: string;
+  /** what the document calls itself; missing or empty when only the file's name is known */
+  title?: string;
   action: string;
 }
 
@@ -1080,8 +1082,12 @@ export interface ToolInfo {
 export interface UpdateView {
   current: string;
   enabled: boolean;
+  /** Does the server run in a container? It decides what is said about updating. */
+  container?: boolean;
   latest: string | null;
   newer: boolean;
+  /** What is installed is newer than what is published: a test version. */
+  ahead?: boolean;
   /** The release page of the latest. */
   url: string;
   /** The download page (nanomuse.cn/dl). */
@@ -1858,3 +1864,13 @@ export type WsMessage =
   | { kind: "coding"; event: CodingEvent; agent: string; session_id: string; device?: string; run: CodingRun | null }
   | { kind: "error"; error: string }
   | { kind: "pong"; status: Status };
+
+/** The chats in which the words were said (`GET /api/search`), the newest first. */
+export interface ChatSearchResult {
+  /** `event` is empty for a message from before what the chat shows. */
+  hits: Array<{ thread: string; title: string; event: string; role: string; excerpt: string; at: string }>;
+  /** how many chats are locked on a phone and were not searched */
+  locked: number;
+  /** phones that have not said which chats are locked there: what is shared with them was not searched */
+  silent: string[];
+}

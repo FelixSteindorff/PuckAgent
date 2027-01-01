@@ -33,6 +33,10 @@ SECTIONS = {
 }
 
 
+#: over what the model wrote down for itself when the beginning went out of view
+BEFORE = "What came before in this conversation, as you wrote it down (`chats` has every word):"
+
+
 @dataclass
 class State:
     """What a stretch of the conversation told the model, taken together."""
@@ -40,6 +44,7 @@ class State:
     head: dict[str, Any] = field(default_factory=dict)
     #: ids of memories, the ones that came up last first
     memories: list[str] = field(default_factory=list)
+    before: str = ""  # what was said that is out of view (agent/summary.py)
     interests: list[list[Any]] | None = None
     sections: dict[str, str] = field(default_factory=dict)
 
@@ -94,7 +99,7 @@ class Writer:
     #: how many memories go along from messages that are out of view
     keep: int
 
-    def write(self, history: list[Message], view: list[Message]) -> list[Message]:
+    def write(self, history: list[Message], view: list[Message], before: str = "") -> list[Message]:
         """``view`` with the notes in it. What messages of ``history`` that are not in view said
         goes to the first message of the person's that is."""
         seen = {id(m.meta) for m in view}
@@ -102,6 +107,7 @@ class Writer:
             (i for i, m in enumerate(history) if of(m) and id(m.meta) not in seen), default=-1
         )
         carried = told(history[: last_gone + 1])
+        carried.before = before
         carried.head = {}  # the time and the rest belonged to those messages
         carried.memories = carried.memories[: self.keep]
         carried.interests = carried.interests or None
@@ -133,6 +139,8 @@ class Writer:
 
     def _text(self, state: State, known: set[str], reply: list[str]) -> str:
         parts = []
+        if state.before:
+            parts += [BEFORE, state.before]
         if state.head.get("at"):
             parts.append(f"Now: {state.head['at']}")
         if state.head.get("language"):

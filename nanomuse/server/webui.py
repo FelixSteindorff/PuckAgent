@@ -25,8 +25,10 @@ from nanomuse.schema import ToolCall, ToolResult
 from nanomuse.sentinel.grants import wire_grant_target
 from nanomuse.server import ask_note
 from nanomuse.server.events import MAIN_THREAD, EventBus, Timeline, new_id, now_iso
+from nanomuse.titles import document_title
 from nanomuse.tools.browser import BrowserFrame
 from nanomuse.ui import ApprovalDecision, ApprovalRequest
+from nanomuse.workspace import is_private
 
 current_thread: contextvars.ContextVar[str] = contextvars.ContextVar(
     "nanomuse_thread", default=MAIN_THREAD
@@ -52,6 +54,7 @@ _TOOL_LABELS = {
     "feed_post": "Writing to the Feed",
     "remember": "Saving a memory",
     "recall": "Recalling memories",
+    "chats": "Looking through the chats",
     "forget": "Forgetting a memory",
     "ask_user": "Waiting for you",
     "saved_login": "Waiting for you",
@@ -64,6 +67,7 @@ _READ_ONLY_TOOLS = {
     "web_fetch",
     "weather",
     "recall",
+    "chats",
     "remember",
     "forget",
     "goals",
@@ -373,18 +377,29 @@ class WebUI:
             # The same file touched again in this run: refresh the card, don't stack another.
             # The action stays what it was — a page written in parts (write, then append)
             # is still a new page, not an update of something the user had before.
-            self.patch(thread, seen[rel], updated_ts=now_iso())
+            self.patch(thread, seen[rel], updated_ts=now_iso(), title=self._title(rel))
             return
         ev = self.emit(
             {
                 "type": "artifact",
                 "path": rel,
                 "name": rel.rsplit("/", 1)[-1],
+                "title": self._title(rel),
                 "action": action,
                 "thread": thread,
             }
         )
         seen[rel] = ev["id"]
+
+    def _title(self, rel: str) -> str:
+        """What the document calls itself. A link that leads out of the workspace has no title."""
+        if self.workspace is None:
+            return ""
+        root = self.workspace.resolve()
+        target = (root / rel).resolve()
+        if root not in target.parents or is_private(target, self.exclude):
+            return ""
+        return document_title(root, target)
 
     def _last_asked(self, thread: str) -> str:
         events = reversed(self.get_timeline(thread).events)

@@ -1,6 +1,6 @@
 # 让所有设备协作 {#每一台设备}
 
-Puck 的第四项设计目标是让同一智能体通过你拥有的所有设备接收请求、执行操作，见[路线图](roadmap.md)。本页说明各设备的 App 界面、本机与远程能力、任务传递过程，以及各部分复用的现有组件。设备互联协议见 [hub.md](hub.md)，这里侧重产品设计和相关代码。
+Puck 的目标是让同一智能体通过你拥有的所有设备接收请求、执行操作。本页说明各设备的 App 界面、本机与远程能力、任务传递过程，以及各部分复用的现有组件。设备互联协议见 [hub.md](hub.md)，这里侧重产品设计和相关代码。
 
 Python 运行时（执行智能体和工具的后台程序）为每次 `device_screen` 截图创建独立文件，即使同一秒内连续截图，也不会互相覆盖。
 
@@ -130,17 +130,7 @@ Mac 支持只操作一个应用窗口，而非整个屏幕。通过 `[hands] mod
 
 ## 手机 {#the-phone}
 
-从 0.1.12/0.1.13/0.1.17 起，手机已同时具备本机和远程职责：本地有沙箱 shell 与「手」，向外通过 `nanomuse-pc`、hub 发请求，向内通过无界面聊天执行器接收 `task`。本阶段 Android 按顺序处理 hub `approve` 接入 RiskGate、在抽屉增加「设备」入口，以及实时显示电脑的手操作事件。前两项在 0.1.19 完成，见[手机在 0.1.19 的进展](#the-phone-in-0-1-19)。这些工作不阻塞桌面开发。
-
-## 浏览器：一台模拟手机上的演示 {#the-browser-a-demo-on-a-simulated-phone}
-
-本节介绍 nanoMuse 自己的网站。Puck 没有公开演示，网页版由你自己的服务器提供。
-
-<!-- puck-brand: off (nanoMuse's own, told under its name) -->
-[nanomuse.cn/web](https://nanomuse.cn/web/) 打开展示站，在浏览器内显示 MobileGym 模拟手机，前台为 `demo/mobilegym/apps/nanoMuse`。展示网关为每次访问启动独立的 nanoMuse，使用 `ghcr.io/nano-muse/nanomuse` 镜像，网络出口仅限网关，调用展示站模型，访问结束后移除。访客先通过手机或邮箱验证码、或账号密码登录 nanoMuse Cloud，代码位于 `demo/showcase/gateway/showcase_gateway/visitors.py`，使项目知道谁在体验，之后安装 App 仍可沿用该账号。页面会明确说明这是演示，与 Android App 差距较大，并给出 App 下载入口。首页 [nanomuse.cn](https://nanomuse.cn/) 通过框架嵌入同一页面，使用 `?embed=1`，不显示独立页头。模拟手机自动开机；只有页面已完成要求的登录，且检测到可能有人使用，例如进入可见区域数秒、指针、键盘或滚轮动作，才启动后台 Muse。自动化浏览器不会触发。
-<!-- puck-brand: on -->
-
-展示网关仍保留早期网页模式：每个 Cloud 账号有常驻 Muse、命名存储卷，并像普通设备一样接入 hub，对应 `accounts.py` 和 `WEB_ENABLED=1`。自行部署者仍可使用，项目服务器从 0.1.26 起已关闭。配置和细节见 [demo/showcase/README.md](../../demo/showcase/README.md)。
+这里指 Android 应用。它同时具备本机和远程职责：本地有沙箱 shell 与「手」，向外通过 `nanomuse-pc`、hub 发请求，向内通过无界面聊天执行器接收 `task`。其他设备的问题会显示在它自己的卡片上，「设备」入口在抽屉里。
 
 ## iOS、网页控制台、眼镜 {#ios-the-web-console-glasses}
 
@@ -153,19 +143,6 @@ iOS 支持 hub 的 `info`、`open`、`notify`、`task`，从 0.1.34 起采用相
 - **Codex**（Apache-2.0）：借鉴命令行与其他入口共用智能体、终端审批、命令沙箱。`nanomuse chat` 和哨兵已采用这类结构。
 - **Qwen-Agent / MemGUI-Bench**（MIT）：复用 `mobile_use`、`computer_use` 动作格式及回复解析器，代码已位于 `nanomuse/phone/operator.py`。
 - **pyautogui、mss、xdotool**：负责鼠标、键盘和截图，不另写输入库。
-
-## 现状 {#status}
-
-| | 手机 | 电脑 | Puck Web（`WEB_ENABLED=1`；0.1.26 起是演示手机） | 网页控制台 | iOS |
-|---|---|---|---|---|---|
-| 本地 shell / 文件 / 浏览器 | 有 | 有（运行时） | 有，在它的容器里 | 不执行本机操作 | 无 |
-| 操作本机屏幕 | 「手」（0.1.12） | `computer_*`（0.1.19） | — | — | — |
-| 调用其他设备 | `nanomuse-pc`、hub | `device_*`、`delegate`（0.1.19） | 同一个运行时 | 挑一台设备，发一个任务 | — |
-| 回应其他设备 | 会 | 在一个看得见的旁聊里（0.1.19） | 会 | — | info / open / notify / task |
-| 与 Android 一致的界面结构 | 参照 | 网页版（宽屏用侧栏）+ 窗口（0.1.19） | 网页版 | 控制台 | 0.1.34 起 |
-| 屏幕操作时的提示层 | `HandsStage` | 「手」卡片；窗口里的舞台悬浮层 | — | — | — |
-
-nanoMuse 0.1.19 发布时提供 APK、桌面安装包 `Puck-Desktop-…`，也提供终端二进制（0.1.39 移除）和 nanoMuse 的浏览器演示。
 
 ## 在一台机器上调试整套东西 {#debugging-it-all-on-one-machine}
 
@@ -200,7 +177,3 @@ env -u OPENAI_API_KEY -u DASHSCOPE_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_BASE_U
 ```
 
 启动后，Desk A 的「设备」中应显示 Laptop B 在线。点「去问它」或聊天下方的设备标签，打开目标为 Laptop B 的聊天。输入任务后由 B 执行，A 会显示带设备标签的工具步骤和审批卡片。在 A 确认审批后，两端卡片都会关闭，B 的回答出现在 A 聊天中。交换端口可测试反方向。结束时用 `ss -ltnp | grep ':879'` 查找进程，再用 `kill` 停止。
-
-## 手机，在 0.1.19 {#the-phone-in-0-1-19}
-
-Android 从 0.1.19 起对应实现了三项电脑能力：hub 客户端由 `ReachOffloadHandler` 处理 `tool` / `tool_result` / `approval_result` 阶段；`HubActions` 将 hub `approve` 传给 `RiskGate`，并把手机审批作为 `approval` 事件传回发起设备；聊天抽屉旁新增「设备」入口。仍待完成的是：手机发起任务后，将电脑的手操作事件 `HandsLive` 显示为手机中的手卡片。

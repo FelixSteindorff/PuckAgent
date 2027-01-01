@@ -1,6 +1,6 @@
 # Every device
 
-The fourth thing that defines Puck ([roadmap](roadmap.md)): one agent, and
+One agent, and
 every device you own is a pair of hands and a front door for it. This page is
 the design for that stage: what every device's app looks like, what each one
 can do on its own and for the others, how a task travels, and which existing
@@ -333,43 +333,9 @@ frameworks on macOS only.
 
 ## The phone
 
-Already both roles since 0.1.12/0.1.13/0.1.17: the sandbox shell and Hands
-locally, `nanomuse-pc` and the hub outward, `task` inward through the headless
-chat runner. This stage's Android pass, in order: the hub `approve`
-reaching the RiskGate card, a *Devices* entry in the drawer (both done in
-0.1.19, see [The phone, in 0.1.19](#the-phone-in-0-1-19)), and the desk's
-Hands events shown while it works. None of it blocks the desktop work.
-
-## The browser: a demo on a simulated phone
-
-This part is about nanoMuse's own site. Puck has no public demo; its web app is the one your server shows.
-
-<!-- puck-brand: off (nanoMuse's own, told under its name) -->
-
-[nanomuse.cn/web](https://nanomuse.cn/web/) leads to the showcase: a simulated
-phone in the browser (MobileGym, with the nanoMuse app brought to the front:
-`demo/mobilegym/apps/nanoMuse`) and, behind it, a private nanoMuse of the
-visitor's own that the showcase gateway starts for the visit, the
-`ghcr.io/nano-muse/nanomuse` image on a network with no way out but the
-gateway, talking with the showcase's model, gone when the visit ends. A visitor
-signs in to nanoMuse Cloud first (a code to a phone or an inbox, or the
-account's password; `demo/showcase/gateway/showcase_gateway/visitors.py`), so
-the project knows who is trying it and the same account is there on the day
-the app is installed. The page says so plainly: this is a demo, a long way from
-the Android app, and where the apps are. The homepage at
-[nanomuse.cn](https://nanomuse.cn/) shows the same page in a frame (`?embed=1`,
-no header of its own). The phone turns itself on; the Muse behind it is started
-once the page has reason to think a person is looking (a few seconds in view,
-or a pointer, key or wheel), never for a scripted browser, and never before the
-sign-in the showcase asks for.
-
-<!-- puck-brand: on -->
-
-The earlier shape of the web (a kept Muse per Cloud account, with named
-volumes and a seat on the hub like any other device; `accounts.py`,
-`WEB_ENABLED=1`) is still in the gateway for anyone who runs one, and off on
-the project's server since 0.1.26. Details and the settings in
-[demo/showcase/README.md](../demo/showcase/README.md).
+This is the Android app. It has both roles: the sandbox shell and Hands locally,
+`nanomuse-pc` and the hub outward, `task` inward through the headless chat runner.
+Questions from another device reach its own card, and *Devices* is in the drawer.
 
 ## iOS, the web console, glasses
 
@@ -395,20 +361,6 @@ the hands elsewhere; the hub is already enough for them.
   dialects and the reply parser, already in `nanomuse/phone/operator.py`.
 - **pyautogui**, **mss**, **xdotool**: mouse, keyboard and screenshots. No
   input library of our own.
-
-## Status
-
-| | Phone | Computer | Puck Web (`WEB_ENABLED=1`; the demo phone since 0.1.26) | Web console | iOS |
-|---|---|---|---|---|---|
-| Local shell / files / browser | yes | yes (runtime) | yes, inside its container | no hands | no |
-| Screen as a hand | Hands (0.1.12) | `computer_*` (0.1.19) | — | — | — |
-| Drives other devices | `nanomuse-pc`, hub | `device_*`, `delegate` (0.1.19) | the same runtime | picks a device, sends a task | — |
-| Answers other devices | yes | in a visible side chat (0.1.19) | yes | — | info / open / notify / task |
-| GUI in the Android shape | reference | web app (sidebar on wide screens) + window (0.1.19) | the web app | console | since 0.1.34 |
-| Stage while the hands work | `HandsStage` | Hands card; the stage overlay in the window | — | — | — |
-
-Released with nanoMuse 0.1.19: the APK, the desktop installers (`Puck-Desktop-…`),
-the terminal binary (dropped in 0.1.39), and Puck's demo in the browser.
 
 ## Debugging it all on one machine
 
@@ -449,13 +401,3 @@ chips and approval cards appear in A with the device pill, an approval decided
 in A closes the card on both sides, and B's answer lands in A's chat. Swap the
 ports and the same happens the other way. Stop everything with
 `ss -ltnp | grep ':879'` and `kill`.
-
-## The phone, in 0.1.19
-
-Three things the computer does are mirrored on Android since 0.1.19: the
-phone's hub client reads the `tool` / `tool_result` / `approval_result` stages
-(`ReachOffloadHandler`), hub `approve` frames reach `RiskGate` and the phone's
-own approvals travel to the asker as `approval` events (`HubActions`), and a
-*Devices* row sits in the drawer next to the chats. Still to come: the desk's
-hands events (`HandsLive`) as a Hands card on the phone when the phone asked
-for the task.

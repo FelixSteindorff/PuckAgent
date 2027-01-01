@@ -124,6 +124,8 @@ export interface AppState {
   threadStatuses: Record<string, Status>;
   threads: ThreadMeta[];
   activeThread: string;
+  /** The message a search led to, until the chat has gone there. */
+  jump: { thread: string; event: string } | null;
   events: Record<string, TimelineEvent[]>;
   hasMore: Record<string, boolean>;
   streams: Record<string, Stream | undefined>;
@@ -148,8 +150,8 @@ export interface AppState {
   feedVersion: number;
   /** ISO time of the newest Feed item you have looked at. */
   feedSeenAt: string;
-  /** Path of the workspace file open in the viewer, if any. */
-  viewer: string | null;
+  /** The workspace file open in the viewer, if any, with the title it came with. */
+  viewer: { path: string; title?: string } | null;
   /** Text to put in the chat composer next time it shows (e.g. "/weekly-review "). */
   draft: string | null;
   /** attachments handed over from outside (the phone's share sheet), already uploaded */
@@ -217,7 +219,8 @@ type Action =
   | { type: "unsent"; list: Unsent[] }
   | { type: "sent"; event: TimelineEvent }
   | { type: "eventsFailed"; thread: string }
-  | { type: "activeThread"; thread: string }
+  | { type: "activeThread"; thread: string; event?: string }
+  | { type: "landed" }
   | { type: "goals"; goals: Goal[] }
   | { type: "settings"; settings: SettingsView }
   | { type: "tab"; tab: Tab; view?: TasksView }
@@ -226,7 +229,7 @@ type Action =
   | { type: "openGoal"; id: string }
   | { type: "drawer"; open: boolean }
   | { type: "feedSeen"; at: string }
-  | { type: "viewer"; path: string | null }
+  | { type: "viewer"; path: string | null; title?: string }
   | { type: "draft"; text: string | null }
   | { type: "draftFiles"; files: AttachmentInfo[] | null }
   | { type: "onboardingDismissed" }
@@ -253,7 +256,7 @@ function liteFromUrl(): boolean {
   }
 }
 
-const initial: AppState = {
+export const initial: AppState = {
   connected: false,
   loaded: false,
   authError: false,
@@ -265,6 +268,7 @@ const initial: AppState = {
   threadStatuses: {},
   threads: [],
   activeThread: "main",
+  jump: null,
   events: {},
   hasMore: {},
   streams: {},
@@ -365,7 +369,7 @@ function upsertThread(list: ThreadMeta[], meta: ThreadMeta): ThreadMeta[] {
   return [...list, meta];
 }
 
-function reducer(state: AppState, action: Action): AppState {
+export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "hello": {
       const s = action.state;
@@ -437,7 +441,9 @@ function reducer(state: AppState, action: Action): AppState {
         toast: t("Could not load the conversation. Open the chat again to retry."),
       };
     case "activeThread":
-      return { ...state, activeThread: action.thread, tab: "chat" };
+      return { ...state, activeThread: action.thread, tab: "chat", jump: action.event ? { thread: action.thread, event: action.event } : null };
+    case "landed":
+      return { ...state, jump: null };
     case "goals":
       return { ...state, goals: action.goals };
     case "settings":
@@ -456,7 +462,7 @@ function reducer(state: AppState, action: Action): AppState {
       writeStorage(FEED_SEEN_KEY, action.at);
       return { ...state, feedSeenAt: action.at };
     case "viewer":
-      return { ...state, viewer: action.path };
+      return { ...state, viewer: action.path ? { path: action.path, title: action.title } : null };
     case "draft":
       return { ...state, draft: action.text };
     case "draftFiles":
@@ -700,9 +706,10 @@ interface StoreValue {
   openGoal: (id: string) => void;
   /** Open or close the chats drawer (the phone's hamburger). */
   setDrawer: (open: boolean) => void;
-  openThread: (thread: string) => void;
+  /** `event`: a message in it to go to. */
+  openThread: (thread: string, event?: string) => void;
   markFeedSeen: (at: string) => void;
-  openFile: (path: string | null) => void;
+  openFile: (path: string | null, title?: string) => void;
   /** Put text in the chat composer and switch to the chat (a skill's "Use", for one). */
   draft: (text: string | null) => void;
   draftFiles: (files: AttachmentInfo[] | null) => void;
@@ -819,13 +826,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [state.loaded, state.connected, state.authError]);
 
   const loadGeneration = useRef<Record<string, number>>({});
+  const jump = useRef(state.jump);
   const loadEvents = useCallback(async (thread: string, before?: string) => {
     // a fresh load (not a scroll-back) supersedes any earlier one still in flight for
     // the same thread: the older answer is dropped when it finally comes
     const generation = before ? undefined : (loadGeneration.current[thread] = (loadGeneration.current[thread] ?? 0) + 1);
     const asked = performance.now();
     try {
-      const data = await api.events(thread, 150, before);
+      const data = await api.events(thread, 150, before, !before && jump.current?.thread === thread ? jump.current.event : undefined);
       if (generation !== undefined && loadGeneration.current[thread] !== generation) return;
       dispatch({ type: "events", thread, events: data.events, hasMore: data.has_more, prepend: !!before, arrived: new Set([...arrivals.current].flatMap(([id, at]) => (at >= asked ? [id] : []))) });
     } catch (e) {
@@ -845,7 +853,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (state.loaded) void loadEvents(state.activeThread);
+    jump.current = state.jump;
+    if (state.jump) void loadEvents(state.jump.thread);
+  }, [state.jump, loadEvents]);
+  useEffect(() => {
+    if (state.loaded && jump.current?.thread !== state.activeThread) void loadEvents(state.activeThread);
   }, [state.loaded, state.activeThread, loadEvents]);
 
   // Reload the current thread after a reconnect so nothing is missed.
@@ -1009,9 +1021,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
   const openGoal = useCallback((id: string) => dispatch({ type: "openGoal", id }), []);
   const setDrawer = useCallback((open: boolean) => dispatch({ type: "drawer", open }), []);
-  const openThread = useCallback((thread: string) => dispatch({ type: "activeThread", thread }), []);
+  const openThread = useCallback((thread: string, event?: string) => dispatch({ type: "activeThread", thread, event }), []);
   const markFeedSeen = useCallback((at: string) => dispatch({ type: "feedSeen", at }), []);
-  const openFile = useCallback((path: string | null) => dispatch({ type: "viewer", path }), []);
+  const openFile = useCallback((path: string | null, title?: string) => dispatch({ type: "viewer", path, title }), []);
   const draftFiles = useCallback((files: AttachmentInfo[] | null) => dispatch({ type: "draftFiles", files }), []);
   const draft = useCallback((text: string | null) => {
     dispatch({ type: "draft", text });

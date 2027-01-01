@@ -602,6 +602,9 @@ def test_pull_makes_threads_and_history_and_tombstones_remove(synced) -> None:
     relay.tombstone_message(m1)
     client.post("/api/sync/pull")
     assert "book a table" not in [e["text"] for e in _events(client, t["id"])]
+    # nor does the model read it any more
+    assert "book a table" not in [m.content for m in thread.agent.messages]
+    assert "Booked for 7" in [m.content for m in thread.agent.messages]
     relay.tombstone_conversation(cid)
     client.post("/api/sync/pull")
     assert t["id"] not in {x["id"] for x in client.get("/api/threads").json()}

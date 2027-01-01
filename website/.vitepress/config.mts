@@ -16,12 +16,12 @@ const REPO = 'https://github.com/FelixSteindorff/PuckAgent'
 const base = process.env.DOCS_BASE ?? '/PuckAgent/docs/'
 
 // Directories under docs/ that are not pages of the site: task briefs and traces are
-// working notes, the archive is the Python line's record, the release notes and the
-// German README are read on GitHub. Links into them become GitHub links. The pages
+// working notes, the archive holds an old ledger of the clients, the release notes
+// are read on GitHub. Links into them become GitHub links. The pages
 // in notPages stay in the repository but are not on the site either: the template of the
-// release notes, calls.md, the record of a feature removed in 0.1.22, and desktop-thin.md, a plan.
-const notOnTheSite = ['tasks/', 'archive/', 'traces/', 'briefs/', 'releases/', 'readme/']
-const notPages = ['release-notes-template.md', 'calls.md', 'desktop-thin.md']
+// release notes, and desktop-thin.md, a plan.
+const notOnTheSite = ['tasks/', 'archive/', 'traces/', 'briefs/', 'releases/']
+const notPages = ['release-notes-template.md', 'desktop-thin.md']
 
 // The site's languages: the English pages are docs/*.md, the Chinese ones docs/zh/*.md
 // with the same file names. A page link (`android.md`) stays inside the reader's language;
@@ -42,7 +42,7 @@ function githubFor(href: string, fromPage: string): string | undefined {
     const kind = inRepo.endsWith('/') || !posix.extname(inRepo) ? 'tree' : 'blob'
     return `${REPO}/${kind}/main/${inRepo}${rest}`
   }
-  // `zh/calls.md` is the same excluded page as `calls.md`; there is no Chinese twin of a
+  // `zh/desktop-thin.md` is the same excluded page as `desktop-thin.md`; there is no Chinese twin of a
   // page that is not on the site, so the GitHub link goes to the English file.
   const localeDir = localeDirs.find((d) => inDocs.startsWith(d)) ?? ''
   const inLocale = inDocs.slice(localeDir.length)
@@ -73,14 +73,17 @@ function placeholderOrHtml(raw: string): string {
 }
 
 const getStarted: DefaultTheme.SidebarItem[] = [
-  { text: 'Glossary', link: '/glossary' },
-  { text: 'Android', link: '/android' },
+  { text: 'Getting started', link: '/getting-started' },
+  { text: 'What Puck can do, and what it may do', link: '/what-puck-can-do' },
+  { text: 'Connecting services', link: '/connecting-services' },
   { text: 'iPhone and iPad', link: '/ios' },
   { text: 'The desktop app', link: '/desktop' },
-  { text: 'The web console', link: '/web' },
+  { text: 'The web app', link: '/app' },
+  { text: 'Android', link: '/android' },
   { text: 'Your own model key', link: '/own-key' },
   { text: 'Models', link: '/models' },
   { text: 'Troubleshooting', link: '/troubleshooting' },
+  { text: 'Glossary', link: '/glossary' },
 ]
 
 const useIt: DefaultTheme.SidebarItem[] = [
@@ -94,8 +97,6 @@ const useIt: DefaultTheme.SidebarItem[] = [
   { text: 'Coding agents', link: '/coding-agents' },
   { text: 'The avatar studio', link: '/avatar' },
   { text: 'The browser', link: '/browser' },
-  { text: 'Chinese services without a screen', link: '/services' },
-  { text: 'The showcase', link: '/showcase' },
 ]
 
 const runIt: DefaultTheme.SidebarItem[] = [
@@ -113,20 +114,17 @@ const understandIt: DefaultTheme.SidebarItem[] = [
   { text: 'What stays on a phone, and whose it is', link: '/sync' },
   { text: 'The hub', link: '/hub' },
   { text: 'Design: how it looks, and why', link: '/design' },
-  { text: 'The phone’s own capabilities', link: '/device' },
-  { text: 'The app, as designed', link: '/app' },
-  { text: 'The local runtime on the phone', link: '/local-runtime' },
+  { text: 'The model page of the web app, as built', link: '/web' },
   { text: 'Brand', link: '/brand' },
 ]
 
 const contribute: DefaultTheme.SidebarItem[] = [
-  { text: 'Research', link: '/research' },
+  { text: 'Research of the nanoMuse team', link: '/research' }, // puck-brand: keep
   { text: 'Contributing', link: `${REPO}/blob/main/CONTRIBUTING.md` },
   { text: 'Goal evaluation tasks', link: '/goal-eval' },
   { text: 'AGENTS.md', link: `${REPO}/blob/main/AGENTS.md` },
   { text: 'README', link: `${REPO}/blob/main/README.md` },
   { text: 'Roadmap', link: '/roadmap' },
-  { text: 'Parity between the clients', link: '/parity' },
   { text: 'Release notes', link: `${REPO}/releases` },
   { text: 'Changelog', link: `${REPO}/blob/main/CHANGELOG.md` },
 ]
@@ -155,8 +153,6 @@ const zhUseIt: DefaultTheme.SidebarItem[] = [
   { text: '编程助手', link: '/zh/coding-agents' },
   { text: '形象工作室', link: '/zh/avatar' },
   { text: '浏览器', link: '/zh/browser' },
-  { text: '通过接口使用国内服务', link: '/zh/services' },
-  { text: '展示站', link: '/zh/showcase' },
 ]
 
 const zhRunIt: DefaultTheme.SidebarItem[] = [
@@ -174,19 +170,15 @@ const zhUnderstandIt: DefaultTheme.SidebarItem[] = [
   { text: '手机数据的保存与账号归属', link: '/zh/sync' },
   { text: 'hub：设备互联', link: '/zh/hub' },
   { text: '界面设计与设计理由', link: '/zh/design' },
-  { text: '手机自身的能力', link: '/zh/device' },
-  { text: '手机 App 的设计', link: '/zh/app' },
-  { text: '手机上的本地运行时', link: '/zh/local-runtime' },
-  { text: '品牌', link: '/zh/brand' },
+  { text: '网页版', link: '/zh/app' },
 ]
 
 const zhContribute: DefaultTheme.SidebarItem[] = [
-  { text: '研究', link: '/zh/research' },
+  { text: 'nanoMuse 团队的研究', link: '/zh/research' }, // puck-brand: keep
   { text: '参与贡献（英文）', link: `${REPO}/blob/main/CONTRIBUTING.md` },
   { text: '目标评测任务', link: '/zh/goal-eval' },
   { text: 'AGENTS.md（英文）', link: `${REPO}/blob/main/AGENTS.md` },
   { text: '路线图', link: '/zh/roadmap' },
-  { text: '各客户端的功能对照', link: '/zh/parity' },
   { text: '发布说明', link: `${REPO}/releases` },
   { text: '更新日志', link: `${REPO}/blob/main/CHANGELOG.md` },
 ]
@@ -197,7 +189,7 @@ export default defineConfig({
   lang: 'en',
   base,
   srcDir: '../docs',
-  srcExclude: ['tasks/**', 'archive/**', 'traces/**', 'briefs/**', 'releases/**', 'readme/**', ...notPages],
+  srcExclude: ['tasks/**', 'archive/**', 'traces/**', 'briefs/**', 'releases/**', ...notPages],
   cleanUrls: true,
   lastUpdated: false,
   // One site, two languages. `root` is English at /, `zh` is 简体中文 at /zh/ with the same
@@ -210,9 +202,8 @@ export default defineConfig({
       themeConfig: {
         siteTitle: 'Puck docs',
         nav: [
-          { text: 'Get started', link: '/android' },
+          { text: 'Get started', link: '/getting-started' },
           { text: 'Run it yourself', link: '/self-hosting' },
-          { text: 'Research', link: '/research' },
           { text: 'Roadmap', link: '/roadmap' },
         ],
         sidebar: [
@@ -240,9 +231,8 @@ export default defineConfig({
       themeConfig: {
         siteTitle: 'Puck 文档',
         nav: [
-          { text: '上手', link: '/zh/android' },
+          { text: '上手', link: '/zh/ios' },
           { text: '自己部署', link: '/zh/self-hosting' },
-          { text: '研究', link: '/zh/research' },
           { text: '路线图', link: '/zh/roadmap' },
         ],
         sidebar: [

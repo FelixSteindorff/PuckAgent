@@ -120,7 +120,7 @@ data class Guidance(
 
 /**
  * What the ways-on card lists, resolved once: the relay's guidance when it sent one, else
- * the bundled catalogue ordered for the region (docs/parity.md, item 34). Pure.
+ * the bundled catalogue ordered for the region (docs/archive/parity.md, item 34). Pure.
  */
 data class Ways(
     /** The vendors with a key, the region's lead first. */

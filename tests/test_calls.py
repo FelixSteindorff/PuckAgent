@@ -7,6 +7,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -706,8 +707,6 @@ async def test_work_beside_returns_at_once_and_is_told(svc: MuseService) -> None
     await voice.hears("Ich suche.")
     asked = [c for c in llm(svc).calls if prompts.BESIDE_CALL in str(c["messages"][-1].content)]
     assert len(asked) == 1
-    names = [t["function"]["name"] for t in asked[0]["tools"]]
-    assert "in_background" not in names
     wait.set()
     await settled(svc, svc.threads[child])
     await voice.hears("Fertig: Zug.")
@@ -894,22 +893,59 @@ async def test_a_call_keeps_the_beginning_of_every_request(svc: MuseService) -> 
     assert first["tools"] == last["tools"]
     before = [m.model_dump() for m in first["messages"]]
     assert [m.model_dump() for m in last["messages"]][: len(before)] == before
-    assert prompts.CALL in str(before[0]["content"])
+    assert "said on the call" in str(last["messages"][-1].content)
 
 
-async def test_an_ordinary_chat_knows_nothing_of_calls(svc: MuseService) -> None:
-    llm(svc).script = [["Ja."]]
+async def test_a_call_and_the_chat_after_it_begin_alike(svc: MuseService) -> None:
+    """A provider keeps what it has read from one to the other, a routine in between too."""
+    llm(svc).script = [["Ja."], ["Erledigt."], ["Gern."]]
     call, _voice = dial(svc)
+    call.heard("Hallo")
+    await settled(svc)
     call.hang_up()
-    svc.send(MAIN_THREAD, "Hallo")
-    await until(lambda: replies(svc))
-    [made] = llm(svc).calls
-    names = {t["function"]["name"] for t in made["tools"]}
-    assert not names & {"in_background", "waiting_step"} and "terminate" in names
-    assert "## This call" not in str(made["messages"]) and "On the call" not in str(
-        made["messages"]
-    )
-    assert "via" not in replies(svc)[0]
+    svc.send(MAIN_THREAD, "Schreib die Nachrichten", source="routine", label="Nachrichten")
+    await settled(svc)
+    svc.send(MAIN_THREAD, "Danke")
+    await settled(svc)
+    made = llm(svc).calls
+    assert len(made) == 3 and made[0]["tools"] == made[1]["tools"] == made[2]["tools"]
+    for one, two in pairwise(made):
+        before = [m.model_dump() for m in one["messages"]]
+        assert [m.model_dump() for m in two["messages"]][: len(before)] == before
+    assert ["said on the call" in str(m["messages"][-1].content) for m in made] == [
+        True,
+        False,
+        False,
+    ]
+    assert "via" not in replies(svc)[-1]
+
+
+@pytest.mark.parametrize("source", ["user", "routine", "goal", "feed", "device"])
+async def test_what_is_for_calls_is_refused_elsewhere(svc: MuseService, source: str) -> None:
+    llm(svc).script = [use("in_background", title="Zug", task="Finde einen Zug."), ["Fertig."]]
+    before = set(svc.threads)
+    svc.send(MAIN_THREAD, "Such mir einen Zug", source=source, label="Zug")
+    await settled(svc)
+    asked, told = llm(svc).calls
+    assert "in_background" in {t["function"]["name"] for t in asked["tools"]}
+    assert "nobody is on the phone here" in str(told["messages"][-1].content)
+    assert set(svc.threads) == before
+
+
+async def test_what_would_stop_the_talk_is_refused_on_a_call(svc: MuseService) -> None:
+    step = Step(name="screen", kind=Kind.READ, on_call="never")
+    svc.app.tools.add(step)
+    llm(svc).script = [use("screen"), ["Das geht gerade nicht."], use("screen"), ["Ist auf."]]
+    call, _voice = dial(svc)
+    call.heard("Mach das auf.")
+    await settled(svc)
+    asked, told = llm(svc).calls
+    assert "screen" in {t["function"]["name"] for t in asked["tools"]}
+    assert "`in_background`" in str(told["messages"][-1].content) and step.done == 0
+    call.hang_up()
+    svc.send(MAIN_THREAD, "Und jetzt?")
+    await settled(svc)
+    assert step.done == 1
 
 
 @pytest.mark.parametrize(

@@ -51,7 +51,7 @@ private const val NEW_CHAT_DEEP_LINK = "minis://action/new_chat"
 private const val CLOUD_DEEP_LINK = "minis://settings/cloud"
 
 /**
- * A turn the relay refused (docs/parity.md, item 35): one plain sentence from
+ * A turn the relay refused (docs/archive/parity.md, item 35): one plain sentence from
  * [NanoMuseCloud.describe] and the button that fits — *New chat* for a message too large,
  * *New chat* (and *Try again*) for a content check that declined the words, *Sign in* for a key
  * the relay no longer takes, *Open Settings* for a model that left the

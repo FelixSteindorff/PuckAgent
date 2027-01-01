@@ -23,7 +23,7 @@ from nanomuse.ui import ApprovalDecision, ApprovalRequest
 
 FIELDS = ("service", "name", "recipient_id", "text", "again", ORDER)
 ANNA = {"service": "Signal", "name": "Anna Berg", "recipient_id": "0f3a-11"}
-CALL = {**ANNA, "text": "Ich komme eine halbe Stunde später."}
+CALL = {**ANNA, "text": "Ich komme eine halbe Stunde später.", "again": False}
 
 
 class Messenger:

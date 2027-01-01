@@ -328,7 +328,7 @@ async def _run(
         env.update(extra_env)
     boxed = sandbox is not None and sandbox.active
     # a box that cannot take the network away never ran the command without it
-    without_network = boxed and sandbox is not None and sandbox.blocks_network and not network
+    without_network = sandbox is not None and sandbox.cuts_network and not network
     if boxed:
         assert sandbox is not None
         argv = ["/bin/sh", "-c", cmd] if isinstance(cmd, str) else list(cmd)
@@ -337,7 +337,7 @@ async def _run(
     if apart.on():
         # as the agent's own user, who cannot read what is Puck's
         argv = ["/bin/sh", "-c", cmd] if isinstance(cmd, str) else list(cmd)
-        cmd, shell = apart.wrap(argv, share=cwd), False
+        cmd, shell = apart.wrap(argv, share=cwd, network=not without_network), False
     # its own session on POSIX, so a timeout (or a cancelled turn) can stop the shell and
     # everything it started: `sleep 999 | tee`, a server put in the background
     own_session = os.name != "nt"
@@ -397,20 +397,20 @@ async def _run(
     if proc.returncode != 0:
         if without_network and _NO_NETWORK.search(stderr + stdout):
             text += (
-                "\n[sandbox: this command ran without network access. Commands that reach the "
-                "network say so by what they run (curl, pip, git …) or by a URL in them; if this "
-                "one needs the network, run it again with network=true.]"
+                "\n[This command ran without network access. Commands that reach the "
+                "network say so by what they run or import (curl, pip, git, requests …) or by a URL "
+                "in them; if this one needs the network, run it again with network=true.]"
             )
-        if refused := fence.hint(stderr + stdout):
+        elif refused := fence.hint(stderr + stdout):
             text += f"\n{refused}"
         return ToolResult(output=text.strip(), error=f"exit code {proc.returncode}")
     return ToolResult(output=text.strip())
 
 
-# what a command says when it wanted the network and the box had none
+# what a command says when it wanted the network and it had none
 _NO_NETWORK = re.compile(
     r"Could not resolve|Name or service not known|Temporary failure in name resolution|"
-    r"Network is unreachable|getaddrinfo|nodename nor servname|No address associated|"
+    r"Network is unreachable|ENETUNREACH|getaddrinfo|nodename nor servname|No address associated|"
     r"NameResolutionError|ConnectError|Failed to connect",
     re.IGNORECASE,
 )
@@ -457,15 +457,15 @@ class Shell(BaseTool):
         command = str(args.get("command", ""))
         # a box that takes the network away decides which commands get it; one that
         # cannot (see Sandbox.blocks_network), like no box, leaves every command able to
-        boxed = self.sandbox is not None and self.sandbox.active and self.sandbox.blocks_network
+        cut = self.sandbox is not None and self.sandbox.cuts_network
         network = self._network(args)
         return CallAssessment(
             risk=RiskLevel.SENSITIVE,
-            egress=network if boxed else True,
+            egress=network if cut else True,
             egress_target=None,
             target=programs_of(command),
             # in the box the card says when a command gets the network; unboxed, all do
-            summary=f"shell{' (network)' if boxed and network else ''}: {command[:160]}",
+            summary=f"shell{' (network)' if cut and network else ''}: {command[:160]}",
             kind=command_kind(command),
             loses=loses_theirs(command, own=str(self.workspace)),
             warnings=[f"command looks dangerous: {w}" for w in dangers(command)],
@@ -505,6 +505,10 @@ class PythonExecute(BaseTool):
         "properties": {
             "code": {"type": "string"},
             "timeout": {"type": "number", "description": "Seconds (default 60, max 600)."},
+            "network": {
+                "type": "boolean",
+                "description": "Set when it needs the network and its imports do not show that.",
+            },
         },
         "required": ["code"],
     }
@@ -527,8 +531,8 @@ class PythonExecute(BaseTool):
         first = code.strip().splitlines()[0][:100] if code.strip() else ""
         reach = code_reach(code, self.workspace)
         boxed = self.sandbox is not None and self.sandbox.active
-        network_boxed = boxed and self.sandbox is not None and self.sandbox.blocks_network
-        network = bool(reach.get("network")) or bool(reach.get("processes"))
+        cut = self.sandbox is not None and self.sandbox.cuts_network
+        network = bool(args.get("network") or reach.get("network") or reach.get("processes"))
         summary = f"python_execute: {first} ({len(code)} chars)"
         kind = command_kind(code)
         if reach.keys() & {"deletion", "dynamic code"}:
@@ -545,13 +549,15 @@ class PythonExecute(BaseTool):
             kind=kind,
             # what a script deletes is not known, but it may not end the confirmation
             loses=ends_confirmation(code),
-            egress=network if network_boxed else True,
+            egress=network if cut else True,
             target=None,
             summary=summary,
             warnings=[f"code {what}" for what in reach.values()],
         )
 
-    async def execute(self, code: str = "", timeout: float = 60, **_: Any) -> ToolResult:
+    async def execute(
+        self, code: str = "", timeout: float = 60, network: bool = False, **_: Any
+    ) -> ToolResult:
         if not code.strip():
             return ToolResult.fail("empty code")
         timeout = number_arg(timeout, 60, 1.0, 600.0)
@@ -581,7 +587,7 @@ class PythonExecute(BaseTool):
                 timeout,
                 shell=False,
                 sandbox=self.sandbox,
-                network=bool(reach.get("network")) or bool(reach.get("processes")),
+                network=bool(network or reach.get("network") or reach.get("processes")),
                 extra_env=env,
             )
         finally:

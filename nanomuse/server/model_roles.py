@@ -35,7 +35,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from nanomuse.cloud import CLOUD_KEY, model_url
 from nanomuse.config import CHATGPT_PROVIDER, GEMINI_OAUTH_PROVIDER, LLMSettings
 from nanomuse.hub.provider_sync import CHATGPT_SHARE_KEY
-from nanomuse.llm import effort, manners
+from nanomuse.llm import effort, manners, window
 from nanomuse.llm import session as llm_session
 from nanomuse.llm.abilities import abilities
 from nanomuse.llm.chatgpt_proxy import bearer_check
@@ -549,13 +549,16 @@ class ModelRoles:
         slots = slots or wanted[:1]
         return [t for s in slots if (t := self._target(s)) is not None]
 
-    async def answer(self, body: dict[str, Any]) -> Response:
+    async def answer(self, body: dict[str, Any], shortens: bool = False) -> Response:
+        """``shortens``: the caller makes it shorter when it is too long for a model, so that is
+        no reason to ask another one."""
         self.forget_refused()
         asked = str(body.get("model") or "")
         await self.look_around(asked)
         held, targets = self.held_back(asked), self._targets(asked)
         first, wanted = self._first(asked), self._wanted(asked)[0]
         i, said = 0, ""
+        reasons: dict[tuple[str, str], str] = {}
         while i < len(targets):
             url, key, slot = targets[i]
             last = i == len(targets) - 1
@@ -586,7 +589,10 @@ class ModelRoles:
                         if self._mark(one) == self._mark(slot):
                             self.svc.chat_models.answered(who)
                             break
-                        self.svc.chat_models.missed(who, slot.model)
+                        why = reasons.get(self._mark(one)) or self._resting(one)
+                        self.svc.chat_models.missed(
+                            who, slot.model, failures.why(why) == "too_long"
+                        )
                     extra = {}
                     if self._mark(slot) != self._mark(wanted):
                         extra = llm_session.stepped_in_header(slot.model, wanted.model)
@@ -601,19 +607,26 @@ class ModelRoles:
                 if manners.learn(sent, url, response.status_code, _reason(response)):
                     self.forget_refused()
                     continue  # the same one again, without the field it does not take
-                if last and held is None:
+                fits = shortens and window.window_of(_reason(response)) is not None
+                if fits or (last and held is None):
                     kind = response.headers.get("content-type")
-                    return Response(response.content, response.status_code, media_type=kind)
+                    return Response(
+                        response.content,
+                        response.status_code,
+                        media_type=kind,
+                        headers=llm_session.asked_header(slot.model),
+                    )
                 why = _reason(response)
             if self._mark(slot) == self._mark(wanted):
                 said = why
             if last and held is None:
-                return _error(502, f"{slot.model}: {why}")
+                return _named(_error(502, f"{slot.model}: {why}"), slot.model)
             logger.warning("model {} did not answer: {}", slot.model, why)
             if response is None or response.status_code not in (400, 413, 422):
                 # not the fault of this one request
                 self.note(slot, False)
                 self._failed[self._mark(slot)] = (time.monotonic(), why)
+            reasons[self._mark(slot)] = why
             i += 1
         if held is not None:
             return self._held(*held, said or self._resting(held[0]))
@@ -626,7 +639,8 @@ class ModelRoles:
         text = failures.HELD[why].format(model=first.model, other=other.model)
         german = failures.HELD_DE[why].format(model=first.model, other=other.model)
         facts = {"code": failures.HOME_ONLY, "why": why, "model": first.model, "other": other.model}
-        return _error(400, self.svc._push_words(text, german), **facts, detail=said)
+        answer = _error(400, self.svc._push_words(text, german), **facts, detail=said)
+        return _named(answer, first.model)
 
 
 def _with_cache_key(body: dict[str, Any], slot: LLMSettings, url: str) -> dict[str, Any]:
@@ -683,6 +697,12 @@ def _reason(response: httpx.Response) -> str:
 def _error(status: int, message: str, **facts: Any) -> JSONResponse:
     error = {"message": message, "type": "upstream", **facts}
     return JSONResponse({"error": error}, status_code=status)
+
+
+def _named(answer: Response, model: str) -> Response:
+    """With the name of the model that did not answer, for the count of it."""
+    answer.headers.update(llm_session.asked_header(model))
+    return answer
 
 
 def build_router(roles: ModelRoles) -> APIRouter:
@@ -849,7 +869,7 @@ def build_router(roles: ModelRoles) -> APIRouter:
             body = None
         if not isinstance(body, dict):
             return _error(400, "the body is not a JSON object")
-        return await roles.answer(body)
+        return await roles.answer(body, window.SHORTENS in request.headers)
 
     return router
 

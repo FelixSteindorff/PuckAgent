@@ -107,12 +107,22 @@ class CallAssessment(BaseModel):
         )
 
 
-def with_step(parameters: dict[str, Any]) -> dict[str, Any]:
+def for_model(parameters: dict[str, Any]) -> dict[str, Any]:
+    """The schema as Puck's own model sees it, in every tool of every request. ``step`` is named
+    as needed there, because a small model leaves it out otherwise; a call without it runs all
+    the same. The system prompt says what it is for."""
+    schema = with_step(parameters, {"type": "string"})
+    if schema is parameters:
+        return schema
+    return {**schema, "required": [*(parameters.get("required") or []), STEP_KEY]}
+
+
+def with_step(parameters: dict[str, Any], step: dict[str, Any] | None = None) -> dict[str, Any]:
     """The tool's schema with the shared ``step`` words added (a copy; the tool's own stays)."""
     props = parameters.get("properties")
     if not isinstance(props, dict) or STEP_KEY in props:
         return parameters
-    return {**parameters, "properties": {**props, STEP_KEY: STEP_PARAM}}
+    return {**parameters, "properties": {**props, STEP_KEY: step or STEP_PARAM}}
 
 
 def short_json(args: dict[str, Any], limit: int = 200) -> str:
@@ -146,11 +156,8 @@ def int_arg(value: Any, default: int, low: int, high: int) -> int:
 # The one argument every tool shares, for the person rather than the tool: see ``STEP_KEY``.
 STEP_PARAM: dict[str, Any] = {
     "type": "string",
-    "description": (
-        "What this step does, for the person watching: a few words in their language, "
-        "e.g. '打开携程网站' or 'Check the login page'. Shown under your avatar while the "
-        "tool runs. Always fill it in."
-    ),
+    # for who takes the tools over MCP and does not know Puck's own instructions
+    "description": "What this call does, in the user's language",
 }
 
 
@@ -163,14 +170,14 @@ class BaseTool(ABC, BaseModel):
 
     risk: RiskLevel = RiskLevel.SAFE
     reads_private_data: bool = False
-    # exists only in a run a person started in the chat (an MCP server's `only_when_asked`)
+    # runs only when a person asked in the chat (an MCP server's `only_when_asked`)
     only_when_asked: bool = False
     egress: bool = False
     accepts_secrets: bool = False
     # Acts on what is on a screen at this moment: a question about it is waited for, since the
     # step would mean something else later.
     live: bool = False
-    # Whether it is there on a call: as everywhere, nowhere else, or not, because it stops the
+    # Whether it runs on a call: as everywhere, nowhere else, or not, because it stops the
     # talk or its questions cannot wait (nanomuse/server/calls.py).
     on_call: Literal["too", "only", "never"] = "too"
 
@@ -187,9 +194,23 @@ class BaseTool(ABC, BaseModel):
             "function": {
                 "name": self.name,
                 "description": self.description,
-                "parameters": with_step(self.parameters),
+                "parameters": for_model(self.parameters),
             },
         }
+
+    def out_of_place(self, call: bool) -> str:
+        """Why it does not run here, or nothing. ``call``: the person is on the phone."""
+        if call and self.on_call == "never":
+            return (
+                f"{self.name} does not run on a call, it would stop the talk. Trying again changes "
+                "nothing: hand the work to `in_background`, or say that it has to wait."
+            )
+        if not call and self.on_call == "only":
+            return (
+                f"{self.name} is for calls, and nobody is on the phone here. Trying again changes "
+                "nothing: do the work yourself in this run."
+            )
+        return ""
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         return CallAssessment(
@@ -272,17 +293,11 @@ class ToolCollection:
     def get(self, name: str) -> BaseTool | None:
         return self.tool_map.get(name)
 
-    def offered(self, run: str = "person", call: bool = False) -> list[BaseTool]:
-        """The tools that exist in a run of this kind. ``call``: in one on a call."""
-        absent = "never" if call else "only"
-        return [
-            t
-            for t in self.tools
-            if (run == "person" or not t.only_when_asked) and t.on_call != absent
-        ]
-
-    def to_params(self, run: str = "person", call: bool = False) -> list[dict[str, Any]]:
-        return [t.to_param() for t in self.offered(run, call)]
+    def to_params(self) -> list[dict[str, Any]]:
+        """The same for every run of a chat, because a provider keeps what it has read only as far
+        as requests begin alike. What a run may not use is refused when it is called: by
+        :meth:`BaseTool.out_of_place` and by the Sentinel."""
+        return [t.to_param() for t in self.tools]
 
     async def execute(self, name: str, args: dict[str, Any] | None = None) -> ToolResult:
         tool = self.get(name)
@@ -312,6 +327,7 @@ __all__ = [
     "BaseTool",
     "CallAssessment",
     "ToolCollection",
+    "for_model",
     "int_arg",
     "number_arg",
     "safe_execute",

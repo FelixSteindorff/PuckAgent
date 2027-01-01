@@ -230,7 +230,7 @@ nanomuse version                       # also: nanomuse --version / -V
 nanomuse mcp                           # this computer's screen and hands as an MCP server on stdio, for another host
 ```
 
-`nanomuse usage` 为每个模型和每种用途输出一句话。用途有 `chat`（聊天）、`call`（通话）、`routine`（例行任务）、`feed`、`goal`（目标）、`device`（其他设备通过 hub 发起）、`screen`（操作屏幕）和 `background`（标题、审核等辅助调用）。耗时取中位数，首字时间从发出请求算起；服务商没有报告缓存时会注明。数据保存在数据目录的 `usage.jsonl` 中，不含任何文字、标题或对话名称，也不会发送到任何地方。失败的调用，以及其他设备使用本服务器模型的调用，不在其中。
+`nanomuse usage` 为每个模型和每种用途输出一句话。用途有 `chat`（聊天）、`call`（通话）、`routine`（例行任务）、`feed`、`goal`（目标）、`device`（其他设备通过 hub 发起）、`screen`（操作屏幕）和 `background`（标题、审核等辅助调用）。耗时取中位数，首字时间从发出请求算起；服务商没有报告缓存时会注明。数据保存在数据目录的 `usage.jsonl` 中，不含任何文字、标题或对话名称，也不会发送到任何地方。没有得到回答的调用单独计数，并用一个词注明原因（`network`、`busy`、`key`）；重新请求的次数，以及代替其他模型回答的次数也会列出。其他设备使用本服务器模型的调用不在其中。App 在[「模型」](models.md#usage)页面显示同样的数字。
 
 `nanomuse mcp` 通过 MCP（让智能体接入外部工具的协议）向不使用本运行时的宿主（例如 DeepSeek Harness）提供 `computer_screen` 和 `computer_act`，工具描述与本运行时一致。对于回车、提交、可能产生较大影响的快捷键，以及涉及敏感词的点击，哨兵会拒绝执行并说明原因，直到调用包含 `confirmed: true`。模型只有在对话中得到用户同意后，才能设置该字段。
 

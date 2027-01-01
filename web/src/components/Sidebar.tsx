@@ -8,6 +8,7 @@ import { MuseSheet } from "../screens/MuseSheet";
 import { useStore, waitingCount, type Tab } from "../store";
 import { cx } from "../util";
 import { Avatar } from "./Avatar";
+import { ChatHits } from "./ChatHits";
 import { puckLabel } from "./PuckVersion";
 import { useMenuKeys } from "./useMenuKeys";
 
@@ -190,6 +191,7 @@ export function Sidebar() {
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
             <ThreadList threads={threads} active={state.activeThread} onPick={(id) => openThread(id)} compact grouped />
+            <ChatHits query={query} onPick={openThread} />
           </div>
         </section>
       )}

@@ -13,9 +13,18 @@ from pathlib import Path
 from typing import Any
 
 from nanomuse import prompts
-from nanomuse.agent import notes
+from nanomuse.agent import notes, summary
 from nanomuse.agent.calling import Calling
-from nanomuse.agent.context import SHORT, fit_context, fits, newest, requests, shorten, windows
+from nanomuse.agent.context import (
+    SHORT,
+    fit_context,
+    fits,
+    newest,
+    requests,
+    shorten,
+    trimmed,
+    windows,
+)
 from nanomuse.agent.journal import Journal, read_steps
 from nanomuse.agent.quote import MESSAGE, POST, Quote
 from nanomuse.calendar import CalendarFeeds
@@ -24,6 +33,7 @@ from nanomuse.contacts import ContactBook
 from nanomuse.goals import GoalStore
 from nanomuse.llm import budget as task_budget
 from nanomuse.llm import session as llm_session
+from nanomuse.llm import window
 from nanomuse.llm.base import BaseLLM
 from nanomuse.llm.vision import keep_newest_images
 from nanomuse.logger import logger
@@ -71,6 +81,9 @@ CUT_SHORT = (
     "look before doing it again)"
 )
 NOT_BEGUN = "(not run: the app was restarted before its turn came)"
+#: in the meta of a message: the conversation holds private data (read when a chat is opened,
+#: MuseService, by 1.2.0 as well)
+PRIVATE = "connected_context"
 #: in place of a question that went away with the process, for work that is begun again
 LAPSED = (
     "(not done: this step waited for the person's yes when the app was restarted, and the question "
@@ -213,8 +226,14 @@ class MuseAgent:
         # Words for this conversation alone, read when the system prompt is built (the first
         # conversation's phase, nanomuse/server/firstrun.py); None or "" adds nothing.
         self.prompt_addendum: Callable[[], str] | None = None
+        #: what the model said it takes, in this run
+        self._window = 0
         # messages folded into the run whose note is still to be written
         self._came_in: list[tuple[Message, str, Calling | None, Quote | None]] = []
+        #: called after each step where somebody sums up what gets out of view
+        self.sums_up: Callable[[], None] | None = None
+        #: what the model takes beside instructions and tools, 0 while it has named no limit
+        self.room = 0
         # the call the run under way belongs to
         self.calling: Calling | None = None
 
@@ -502,7 +521,7 @@ class MuseAgent:
             "devices": self.devices_status(),
         }
         memories = [m.id for m in await self.recall_for(text)]
-        history = self._in_view()
+        history = self.view()
         at = next((i for i, m in enumerate(history) if m is message), len(history))
         message.meta[notes.KEY] = notes.news(
             notes.told(history[:at]),
@@ -525,7 +544,37 @@ class MuseAgent:
             return f"{item.content}: {LEVELS.get(level, '')}" if item is not None else ""
 
         writer = notes.Writer(remembered, cares_for, self.settings.memory.max_inject)
-        return writer.write(self._in_view(), view)
+        history = self.view()
+        at = self._summed_up(history)
+        before = str(history[at].meta[summary.KEY]) if at is not None else ""
+        return writer.write(history, view, before)
+
+    def _summed_up(self, history: list[Message]) -> int | None:
+        """Up to which message of ``history`` a summary stands in for it, in this run: one that
+        nobody typed does without what was written down since something stays in the chat."""
+        start = None if self._run_kind == "person" else self.stays_from()
+        if start is not None:
+            hidden = {id(m) for m in self.messages[start + 1 :]}
+            history = [m for m in history if id(m) not in hidden]
+        return summary.last(history)
+
+    def _from_summary(self, history: list[Message]) -> list[Message]:
+        """What a summary does not stand in for, and what the turn it ends in was asked."""
+        at = self._summed_up(history)
+        if at is None:
+            return history
+        asked = [] if history[at].meta.get("turn_start") else requests(history[:at], 1)
+        return asked + history[at:]
+
+    def sum_up(self, seen: list[Message], text: str) -> bool:
+        """``text`` stands from now on for what came before the last of ``seen``. False when one
+        of them is gone: the conversation was cleared meanwhile, or what stayed in it is over."""
+        if not {id(m) for m in seen} <= {id(m) for m in self.messages}:
+            return False
+        seen[-1].meta[summary.KEY] = text
+        if self.state != AgentState.RUNNING:  # a run saves everything at its end
+            self._save_session()
+        return True
 
     def language_rule(self) -> str:
         """The `## Language` paragraph of the system prompt. A reply language set under
@@ -550,6 +599,8 @@ class MuseAgent:
             sections.append(prompts.CALENDAR_SECTION)
         if self.phone_status() is not None:
             sections.append(prompts.PHONE_SECTION)
+        if "in_background" in self.tools.tool_map:
+            sections.append(prompts.CALL_SECTION)
         if self.computer_status() is not None:
             sections.append(prompts.COMPUTER_SECTION)
         elif device() is None and not self.settings.hands.enabled:
@@ -577,8 +628,6 @@ class MuseAgent:
         addendum = (self.prompt_addendum() if self.prompt_addendum is not None else "").strip()
         if addendum:
             extra += f"\n## This conversation\n{addendum}\n"
-        if self.calling is not None:
-            extra += f"\n## This call\n{self.calling.addendum}\n"
         return prompts.SYSTEM_PROMPT.format(
             name=a.name,
             language_rule=self.language_rule(),
@@ -588,9 +637,6 @@ class MuseAgent:
             ],
             sandbox=self.sandbox_note(),
             contacts=self.contacts_note(),
-            tool_names=", ".join(
-                t.name for t in self.tools.offered(self._run_kind, self.calling is not None)
-            ),
             user_profile=profile,
             notes=prompts.NOTES_SECTION,
             sections="".join(sections),
@@ -624,7 +670,7 @@ class MuseAgent:
                 seen.append(message)
         return seen
 
-    def _in_view(self) -> list[Message]:
+    def view(self) -> list[Message]:
         """The history this run may see: a run nobody typed sees nothing of what stays."""
         start = None if self._run_kind == "person" else self.stays_from()
         if start is None or start >= self._task_start:
@@ -647,6 +693,8 @@ class MuseAgent:
         ):
             return False
         before, after = self.messages[:start], self._without_what_stays(start, end)
+        for message in after + self.messages[end:]:
+            message.meta.pop(summary.KEY, None)  # something of it may be in there
         if not (before and before[-1].meta.get("stayed_here")):
             note = Message.user(prompts.STAYED_HERE)
             note.meta["stayed_here"] = True
@@ -658,6 +706,9 @@ class MuseAgent:
         self._save_session()
         return True
 
+    def _trimmed_view(self) -> list[Message]:
+        return trimmed(self.view(), self.settings.agent.max_context_messages)
+
     def context_messages(self) -> list[Message]:
         """The window the model sees: the newest ``max_context_messages`` (never starting
         inside a tool exchange), with pictures only on the newest ``max_context_images``
@@ -665,28 +716,19 @@ class MuseAgent:
         the run on every step (C9). Copies where a picture was dropped; the history itself
         keeps them."""
         agent = self.settings.agent
-        window = newest(self._in_view(), agent.max_context_messages)
+        history = self._trimmed_view()
+        if self.sums_up is None or self.calling is not None:
+            window = newest(history, agent.max_context_messages)
+        else:
+            window = self._from_summary(history)
+            # until it is summed up, or when that fails
+            most = summary.limit(agent.max_context_messages) * 3 // 2
+            cost = summary.costs(window)
+            if sum(cost) > most:
+                window = next(windows(window, cost, most), window[-1:])
         return keep_newest_images(window, agent.max_context_images)
 
     # ------------------------------------------------------------------ calls
-    def _system_prompt(self) -> str:
-        """The system prompt of this run. A call keeps the one it began with, and its tools."""
-        calling = self.calling
-        if calling is None:
-            return self.build_system_prompt()
-        if not calling.system:
-            calling.system = self.build_system_prompt()
-            calling.tools = self.tools.to_params("person", call=True)
-        return calling.system
-
-    def _tool(self, name: str) -> BaseTool | None:
-        """The tool a call names, when it is there in this run. ``terminate`` and ``ask_user`` are
-        only not offered on a call: the system prompt speaks of them, and both can be spoken."""
-        tool = self.tools.get(name)
-        if tool is None or name in ("terminate", "ask_user"):
-            return tool
-        return None if tool.on_call == ("never" if self.calling else "only") else tool
-
     @staticmethod
     def _final_text(
         run: str, response: LLMResponse, call: ToolCall, tool: BaseTool | None, result: ToolResult
@@ -728,6 +770,39 @@ class MuseAgent:
                 self._task_start -= 1
         else:
             reply.meta["interrupted"] = True
+        self._save_session()
+
+    def forget_words(self, role: Role, text: str, mid: str, newer: int) -> None:
+        """A message was deleted on another device: its words go from the history, and every
+        summary that may hold them. ``newer``: how many messages with the same words came after
+        it, for one that has no ``mid`` here. What the turn did stays known, as in
+        :meth:`cut_reply`."""
+
+        def has(m: Message) -> bool:
+            said = (m.content or "").strip()
+            if role == Role.USER:  # files and notes may stand below the words
+                asked = m.role == Role.USER and bool(m.meta.get("user_request"))
+                return asked and (said == text or said.startswith(f"{text}\n\n"))
+            return said == text and (m.role == role or m.name == "terminate")
+
+        found = [i for i, m in enumerate(self.messages) if m.meta.get("mid") == mid]
+        if not found and text:
+            same = [i for i, m in enumerate(self.messages) if has(m)]
+            found = same[-1 - newer :][:1] if newer < len(same) else []
+        for i in found:
+            old = self.messages[i]
+            meta = {k: v for k, v in old.meta.items() if k not in (summary.KEY, "reply")}
+            # a new object: a summary that is being written of the old one is not taken
+            self.messages[i] = old.model_copy(
+                update={"content": prompts.DELETED, "images": None, "meta": meta}
+            )
+            for call in (c for m in self.messages for c in m.tool_calls or []):
+                if old.tool_call_id and call.id == old.tool_call_id:
+                    given = {**call.arguments, "summary": prompts.DELETED}
+                    call.function.arguments = json.dumps(given, ensure_ascii=False)
+        # where it stood is not known: then it may be in any of them
+        for message in self.messages[found[0] if found else 0 :]:
+            message.meta.pop(summary.KEY, None)
         self._save_session()
 
     def said(self, text: str, interrupted: bool = False) -> Message:
@@ -824,7 +899,7 @@ class MuseAgent:
     def _previous_requests(self) -> list[Message]:
         """The requests of the turn before this one. "Carry on" or "send that report" means
         nothing once a long turn has pushed them out of the window."""
-        seen = self._in_view()
+        seen = self.view()
         earlier = seen[: len(seen) - (len(self.messages) - self._task_start)]
         return requests(earlier, 1)
 
@@ -844,15 +919,18 @@ class MuseAgent:
     def _shorter(
         self, system_prompt: str, tools: list[dict[str, Any]] | None, most: int
     ) -> Iterator[list[Message]]:
-        """Windows for ``max_context_tokens`` that begin later than one of ``most`` messages."""
-        history = self._in_view()
+        """Windows for :meth:`_context_limit` that begin later than one of ``most`` messages."""
+        history = self._trimmed_view()
+        if self.sums_up is not None:
+            history = self._from_summary(history)
         plain = [shorten(m, SHORT).model_copy(update={"images": None}) for m in history]
         costs = [task_budget.estimate_tokens([m]) for m in self._with_notes(plain)]
-        room = self.settings.agent.max_context_tokens
+        room = self._context_limit()
         room -= task_budget.estimate_tokens([Message.system(system_prompt)], tools)
-        for window in windows(history, costs, room) if room > 0 else ():
-            if len(window) < most:
-                yield window
+        self.room = max(0, room)
+        for one in windows(history, costs, room) if room > 0 else ():
+            if len(one) < most:
+                yield one
 
     def _request_context(
         self,
@@ -863,7 +941,7 @@ class MuseAgent:
         protected = self._previous_requests() + [
             m for m in self.messages[self._task_start :] if m.meta.get("user_request")
         ]
-        limit = self.settings.agent.max_context_tokens
+        limit = self._context_limit()
         window = whole = self._with_requests(self.context_messages(), protected, tail)
         if limit:
             # A window that is too long begins later, by a large step. When none fits, the
@@ -907,7 +985,7 @@ class MuseAgent:
         read are left out: listing their names did not cut rereads."""
         pending: dict[str, tuple[int, Any]] = {}
         succeeded: list[tuple[int, Any]] = []
-        for index, message in enumerate(self._in_view()):
+        for index, message in enumerate(self.view()):
             if message.role == Role.ASSISTANT:
                 for call in message.tool_calls or []:
                     pending[call.id] = (index, call)
@@ -939,6 +1017,47 @@ class MuseAgent:
         lines.extend(f"- {summary}" for summary in done[-60:])
         lines.append("Do not repeat an action listed as done unless the user asks for it again.")
         return Message.user("\n".join(lines))
+
+    def _context_limit(self) -> int:
+        """In tokens, 0 for none: what the settings say, and what the model said in this run."""
+        return min(
+            (n for n in (self.settings.agent.max_context_tokens, self._window) if n), default=0
+        )
+
+    async def _ask_within(
+        self,
+        system_prompt: str,
+        tools: list[dict[str, Any]] | None,
+        tail: Message | None = None,
+    ) -> LLMResponse:
+        """One reply. A model that refuses the request for its length, and says how much it
+        takes, is asked again with a shorter history, for the rest of the run as well. When
+        nothing shorter fits, the whole request goes out once more, for whoever may step in."""
+        refused: Exception | None = None
+        for tries_left in (2, 1, 0):
+            try:
+                context = self._request_context(system_prompt, tools, tail)
+            except task_budget.BudgetExceeded:
+                if refused is None:
+                    raise
+                # the beginning alone is too long for this model
+                self._window, tries_left = 0, 0
+                context = self._request_context(system_prompt, tools, tail)
+            token = window.shortens.set(tries_left > 0)
+            try:
+                return await self._ask_model(context, tools)
+            except Exception as exc:
+                said = window.window_of(window.told(exc)) if tries_left else None
+                if said is None:
+                    raise
+                refused = exc
+                room = said.room(task_budget.estimate_tokens(context, tools))
+                # the second time it has to come out shorter than the first
+                self._window = min(room, self._window * 3 // 4) if self._window else room
+                logger.info("{} tokens are the most this model takes; asking again", said.limit)
+            finally:
+                window.shortens.reset(token)
+        raise AssertionError("unreachable")
 
     async def _ask_model(
         self, context: list[Message], tools: list[dict[str, Any]] | None
@@ -998,6 +1117,7 @@ class MuseAgent:
             raise RuntimeError("agent is already running")
         self.state = AgentState.RUNNING
         self.turns += 1
+        self._window = 0
         self._came_in.clear()
         final: str | None = None
         turn_retries: list[dict[str, Any]] = []
@@ -1020,8 +1140,8 @@ class MuseAgent:
             attached = {"files": [a.path for a in files]} if files else {}
             self.audit.record("user_message", content=user_input, **attached)
             await self._take_note(request, user_input, call, about)
-            system_prompt = self._system_prompt()
-            tool_params = call.tools if call is not None else self.tools.to_params(run)
+            system_prompt = self.build_system_prompt()
+            tool_params = self.tools.to_params()
             step = 0
             empty_replies = 0
             task_token = self.sentinel.begin_task(
@@ -1046,11 +1166,13 @@ class MuseAgent:
                     empty_replies = 0  # a new message deserves its own second try
                     while self._came_in:
                         await self._take_note(*self._came_in.pop(0))
-                    system_prompt = self._system_prompt()  # the app's language can be another now
+                    # the app's language can be another now
+                    system_prompt = self.build_system_prompt()
                 # after the notes: a step is written once, what is changed later is not
                 self._save_step()
-                context = self._request_context(system_prompt, tool_params)
-                response = await self._ask_model(context, tool_params)
+                if self.sums_up is not None:
+                    self.sums_up()
+                response = await self._ask_within(system_prompt, tool_params)
                 if self.llm.vision_available is False and not self._told_no_vision:
                     if any(m.images for m in self.messages if m.role == Role.USER):
                         self._told_no_vision = True
@@ -1103,7 +1225,8 @@ class MuseAgent:
                     budget = task_budget.current()
                     if budget is not None:
                         budget.check()
-                    tool = self._tool(tool_call.name)
+                    tool = self.tools.get(tool_call.name)
+                    refused = tool.out_of_place(call is not None) if tool is not None else ""
                     if (
                         batch_failed
                         and isinstance(tool, Terminate)
@@ -1121,6 +1244,8 @@ class MuseAgent:
                     assessment = None
                     if tool is None:
                         summary = f"{tool_call.name}(?)"
+                    elif refused:
+                        summary = tool_call.name
                     elif "__raw__" in tool_call.arguments:
                         raw = str(tool_call.arguments["__raw__"])
                         summary = f"{tool_call.name}: arguments cut off ({len(raw)} chars)"
@@ -1141,8 +1266,10 @@ class MuseAgent:
                     self.last_turn_calls.append(call_entry)
                     if tool is None:
                         result = ToolResult.fail(
-                            f"unknown tool '{tool_call.name}'. Available tools: {', '.join(t.name for t in self.tools.offered(run, call is not None))}"
+                            f"unknown tool '{tool_call.name}'. Available tools: {', '.join(self.tools.tool_map)}"
                         )
+                    elif refused:
+                        result = ToolResult(error=refused, blocked=True)
                     else:
                         result, retry_info = await self._execute_with_bounded_retry(
                             tool_call, tool, assessment, summary
@@ -1203,8 +1330,7 @@ class MuseAgent:
                 # user message it would be the cutoff, and the wrap-up would see no work.
                 wrap_up = Message.user(prompts.MAX_STEPS_PROMPT)
                 wrap_up.meta["wrap_up"] = True
-                context = self._request_context(system_prompt, None, wrap_up)
-                response = await self._ask_model(context, None)
+                response = await self._ask_within(system_prompt, None, wrap_up)
                 final = response.content or ""
                 if not final.strip():
                     final = "(step limit reached)"
@@ -1352,8 +1478,9 @@ class MuseAgent:
         """What came since the last step, for a process that ends before the run does."""
         if not self.session_file:
             return
+        self._note_private()
         try:
-            if self._journal.add(self.session_file, self.messages, self.turns):
+            if self._journal.add(self.session_file, self.messages, self.turns, self._private()):
                 return
         except OSError as exc:
             logger.warning("could not save a step: {}", exc)
@@ -1363,6 +1490,7 @@ class MuseAgent:
     def _save_session(self) -> None:
         if not self.session_file:
             return
+        self._note_private()
         base = self._journal.begin()
         temporary: Path | None = None
         try:
@@ -1370,6 +1498,7 @@ class MuseAgent:
             data: dict[str, Any] = {
                 "saved_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                 "turns": self.turns,
+                "private": self._private(),
                 "save": base,
                 "messages": [m.model_dump(mode="json") for m in self.messages],
             }
@@ -1400,9 +1529,11 @@ class MuseAgent:
         self.messages = [Message.model_validate(m) for m in data.get("messages", [])]
         self.turns = int(data.get("turns", 0))
         base = str(data.get("save") or "")
-        steps, turns = read_steps(Path(path), base, len(self.messages))
+        steps, turns, private = read_steps(Path(path), base, len(self.messages))
         self.messages += steps
         self.turns = max(self.turns, turns)
+        if private or (data["private"] if "private" in data else self._may_hold_private()):
+            self.sentinel.taint(self.conversation_id or "")
         if steps:
             self._mark_cut_short()
         self._forget_questions()
@@ -1414,6 +1545,33 @@ class MuseAgent:
         elif self.session_file and Path(path) == Path(self.session_file):
             self._journal.go_on(base, len(data.get("messages", [])))
         return len(self.messages)
+
+    def _private(self) -> bool:
+        """Whether private data was read in this conversation. Saved with it, so that a restart
+        does not forget it."""
+        return self.sentinel.tainted_for(self.conversation_id)
+
+    def _note_private(self) -> None:
+        """The same with a message, for a server that is set back to 1.2.0 and forward again: that
+        one saves a conversation without the mark, but leaves the messages as they are."""
+        if self.messages and self._private():
+            if not any(m.meta.get(PRIVATE) for m in self.messages):
+                self.messages[-1].meta[PRIVATE] = True
+
+    def _may_hold_private(self) -> bool:
+        """The same for a conversation saved before that was written down: by the tools it used.
+        One that is not there now belongs to a service, and may have read anything."""
+        if not self.settings.sentinel.taint_tracking:
+            return False
+        for message in self.messages:
+            for call in message.tool_calls or []:
+                tool = self.tools.get(call.name)
+                try:
+                    if tool is None or tool.assess(call.arguments).reads_private_data:
+                        return True
+                except Exception:  # noqa: BLE001 - arguments no tool can read were never run
+                    continue
+        return False
 
     def put_off(self) -> bool:
         """No model answered, and the work is begun again later. A turn that got nowhere leaves
@@ -1482,7 +1640,7 @@ class MuseAgent:
             unknown = bool(message.meta.get("outcome_unknown"))
             ran = cut_short and message.meta.get("tool_ok") is True
             call = calls.get(message.tool_call_id or "") if unknown or ran else None
-            tool = self._tool(call.name) if call is not None else None
+            tool = self.tools.get(call.name) if call is not None else None
             if call is not None and tool is not None:
                 self.sentinel.remember_call(
                     self.conversation_id or "", tool, call.arguments, known=ran
@@ -1514,7 +1672,7 @@ class MuseAgent:
                 if under_way and (begun or not reason):
                     result.meta["outcome_unknown"] = True
                 if not reason:
-                    tool = self._tool(call.function.name)
+                    tool = self.tools.get(call.function.name)
                     if tool is not None and tool.only_when_asked:
                         result.meta["stays_here"] = True  # it may have shown something
                 under_way = False

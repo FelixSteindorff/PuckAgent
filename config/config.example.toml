@@ -258,7 +258,7 @@ mode = "auto"
 # Directories the box may use; the home directory as a whole stays out. share_read_only
 # for the programs, share for state a tool also writes (its login, a token it refreshes);
 # a directory under your home is also visible at the same place under the box's home.
-# share_read_only = ["~/.nvm"]        # e.g. node and the Feishu CLI (lark-cli), see docs/showcase.md
+# share_read_only = ["~/.nvm"]        # e.g. node and the Feishu CLI (lark-cli)
 # share = ["~/.lark-cli"]             # and its login
 
 # [network]

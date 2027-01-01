@@ -107,6 +107,8 @@ Over ssh the signing key is locked; run the script through `release/gui-run.sh "
 
 2027-01-01: the server images built here; upload as a draft, publishing, the refusal to do it twice and the check for everybody against a registry in a container; `release/images-try.sh` and an update from 1.1.0 and back in a fresh Debian 13 on x64. `images-try.sh` also in an emulated Debian 13 on arm64, images built there; both processors together as one image. Not tried: the workflow's jobs for images on GitHub, `ghcr.io` itself and making the packages public.
 
+2027-01-01, Puck 1.2.0: published on GitHub with the packages for Linux and the server images. The images for the app, the relay and calls answer on `ghcr.io` as `1.2.0_36` without signing in.
+
 ## CHANGELOG
 
 - 2027-01-01: Ready server images for x64 and arm64, `images.sh` and `images-try.sh`.

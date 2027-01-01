@@ -91,6 +91,10 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
 }
 
+/** For the one button of a card: a click anywhere on the card (`relative`) lands on it, while a
+ *  screen reader reads the rest of the card as text and not as the button's name. */
+export const WHOLE_CARD = "after:absolute after:inset-0 after:content-['']";
+
 /** `decodeURIComponent` that gives the text back unchanged when it is not valid percent-encoding (a stray "%" in a link a model wrote). */
 export function safeDecodeURIComponent(text: string): string {
   try {
@@ -102,6 +106,21 @@ export function safeDecodeURIComponent(text: string): string {
 
 export function truncate(text: string, n: number): string {
   return text.length > n ? `${text.slice(0, n - 1)}…` : text;
+}
+
+/**
+ * What a document is called where a person reads or hears it: its own title, else the name of
+ * its file without the ending and with spaces for the dashes (those of a date stay). The page of
+ * a space is named after its folder.
+ */
+export function documentName(path: string, title?: string | null): string {
+  const own = title?.replace(/\s+/g, " ").trim();
+  if (own) return truncate(own, 100);
+  const parts = path.split("/").filter(Boolean);
+  let name = parts.pop() ?? path;
+  if (/^index\.html?$/i.test(name) && parts.length > 0) name = parts.pop() ?? name;
+  else name = name.replace(/(.)\.[a-z0-9]{1,8}$/i, "$1");
+  return name.replace(/_+|(?<!\d)-+|-+(?!\d)/g, " ").replace(/\s+/g, " ").trim() || name;
 }
 
 export function fileKind(name: string): "text" | "code" | "html" | "image" | "pdf" | "data" | "event" | "other" {

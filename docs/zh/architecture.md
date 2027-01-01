@@ -28,7 +28,7 @@ sequenceDiagram
     A-->>U: final summary
 ```
 
-`MuseAgent.run()` 在每轮开始时组装一次系统提示词，包括工作方式、配置档案、语言规则和技能。随后反复调用模型，将模型提出的每个工具调用交给 `Sentinel.guard()` 检查，并把结果追加到对话中。模型调用 `terminate`，或直接给出不带工具调用的回答时，本轮结束。App 在任务执行期间发来的新消息，会在下一次模型调用前加入上下文。随消息变化的内容不放在系统提示词里，因为只有请求开头与上一次相同的部分，服务商才能复用：时间、消息的语言、相关记忆、兴趣、目标、今天的日历和设备状态写在用户消息前的备注中（`nanomuse/agent/notes.py`）。备注只写新变化，同名的部分取代先前备注中的内容，已结束的目标和取消的日程也会写明。备注保存在消息的 `meta` 中，只有发给模型的副本里才会变成文字。记忆只按 id 保存，忘掉一条记忆后，它会从所有备注中消失。如果同一调用在本轮内连续出现三次，系统会触发停滞检测；达到 `max_steps` 后则强制收尾。
+`MuseAgent.run()` 在每轮开始时组装一次系统提示词，包括工作方式、配置档案、语言规则和技能。随后反复调用模型，将模型提出的每个工具调用交给 `Sentinel.guard()` 检查，并把结果追加到对话中。模型调用 `terminate`，或直接给出不带工具调用的回答时，本轮结束。App 在任务执行期间发来的新消息，会在下一次模型调用前加入上下文。随消息变化的内容不放在系统提示词里，因为只有请求开头与上一次相同的部分，服务商才能复用：时间、消息的语言、相关记忆、兴趣、目标、今天的日历和设备状态写在用户消息前的备注中（`nanomuse/agent/notes.py`）。一条消息是否在通话中说出，也写在那里。出于同样的原因，同一聊天的每次运行得到相同的工具列表，无论由本人、例行任务、目标还是通话发起；某次运行不能使用的工具，在调用时由 `BaseTool.out_of_place()` 和哨兵（`only_when_asked`）拒绝。备注只写新变化，同名的部分取代先前备注中的内容，已结束的目标和取消的日程也会写明。备注保存在消息的 `meta` 中，只有发给模型的副本里才会变成文字。记忆只按 id 保存，忘掉一条记忆后，它会从所有备注中消失。如果同一调用在本轮内连续出现三次，系统会触发停滞检测；达到 `max_steps` 后则强制收尾。
 
 模型可以在同一条回复里同时调用 `terminate` 和其他工具。如果排在它前面的调用失败，运行时不会采用成功总结，因为模型写总结时还看不到这个结果。模型会在下一步收到全部结果，再判断这次失败是否影响任务。`status=failure` 的 `terminate` 仍会直接结束本轮，排在 `terminate` 之后的调用一律不执行。
 
@@ -39,19 +39,19 @@ sequenceDiagram
 | 公开来源跟进 | `nanomuse/server/watch_discovery.py`、`public_watches.py`、`public_sources.py`、`public_feed.py` | 本地发现关注对象，按账号保存选择，匿名读取公开来源并识别变化。网页端把新证据交给 `context_watch.py`；桌面动态通过短时运行的 `watch-stdio` 进程复用同一套读取和状态处理逻辑。Android 和 iPhone 打包同一份 `android/src/shared/public-watches` 规则与来源适配器，通过 Go 读取器连接已校验的公网地址。各端自行处理账号、调度、模型判断和聊天投递。 |
 | 动态里的新内容 | `nanomuse/server/discovery.py`、`feed_privacy.py`、`stories.py`、`feed_day.py` | 后台轮次，有自己的小型工具循环和独立的哨兵：输入兴趣和要求，读取网页和已连接来源中只读的工具，输出文章。查询过私人来源后，除「自主」档外，`feed_privacy.py` 会关闭对外的途径。`stories.py` 判断两篇文章是否讲同一件事，`feed_day.py` 负责把当天的私人内容与它分开。 |
 | 组件组装入口 | `nanomuse/app.py` | `NanoMuseApp` 根据设置组装 LLM、工具、保险库、哨兵、记忆、目标和智能体 |
-| 智能体循环 | `nanomuse/agent/core.py` | 组装提示词、裁剪上下文、检测停滞、持久保存会话、接收中途消息；可选共享[任务预算](runtime-budgets.md)，缩短工具结果时记录日志 |
+| 智能体循环 | `nanomuse/agent/core.py` | 组装提示词、裁剪上下文、[长对话的记录](configuration.md#long-chats)、检测停滞、持久保存会话、接收中途消息；可选共享[任务预算](runtime-budgets.md)，缩短工具结果时记录日志 |
 | 提示词 | `nanomuse/prompts.py` | 系统提示词、语言规则、文字系统检测，以及推进目标的提示词 |
 | 哨兵 | `nanomuse/sentinel/gate.py`、`policy.py`、`audit.py`、`review.py` | 工具调用检查、决策顺序、审批、污染状态、保险库占位符解析、脱敏和 JSONL 审计日志；可选的后台模型观察不改变执行权限 |
 | 保险库 | `nanomuse/vault/vault.py` | Fernet 加密存储，以及 `{{vault:NAME}}` 机密占位符 |
 | 工具基类 | `nanomuse/tools/base.py` | `BaseTool`、`CallAssessment`、`ToolCollection`、`safe_execute` |
 | 内置工具 | `nanomuse/tools/files.py`、`shell.py`、`web.py`、`email_tool.py`、`browser.py` + `browser_backends.py`，支持服务器 Playwright 或手机 WebView，见 [browser.md](browser.md)；`memory_tools.py`、`goal_tools.py`、`terminate.py` | |
-| MCP 工具协议 | `nanomuse/tools/mcp_tools.py` | 提供 stdio、streamable HTTP 和 SSE 客户端，分别通过标准输入输出、可流式 HTTP 和服务器事件推送通信；每个远程工具对应一个 `MCPTool`；`MCPServerSettings.tools` 可覆盖单个工具风险配置 |
-| 手机上的运行环境 | `nanomuse/runtime.py`、`nanomuse/bridge/` | `device()` 读取 `NANOMUSE_DEVICE*`；`DEVICE_TOOLS` 定义手机工具的哨兵默认规则；`device_mcp_server()` 将 App MCP 服务器注册为 `device`，工具名为 `device__*`；`/api/bridge/*` 提供每条命令单独授权的令牌，支持 `nanomuse-device` / `nanomuse-browser` / `nanomuse-open` 命令行桥接，见 [device.md](device.md)、[local-runtime.md](local-runtime.md) |
+| MCP 工具协议 | `nanomuse/tools/mcp_tools.py` | 提供 stdio、streamable HTTP 和 SSE 客户端，分别通过标准输入输出、可流式 HTTP 和服务器事件推送通信；每个远程工具对应一个 `MCPTool`，以简短形式提供给模型，并在执行前检查参数（`service_form.py`）；`MCPServerSettings.tools` 可覆盖单个工具风险配置 |
+| 手机上的运行环境 | `nanomuse/runtime.py`、`nanomuse/bridge/` | `device()` 读取 `NANOMUSE_DEVICE*`；`DEVICE_TOOLS` 定义手机工具的哨兵默认规则；`device_mcp_server()` 将 App MCP 服务器注册为 `device`，工具名为 `device__*`；`/api/bridge/*` 提供每条命令单独授权的令牌，支持 `nanomuse-device` / `nanomuse-browser` / `nanomuse-open` 命令行桥接。这是早期 Android 应用留下的部分，当时它在手机上运行此运行时；现在 `android/` 中的应用有自己的智能体 |
 | 手机屏幕操作 | `nanomuse/phone/link.py`、`screen.py`、`operator.py`、`trace.py`、`nanomuse/tools/phone.py` | 管理连接设备，通过 App WebSocket 双向连接收发请求；以截图加说明表示屏幕；操作器使用独立模型运行循环，采用 MemGUI `mobile_use` 格式、999 网格坐标；生成 JSONL 轨迹及 HTML 查看页面；实现 `phone_screen` / `phone_act` / `phone_task` 及其哨兵评估，见 [gui.md](gui.md) |
 | LLM | `nanomuse/llm/base.py`、`openai_chat.py`、`openai_responses.py`、`prompt_tools.py`、`factory.py`、`mock.py`；`catalogue.py` + `providers.json`、`chatgpt.py`、`codex.py`、`chatgpt_proxy.py` | `BaseLLM` 接口、过滤 `<think>` 的流式输出、重试、基于提示词的工具调用、测试用 `MockLLM`；服务商目录记录对话、视觉、图像和视频能力；ChatGPT 登录使用 PKCE 授权校验和令牌存储；`provider = "chatgpt"` 与 `nanomuse chatgpt proxy` 负责 Chat Completions ↔ Codex Responses 转换 |
 | 记忆与目标 | `nanomuse/memory/store.py`、`nanomuse/memory/consolidate.py`、`nanomuse/goals/store.py` | 使用 SQLite；关键词和语义检索查询全部存储，不受列表接口默认 1,000 行限制；数据库变更前复用关键词索引，包括编辑、遗忘、恢复及其他连接写入造成的变更；注入记忆时按 IDF，即罕见词权重排序，支持各类字母文字，并将中日韩文本拆为相邻双字；整理计划及检查会拒绝无法判断的合并；变更日志支持撤销 |
 | App 服务器 | `nanomuse/server/service.py`、`outbox.py`、`api.py`、`webui.py`、`events.py` | 对话线程和工作任务管理；持久保存定时任务交接，保证至少交付一次；REST 请求接口和 WebSocket 双向连接；将回调转换为事件的 `UI` 实现；持久保存时间线 |
-| 通话 | `nanomuse/server/calls.py`、`nanomuse/agent/calling.py`、`nanomuse/sentinel/handover.py` | 通话在服务器这一侧的部分，不处理声音：逐句送出回答，接收说的话，回答只保留听到的部分，问题和后台工作在旁边等待，系统提示词保持不变（[voice.md](../voice.md#the-servers-side-as-built)，英文） |
+| 通话 | `nanomuse/server/calls.py`、`nanomuse/agent/calling.py`、`nanomuse/sentinel/handover.py` | 通话在服务器这一侧的部分，不处理声音：逐句送出回答，接收说的话，回答只保留听到的部分，问题和后台工作在旁边等待，系统提示词和工具与聊天相同（[voice.md](../voice.md#the-servers-side-as-built)，英文） |
 | 前端 | `web/src/` | React + TypeScript + Tailwind；`store.tsx` 管理状态及 WebSocket，`screens/` 实现标签页，`components/` 提供卡片、形象和 Markdown 组件 |
 | 终端 | `nanomuse/console.py`、`nanomuse/cli.py` | 使用 Rich 构建控制台界面并在其中处理审批；使用 Typer 提供命令 |
 | 配置与数据结构 | `nanomuse/config.py`、`nanomuse/schema.py` | Pydantic 设置，以及消息和工具调用的数据模型 |

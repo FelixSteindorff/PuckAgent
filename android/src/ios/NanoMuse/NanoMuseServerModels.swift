@@ -189,12 +189,19 @@ struct NanoMuseServerModelsView: View {
                 ForEach(NanoMuseModelsPage.folded, id: \.id) { group in
                     let jobs = page.jobs(in: group.id)
                     if !jobs.isEmpty {
-                        fold(group.id, jobs)
+                        fold(group.id, NanoMuseModelsPage.summary(jobs))
                         if open.contains(group.id) { ForEach(jobs) { task in job(task, page) } }
                     }
                 }
                 providers(page)
                 search(page)
+                if let usage = page.usage {
+                    fold("usage", say("usageToday") + ": " + NanoMuseModelsPage.usageRows(usage.today)[0])
+                    if open.contains("usage") {
+                        spent("usageToday", usage.today)
+                        spent("usageWeek", usage.week)
+                    }
+                }
                 if !old.isEmpty { NanoMuseOldProvidersSection(models: models, rows: $old) }
             } else {
                 ProgressView(say("loading"))
@@ -241,7 +248,7 @@ struct NanoMuseServerModelsView: View {
     }
 
     /// The heading of a group: a button that says whether it is open, and what is in it.
-    private func fold(_ id: String, _ jobs: [NanoMuseModelsPage.Job]) -> some View {
+    private func fold(_ id: String, _ inside: String) -> some View {
         let isOpen = open.contains(id)
         return Section {
             Button {
@@ -250,7 +257,7 @@ struct NanoMuseServerModelsView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(say("g_" + id)).font(.headline).foregroundStyle(.primary)
-                        if !isOpen { Text(NanoMuseModelsPage.summary(jobs)).font(.footnote).foregroundStyle(.secondary) }
+                        if !isOpen { Text(inside).font(.footnote).foregroundStyle(.secondary) }
                     }
                     .multilineTextAlignment(.leading)
                     Spacer(minLength: 8)
@@ -261,10 +268,21 @@ struct NanoMuseServerModelsView: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(say("g_" + id))
-            .accessibilityValue([AppLocalized(isOpen ? "Expanded" : "Collapsed"), isOpen ? "" : NanoMuseModelsPage.summary(jobs)]
+            .accessibilityValue([AppLocalized(isOpen ? "Expanded" : "Collapsed"), isOpen ? "" : inside]
                 .filter { !$0.isEmpty }.joined(separator: ". "))
             .accessibilityAddTraits([.isHeader, .isButton])
             .accessibilityAction { if isOpen { open.remove(id) } else { open.insert(id) } }
+        }
+    }
+
+    /// What the models were asked in one span of time, a row for each model and purpose.
+    private func spent(_ word: String, _ span: NanoMuseModelsPage.UsageSpan?) -> some View {
+        Section {
+            ForEach(Array(NanoMuseModelsPage.usageRows(span).enumerated()), id: \.offset) { Text($1) }
+        } header: {
+            NanoMuseModelsHeader(say(word))
+        } footer: {
+            if word == "usageWeek" { Text(say("usageWhy")) }
         }
     }
 

@@ -1,11 +1,9 @@
 # The browser
 
-> **Partly a design record of the Python line.** The Playwright backend, the actions, the
-> logged-in `fetch` and the testing below are the Python runtime's and still hold on a
-> computer. The phone half (the `device` backend, the virtual display, the protocol under
-> *How the phone's browser works*) belonged to the Python-line Android app; in the current
-> Android app the browser is OpenMinis's `browser_use` tool, and a page that needs you is
-> handed over through its `hand_over` action ([android.md](android.md#what-the-phone-does)).
+> On your server Puck uses the `playwright` backend below; `server/install.sh` sets it up, and there is
+> nothing to choose. Everything about a browser **on the phone** (the `device` backend, *How the phone's
+> browser works*) belonged to an Android app that no longer exists. The code is still there, and no app of
+> Puck uses it. The Android app of today has a browser of its own ([android.md](android.md#what-the-phone-does)).
 
 The agent has one browser tool and two browsers to run it in: Chromium through Playwright on the computer the server runs on, and the phone's own WebView inside the Puck app. The tool is the same either way (the same actions, the same numbered elements on the page, the same pictures in the chat, the same take-over), so a skill written against one works on the other, and a task can move from the desk to the phone without changing a line.
 
@@ -16,7 +14,7 @@ Where the browser sits in the order of things: the agent reaches a service throu
 | | `playwright` | `device` |
 | --- | --- | --- |
 | Runs | on the server, Chromium: headless, or with a window ([below](#headless-or-with-a-window)) | in the Puck app on the phone, an offscreen WebView |
-| Needs | `pip install "nanomuse[browser]" && playwright install chromium` (or the `-browser` Docker image) | the app connected, either flavour; the local build always has it |
+| Needs | `pip install "nanomuse[browser]" && playwright install chromium` (or the image built with `WITH_BROWSER=1`) | the app connected, either flavour; the local build always has it |
 | Logins live in | `<workspace>/browser-profile/`, a persistent profile, so a login survives a restart (on the server from `server/install.sh`: `browser-profile/` in the data directory, out of reach of the agent's commands); it is never listed, served or sent to another device | the app's WebView cookie store, on the phone |
 | Take over | from the browser card: tap the picture to click, type, press Enter | the same WebView slides up in the app: no reload, same cookies, your fingers on the real page |
 | Sites see | with a window: Chrome on Linux; headless: the profile's user agent | Android WebView (or the profile's user agent) |
@@ -38,7 +36,7 @@ timeout_ms = 30000
 
 `headless = true` runs Chromium's small headless build. `headless = false` runs the ordinary browser with a window: on your desktop when the machine has one, else on a virtual screen that only the browser can reach (Xvfb, `apt install xvfb`; without it the browser stays headless and the log says so). The virtual screen runs only while the browser does.
 
-The `-browser` Docker image uses the window. It sets `NANOMUSE_BROWSER_HEADLESS=0`, and this variable wins over `config.toml`; `NANOMUSE_BROWSER_HEADLESS=1` goes back to headless. The profile is the same either way, so sign-ins stay when you change it. Only one running copy can use a profile with a window at a time.
+The image with a browser uses the window. It sets `NANOMUSE_BROWSER_HEADLESS=0`, and this variable wins over `config.toml`; `NANOMUSE_BROWSER_HEADLESS=1` goes back to headless. The profile is the same either way, so sign-ins stay when you change it. Only one running copy can use a profile with a window at a time.
 
 With a window some sites turn the agent away less often, and it needs more memory. Measured on 30 December 2026 in the image, with Chromium 161 and a new profile, from a home connection:
 
@@ -87,7 +85,7 @@ redirects only. The user's own take-over view continues to show the page they ar
 
 Every action that changes the page sends a frame to the chat: a JPEG of the page, its title and URL, and a caption of what just happened ("Clicked 'Sign in'"). Frames are the size of the profile's viewport in CSS pixels, so a point on the picture is the same point on the page; the take-over relies on that. They stay in memory on the server for the session; the last dozen per chat.
 
-From a script inside the sandbox on the phone the same tool is `nanomuse-browser <action> …` ([local-runtime.md](local-runtime.md#the-python-side-on-a-phone)): `nanomuse-browser fetch https://example.com/api/orders` is rung two from the shell, under the same Sentinel.
+From a script inside the sandbox on the phone the same tool is `nanomuse-browser <action> …`: `nanomuse-browser fetch https://example.com/api/orders` is rung two from the shell, under the same Sentinel.
 
 The Python runtime saves explicit screenshots under `<workspace>/screenshots/` with a
 timestamped filename. Shots taken within the same second get separate names such as

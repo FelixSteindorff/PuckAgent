@@ -1,5 +1,6 @@
 import type { Change, PageView } from "./models-page/page";
 import type {
+  ChatSearchResult,
   ActivityData,
   AttachmentInfo,
   CalendarData,
@@ -323,9 +324,12 @@ export const api = {
    * `reason` a code with a thumb down), or why a Stop was pressed (`stop_reason`, "skipped" included). */
   feedback: (id: string, body: { event: string; vote: "up" | "down" | ""; reason?: string } | { stop_reason: string }) =>
     request<{ ok: boolean }>(`/api/threads/${id}/feedback`, json(body)),
-  events: (thread: string, limit = 200, before?: string) =>
+  /** The chats in which all these words were said. */
+  searchChats: (q: string) => request<ChatSearchResult>(`/api/search?q=${encodeURIComponent(q.slice(0, 200))}`),
+  /** `since`: a message that has to be among them, however far back it is. */
+  events: (thread: string, limit = 200, before?: string, since?: string) =>
     request<{ thread: ThreadMeta; events: TimelineEvent[]; has_more: boolean }>(
-      `/api/threads/${thread}/events?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
+      `/api/threads/${thread}/events?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}${since ? `&since=${encodeURIComponent(since)}` : ""}`,
     ),
   /** `language` is the locale of this console's screens; the reply is written in it. `via: "cloud"` is
    * *Use nanoMuse Cloud this time*: this one turn on the account's model (401 `signed_out` when signed out).
@@ -462,6 +466,9 @@ export const api = {
   library: () => request<LibraryFile[]>("/api/library"),
   spaces: () => request<FileInfo[]>("/api/spaces"),
   files: (limit = 300) => request<FileInfo[]>(`/api/files?limit=${limit}`),
+  /** What a document calls itself, "" when it has no title. */
+  fileTitle: async (path: string) =>
+    (await request<{ title: string }>(`/api/file-title/${path.split("/").map(encodeURIComponent).join("/")}`)).title,
   /** Raw contents of a workspace file, fetched with the token in a header (never in a URL). */
   fileText: async (path: string): Promise<string> => {
     const headers: Record<string, string> = {};

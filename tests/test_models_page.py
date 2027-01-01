@@ -9,6 +9,7 @@ import json
 import threading
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from nanomuse.config import load_settings
+from nanomuse.llm import usage_log
 from nanomuse.llm.chatgpt import ChatGPTError, Token, TokenStore
 from nanomuse.place import place
 from nanomuse.server import create_app
@@ -1060,3 +1062,14 @@ async def test_a_saved_speed_does_not_silence_a_voice_without_one(moved: Any) ->
     await page.act({**choose, "model": "kokoro"})
     await svc.voice.speak("Hello.")
     assert spoken[-1] == ("kokoro", 1.25)
+
+
+def test_the_page_says_what_the_models_were_asked(moved: Any) -> None:
+    svc, page = moved[0], moved[0].models_page
+    file = svc.settings.data_dir / usage_log.FILE
+    assert page.view()["usage"] == {}
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    for calls in (1, 2):
+        with file.open("a", encoding="utf-8") as out:
+            out.write(json.dumps({"ts": now, "model": "m", "kind": "chat", "in": 5}) + "\n")
+        assert page.view()["usage"]["week"]["each"][0]["calls"] == calls

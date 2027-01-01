@@ -42,6 +42,7 @@ from nanomuse.llm.manners import fit, learn, level_of
 from nanomuse.llm.openai_chat import PartialStreamError
 from nanomuse.llm.retry import is_retryable_llm_error, wait_with_retry_after
 from nanomuse.llm.session import header_safe, new_fallback, session_id
+from nanomuse.llm.usage_log import again, counted
 from nanomuse.llm.vision import content_parts, has_images, without_images
 from nanomuse.schema import Function, LLMResponse, Message, ToolCall
 
@@ -697,6 +698,7 @@ class CodexLLM(BaseLLM):
     async def close(self) -> None:
         await self.client.close()
 
+    @counted
     async def ask(
         self,
         messages: list[Message],
@@ -747,6 +749,7 @@ class CodexLLM(BaseLLM):
             ):
                 with attempt:
                     if attempt.retry_state.attempt_number > 1:
+                        again()
                         logger.warning(
                             "ChatGPT LLM retry {}/{}",
                             attempt.retry_state.attempt_number - 1,

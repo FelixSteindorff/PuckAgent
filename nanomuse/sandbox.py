@@ -252,6 +252,12 @@ class Sandbox:
     )
 
     @property
+    def cuts_network(self) -> bool:
+        """Whether a command that does not need the network runs without it: in the box, or in
+        the server's container by the rules of nanomuse/fence.py."""
+        return self.blocks_network if self.active else apart.cuts_network()
+
+    @property
     def status(self) -> str:
         if self.active and self.blocks_network:
             return f"bubblewrap {self.version}".strip()
@@ -272,7 +278,8 @@ class Sandbox:
         if not self.active and apart.on():
             return (
                 "Commands run in the workspace under a user of their own, with a scrubbed "
-                "environment. They cannot read Puck's own data or its browser." + fence.describe()
+                "environment. They cannot read Puck's own data or its browser."
+                + fence.describe(apart.cuts_network())
             )
         if not self.active:
             return "Commands run in the workspace with a scrubbed environment (no sandbox)."

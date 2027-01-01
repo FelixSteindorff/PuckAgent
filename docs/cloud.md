@@ -579,7 +579,8 @@ keeps the same conversation ID.
 A conversation is `{cid, kind: main | side, title, device, device_name,
 created_at, updated_at, deleted, seq, title_auto?}` and a message `{mid, cid, seq, device,
 device_name, role: user | assistant, text, truncated, attachments[{name, mime,
-size, sha256?}], created_at, deleted, stays_here?, pictures?, reply_to?}` (`sha256` names the file at `/v1/blobs`;
+size, sha256?, title?}], created_at, deleted, stays_here?, pictures?, reply_to?}` (`sha256` names the file at `/v1/blobs`;
+`title`, relay 0.43, is what a document Puck made calls itself, at most 100 characters;
 `stays_here: true`, relay 0.37, marks a message of a conversation that used a tool with
 [`only_when_asked`](configuration.md#only-when-asked): the device that pulls it shows it and
 neither learns from it nor posts it by itself; an older relay drops the field); `cid` and `mid` are opaque IDs the device makes (4–64
@@ -940,7 +941,11 @@ carries `voice {listen, speak, keep_days, kept, would_go}`, where `would_go` say
 `reason: "over"` says that it is over already; without it, what runs in the chat is stopped and what waits there is dropped),
 `idea_accept {id, idea?, language?}` (answers with `chat:<thread>`, `routine:<id>` or `goal:<id>`),
 `idea_dismiss {id, idea?}`, `idea_refresh`, `trigger_new`, `trigger_change`, `trigger_delete`,
-`trigger_run`, `file_star {path, on}`, `post_save {id?, title, body, area, ts, on}`, `feed_look` (look for
+`trigger_run`,
+`locks {phone, sign_in, chats}` (the ids of all conversations locked on this phone, sent again whenever that changes and when the
+app comes to the front, so that the [search](app.md#searching-the-chats) leaves them out; `phone` is its id on the hub, `sign_in` the first
+ten characters of its key, by which the runtime sees in `GET /v1/me/sessions` whether it is still signed in),
+`file_star {path, on}`, `post_save {id?, title, body, area, ts, on}`, `feed_look` (look for
 new finds now), `feed_wishes {text, before}` (what the Feed is about, at most 2000 characters; `before` is the
 text the device showed, and a 400 says that it was changed meanwhile) and `proactivity_set {level}` (`off`, `low`, `default` or `high`),
 `firstrun_start {lang}` (*Start* in the setup of a phone) and `firstrun_pick {name}` (a name for the agent was picked; 410 when none is

@@ -44,7 +44,9 @@ class Journal:
         except OSError as exc:  # its lines name another save and are passed over
             logger.debug("could not remove the steps of a run: {}", exc)
 
-    def add(self, session_file: Path, messages: list[Message], turns: int) -> bool:
+    def add(
+        self, session_file: Path, messages: list[Message], turns: int, private: bool = False
+    ) -> bool:
         """Write down what came since the last time. False when only a save of everything will
         do. The system writes it to the disk in its own time: this is for a process that ends,
         and the conversation is synced to the disk when the run is over."""
@@ -58,6 +60,7 @@ class Journal:
                 "base": self.base,
                 "at": self.count + n,
                 "turns": turns,
+                "private": private,
                 "message": message.model_dump(mode="json"),
             }
             for n, message in enumerate(new)
@@ -75,15 +78,16 @@ class Journal:
         return True
 
 
-def read_steps(session_file: Path, base: str, count: int) -> tuple[list[Message], int]:
-    """The messages after the save ``base`` of ``count`` messages, and the turn they belong to.
+def read_steps(session_file: Path, base: str, count: int) -> tuple[list[Message], int, bool]:
+    """The messages after the save ``base`` of ``count`` messages, the turn they belong to, and
+    whether private data had been read by then.
     A line the end of the process cut off ends it."""
     found: list[Message] = []
-    turns = 0
+    turns, private = 0, False
     try:
         text = journal_of(session_file).read_bytes().decode("utf-8", errors="replace")
     except OSError:
-        return found, turns
+        return found, turns, private
     # at line ends alone: a message can hold other characters that count as one elsewhere
     for line in text.split("\n")[:-1] if base else []:
         try:
@@ -91,10 +95,10 @@ def read_steps(session_file: Path, base: str, count: int) -> tuple[list[Message]
             if row["base"] != base or row["at"] != count + len(found):
                 continue
             found.append(Message.model_validate(row["message"]))
-            turns = int(row["turns"])
+            turns, private = int(row["turns"]), private or row.get("private") is True
         except (ValueError, KeyError, TypeError):
             break
-    return found, turns
+    return found, turns, private
 
 
 __all__ = ["Journal", "journal_of", "read_steps"]

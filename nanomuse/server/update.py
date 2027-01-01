@@ -1,5 +1,5 @@
 """Is there a newer Puck? The download mirror's index first, GitHub Releases second,
-kept for a day, a failed check for an hour (contract C2: every client shows the installed
+kept for a day, a failed check and an answer older than what is installed for an hour (contract C2: every client shows the installed
 and the latest version).
 
 Nothing is downloaded and nothing about the install is sent: the requests are the ones a
@@ -96,6 +96,7 @@ class UpdateCheck:
                 "enabled": False,
                 "latest": None,
                 "newer": False,
+                "ahead": False,
                 "url": self.url,
                 "download_url": self.download_url,
                 "checked_at": None,
@@ -109,6 +110,8 @@ class UpdateCheck:
             "enabled": True,
             "latest": self.latest,
             "newer": bool(self.latest and newer_than(self.latest, self.current)),
+            # a test version: what is installed is not published yet
+            "ahead": self._ahead(),
             "url": self.url,
             "download_url": self.download_url,
             "checked_at": self.checked_wall,
@@ -118,16 +121,20 @@ class UpdateCheck:
 
     def _stale(self) -> bool:
         """A good answer is kept for a day; a failed one for an hour, so a runtime that
-        started before its network was up does not say "could not check" all day."""
+        started before its network was up does not say "could not check" all day. So is one
+        older than what is installed: the release of that is likely the next news."""
         if self.checked_at is None:
             return True
         age = time.monotonic() - self.checked_at
-        return age > (RETRY_S if self.error else CACHE_S)
+        return age > (RETRY_S if self.error or self._ahead() else CACHE_S)
+
+    def _ahead(self) -> bool:
+        return bool(self.latest and newer_than(self.current, self.latest))
 
     async def _check(self) -> None:
         self.checked_at = time.monotonic()
         self.checked_wall = datetime.now(UTC).isoformat(timespec="seconds")
-        headers = {"User-Agent": f"nanoMuse/{self.current}"}
+        headers = {"User-Agent": f"Puck/{self.current}"}
         errors: list[str] = []
         async with httpx.AsyncClient(follow_redirects=True) as client:
             # 1. the download mirror's index (short timeout: it is the quick way, not the only one)

@@ -1,9 +1,11 @@
 # iOS
 
 Puck on the iPhone is the iOS half of OpenMinis 1.13 under Puck's name, built by CI on a
-Mac runner. This page says what is in the tree, how it is built, and what is still to be ported from the Android app.
+Mac runner. This page describes what it does in detail, what is in the tree and how it is built. To
+begin with: [Getting started](getting-started.md#on-the-iphone).
 
-**Install.** Puck has no public test version yet. You build the app yourself on a Mac with Xcode
+<!-- TestFlight: the public link goes here once Apple has approved it. -->
+**Install.** A public test version through TestFlight is being prepared. Until then you build the app yourself on a Mac with Xcode
 and your own Apple developer account: [release/README.md](../release/README.md).
 
 ## Your own server does the work
@@ -254,6 +256,8 @@ deleting. A locked chat stands in the drawer only as *Locked chat* with its date
 the search and cannot be exported before it is unlocked. The export is one text file for the share
 sheet: who wrote, when, the words and the names of the files. Messages that are only on the server
 are fetched first; if that fails, the file says so on its second line (`PuckChatSearch.swift`).
+Your server hears the ids of the locked chats, so that [its own search](app.md#searching-the-chats)
+leaves them out as well (`PuckChatLocks.swift`).
 
 The menu of the main chat has *Export as text* too. A chat that was locked in an earlier version can have
 become the main one: then, and only then, the menu also has *Remove the lock*.
@@ -554,8 +558,8 @@ Ours, in `NanoMuse/`:
   and an `AVPlayerLooper` (suspended in the background), the dragon's clips come from the bundle.
   The avatar studio has *Make / Redo clips*.
 - **Version, the feed's first day (0.1.35)** (`NanoMuseUpdateCheck.swift`): the Version row shows the installed build and the latest release
-  (`releases/latest/download/index.json` first, GitHub second, a day's cache: *Latest 0.1.x, you have it*
-  / *0.1.x is out* / *Could not check, tap to try again*). A Notifications page joined the
+  (`releases/latest/download/index.json` first, GitHub second, a day's cache that ends with another version or build: *Latest 1.3.0. You have it*
+  / *You have a test version, 1.2.0 is published* / *1.4.0 is out. It comes through TestFlight* / *Could not check. Tap to try again*). A Notifications page joined the
   first run. The feed's intro card and first day of that version are gone: the server writes the feed.
 - **The composer (0.1.38, 0.1.40)** (`NanoMuseShell.swift` → `NanoMuseHomeView.body`,
   `NanoMuseChatModifiers.swift`, `NanoMuseComposerField.swift`, `NanoMuseComposerWatch.swift`,

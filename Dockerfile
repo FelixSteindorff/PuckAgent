@@ -46,7 +46,7 @@ RUN apt-get update \
 # muse is Puck; agent runs the commands (nanomuse/apart.py, when the container starts as root,
 # as server/docker-compose.yml does). The workspace is what they share.
 RUN useradd --create-home --uid 1000 muse \
- && groupadd --gid 1500 workspace \
+ && groupadd --gid 1500 workspace && groupadd --gid 1501 offline \
  && useradd --create-home --uid 1500 --gid workspace agent \
  && usermod --append --groups workspace muse \
  && chmod 700 /home/muse && chmod 2770 /home/agent \

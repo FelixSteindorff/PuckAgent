@@ -429,6 +429,7 @@ def test_what_the_run_made_comes_with_the_answer(server, files: Files) -> None:
     answer = done(relay, args)
     (made,) = answer["attachments"]
     assert made["name"] == "list.md" and files[made["sha256"]] == b"# milk"
+    assert made["title"] == "milk"  # what the document calls itself
 
 
 def test_an_approval_is_answered_by_the_phone_that_watches(server) -> None:

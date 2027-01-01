@@ -84,7 +84,9 @@ from nanomuse.server import (
 from nanomuse.server.arrivals import Arrivals
 from nanomuse.server.call_link import CallLink
 from nanomuse.server.calls import Calls
+from nanomuse.server.chat_locks import ChatLocks
 from nanomuse.server.chat_models import ChatModels
+from nanomuse.server.chat_search import ChatSearch
 from nanomuse.server.connections import Connections, check_base_url
 from nanomuse.server.context_watch import ContextWatch
 from nanomuse.server.discovery import Discovery
@@ -112,6 +114,7 @@ from nanomuse.server.rooms import Rooms
 from nanomuse.server.sent import MID, Receipt, SentConflict, SentMessages, digest
 from nanomuse.server.shared_plan import SharedPlan
 from nanomuse.server.side_work import SideWork, while_it_moves
+from nanomuse.server.summaries import Summaries
 from nanomuse.server.tasks import Tasks
 from nanomuse.server.titles import ChatTitles
 from nanomuse.server.voice import VoiceMessages, folder_of
@@ -119,9 +122,11 @@ from nanomuse.server.waiting import waiting_for
 from nanomuse.server.webui import WebUI, current_thread
 from nanomuse.sync import ConversationSync, parse_mention, system_note
 from nanomuse.telemetry import telemetry
+from nanomuse.titles import document_title
 from nanomuse.tools.browser import Browser
 from nanomuse.tools.browser_captcha import Outcome
 from nanomuse.tools.call_tools import InBackground, WaitingStep
+from nanomuse.tools.chats_tool import ChatsTool
 from nanomuse.tools.coding_tool import CodingAgents
 from nanomuse.tools.feed_tools import FEED_AREAS as IDEA_AREAS
 from nanomuse.tools.feed_tools import FeedPost
@@ -604,7 +609,15 @@ class MuseService:
         self.call_link = CallLink(self)
         self.app.tools.add(InBackground(calls=self.calls), WaitingStep(calls=self.calls))
         self.titles = ChatTitles(self)
+        self.summaries = Summaries(self)
         self.shared_plan = SharedPlan(self)
+        #: whether anyone at all may write in a conversation (nanomuse/channels/manager.py)
+        self.open_to_all: Callable[[str], bool] = lambda _thread: False
+        self.chat_locks = ChatLocks(self)
+        self.chat_search = ChatSearch(self)
+        if isinstance(tool := self.app.tools.get("chats"), ChatsTool):
+            tool.chats = self.chat_search
+            tool.here, tool.others = self.chat_search.here, self.chat_search.others
         # what every device shows alike: the tasks, the ideas, the files (docs/web.md)
         self.tasks = Tasks(self)
         self.writing_ideas = False
@@ -793,6 +806,7 @@ class MuseService:
             await self._background_llm.close()
         if self._started:
             await self.titles.close()
+            await self.summaries.close()
             await self.sync.stop()
             await self.coding.close()
             await self.avatar.close()
@@ -1189,6 +1203,7 @@ class MuseService:
             timeline=timeline,
             agent=agent,
         )
+        agent.sums_up = lambda: self.summaries.look(thread)
         self.threads[thread_id] = thread
         return thread
 
@@ -2345,6 +2360,7 @@ class MuseService:
                     thread.agent.inbox = None
                     self._release_llm(thread)
                     thread.busy = False
+                    self.summaries.look(thread)
                     thread.running, thread.running_since = None, ""
                     self._note_told(thread)
                     self.sync.restore_pending_history(thread)
@@ -2388,11 +2404,17 @@ class MuseService:
         if old is not None:
             self.retire_llm(old)
 
+    def borrowed_llm(self) -> contextlib.AbstractContextManager[BaseLLM]:
+        """The background model for work that has no chat of its own."""
+        return self._borrow(self.background_llm())
+
+    def chat_llm(self, thread: Thread) -> contextlib.AbstractContextManager[BaseLLM]:
+        """The model that answers in this chat, for work beside it."""
+        return self._borrow(self.chat_models.client(thread) or self.app.llm)
+
     @contextlib.contextmanager
-    def borrowed_llm(self) -> Iterator[BaseLLM]:
-        """The background model for work that has no chat of its own. A client that is replaced
-        meanwhile stays open until the work is through."""
-        llm = self.background_llm()
+    def _borrow(self, llm: BaseLLM) -> Iterator[BaseLLM]:
+        """A client that is replaced meanwhile stays open until the work is through."""
         self._borrowed.append(llm)
         try:
             yield llm
@@ -2524,7 +2546,9 @@ class MuseService:
         files = []
         for path in made[-4:]:
             with contextlib.suppress(ValueError, OSError):
-                files.append(self.attachment(path).model_dump())
+                file = self.attachment(path).model_dump()
+                title = self.file_title(path)
+                files.append({**file, "title": title} if title else file)
         if files:
             self.ui.patch(thread.id, event["id"], made=files)
 
@@ -3207,11 +3231,7 @@ class MuseService:
             if self._called_off(delivery):
                 self._call_off(delivery)
             elif not (delivery.kind.startswith("goal") and self.profile.in_quiet_hours()):
-                if delivery.kind == "trigger":
-                    # as when it fired: what it is about may be private
-                    known = delivery.thread in self.threads
-                    self.app.sentinel.taint(delivery.thread if known else MAIN_THREAD)
-                self._queue_delivery(delivery)
+                self._queue_again(delivery)
 
     def _call_off(self, delivery: Delivery) -> None:
         """It is over, and so are the questions it left open: a yes must not do it any more."""
@@ -3278,6 +3298,14 @@ class MuseService:
             planned = later
         return planned
 
+    def _queue_again(self, delivery: Delivery) -> None:
+        """Work from before a restart, or that waited for its model."""
+        if delivery.kind == "trigger":
+            # as when it fired: what it is about may be private
+            known = delivery.thread in self.threads
+            self.app.sentinel.taint(delivery.thread if known else MAIN_THREAD)
+        self._queue_delivery(delivery)
+
     def _queue_delivery(self, delivery: Delivery) -> None:
         _register_live_host(self._shadow_host_id)
         self._active_deliveries.add(delivery.id)
@@ -3319,7 +3347,7 @@ class MuseService:
                 continue
             if delivery.held:
                 continue  # its model is looked for first (`_bring_held`)
-            self._queue_delivery(delivery)
+            self._queue_again(delivery)
         self._recover_told()
 
     # a reminder comes when it is due, also when no run can bring it
@@ -5334,6 +5362,10 @@ class MuseService:
         if is_private(target, self.private_dirs()):
             raise PermissionError("this folder is not shared")
         return target
+
+    def file_title(self, rel: str) -> str:
+        """What a document calls itself, "" where it has no title."""
+        return document_title(self.workspace(), self.resolve_workspace_path(rel))
 
     def list_files(self, limit: int = 200) -> list[dict[str, Any]]:
         ws = self.workspace()

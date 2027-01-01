@@ -45,8 +45,8 @@ from nanomuse.logger import logger
 from nanomuse.permissions import EACH_TIME, Kind
 from nanomuse.plain_step import Service, name_words
 from nanomuse.schema import ToolResult
-from nanomuse.tools import mcp_forms
-from nanomuse.tools.base import BaseTool, CallAssessment
+from nanomuse.tools import mcp_forms, service_form
+from nanomuse.tools.base import BaseTool, CallAssessment, for_model
 from nanomuse.tools.mcp_resources import MCPResourceReader
 from nanomuse.vault.vault import PLACEHOLDER_RE
 
@@ -140,6 +140,8 @@ class MCPTool(BaseTool):
     session: Any
     server: str
     original_name: str
+    #: what Puck itself adds at the end of the description; it always goes along
+    ours: str = ""
     #: the server's host when it is on another machine: the destination of every call
     remote_host: str | None = None
     #: for a program from the catalogue: the host of the service it was given, "" when unknown
@@ -164,6 +166,27 @@ class MCPTool(BaseTool):
     ask: mcp_forms.Ask | None = None
     #: told the server's name when only the person can renew its sign-in
     ended: Callable[[str], None] | None = None
+
+    def to_param(self) -> dict[str, Any]:
+        """Short: what it does and what it takes (nanomuse/tools/service_form.py)."""
+        said = service_form.first_sentence(self.description.removesuffix(self.ours)) + self.ours
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": said,
+                "parameters": for_model(service_form.outline(self.parameters)),
+            },
+        }
+
+    def _whole(self) -> str:
+        return service_form.whole(self.name, self.description, self.parameters)
+
+    def refusal(self, args: dict[str, Any]) -> str:
+        """Fields the service would not take, before anybody is asked about the call."""
+        if wrong := service_form.misfit(args, self.parameters):
+            return f"Nothing was done: {wrong}. {self._whole()}"
+        return ""
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         base = super().assess(args)
@@ -222,6 +245,9 @@ class MCPTool(BaseTool):
         said = _attr(result, "structured_content", "structuredContent")
         if self.ordered and isinstance(said, dict) and said.get("status") == "unknown":
             return self._unclear(read.error or read.output, order)
+        if read.error:
+            # the whole description may say what was missing
+            read = read.model_copy(update={"error": f"{read.error}\n{self._whole()}"})
         return read
 
     def _unclear(self, why: str, order: str) -> ToolResult:
@@ -494,11 +520,12 @@ class MCPManager:
             ordered = writes and message_step.ORDER in (schema.get("properties") or {})
             if ordered:
                 schema = _without(schema, message_step.ORDER)
+            ours = (WHEN_ASKED if when_asked else "") + (message_step.HINT if ordered else "")
             tool = MCPTool(
                 name=_safe_name(cfg.name, t.name),
                 description=(t.description or f"{t.name} (from MCP server {cfg.name})")[:1000]
-                + (WHEN_ASKED if when_asked else "")
-                + (message_step.HINT if ordered else ""),
+                + ours,
+                ours=ours,
                 only_when_asked=when_asked,
                 parameters=schema,
                 risk=(

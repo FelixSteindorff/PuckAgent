@@ -1,8 +1,8 @@
 import { CalendarDays, CalendarPlus, Download, ExternalLink, Loader2, MapPin, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, fileUrl } from "../api";
 import { intlLocale, t, useT } from "../i18n";
-import { fileKind } from "../util";
+import { documentName, fileKind } from "../util";
 import { Markdown } from "./Markdown";
 import { useFocusTrap } from "./useFocusTrap";
 import { useEscape } from "./useLayer";
@@ -13,24 +13,33 @@ import { useEscape } from "./useLayer";
  * HTML is loaded by URL in a sandboxed iframe, so the server's Content Security Policy
  * remains attached and the artifact has an opaque origin. The sandbox deliberately grants
  * no script, form or pop-up capability. Images and PDFs load by URL too.
+ *
+ * The focus starts on the document's name, so reading on leads into the document. A key pressed
+ * inside a frame without scripts never reaches this page, Escape neither: that is why there is a
+ * second *Close* behind the document, where Tab leads out of it.
  */
-export function FileViewer({ path, onClose }: { path: string | null; onClose: () => void }) {
+export function FileViewer({ path, title, onClose }: { path: string | null; title?: string; onClose: () => void }) {
   const t = useT();
   const root = useRef<HTMLDivElement>(null);
-  useFocusTrap(root, !!path);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const headingId = useId();
+  const own = useTitle(path, title);
+  useFocusTrap(root, !!path, heading);
   useEscape(!!path, onClose);
 
   if (!path) return null;
-  const name = path.split("/").pop() ?? path;
-  const kind = fileKind(name);
+  const kind = fileKind(path);
+  const name = documentName(path, own);
   return (
-    <div ref={root} role="dialog" aria-modal="true" aria-label={name} className="fixed inset-0 z-[60] flex flex-col bg-bg">
+    <div ref={root} role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-[60] flex flex-col bg-bg">
       <header className="safe-top shrink-0 flex items-center gap-2 border-b border-border bg-surface/90 px-3 py-2 backdrop-blur">
         <button type="button" onClick={onClose} aria-label={t("Close")} className="p-2 rounded-full text-muted hover:bg-surface-2">
           <X size={20} />
         </button>
         <div className="flex-1 min-w-0">
-          <div className="font-semibold text-[15px] truncate">{name}</div>
+          <h1 ref={heading} id={headingId} tabIndex={-1} className="font-semibold text-[15px] truncate outline-none">
+            {name}
+          </h1>
           <div className="text-[12px] text-muted truncate">{path}</div>
         </div>
         {kind !== "html" && (
@@ -49,27 +58,51 @@ export function FileViewer({ path, onClose }: { path: string | null; onClose: ()
         </a>
       </header>
       <div className="min-h-0 flex-1 overflow-auto">
-        <Body path={path} kind={kind} />
+        <Body path={path} name={name} kind={kind} />
       </div>
+      <button
+        type="button"
+        onClick={onClose}
+        className="sr-only focus:not-sr-only focus:shrink-0 focus:border-t focus:border-border focus:bg-surface focus:px-4 focus:py-3 focus:text-center focus:text-[15px] focus:font-medium"
+      >
+        {t("Close")}
+      </button>
     </div>
   );
 }
 
-function Body({ path, kind }: { path: string; kind: ReturnType<typeof fileKind> }) {
+/** What the document calls itself. Opened from somewhere that does not know it, it is asked for. */
+function useTitle(path: string | null, known: string | undefined): string {
+  const [asked, setAsked] = useState<{ path: string; title: string } | null>(null);
+  useEffect(() => {
+    if (!path || known || !/\.(html?|md)$/i.test(path)) return;
+    let alive = true;
+    api
+      .fileTitle(path)
+      .then((title) => alive && setAsked({ path, title }))
+      .catch(() => undefined); // the name of the file stands
+    return () => {
+      alive = false;
+    };
+  }, [path, known]);
+  return known || (asked && asked.path === path ? asked.title : "");
+}
+
+function Body({ path, name, kind }: { path: string; name: string; kind: ReturnType<typeof fileKind> }) {
   const t = useT();
   if (kind === "image") {
     return (
       <div className="flex h-full items-center justify-center p-3">
-        <img src={fileUrl(path)} alt={path} className="max-h-full max-w-full rounded-2xl object-contain" />
+        <img src={fileUrl(path)} alt={name} className="max-h-full max-w-full rounded-2xl object-contain" />
       </div>
     );
   }
   if (kind === "pdf") {
-    return <iframe title={path} src={fileUrl(path)} className="h-full w-full bg-white" />;
+    return <iframe title={name} src={fileUrl(path)} className="h-full w-full bg-white" />;
   }
-  if (kind === "html") return <HtmlBody path={path} />;
+  if (kind === "html") return <HtmlBody path={path} name={name} />;
   if (kind === "event") return <EventBody path={path} />;
-  if (kind === "text" || kind === "code" || kind === "data") return <TextBody path={path} kind={kind} />;
+  if (kind === "text" || kind === "code" || kind === "data") return <TextBody path={path} name={name} kind={kind} />;
   return (
     <div className="p-8 text-center text-muted text-[14px]">
       {t("No preview for this file type.")}{" "}
@@ -97,10 +130,10 @@ function useFileText(path: string): { text: string | null; error: string | null 
   return { text, error };
 }
 
-export function HtmlBody({ path }: { path: string }) {
+export function HtmlBody({ path, name }: { path: string; name: string }) {
   return (
     <iframe
-      title={path}
+      title={name}
       src={fileUrl(path)}
       sandbox=""
       referrerPolicy="no-referrer"
@@ -126,7 +159,7 @@ function EventBody({ path }: { path: string }) {
               <CalendarDays size={22} />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-[18px] font-semibold leading-snug">{ev.summary || t("Untitled event")}</div>
+              <h2 className="text-[18px] font-semibold leading-snug">{ev.summary || t("Untitled event")}</h2>
               <div className="mt-1 text-[14px] text-muted">{eventWhen(ev)}</div>
               {ev.location && (
                 <div className="mt-1 flex items-center gap-1 text-[14px] text-muted">
@@ -214,7 +247,7 @@ function eventWhen(ev: IcsEvent): string {
   return sameDay ? `${day(ev.start)} ${time(ev.start)}–${time(ev.end)}` : `${day(ev.start)} ${time(ev.start)} – ${day(ev.end)} ${time(ev.end)}`;
 }
 
-function TextBody({ path, kind }: { path: string; kind: "text" | "code" | "data" }) {
+function TextBody({ path, name, kind }: { path: string; name: string; kind: "text" | "code" | "data" }) {
   const { text, error } = useFileText(path);
   if (error) return <Failed error={error} />;
   if (text === null) return <Loading />;
@@ -225,28 +258,72 @@ function TextBody({ path, kind }: { path: string; kind: "text" | "code" | "data"
       </div>
     );
   }
-  if (kind === "data" && /\.csv$/i.test(path)) return <CsvTable text={text} />;
+  if (kind === "data" && /\.csv$/i.test(path)) return <CsvTable text={text} name={name} />;
   return (
     <pre className="whitespace-pre-wrap break-words px-4 py-3 font-mono text-[12.5px] leading-relaxed">{text}</pre>
   );
 }
 
-function CsvTable({ text }: { text: string }) {
+const MOST_ROWS = 500;
+
+/**
+ * The rows of a CSV text (RFC 4180): a value in quotes may hold the separator, a line break and
+ * a doubled quote. The separator is a comma, a semicolon or a tab, whichever the first line has
+ * most of. Empty lines are left out, and it stops after `most` rows.
+ */
+export function parseCsv(text: string, most = Infinity): string[][] {
+  const source = text.replace(/^\uFEFF/, "");
+  const first = source.trimStart().split(/\r?\n/, 1)[0].replace(/"[^"]*"/g, "");
+  const count = (c: string) => first.split(c).length;
+  const separator = [",", ";", "\t"].reduce((best, c) => (count(c) > count(best) ? c : best));
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let value = "";
+  let quoted = false;
+  const endRow = () => {
+    row.push(value);
+    if (row.some((v) => v.trim())) rows.push(row);
+    row = [];
+    value = "";
+  };
+  for (let i = 0; i < source.length && rows.length < most; i++) {
+    const c = source[i];
+    if (quoted) {
+      if (c !== '"') value += c;
+      else if (source[i + 1] === '"') {
+        value += c;
+        i++;
+      } else quoted = false;
+    } else if (c === '"' && !value.trim()) {
+      value = "";
+      quoted = true;
+    } else if (c === separator) {
+      row.push(value);
+      value = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && source[i + 1] === "\n") i++;
+      endRow();
+    } else value += c;
+  }
+  if (rows.length < most) endRow();
+  return rows;
+}
+
+function CsvTable({ text, name }: { text: string; name: string }) {
   const t = useT();
-  const rows = text
-    .split(/\r?\n/)
-    .filter((l) => l.trim())
-    .slice(0, 500)
-    .map((l) => l.split(","));
+  // the head and one more than is shown, to know whether there is more
+  const rows = parseCsv(text, MOST_ROWS + 2);
   if (!rows.length) return <div className="p-6 text-muted text-center">{t("Empty file.")}</div>;
-  const [head, ...body] = rows;
+  const [head, ...all] = rows;
+  const body = all.slice(0, MOST_ROWS);
   return (
     <div className="overflow-auto p-3">
-      <table className="min-w-full text-[13px] border-separate border-spacing-0">
+      {all.length > MOST_ROWS && <p className="pb-2 text-[13px] text-muted">{t("Only the first {n} rows are shown here. Download the file to see them all.", { n: MOST_ROWS })}</p>}
+      <table aria-label={name} className="min-w-full text-[13px] border-separate border-spacing-0">
         <thead>
           <tr>
             {head.map((h, i) => (
-              <th key={i} className="sticky top-0 bg-surface-2 text-left font-semibold px-3 py-2 border-b border-border whitespace-nowrap">
+              <th key={i} scope="col" className="sticky top-0 bg-surface-2 text-left font-semibold px-3 py-2 border-b border-border whitespace-nowrap">
                 {h}
               </th>
             ))}
@@ -269,14 +346,16 @@ function CsvTable({ text }: { text: string }) {
 }
 
 function Loading() {
+  const t = useT();
   return (
-    <div className="flex h-full items-center justify-center text-muted">
-      <Loader2 className="animate-spin" size={22} />
+    <div role="status" className="flex h-full items-center justify-center text-muted">
+      <Loader2 aria-hidden="true" className="animate-spin" size={22} />
+      <span className="sr-only">{t("Loading…")}</span>
     </div>
   );
 }
 
 function Failed({ error }: { error: string }) {
   const t = useT();
-  return <div className="p-8 text-center text-rose-600 dark:text-rose-300 text-[14px]">{t("Could not load the file: {error}", { error })}</div>;
+  return <div role="alert" className="p-8 text-center text-rose-600 dark:text-rose-300 text-[14px]">{t("Could not load the file: {error}", { error })}</div>;
 }

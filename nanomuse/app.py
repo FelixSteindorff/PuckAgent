@@ -80,6 +80,7 @@ from nanomuse.tools import (
     playwright_available,
 )
 from nanomuse.tools.browser_captcha import CaptchaTool
+from nanomuse.tools.chats_tool import ChatsTool, OneChat
 from nanomuse.tools.computer import ComputerAct, ComputerScreen, ComputerTask
 from nanomuse.tools.phone import PhoneAct, PhoneScreen, PhoneTask
 from nanomuse.triggers import TriggerStore
@@ -484,6 +485,7 @@ class NanoMuseApp:
             Reminders(store=self.reminders),
             Triggers(store=self.triggers, available=self.trigger_kinds),
         )
+        tools.add(ChatsTool(chats=OneChat(lambda: self.agent.messages), here=lambda _id: True))
         if s.connectors.weather.enabled:
             tools.add(
                 WeatherTool(

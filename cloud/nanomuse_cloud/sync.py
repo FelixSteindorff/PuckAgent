@@ -137,7 +137,8 @@ def cut_text(text: object, limit: int = TEXT_BYTES_LIMIT) -> tuple[str, bool]:
 def clean_attachments(value: object, *, allowed_shas: set[str] | None = None) -> list[dict]:
     """Attachment metadata (name, mime, size) plus an optional verified blob `sha256`
     when multi-device media sync is enabled and the account already holds a reference to
-    that blob — at most MAX_ATTACHMENTS."""
+    that blob — at most MAX_ATTACHMENTS. A document Puck made may say what it calls itself
+    (`title`, 0.43)."""
     if not isinstance(value, list):
         return []
     out: list[dict] = []
@@ -153,6 +154,8 @@ def clean_attachments(value: object, *, allowed_shas: set[str] | None = None) ->
         sha = str(a.get("sha256") or "").strip().lower()
         if name or mime or size:
             item: dict[str, Any] = {"name": name, "mime": mime, "size": size}
+            if isinstance(a.get("title"), str) and (title := " ".join(a["title"].split())[:100]):
+                item["title"] = title
             if a.get("voice") is True:
                 item["voice"] = True
                 seconds = a.get("seconds")

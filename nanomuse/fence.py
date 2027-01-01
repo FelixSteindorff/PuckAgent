@@ -6,6 +6,9 @@ what is private, the container's own networks and the machine it runs on are ref
 the places the person released (``[network] commands_may_reach``). Puck itself keeps its ways
 to the model, the mail server and the connected services.
 
+A second rule is for the group of a command that needs no network (``apart.OFFLINE``): it reaches
+nothing, neither the internet nor a name server nor a program on the container's own loopback.
+
 What decides is the address a packet goes to, never a name, so a name that leads into the home
 network opens nothing. IPv6 is refused as a whole unless released: devices at home have
 addresses there that look like any other on the internet.
@@ -171,6 +174,7 @@ def rules(
     places: Iterable[Place] = (),
     near: Iterable[Net] = (),
     names: Iterable[ipaddress.IPv4Address | ipaddress.IPv6Address] = (),
+    offline: int = 0,
 ) -> str:
     """What nft gets. The container's own loopback stays open: Docker's name service is there,
     and what a command starts itself."""
@@ -191,6 +195,7 @@ def rules(
         "meta nfproto ipv6 reject with icmpv6 type addr-unreachable",
     ]
     inside = "\n    ".join(lines)
+    nothing = f"meta skgid {offline} reject with icmpx type no-route\n    " if offline else ""
     return f"""table inet {TABLE}
 delete table inet {TABLE}
 table inet {TABLE} {{
@@ -199,15 +204,16 @@ table inet {TABLE} {{
   }}
   chain out {{
     type filter hook output priority filter; policy accept;
-    meta skuid {uid} jump commands
+    {nothing}meta skuid {uid} jump commands
   }}
 }}
 """
 
 
-def set_up(uid: int, config: Path, reader: int | None = None) -> str:
+def set_up(uid: int, config: Path, reader: int | None = None, offline: int = 0) -> str:
     """Set the rules for the user the commands run as. Call as root, before anything runs as
-    that user. ``reader`` is Puck's own user, whose file ``config`` is. Returns why no command
+    that user. ``reader`` is Puck's own user, whose file ``config`` is; ``offline`` the group that
+    gets no network. Returns why no command
     may run; empty when they may."""
     wanted: bool | None = None
     places: list[Place] = []
@@ -222,6 +228,7 @@ def set_up(uid: int, config: Path, reader: int | None = None) -> str:
                 own_networks(_text("/proc/net/route"))
                 + host_addresses(os.environ.get(HOST_ADDRESSES, "")),
                 nameservers(_text("/etc/resolv.conf")),
+                offline,
             )
             done = subprocess.run(
                 [NFT, "-f", "-"],
@@ -342,13 +349,20 @@ def hint(said: str) -> str:
     )
 
 
-def describe() -> str:
-    """For the model's instructions: what commands reach."""
+def describe(cuts_network: bool = False) -> str:
+    """For the model's instructions: what commands reach. ``cuts_network``: one that does not
+    need the network runs without it."""
     now = state()
     if now.state != "on":
         return ""
     also = f", and in the home network only {', '.join(now.may_reach)}" if now.may_reach else ""
-    return f" They reach the internet{also}{'' if also else ', not the home network'}."
+    reach = f"the internet{also}{'' if also else ', not the home network'}"
+    if cuts_network:
+        return (
+            f" A command that needs the network reaches {reach}; any other runs without it. "
+            "What a command leaves running ends with it."
+        )
+    return f" They reach {reach}."
 
 
 __all__ = [

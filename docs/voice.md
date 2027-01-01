@@ -46,11 +46,10 @@ The voice panel has few labels for VoiceOver, no announcements and no vibration.
 
 - Uploading (`nanomuse/server/api.py:2676`) and sending with files and without text exist. `chat.send` does the same for the phones, with files over the relay ([hub.md](hub.md)).
 - There is no kind for sound: `Attachment.kind_of` (`nanomuse/schema.py:280`) calls it *other*, and the model is told to open the file.
-- [parity.md](parity.md) item 36 already wishes for reading aloud on the server.
 
 ### The calls of 0.1.20
 
-They were taken out in 0.1.22 ([calls.md](calls.md)). They spoke to one provider's model, which knew the person's profile and could use none of Puck's tools. Worth taking over: the opening line, running costs on the screen, the reasons why a call ended, a time limit, and the mark *said on a call* at a message, which the apps still show. The code is not brought back.
+They were taken out in 0.1.22. They spoke to one provider's model, which knew the person's profile and could use none of Puck's tools. Worth taking over: the opening line, running costs on the screen, the reasons why a call ended, a time limit, and the mark *said on a call* at a message, which the apps still show. The code is not brought back.
 
 ## 2. Measurements
 

@@ -9,9 +9,11 @@ import json
 import sqlite3
 import time
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from nanomuse.agent import summary
 from nanomuse.cloud import CloudClient, CloudError
 from nanomuse.hub.client import HubClient, HubError, IncomingCall
 from nanomuse.llm.factory import llm_ready
@@ -136,12 +138,19 @@ class TurnEndpoint:
         encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
+    @staticmethod
+    def _said(messages: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Without the summary of what came before, which may be written after a turn is over."""
+        return [
+            m | {"meta": {k: v for k, v in m["meta"].items() if k != summary.KEY}} for m in messages
+        ]
+
     @classmethod
     def _context(cls, thread: Thread) -> str:
         return cls._digest(
             {
                 "turns": thread.agent.turns,
-                "messages": [message.model_dump(mode="json") for message in thread.agent.messages],
+                "messages": cls._said(m.model_dump(mode="json") for m in thread.agent.messages),
             }
         )
 
@@ -152,7 +161,7 @@ class TurnEndpoint:
             if path is None:
                 return None
             data = json.loads(path.read_text("utf-8"))
-            return cls._digest({"turns": data["turns"], "messages": data["messages"]})
+            return cls._digest({"turns": data["turns"], "messages": cls._said(data["messages"])})
         except (OSError, ValueError, KeyError, TypeError):
             return None
 

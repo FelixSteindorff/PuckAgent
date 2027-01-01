@@ -1,13 +1,13 @@
 # 贡献指南
 
-提交一个 issue 或发送一个 pull request 都可以帮助 Puck 变得更好：[github.com/FelixSteindorff/PuckAgent](https://github.com/FelixSteindorff/PuckAgent/issues)。Puck 基于 [nanoMuse](https://github.com/nano-muse/nanoMuse)：不只与 Puck 有关的改进，也可以报告或提交给 nanoMuse，下次合并时会回到这里。先用 Puck 完成一项真实任务，报告遇到的问题，然后挑一件范围明确的事情来做。除了小修复，其他改动请先提交 issue，让我们先就方案形态达成一致。nanoMuse 的[路线图](docs/roadmap.md)说明了那个项目哪些地方需要帮助。
+提交一个 issue 或发送一个 pull request 都可以帮助 Puck 变得更好：[github.com/FelixSteindorff/PuckAgent](https://github.com/FelixSteindorff/PuckAgent/issues)。Puck 基于 [nanoMuse](https://github.com/nano-muse/nanoMuse)：不只与 Puck 有关的改进，也可以报告或提交给 nanoMuse，下次合并时会回到这里。先用 Puck 完成一项真实任务，报告遇到的问题，然后挑一件范围明确的事情来做。除了小修复，其他改动请先提交 issue，让我们先就方案形态达成一致。nanoMuse 的[路线图](https://github.com/nano-muse/nanoMuse/blob/main/docs/zh/roadmap.md)说明了那个项目哪些地方需要帮助。
 
 [AGENTS.md](AGENTS.md) 是这份文件的简版，面向编程助手和赶时间的人：一屏之内说明目录结构、各领域的检查命令，以及下面的约定。两份文件必须保持一致；如果不一致，请同时修正。
 
 ## 两棵代码树
 
 - **`android/`**：手机应用。这是用 `git subtree` 引入的 [OpenMinis](https://github.com/OpenMinis/OpenMinis) 1.13 修改副本（GPL-3.0）：Android 应用位于 `android/src/android`，iOS 应用位于 `android/src/ios`。这里沿用上游规则（见下文），以确保这棵子树仍可拉取。
-- **其余部分都是我们的**：Python 运行时（`nanomuse/`）、中继（`cloud/`）、网页控制台（`web/`）、桌面应用（`harness/desktop/`）、展示站（`demo/`）、文档（`docs/`，由 `website/` 提供服务）和脚本。这里只使用本文件中的一套约定；[AGENTS.md](AGENTS.md) 给出了各领域的检查命令，[docs/architecture.md](docs/architecture.md) 说明了各部分如何衔接。[docs/roadmap.md](docs/roadmap.md) 说明了哪个版本带来了什么，以及哪些地方需要帮助。
+- **其余部分都是我们的**：Python 运行时（`nanomuse/`）、中继（`cloud/`）、网页控制台（`web/`）、桌面应用（`harness/desktop/`）、展示站（`demo/`）、文档（`docs/`，由 `website/` 提供服务）和脚本。这里只使用本文件中的一套约定；[AGENTS.md](AGENTS.md) 给出了各领域的检查命令，[docs/architecture.md](docs/architecture.md) 说明了各部分如何衔接。[CHANGELOG.md](CHANGELOG.md) 说明了哪个版本带来了什么，[docs/roadmap.md](docs/roadmap.md) 说明了接下来的版本。
 
 ## 许可证与签署
 
@@ -124,11 +124,11 @@ Puck 在多个国家使用，因此用户可见的字符串不能只添加一种
 
 ## 事实以仓库为准
 
-README、文档页面或发布说明中的每项功能、数字和计数，都必须能由读者在本仓库中核实：服务商数量是 `nanomuse/llm/providers.json` 的长度，语言数量是 `values-*` 目录的数量，连接器数量来自目录文件。已经发布的功能要描述它实际做什么，绝不能称为演示、预览或即将推出；尚未发布的功能写在[路线图](docs/roadmap.md)中，不要放进安装表。关于形象的文案只说明它的用途，不说明它包含多少张图片或多少个姿势，因为这是形象工作室的数据，并且会变化。
+README、文档页面或发布说明中的每项功能、数字和计数，都必须能由读者在本仓库中核实：服务商数量是 `nanomuse/llm/providers.json` 的长度，语言数量是 `values-*` 目录的数量，连接器数量来自目录文件。已经发布的功能要描述它实际做什么，绝不能称为演示、预览或即将推出；尚未发布的功能写在[路线图](docs/roadmap.md)中，或说明尚不支持，不要放进安装表。关于形象的文案只说明它的用途，不说明它包含多少张图片或多少个姿势，因为这是形象工作室的数据，并且会变化。
 
 ## README
 
-`README.md` 是英文版，`docs/readme/PUCK_de.md` 是简短的德文版，修改其中一份时另一份也要修改。nanoMuse 的九种语言 README、网站、宣传片，以及介绍其交流群和公共中继的页面，不保留在这里。从 nanoMuse 合并时它们可能重新出现，`scripts/gone.py` 会列出它们，加上 `--remove` 会再次移除。Puck 移除的其他内容也一样，清单在 `scripts/gone.txt`。
+README 只有英文版，即 `README.md`。nanoMuse 的九种语言 README、网站、宣传片，以及介绍其交流群和公共中继的页面，不保留在这里。从 nanoMuse 合并时它们可能重新出现，`scripts/gone.py` 会列出它们，加上 `--remove` 会再次移除。Puck 移除的其他内容也一样，清单在 `scripts/gone.txt`。
 
 ## 提交与 pull request
 

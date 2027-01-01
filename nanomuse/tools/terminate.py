@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.tools.base import BaseTool
@@ -14,7 +14,6 @@ NO_SUMMARY = "Task finished with status: success"
 
 class Terminate(BaseTool):
     name: str = "terminate"
-    on_call: Literal["too", "only", "never"] = "never"
     description: str = (
         "Finish the current task. Call this when the request is fully handled (status=success) "
         "or when you cannot make progress (status=failure). Put your final answer / summary for "
@@ -38,7 +37,6 @@ class Terminate(BaseTool):
 
 class AskUser(BaseTool):
     name: str = "ask_user"
-    on_call: Literal["too", "only", "never"] = "never"
     description: str = (
         "Ask the user a clarifying question and wait for the answer. Use it when the request is "
         "ambiguous, when you need a decision or missing information (never guess credentials, "

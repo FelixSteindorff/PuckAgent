@@ -1,5 +1,14 @@
 # The Android app
 
+<!-- puck-brand: off (what is nanoMuse's, told under its name) -->
+> **Not offered by Puck yet.** There is no ready-made Android app of Puck; it is only built
+> automatically and has not been tried on real devices. It still has an agent of its own on the phone,
+> as nanoMuse made it, with its own levels (*Unattended* exists only here). Making it an app of your
+> server, like the one on the iPhone, is [planned](roadmap.md#puck). On an Android phone you can
+> open the web app of your server in the browser. What this page says about downloads and about a hosted
+> model comes from nanoMuse; your server offers the models you give it.
+<!-- puck-brand: on -->
+
 Bundled skills in Settings → Skills can be read, exported and switched off. Their name, content and files are managed by the app, so Edit, Update and Delete are unavailable. To customize one, export it and import a copy with a different name. The bundled `skill-creator` guide uses provider-neutral instructions.
 
 Open **Settings → Permissions → Safety level** to choose Cautious, Balanced or
@@ -85,11 +94,8 @@ proot talks to the app through, is the app's own too: `io.github.nanomuse.app.na
 rather than upstream's `native-offload`, since abstract sockets are one namespace for every
 app on the device and whichever app bound the shared name second would die at start; when
 even that name is still held by a previous process of ours, the server binds a per-process
-name and tells proot that one (`io.github.nanomuse.sandbox.OffloadSocketName`). The
-history of this choice is in [roadmap.md](roadmap.md); what came before it (a WebView
-around a Python server, two APK flavours) is kept as a design record in
-[archive/android-python-line.md](archive/android-python-line.md) and is not what you
-download today.
+name and tells proot that one (`io.github.nanomuse.sandbox.OffloadSocketName`). What came
+before it, a WebView around a Python server, is gone; the changelog has its history.
 
 One APK, one architecture: `Puck-<version>-arm64.apk` (arm64-v8a, Android 8.0 / API 26
 or newer, `targetSdk` 35). Every release is signed with the same key, so a newer APK
@@ -948,7 +954,7 @@ Choose **Protect conversation** in a chat's menu to protect just that chat. This
 
 Authentication is required to protect a chat, remove protection, export or duplicate a locked chat, or regenerate its title from message content. A duplicate inherits protection and must be unlocked separately. Protecting a new conversation saves it first; cancelling authentication leaves the draft unchanged. Both layouts, notifications and deep links use the gate. Protected previews and body-search matches are hidden.
 
-Interactive backups ask for confirmation when they include locked conversations. This approval applies only to the backup and does not unlock every chat. Scheduled backups, sync and background work keep their existing behavior. Protection metadata survives restarts locally, while unlocks do not; neither is shared through conversation sync or backups. This does not encrypt chat storage.
+Interactive backups ask for confirmation when they include locked conversations. This approval applies only to the backup and does not unlock every chat. Scheduled backups, sync and background work keep their existing behavior. Protection metadata survives restarts locally, while unlocks do not; neither is shared through conversation sync or backups. Your server hears only the ids of the protected chats, so that [its search](app.md#searching-the-chats) leaves them out. This does not encrypt chat storage.
 
 ## Connector OAuth sign-in {#connector-oauth}
 

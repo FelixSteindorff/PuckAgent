@@ -13,6 +13,22 @@ from nanomuse.schema import Message, Role
 
 #: characters of a tool result that are left before anything else has to go
 SHORT = 1024
+#: the steps of :func:`trimmed` where the settings name no number of messages
+MOST = 80
+
+
+def trimmed(messages: list[Message], most: int) -> list[Message]:
+    """The messages with the long tool results of earlier turns cut. Those of the last two turns
+    are whole. Where the cut ends moves when the beginning in :func:`newest` may move as well, so
+    that a provider has to read anew once for both."""
+    step = max(1, (most if most > 0 else MOST) // 4)
+    settled = messages[: len(messages) // step * step]
+    starts = [i for i, m in enumerate(settled) if m.meta.get("turn_start")]
+    end = starts[-2] if len(starts) > 1 else 0
+    return [
+        shorten(m, SHORT) if i < end and len(m.content or "") > 2 * SHORT else m
+        for i, m in enumerate(messages)
+    ]
 
 
 def newest(messages: list[Message], most: int) -> list[Message]:
@@ -67,17 +83,18 @@ def windows(messages: list[Message], costs: list[int], room: int) -> Iterator[li
         k = max(k + 1, before[at] // step)  # past a message longer than a step
 
 
-def shorten(message: Message, output_chars: int) -> Message:
+def shorten(message: Message, output_chars: int, note: bool = True) -> Message:
     """Tool output is untrusted data, not an instruction. Keep a labelled head and tail.
     System and user text and function arguments are never cut to make a request fit."""
     content = message.content or ""
     if message.role != Role.TOOL or len(content) <= output_chars:
         return message
-    shortened = (
-        content[: output_chars // 2]
-        + "\n[Tool output shortened for context budget]\n"
-        + content[-output_chars // 2 :]
+    way = (
+        f"\n[This is shortened. `chats` action=read id={message.tool_call_id} gives the rest]\n"
+        if note
+        else "\n[…]\n"
     )
+    shortened = content[: output_chars // 2] + way + content[-output_chars // 2 :]
     return message.model_copy(update={"content": shortened})
 
 

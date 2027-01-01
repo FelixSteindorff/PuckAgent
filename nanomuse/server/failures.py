@@ -17,16 +17,7 @@ from typing import Any
 import httpx
 import openai
 
-_TOO_LONG = (
-    "context length",
-    "context_length",
-    "maximum context",
-    "too many tokens",
-    "token limit",
-    "too long",
-    "context size",
-    "context window",
-)
+from nanomuse.llm import window
 
 #: a model at home failed, and the one on the internet may not step in for it until the person
 #: allows it (``ModelRoles.held_back``). By why it failed; the web app translates the sentences.
@@ -67,7 +58,7 @@ def why(said: str) -> str:
     """What the gateway noted of a failure (``HTTP 400 …``, ``not reachable (…)``), as
     ``too_long``, ``refused`` (both stay until something changes) or ``away`` (that passes)."""
     status = int(m[1]) if (m := re.match(r"HTTP (\d{3})", said)) else 0
-    if status == 413 or (status and any(k in said.lower() for k in _TOO_LONG)):
+    if status == 413 or (status and window.too_long(said)):
         return "too_long"
     return "refused" if 400 <= status < 500 and status not in (408, 425, 429) else "away"
 
@@ -263,11 +254,10 @@ def describe_failure(exc: BaseException) -> tuple[str, str]:
     if isinstance(exc, openai.APIConnectionError | httpx.TransportError | ConnectionError):
         return "network", "Could not reach the model provider. Check the connection and try again."
     if isinstance(exc, openai.BadRequestError):
-        low = str(exc).lower()
-        if any(k in low for k in _TOO_LONG):
+        if window.too_long(window.told(exc)):
             return (
                 "too_long",
-                "This conversation is too long for the model. Start a new one, or pick a model with a larger context.",
+                "This is too long for this model. Start a new chat, or pick a model with a larger context.",
             )
         return "request", f"The model refused the request: {_first_line(exc)}"
     if isinstance(exc, openai.InternalServerError):
@@ -275,6 +265,31 @@ def describe_failure(exc: BaseException) -> tuple[str, str]:
     if isinstance(exc, openai.APIError):
         return "provider", f"The model provider answered with an error: {_first_line(exc)}"
     return "unknown", f"Something went wrong: {type(exc).__name__}: {_first_line(exc)}"
+
+
+#: what the ChatGPT sign-in calls it (:class:`nanomuse.llm.chatgpt.ChatGPTError`)
+_SIGN_IN = {
+    "quota": "allowance",
+    "unreachable": "network",
+    "not_signed_in": "key",
+    "region_blocked": "key",
+}
+
+
+def reason_of(exc: BaseException) -> str:
+    """The code alone, for a count. A sign-in's client tells its error as the cause of a plain one."""
+    code = describe_failure(exc)[0]
+    while code == "unknown" and (cause := exc.__cause__) is not None:
+        exc = cause
+        status = getattr(exc, "status", None)
+        code = describe_failure(exc)[0]
+        if code == "unknown":
+            code = _SIGN_IN.get(str(getattr(exc, "code", "")), code)
+        if code == "unknown" and isinstance(status, int):
+            code = {401: "key", 403: "key", 404: "model", 408: "timeout", 429: "busy"}.get(
+                status, "provider" if status >= 500 else "request"
+            )
+    return code
 
 
 def spelled_out(notice: dict[str, Any]) -> str:

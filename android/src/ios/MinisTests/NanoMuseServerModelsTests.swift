@@ -331,4 +331,29 @@ final class NanoMuseServerModelsTests: XCTestCase {
         XCTAssertEqual(server.asked, asked)
         XCTAssertEqual(server.spoken.count, 2, "\(server.spoken)")
     }
+
+    /// What the models were asked, in sentences; a server from before says nothing of it.
+    func testTheUsageIsSaidInSentences() throws {
+        XCTAssertNil(try Page.parse(page()).usage)
+        let row: [String: Any] = [
+            "calls": 2, "in": 1_234_567, "out": 80, "cached_percent": 91, "first_word_s": 1.4, "total_s": NSNull(),
+            "retries": 3, "errors": ["busy": 2, "later": 1], "instead": ["small": 4],
+        ]
+        func usage(_ value: [String: Any]) throws -> Page.UsageSpans? {
+            try Page.parse(page().merging(["usage": value]) { $1 }).usage
+        }
+        let nothing = try usage([:])
+        XCTAssertEqual(Page.usageRows(nothing?.today), [Page.say("usageNone")])
+        let each = [row.merging(["model": "big", "kind": "chat"]) { $1 }, row.merging(["model": "unknown", "kind": "newer"]) { $1 }]
+        let rows = Page.usageRows(try usage(["today": ["all": row, "each": each], "week": ["all": row, "each": [each[0]]]])?.today)
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertTrue(rows[0].contains(Page.say("usageAll")))
+        XCTAssertTrue(rows[1].hasPrefix(Page.say("usageMany", ["what": Page.say("usageOf", ["model": "big", "kind": Page.say("k_chat")]), "n": "2"])))
+        let why = "\(Page.say("u_busy")) 2, \(Page.say("u_unknown")) 1"
+        XCTAssertTrue(rows[1].hasSuffix(Page.say("usageErrors", ["n": "3", "why": why])), rows[1])
+        XCTAssertTrue(rows[1].contains(Page.say("usageCached", ["percent": "91"])))
+        XCTAssertTrue(rows[1].contains(Page.say("usageInstead", ["model": "small", "n": "4"])))
+        XCTAssertFalse(rows[1].contains("1234567") || rows[1].contains("{"), "rounded, and nothing is left open")
+        XCTAssertTrue(rows[2].contains(Page.say("unknownModel")) && rows[2].contains("newer"))
+    }
 }

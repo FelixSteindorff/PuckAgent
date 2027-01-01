@@ -130,7 +130,7 @@ async def test_no_question_brings_such_a_tool_into_a_background_run(
     settings: Settings, source: str
 ) -> None:
     """Refused outright: no card, so nothing a notification or a helper could agree to."""
-    from tests.test_only_when_asked import MAIN_THREAD, Session, add_tool, asked, offered, turn
+    from tests.test_only_when_asked import MAIN_THREAD, Session, add_tool, asked, turn
 
     settings.sentinel.mode = "strict"
     call = ToolCall(function=Function(name="archive__read", arguments='{"device": "desk"}'))
@@ -145,6 +145,6 @@ async def test_no_question_brings_such_a_tool_into_a_background_run(
     svc.push.notify = lambda *a, **k: told.append((a, k))  # type: ignore[method-assign]
     add_tool(svc, session, kind=Kind.SEND, risk=RiskLevel.SENSITIVE)
     await turn(svc, "Look into the archive", source=source)
-    assert session.calls == [] and "archive__read" not in offered(llm)
+    assert session.calls == []
     assert not asked(svc, MAIN_THREAD) and not svc.ui.asked
     assert not any(k.get("kind") == "approval" for _, k in told)

@@ -495,6 +495,12 @@ object NanoMuseCloud {
         return callBlocking(context, "PUT", "/v1/me/profile", body, token = key)
     }
 
+    /** One change to what the account's server keeps (`POST /v1/me/plan`). Blocking. */
+    fun changePlan(context: Context, body: JSONObject): JSONObject {
+        val key = apiKey(context) ?: throw CloudException("bad_key", "Not signed in")
+        return callBlocking(context, "POST", "/v1/me/plan", body, token = key)
+    }
+
     /** Synced living Markdown documents changed after [sinceRev] (`GET /v1/me/docs`). Blocking. */
     fun docs(context: Context, sinceRev: Int = 0, meta: Boolean = false): JSONObject {
         val key = apiKey(context) ?: throw CloudException("bad_key", "Not signed in")

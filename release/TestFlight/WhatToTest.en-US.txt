@@ -1,14 +1,12 @@
-Version 1.2.0, build 36. New since build 35:
+Version 1.3.0, build 38. New since build 37:
 
-- "Sign out on this phone" and "Sign out everywhere" ask again before they do it. Until now a tap only closed the settings.
-- The field for the sign-in code is still there after the app was restarted, for ten minutes. The button to sign in is over the keyboard as well.
-- "Look now" in the Feed shows what came of it on the screen too.
-- When the iPhone asks about the location, Puck waits up to 30 seconds for your answer.
-- Puck no longer uses the location in the background.
+- The link to a document in the chat has the document's title instead of the file's name, where it has a title. This is so for new documents.
+- In the open document the button at the top is called "Close" for VoiceOver, and the document's name is a heading.
+- Puck answers in the chat where it can, comparisons, plans and tables too. It makes a file when you want one or are meant to keep it.
+- The version line in Settings is right for a test version as well, and forgets after an update what was true before.
 
 Please try:
-- Sign out and in again. Close the app after you asked for the code and open it again: the field for the code should still be there.
-- Tap "Look now" in the Feed. Does VoiceOver say what came of it?
-- Ask Puck where you are, and take your time with the question about the location.
-- If a location arrow stays in the status bar after the update, restart the iPhone once. It should be gone then.
-- "About Puck" should say build 36.
+- Ask Puck for a document, such as a packing list as a file. Does the link in the chat have a title you understand?
+- Open the document, read in it and close it again. Does VoiceOver say "Close", and the name as a heading?
+- Ask Puck for a comparison. Is it right there in the chat?
+- Go to the line "Version" in Settings and double-tap it. VoiceOver should say which version is published. It should show build 38.

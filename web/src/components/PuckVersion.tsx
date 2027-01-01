@@ -1,5 +1,6 @@
 import { useT, type t as T } from "../i18n";
 import type { HubDevice } from "../types";
+import { REPO_URL } from "./CommunityNotice";
 import { newerBuild, platformOf, running, type Builds, type Running } from "../versions";
 
 /** "Puck 1.1.0, build 18"; before 1.1.0 there was no build number. */
@@ -28,6 +29,30 @@ export function outdatedText(d: HubDevice, builds: Builds | undefined, t: typeof
         ? t("Update Puck there, for example in TestFlight.")
         : t("Update the server.");
   return `${says} ${todo}`;
+}
+
+/**
+ * How to update the server. It knows whether it runs in a container, and not whether
+ * server/install.sh or a Compose file of one's own started that, so the words cover both.
+ * No `pip install -U`: Puck is installed from its repository, not from a package index.
+ */
+export function HowToUpdate({ container }: { container?: boolean }) {
+  const t = useT();
+  return (
+    <div className="mt-1 text-[12px] text-muted">
+      {container === false
+        ? t("To update the server: make a backup, then run git pull in the folder Puck was installed from and install it again. It runs without a container here, so server/install.sh does not fit.")
+        : t("To update the server: make a backup, then run git pull and sudo bash server/install.sh in the folder Puck was installed from. With a Compose file of your own, update it the way you set it up.")}{" "}
+      <a
+        href={`${REPO_URL}/blob/main/${container === false ? "docs/deployment.md#updating" : "server/README.md#install-and-update"}`}
+        target="_blank"
+        rel="noreferrer"
+        className="text-accent underline-offset-2 hover:underline"
+      >
+        {t("Update and backup, step by step")}
+      </a>
+    </div>
+  );
 }
 
 /** The versions of the account's other devices, for Settings, About. */

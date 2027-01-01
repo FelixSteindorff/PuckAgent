@@ -1,5 +1,23 @@
 # Troubleshooting
 
+## When you use Puck
+
+**The app does not find the server.** Enter the address in full, with `http://` or `https://` and the port, such as `http://192.168.1.20:8790`: that is the server address for the apps. The web app has another one, with port 8787. Away from home the VPN has to be on, unless your server has a domain.
+
+**No sign-in code arrives.** Until mail is set up, the code stands in the relay's log: [Sign-in code](../server/README.md#sign-in-code). Only addresses entered on the server can sign in.
+
+**Puck gives no answer.** Open *Settings → Models* and choose *Check* at the provider. The page says whether the key was refused or the server cannot be reached.
+
+**The button for voice messages or calls is missing.** In a browser both need `https`, or the Linux app. Under *Settings → Models* something has to be chosen that recognises speech, and for calls something that reads aloud. Calls also need [their service](self-hosting.md#calls).
+
+**No notifications.** In a browser they need `https`. On the iPhone look under *Settings → Background & notifications*; your server needs [a key from Apple or a wake-up service](../server/README.md#notifications-on-the-iphone).
+
+**A mailbox refuses the password.** Most providers want an app password, made in your account there, not your usual one ([Mail](connecting-services.md#mail)).
+
+## When you run the server
+
+With `server/install.sh`, run the commands below inside the container, for example `sudo docker compose -f server/docker-compose.yml exec app nanomuse doctor`. The log is `sudo docker compose -f server/docker-compose.yml logs app`.
+
 Start with `nanomuse doctor`: it prints the config file in use, the data directory, the model and endpoint (and whether a key is set), the tools and connectors, and makes one call to the model. Most of the problems below show up there first.
 
 **The phone cannot open the URL.** Start with `--host 0.0.0.0` (the default binds to localhost only), make sure both devices are on the same network, and allow the port through the machine's firewall. The URL shown uses the LAN address the server could detect; if it is wrong, use the machine's address from `ip addr` / `ipconfig` with the same `#token=` part (the token rides in the link's fragment, never in a query string; a `?token=` link from before 0.1.31 is refused with a message saying so).

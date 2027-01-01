@@ -136,7 +136,7 @@ The first-run list is *Add a model → Connect mail, calendar, contacts
 (optional) → Start*. There is no naming page: *Start* asks the runtime to begin
 the first conversation (`POST /api/firstrun/start {lang}`, which also marks the
 first run done) and opens the chat, where the opening happens the way it does
-on the phones and the desktop (contract C4 in [parity.md](parity.md)):
+on the phones and the desktop (contract C4):
 
 1. **The app speaks first**, as the agent, three lines in the console's
    language: hello, *a bit about how I work* (this computer, the files you

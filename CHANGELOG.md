@@ -4,6 +4,40 @@ All notable changes to Puck, then those of nanoMuse, which Puck is built on.
 
 **How we count.** A version is x.y.z: x for a rebuild, y for new functions, z for fixes only. Next to it runs a build number that goes up by one with every delivery and is never set back. It is the same on every device for the same state of the code; a device that is left out of a delivery skips the number. Test builds raise only the build. Puck starts at 1.1.0, build 18, because it was 1.0.12 before, like the nanoMuse it rests on; the builds up to 17 were the iPhone's.
 
+## [1.3.0] - 2027-01-01
+
+### Puck
+
+- *Models* has a new part at its end, *Usage*, in the web app and on the iPhone: what your server asked of the models today and in the last seven days, for each model and purpose in whole sentences. It says how many tokens were read and written, how much came from the provider's cache, how long the first word took, how often a model was asked again, why no answer came, and when another model stepped in. Only numbers are kept.
+- `nanomuse usage` counts calls that got no answer as well, with the reason, the second tries and the answers of a stand-in model.
+- Chats, routines, goals and calls in the same chat now give the model the same list of tools and the same instructions. So a provider can go on using what it has read already, and the next answer comes sooner. What a run may not use is refused by the server before it runs, as before, and Puck is told why so that it does not try again.
+- The part that every tool repeated about describing its step is shorter, and the names of the tools no longer stand in the instructions a second time. Each request is smaller for it.
+- After a restart of the server Puck still knows that private data was read in a chat, and goes on asking before something from it could leave for a new place. Before, only some chats kept that. It also stays when a server is set back to 1.2.0 and updated again.
+- On a server where commands stay out of the home network (`guard_commands = true`), a command or script that needs no network now runs without any. So Puck no longer asks about it because private data was read in the chat. If it turns out to need the network, Puck runs it again with it, and asks then. What a command leaves running in the background ends with the command there.
+- The notification for a command that could carry private data out says that it is about a command.
+- The tools of connected services take up much less room in each request: the model gets their names, one sentence and their fields, and the whole description only when a call was wrong.
+- Wrong details in a call to a connected service are found before you are asked and before the service hears of it. Puck then gets the whole description and corrects itself.
+- A model that takes less than a chat holds, such as one at home, now gets a shorter history instead of failing. Puck reads from the model's own answer how much it takes. That works with servers that word such an answer in their own form as well. What is stored in the chat stays whole.
+- When a request is too long for a model, the notice says so, and no longer that the model does not answer.
+- Models at home say more often in their own words what a step does.
+- Long results of tools from earlier turns go to the model shortened, so a long chat costs less and is answered sooner. They stay whole in the chat, and Puck reads one again when it needs what was left out.
+- In a long chat Puck no longer forgets how it began. The chat's own model writes down in the background what matters from the older part, what you decided, what was found out and what is still open, and Puck has that with it in every answer. Before, everything older than the newest 80 messages was gone unless Puck looked it up. The chat itself stays as it is, word for word.
+- A message you change or ask again on your phone is gone for the model on your server as well, and from what Puck had written down of the chat. Before, only its bubble went there. What Puck did because of it stays known.
+- The search in the web app finds chats by what was said in them, and leads to the message. Before, it knew only the titles.
+- Ask Puck for something from an earlier chat and it looks there. Only when you ask yourself: routines and the Feed do not see your other chats.
+- A chat that is locked on a phone is left out of both searches. For that the iPhone and the Android app tell your server the ids of their locked chats, and when a lock is taken off. Until a phone has done so, no chat that is also on your phones is searched, and the search says which phone is missing.
+- Three short pages for everybody who uses Puck: [Getting started](docs/getting-started.md), [What Puck can do, and what it may do](docs/what-puck-can-do.md) and [Connecting services](docs/connecting-services.md). The README leads to them and says what Puck can do today. There is one README now, in English; the short German one is gone.
+- Pages that still described nanoMuse's former apps, its demo and its plans are gone or say what is true for Puck: calls, the runtime and the tools on the phone, the showcase, the Chinese services. *Troubleshooting* begins with what can go wrong when you use Puck.
+- *Settings → About* in the web app says how to update the server as it is installed: a backup, `git pull` and `server/install.sh`, with a link to the steps. A server that runs without a container gets its own words. Before, it named `pip` and a button of the former desktop app.
+- When you choose *Outlook* for a mailbox, the page says before you fill anything in that Microsoft refuses the password, for private accounts and for Microsoft 365. The choice of the provider also tells a screen reader which one is chosen.
+- A document Puck made is one button in the chat of the web app and the desktop app, named after the document: *Open Fixed-term deposit*. The name is the title of a page or the first heading of a Markdown text, else the file's name without dashes and ending. The small preview is for the eyes only. Before, it lay inside the button, and a screen reader read the whole page out as the button's name.
+- An open document has its name as a heading, and the focus starts there, so reading on leads into it. *Close* stands before the document and once more behind it, because Escape has no effect while you are inside a page. Closing leads back to the button in the chat.
+- On the iPhone the link to a document in the chat has the document's title as well. In the open document the button at the top says *Close*, and the name is a heading for VoiceOver.
+- A CSV file is shown as a table whose columns have names for a screen reader. Values in quotes that hold a comma are no longer torn apart, and files with semicolons or tabs are read as well. When a file has more than 500 rows, the page says that it shows only the first ones.
+- In the Feed, on a suggested change of a goal's plan and on the card of the browser, only the title is the button now. The rest can be read as text.
+- Puck answers in the chat, comparisons, plans and tables too. It makes a file when you want one, or when it is something to keep, pass on or use. A page it makes has a title and real headings, lists and tables.
+- The line about the newest version no longer says *You have it* when you have a test version that is not published yet. It says so, and which version is published. On the iPhone the answer is asked for again after an update of Puck instead of staying for a day, and a new version is said to come through TestFlight; before, the line led to a page without an app for the iPhone.
+
 ## [1.2.0] - 2027-01-01
 
 ### Puck

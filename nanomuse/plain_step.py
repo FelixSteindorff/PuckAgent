@@ -126,6 +126,12 @@ def _does(kind: Kind | None, words: set[str], named: bool, german: bool) -> str:
         return "einen Befehl ausführen" if german else "run a command"
     if kind == Kind.SCREEN:
         return "einen Bildschirm oder ein Gerät bedienen" if german else "use a screen or a device"
+    if kind == Kind.SHARE and words & {"shell", "python"}:
+        return (
+            "einen Befehl ausführen, der private Daten weitergeben könnte"
+            if german
+            else "run a command that could pass on private data"
+        )
     if kind == Kind.SHARE:
         return "private Daten weitergeben" if german else "pass on private data"
     return "einen Schritt ausführen" if german else "carry out a step"

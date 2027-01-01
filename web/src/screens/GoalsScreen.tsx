@@ -24,7 +24,7 @@ import { useT } from "../i18n";
 import { CADENCES, CATEGORIES, WEEKDAYS, categoryOf, describeCadence, dueLabel, joinCadence, ordinal, splitCadence, waitingLabel, weekdayName } from "../goals";
 import { useStore } from "../store";
 import type { Goal, GoalCategory, GoalStep } from "../types";
-import { cx, relativeTime, timeShort } from "../util";
+import { WHOLE_CARD, cx, relativeTime, timeShort } from "../util";
 
 const STEP_ICON: Record<GoalStep["status"], (p: { size: number; className?: string }) => ReactNode> = {
   pending: (p) => <Circle {...p} />,
@@ -268,10 +268,10 @@ function ProposalCard({ goal, onChanged, onOpen }: { goal: Goal; onChanged: () =
   const kept = goal.steps.filter((s) => s.status === "done" || s.status === "skipped").length;
   return (
     <div className="rounded-3xl border border-accent/30 bg-accent/5 px-4 py-3.5">
-      <button type="button" onClick={onOpen} className="w-full text-left">
-        <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wide text-accent">
+      <div className="relative">
+        <button type="button" onClick={onOpen} className={cx("flex w-full items-center gap-2 text-left text-[12px] font-semibold uppercase tracking-wide text-accent", WHOLE_CARD)}>
           <Sparkles size={13} /> {t("Adjust the plan for “{title}”?", { title: goal.title })}
-        </div>
+        </button>
         <p className="mt-1.5 text-[14px] leading-snug">{p.reason}</p>
         <div className="mt-2 text-[12px] text-muted">
           {kept > 0 && <span>{kept === 1 ? t("Keeps the 1 step already done.") : t("Keeps the {n} steps already done.", { n: kept })} </span>}
@@ -282,7 +282,7 @@ function ProposalCard({ goal, onChanged, onOpen }: { goal: Goal; onChanged: () =
             <li key={i}>{s}</li>
           ))}
         </ol>
-      </button>
+      </div>
       <div className="mt-3 flex gap-2">
         <button type="button" disabled={busy} onClick={() => void act(false)} className="flex-1 rounded-2xl border border-border py-2 text-[13.5px] font-medium disabled:opacity-50">
           {t("Keep my plan")}

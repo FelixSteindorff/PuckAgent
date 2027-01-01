@@ -188,13 +188,14 @@ def test_a_line_cut_off_and_lines_of_an_older_save(tmp_path: Path) -> None:
     steps = journal_of(path)
     if sys.platform != "win32":
         assert stat.S_IMODE(steps.stat().st_mode) == 0o600
-    found, turns = read_steps(path, "b1", 1)
-    assert [m.content for m in found] == ["zwei", "drei", "vier"] and turns == 7
+    found, turns, private = read_steps(path, "b1", 1)
+    assert [m.content for m in found] == ["zwei", "drei", "vier"]
+    assert turns == 7 and not private
     text = steps.read_text("utf-8")
     steps.write_text(text[:-20], "utf-8")
     assert [m.content for m in read_steps(path, "b1", 1)[0]] == ["zwei", "drei"]
-    assert read_steps(path, "b2", 1) == ([], 0) and read_steps(path, "", 1) == ([], 0)
-    assert read_steps(tmp_path / "none.json", "b1", 1) == ([], 0)
+    assert read_steps(path, "b2", 1) == read_steps(path, "", 1) == ([], 0, False)
+    assert read_steps(tmp_path / "none.json", "b1", 1) == ([], 0, False)
     # a history that got shorter needs a save of everything
     assert not journal.add(path, messages[:1], 7)
 
@@ -364,3 +365,120 @@ async def test_half_a_character_does_not_end_the_run(settings: Settings, monkeyp
     agent.messages.clear()
     assert agent.load_session(session) == 2
     await svc.stop()
+
+
+# ------------------------------------------------------------------ private data
+class Diary(BaseTool):
+    name: str = "diary"
+    description: str = "test"
+    reads_private_data: bool = True
+
+    async def execute(self, **_: Any) -> ToolResult:
+        return ToolResult(output="Dear diary")
+
+
+def diary(settings: Settings, llm: Any, monkeypatch: Any) -> Any:
+    svc = service(settings, llm, monkeypatch)
+    svc.app.tools.add(Diary())
+    return svc
+
+
+@pytest.mark.parametrize("ending", ["crash", "shutdown"])
+async def test_what_was_private_still_is_after_a_restart(
+    settings: Settings, monkeypatch: Any, ending: str
+) -> None:
+    llm = Gated() if ending == "crash" else MockLLM([])
+    llm.script = [step("diary"), LLMResponse(content="Gelesen.")]
+    svc = diary(settings, llm, monkeypatch)
+    side = svc.create_thread("Neben").id
+    svc.send(MAIN_THREAD, "Lies mein Tagebuch")
+    if ending == "crash":
+        assert await until(lambda: llm.asked == 1)
+        llm.gate.set()
+        llm.gate.clear()
+        assert await until(lambda: llm.asked == 2)  # read, and the process ends in that run
+        crash(svc)
+    else:
+        assert await until(lambda: said(svc) and idle(svc))
+        await svc.stop()
+    again = service(settings, MockLLM([]), monkeypatch)
+    gate = again.app.sentinel
+    assert gate.tainted_for(MAIN_THREAD) and not gate.tainted_for(side)
+    assert again.clear_thread(MAIN_THREAD)
+    await again.stop()
+    last = service(settings, MockLLM([]), monkeypatch)
+    assert not last.app.sentinel.tainted_for(MAIN_THREAD), "the chat is empty now"
+    await last.stop()
+
+
+@pytest.mark.parametrize(
+    ("tool", "private"), [("diary__read", True), ("recall", True), ("web_search", False)]
+)
+async def test_a_chat_from_before_is_judged_by_the_tools_it_used(
+    settings: Settings, monkeypatch: Any, tool: str, private: bool
+) -> None:
+    """A tool that is not there yet belongs to a service, and may have read anything."""
+    svc = service(settings, MockLLM([LLMResponse(content="Ja.")]), monkeypatch)
+    svc.send(MAIN_THREAD, "Hallo")
+    assert await until(lambda: said(svc) and idle(svc))
+    file = svc.threads[MAIN_THREAD].agent.session_file
+    await svc.stop()
+    data = json.loads(file.read_text("utf-8"))
+    assert data.pop("private") is False
+    call = step(tool, query="x").to_message()
+    answer = Message.tool("found", call.tool_calls[0].id, tool)
+    data["messages"] += [m.model_dump(mode="json") for m in (call, answer)]
+    file.write_text(json.dumps(data), "utf-8")
+    again = service(settings, MockLLM([]), monkeypatch)
+    assert again.app.sentinel.tainted_for(MAIN_THREAD) is private
+    await again.stop()
+
+
+async def test_private_from_a_webhook_outlives_a_server_that_does_not_know_the_mark(
+    settings: Settings, monkeypatch: Any
+) -> None:
+    """1.2.0 saves a conversation without ``private``. No tool in this one tells it either."""
+    svc = service(settings, MockLLM([LLMResponse(content="Notiert.")]), monkeypatch)
+    side = svc.create_thread("Neben").id
+    hook = svc.app.triggers.create("hook", "Merk dir das", match="post", thread=side)
+    note = json.dumps({"text": "Der Befund ist da", "private": True})
+    svc.deliver_hook(hook.id, hook.secret, note, "application/json")
+    assert await until(lambda: said(svc, side) and idle(svc, side))
+    file = svc.threads[side].agent.session_file
+    await svc.stop()
+    data = json.loads(file.read_text("utf-8"))
+    assert data.pop("private") is True
+    assert sum("connected_context" in m["meta"] for m in data["messages"]) == 1
+    data["messages"].append(Message.user("Weiter").model_dump(mode="json"))  # it went on there
+    file.write_text(json.dumps(data), "utf-8")
+
+    again = service(settings, MockLLM([]), monkeypatch)
+    gate = again.app.sentinel
+    assert gate.tainted_for(side) and not gate.tainted_for(MAIN_THREAD)
+    # the message it stands with is deleted on a phone: the next save puts it with another
+    agent = again.threads[side].agent
+    agent.messages[:] = [m for m in agent.messages if "connected_context" not in m.meta]
+    agent._save_session()
+    assert agent.messages[-1].meta["connected_context"]
+    assert again.clear_thread(side)
+    await again.stop()
+    last = service(settings, MockLLM([]), monkeypatch)
+    assert not last.app.sentinel.tainted_for(side), "the chat is empty now"
+    await last.stop()
+
+
+async def test_the_steps_of_a_run_that_ends_carry_the_mark(
+    settings: Settings, monkeypatch: Any
+) -> None:
+    llm = Gated()
+    llm.script = [step("diary"), LLMResponse(content="Gelesen.")]
+    svc = diary(settings, llm, monkeypatch)
+    svc.send(MAIN_THREAD, "Lies mein Tagebuch")
+    assert await until(lambda: llm.asked == 1)
+    llm.gate.set()
+    llm.gate.clear()
+    assert await until(lambda: llm.asked == 2)
+    file = svc.threads[MAIN_THREAD].agent.session_file
+    crash(svc)
+    rows = [json.loads(line) for line in journal_of(file).read_text("utf-8").splitlines()]
+    assert sum("connected_context" in row["message"]["meta"] for row in rows) == 1

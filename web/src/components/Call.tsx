@@ -7,6 +7,7 @@ import { useStore } from "../store";
 import { cx } from "../util";
 import { calling, cannotCall, useCall } from "../voice/calling";
 import { MuseRoundButton } from "./MuseHeader";
+import { focusLost } from "./useLayer";
 
 /* A call with Puck (docs/voice.md, section 7). The button in the chat calls and hangs up and
  * keeps its place and the focus; sounds say what happens, because a screen reader's voice would
@@ -88,7 +89,7 @@ export function CallBar() {
       .catch((e: Error) => toast(e instanceof ConfirmError ? whyNot(e, t) : e.message || t("Could not send decision")))
       .finally(() => {
         // the button is gone by now when it was confirmed, and with it the place to go back to
-        setTimeout(() => document.activeElement === document.body && from.current?.focus(), 100);
+        setTimeout(() => focusLost() && from.current?.focus(), 100);
       });
   const said = !!proof?.yes && !confirming;
   const open = useRef(confirm);

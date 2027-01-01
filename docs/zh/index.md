@@ -16,7 +16,7 @@ hero:
       link: https://github.com/FelixSteindorff/PuckAgent
 ---
 
-文档里的技术名词可查阅[术语表](glossary.md)。
+文档里的技术名词可查阅[术语表](glossary.md)。给使用者的三页简短说明只有英文：[上手](../getting-started.md)、[Puck 能做什么、可以做什么](../what-puck-can-do.md)、[连接服务](../connecting-services.md)。
 
 ## 安装 {#install}
 
@@ -35,6 +35,6 @@ hero:
 
 ## 这些页面的来源 {#where-these-pages-come-from}
 
-Puck 基于 [nanoMuse](https://github.com/nano-muse/nanoMuse) 1.0.12，是独立的项目。这里的大多数页面最初为 nanoMuse 编写。使用指南已改用 Puck 的名称和地址，其中 1.1.0 之前的版本号是 nanoMuse 的。研究、路线图、社区、设计和各客户端对照等页面属于 nanoMuse，保留原名。
+Puck 基于 [nanoMuse](https://github.com/nano-muse/nanoMuse) 1.0.12，是独立的项目。这里的大多数页面最初为 nanoMuse 编写。使用指南已改用 Puck 的名称和地址，其中 1.1.0 之前的版本号是 nanoMuse 的。研究、设计以及 1.1.0 之前的发布说明属于 nanoMuse，保留原名。
 
 如果在论文中引用，请引用 nanoMuse 的论文：*nanoMuse: An Open-Source Personal Agent for Every Device You Own*，[arXiv 2610.08699](https://arxiv.org/abs/2610.08699)。

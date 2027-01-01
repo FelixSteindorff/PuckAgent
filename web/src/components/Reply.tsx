@@ -29,6 +29,17 @@ export function ReplyButton({ event, thread }: { event: TimelineEvent; thread: s
   );
 }
 
+/** Takes the focus to a message: the heading over it, or over the answer it is a part of. */
+export function goToMessage(events: TimelineEvent[], id: string): void {
+  for (let i = events.findIndex((e) => e.id === id); i >= 0; i--) {
+    const heading = document.getElementById(`message-${events[i].id}`);
+    if (!heading) continue;
+    heading.focus();
+    heading.scrollIntoView({ block: "start" });
+    return;
+  }
+}
+
 /** Above a sent message: what it answered, with a way there while that is on the page. */
 export function ReplyLine({ about }: { about: ReplyTo }) {
   const { state } = useStore();
@@ -41,15 +52,7 @@ export function ReplyLine({ about }: { about: ReplyTo }) {
       type="button"
       className={`${cls} hover:text-fg`}
       onClick={() => {
-        // the heading over it, or over the answer it is a part of
-        const events = state.events[state.activeThread] ?? [];
-        for (let i = events.indexOf(original); i >= 0; i--) {
-          const heading = document.getElementById(`message-${events[i].id}`);
-          if (!heading) continue;
-          heading.focus();
-          heading.scrollIntoView({ block: "start" });
-          return;
-        }
+        goToMessage(state.events[state.activeThread] ?? [], original.id);
       }}
     >
       {words}

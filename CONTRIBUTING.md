@@ -2,14 +2,14 @@
 
 **Puck in short:** issues and pull requests are welcome in English or German. Sign your commits (`git commit -s`), keep keys and private addresses out, and describe how you tested. Puck is built on [nanoMuse](https://github.com/nano-muse/nanoMuse): an improvement that is not about Puck alone can be reported or sent there as well, and comes back here with the next merge. Run `python scripts/puck_brand.py --check` when you touched visible text. This page began as nanoMuse's guide; its roadmap and the nightly workflows named below belong to that project.
 
-Open an issue or send a pull request; either one helps Puck get better: [github.com/FelixSteindorff/PuckAgent](https://github.com/FelixSteindorff/PuckAgent/issues). Use Puck for a real task, report what broke, then pick something focused. For anything larger than a fix, open an issue first so we can agree on the shape. nanoMuse's [roadmap](docs/roadmap.md) says where help is wanted there.
+Open an issue or send a pull request; either one helps Puck get better: [github.com/FelixSteindorff/PuckAgent](https://github.com/FelixSteindorff/PuckAgent/issues). Use Puck for a real task, report what broke, then pick something focused. For anything larger than a fix, open an issue first so we can agree on the shape. nanoMuse's [roadmap](https://github.com/nano-muse/nanoMuse/blob/main/docs/roadmap.md) says where help is wanted there.
 
 [AGENTS.md](AGENTS.md) is the short version of this file for coding agents and for people in a hurry: the layout, the check commands per area, and the conventions below in one screen. The two must agree; when they do not, fix both.
 
 ## Two trees
 
 - **`android/`**: the phone apps. A modified copy of [OpenMinis](https://github.com/OpenMinis/OpenMinis) 1.13 imported with `git subtree` (GPL-3.0): the Android app under `android/src/android`, the iOS app under `android/src/ios`. Upstream's rules apply here (below), so that the subtree stays pullable.
-- **Everything else is ours**: the Python runtime (`nanomuse/`), the relay (`cloud/`), the web console (`web/`), the desktop app (`harness/desktop/`), the showcase (`demo/`), the docs (`docs/`, served by `website/`) and the scripts. One set of conventions, the ones in this file; [AGENTS.md](AGENTS.md) has the check command for each area and [docs/architecture.md](docs/architecture.md) explains how the pieces fit. [docs/roadmap.md](docs/roadmap.md) says which version brought what and where help is wanted.
+- **Everything else is ours**: the Python runtime (`nanomuse/`), the relay (`cloud/`), the web console (`web/`), the desktop app (`harness/desktop/`), the showcase (`demo/`), the docs (`docs/`, served by `website/`) and the scripts. One set of conventions, the ones in this file; [AGENTS.md](AGENTS.md) has the check command for each area and [docs/architecture.md](docs/architecture.md) explains how the pieces fit. [CHANGELOG.md](CHANGELOG.md) says which version brought what, [docs/roadmap.md](docs/roadmap.md) what the next ones are about.
 
 ## Licence and sign-off
 
@@ -126,11 +126,11 @@ Two that go wrong most often: 非营利, never 非盈利; and `Puck Server`, the
 
 ## Facts come from the repository
 
-Every feature, number and count in a README, a docs page or a release note is something a reader could check in this repository: a provider count is the length of `nanomuse/llm/providers.json`, a locale count is the `values-*` directories, a connector count is the catalogue. A feature that ships is described as what it does, never as a demo, a preview or something coming soon; a feature that does not ship yet is on the [roadmap](docs/roadmap.md), not in the install table. Copy about the avatar says what it does and does not state how many pictures or poses it has, since that number is the studio's and changes.
+Every feature, number and count in a README, a docs page or a release note is something a reader could check in this repository: a provider count is the length of `nanomuse/llm/providers.json`, a locale count is the `values-*` directories, a connector count is the catalogue. A feature that ships is described as what it does, never as a demo, a preview or something coming soon; a feature that does not ship yet is on the [roadmap](docs/roadmap.md) or named as missing, not in the install table. Copy about the avatar says what it does and does not state how many pictures or poses it has, since that number is the studio's and changes.
 
-## The READMEs
+## The README and the pages for users
 
-`README.md` is the English one, `docs/readme/PUCK_de.md` a short German one; a change to one is made in the other too. nanoMuse's README in nine languages is not kept here, nor are its site, its promo film and the pages about its groups and its public relay. A merge from nanoMuse may bring them back; `scripts/gone.py` names them, and takes them out again with `--remove`. The same goes for everything else Puck has taken out; the list is `scripts/gone.txt`.
+There is one README, in English. It and the three pages for users, `docs/getting-started.md`, `docs/what-puck-can-do.md` and `docs/connecting-services.md`, can each be read in a few minutes and with a screen reader: short paragraphs and lists, no picture that carries a fact, and a link where another page has the detail. nanoMuse's README in nine languages is not kept here, nor are its site, its promo film and the pages about its groups and its public relay. A merge from nanoMuse may bring them back; `scripts/gone.py` names them, and takes them out again with `--remove`. The same goes for everything else Puck has taken out; the list is `scripts/gone.txt`.
 
 ## Commits and pull requests
 

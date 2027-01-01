@@ -32,7 +32,7 @@ from nanomuse.llm.gemini_oauth import (
 )
 from nanomuse.llm.openai_chat import EmptyCompletion, PartialStreamError
 from nanomuse.llm.retry import is_retryable_llm_error, wait_with_retry_after
-from nanomuse.llm.usage_log import Measured
+from nanomuse.llm.usage_log import Measured, again, counted
 from nanomuse.llm.vision import text_and_images, without_images
 from nanomuse.schema import Function, LLMResponse, Message, Role, ToolCall, new_id
 
@@ -351,6 +351,7 @@ class GeminiOAuthLLM(BaseLLM):
             auth = Auth(TokenStore.in_dir(data_dir), proxy=settings.proxy.strip() or None)
             self.client = GeminiOAuthClient(auth, proxy=settings.proxy.strip() or None)
 
+    @counted
     async def ask(
         self,
         messages: list[Message],
@@ -360,6 +361,7 @@ class GeminiOAuthLLM(BaseLLM):
         on_reasoning_delta: DeltaCallback | None = None,
         max_tokens: int | None = None,
     ) -> LLMResponse:
+        session.clear_last_turn()
         measured = Measured(session.next_call())
         on_delta = measured.heard(on_delta)
         async for attempt in AsyncRetrying(
@@ -370,6 +372,7 @@ class GeminiOAuthLLM(BaseLLM):
         ):
             with attempt:
                 if attempt.retry_state.attempt_number > 1:
+                    again()
                     logger.warning(
                         "Gemini OAuth LLM retry {}/{}",
                         attempt.retry_state.attempt_number - 1,

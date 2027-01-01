@@ -49,12 +49,13 @@ it("loads HTML by URL so the response CSP remains attached", () => {
     value: { location: { href: "http://localhost/" } },
   });
   try {
-    const frame = create(createElement(HtmlBody, { path: "reports/page.html" })).root.findByType(
+    const frame = create(createElement(HtmlBody, { path: "reports/page.html", name: "Report" })).root.findByType(
       "iframe",
     );
     expect(frame.props.src).toBe("/api/files/reports/page.html");
     expect(frame.props.srcDoc).toBeUndefined();
     expect(frame.props.sandbox).toBe("");
+    expect(frame.props.title).toBe("Report");
   } finally {
     delete (globalThis as { window?: unknown }).window;
   }

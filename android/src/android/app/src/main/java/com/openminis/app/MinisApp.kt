@@ -676,6 +676,7 @@ class MinisApp : Application(), ImageLoaderFactory {
         io.github.nanomuse.sync.ProviderSync.init(this) // nanoMuse: own-key API providers shared across devices
         io.github.nanomuse.account.AccountData.init(this) // nanoMuse: whose chat is whose (contract C12)
         io.github.nanomuse.sync.ConversationSync.init(this) // nanoMuse: the conversations, the same on every device
+        io.github.nanomuse.sync.ChatLocksReport.init(this) // nanoMuse: the server's search leaves out what is locked here
         // nanoMuse: the provider store starts empty and loads asynchronously. Restore the
         // account before joining, even if the first Activity already reached the foreground.
         io.github.nanomuse.cloud.NanoMuseCloud.restoreSession(this)

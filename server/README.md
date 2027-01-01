@@ -60,7 +60,9 @@ commands_may_reach = []
 
 Look first whether something the agent runs needs a device at home. That is also true for connectors and MCP servers with a `command`, which run in the container. Release those by address, such as `["192.168.1.20:8123"]`; names do not work there. With `guard_commands = false` everything stays as it was, and the note is gone.
 
-The rules need `NET_ADMIN` and `SETPCAP` in `cap_add`, as in `docker-compose.yml`. Puck gives both up right after the start. Without them no command runs once the switch is on. With `network_mode: host` the rules would be set on the machine itself, for the user id 1500 there, and stay until it restarts.
+With the switch on, a command that needs no network gets none at all, and Puck asks less often for it in a chat that holds private data ([docs/sentinel.md](../docs/sentinel.md#commands-without-the-network)). What a command leaves running in the background then ends with the command.
+
+The rules need `NET_ADMIN` and `SETPCAP` in `cap_add`, as in `docker-compose.yml`. Puck gives both up right after the start. Without them no command runs once the switch is on. With `network_mode: host` the rules would be set on the machine itself, for the user id 1500 and the group id 1501 there, and stay until it restarts.
 
 ## Ports
 
@@ -121,7 +123,7 @@ With the password vault: leave out the volume `puck_tresor-data`. Together with 
 
 2026-12-29 on Debian 13 and Ubuntu 26.04: first installation, web app, signing in a second device, chat through the relay, refusal of an unknown address; on Debian also a second run and a restart of the machine. 2026-12-30 on Fedora 45 with SELinux, in a throwaway folder: all three services start, commands run apart, going back and forward again. There also: commands kept out of the home network, over IPv4, IPv6 and names (`tests/image_apart_check.sh`), and the app and the relay started from this folder's Compose file with it on and off. Not tested yet: a domain with HTTPS, mail for the codes, Podman or Docker without root rights with that rule.
 
-2027-01-01 on a fresh Debian 13 with Docker 26.1, on x64 and, emulated, on arm64: ready images from a registry on the same machine, `ghcr.io` itself not yet. First installation, sign-in, the browser with its window, a second run, changed files, a registry that is away. On x64 also an update from 1.1.0, built there, with calls and the vault, and back to it with answers, keys and data kept.
+2027-01-01 on a fresh Debian 13 with Docker 26.1, on x64 and, emulated, on arm64: ready images from a registry on the same machine, `ghcr.io` itself not yet. First installation, sign-in, the browser with its window, a second run, changed files, a registry that is away. On x64 also an update from 1.1.0, built there, with calls and the vault, and back to it with answers, keys and data kept. The images of 1.2.0 have been on `ghcr.io` since the same day and answer there without signing in; an installation with them has not been tried.
 
 ## CHANGELOG
 

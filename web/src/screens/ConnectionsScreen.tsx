@@ -1256,6 +1256,7 @@ export function SearchCard({
 }
 
 // ------------------------------------------------------------------ email
+const MICROSOFT_IMAP = "outlook.office365.com";
 const MAIL_PRESETS: Array<{
   id: string;
   label: string;
@@ -1275,7 +1276,7 @@ const MAIL_PRESETS: Array<{
   {
     id: "outlook",
     label: "Outlook",
-    imap: "outlook.office365.com",
+    imap: MICROSOFT_IMAP,
     smtp: "smtp.office365.com",
     port: 587,
     starttls: true,
@@ -1369,6 +1370,18 @@ function useReviewOnConnect(source: "mail" | "calendar" | "mcp", open: boolean) 
     setEnabled: (enabled: boolean) => setChoice(current => current && { ...current, enabled }),
     reload: () => retry(n => n + 1),
   };
+}
+
+/** Said as soon as Outlook is chosen, before anything is filled in. The region is there from
+ *  the start: one that arrives together with its text is often not read. */
+function MicrosoftNote({ imap }: { imap: string }) {
+  const t = useT();
+  const shown = imap.trim().toLowerCase() === MICROSOFT_IMAP;
+  return (
+    <div role="status" className={cx("text-[12.5px]", !shown && "sr-only")}>
+      {shown && t("Microsoft refuses the password, for Outlook.com, Hotmail and Live as well as for company and school accounts with Microsoft 365: it wants a sign-in on its own page, which Puck cannot do yet. A company's own Exchange server may work: enter its servers by hand.")}
+    </div>
+  );
 }
 
 export function EmailCard({
@@ -1486,6 +1499,7 @@ export function EmailCard({
             <button
               key={p.id}
               type="button"
+              aria-pressed={imap === p.imap}
               onClick={() => applyPreset(p)}
               className={cx(
                 "rounded-full px-3 py-1.5 text-[13px] border",
@@ -1499,6 +1513,8 @@ export function EmailCard({
           ))}
         </div>
       </Field>
+      {/* not for a mailbox that is connected with this server, unless its test just failed */}
+      <MicrosoftNote imap={imap === e.imap_host && (test ? test.ok : e.enabled && e.configured) ? "" : imap} />
       <Field label={t("Address")}>
         <input
           value={address}
@@ -1700,6 +1716,7 @@ function MoreMailboxes({ boxes, onChange }: { boxes: MailboxView[]; onChange: ()
               ))}
             </div>
           </Field>
+          <MicrosoftNote imap={form.imap_host} />
           <Field label={t("Name")} hint={t("What you call this mailbox, such as Work. Empty: its address.")}>
             <input value={form.name} onChange={(ev) => set({ name: ev.target.value })} className={inputCls} autoComplete="off" />
           </Field>

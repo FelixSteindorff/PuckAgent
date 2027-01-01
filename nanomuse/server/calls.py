@@ -267,7 +267,7 @@ class Call:
         #: the app is not in front or the device is locked: nothing can be shown there now
         self.away = False
         self._confirming = False
-        self.mode = Calling(prompts.CALL, news=self._news)
+        self.mode = Calling(self._news)
         #: what is to be said and done, for whoever has the voice
         self.out: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.ended = ""

@@ -2,7 +2,8 @@
 
     GET  /api/state                      snapshot: profile, status, threads, goals, settings
     GET  /api/threads                    list threads          POST /api/threads {title}
-    GET  /api/threads/{id}/events        timeline (?limit&before)
+    GET  /api/threads/{id}/events        timeline (?limit&before&since)
+    GET  /api/search                     the chats with these words (?q)
     POST /api/threads/{id}/send {text}   queue a message (non-blocking); {voice, files} a voice message
     POST /api/threads/{id}/voice/{event}/again   DELETE /api/threads/{id}/voice/{event}   its recording
     POST /api/voice/speak {text, part}   one piece of a text as a WAV file
@@ -105,6 +106,7 @@ from nanomuse.llm.chatgpt import ChatGPTError
 from nanomuse.llm.chatgpt_proxy import bearer_check, build_router
 from nanomuse.llm.vision import file_mime
 from nanomuse.logger import logger
+from nanomuse.sandbox import in_container
 from nanomuse.server import data_export, tickets
 from nanomuse.server.call_link import CallRefused, note_refusal
 from nanomuse.server.channels_api import install_channels
@@ -873,8 +875,9 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     @app.get("/api/update", dependencies=dep)
     async def update_status(refresh: bool = False) -> dict[str, Any]:
         """The installed and the latest release (nanomuse.cn/dl first, GitHub second; a day's
-        cache, ``?refresh=1`` asks now; see ``server.update_check``)."""
-        return await update_check.view(force=refresh)
+        cache, ``?refresh=1`` asks now; see ``server.update_check``), and whether this server
+        runs in a container, which decides how it is updated."""
+        return {**await update_check.view(force=refresh), "container": in_container()}
 
     # ------------------------------------------------------------------ threads & chat
     @app.get("/api/threads", dependencies=dep)
@@ -932,11 +935,22 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             raise HTTPException(409, "thread is busy")
         return {"ok": True}
 
+    @app.get("/api/search", dependencies=dep)
+    async def search_chats(q: str = Query("", max_length=200)) -> dict[str, Any]:
+        """The chats in which all these words were said."""
+        return await svc.chat_search.chats(q)
+
     @app.get("/api/threads/{thread_id}/events", dependencies=dep)
     async def thread_events(
-        thread_id: str, limit: int = Query(200, ge=1, le=1000), before: str | None = None
+        thread_id: str,
+        limit: int = Query(200, ge=1, le=1000),
+        before: str | None = None,
+        since: str | None = None,
     ) -> dict[str, Any]:
+        """``since``: an event that has to be among them, however far back it is."""
         thread = _thread_or_404(thread_id)
+        if since and (found := thread.timeline.get(since)) is not None:
+            limit = max(limit, len(thread.timeline.events) - thread.timeline.events.index(found))
         events = thread.timeline.tail(limit, before)
         return {
             "thread": thread.meta(),
@@ -2890,6 +2904,13 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
                 "Cache-Control": "private, no-store",
             },
         )
+
+    @app.get("/api/file-title/{path:path}", dependencies=dep)
+    async def file_title(path: str) -> dict[str, str]:
+        try:
+            return {"title": await asyncio.to_thread(svc.file_title, path)}
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
 
     @app.get("/api/files/{path:path}", dependencies=dep_or_signed)
     async def get_file(path: str, download: bool = False) -> Response:

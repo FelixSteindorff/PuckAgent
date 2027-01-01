@@ -379,18 +379,62 @@ final class NanoMuseLogicTests: XCTestCase {
             "repo": "FelixSteindorff/PuckAgent",
             "releases": [["tag": "v1.0.0", "name": "Puck 1.0.0", "assets": [String]()], ["tag": "v0.1.41"]],
         ]
-        let found = NanoMuseUpdateCheck.parseIndex(index)
-        XCTAssertEqual(found?.version, "v1.0.0", "the newest release's tag, as Android reads it")
-        XCTAssertEqual(found?.page, NanoMuseUpdateCheck.downloadPage, "a tap leads to the download page")
-        XCTAssertEqual(NanoMuseUpdateCheck.parseIndex(["releases": [["tag": ""], ["tag": "v0.9.0"]]])?.version, "v0.9.0", "an empty tag is skipped")
+        XCTAssertEqual(NanoMuseUpdateCheck.parseIndex(index), "v1.0.0", "the newest release's tag, as Android reads it")
+        XCTAssertEqual(NanoMuseUpdateCheck.parseIndex(["releases": [["tag": ""], ["tag": "v0.9.0"]]]), "v0.9.0", "an empty tag is skipped")
         XCTAssertNil(NanoMuseUpdateCheck.parseIndex(["repo": "FelixSteindorff/PuckAgent"]), "no releases, no answer")
         XCTAssertNil(NanoMuseUpdateCheck.parseIndex(["releases": [[String: Any]]()]))
         // The older shapes still read.
-        XCTAssertEqual(NanoMuseUpdateCheck.parseIndex(["ios": ["version": "1.2.0", "page": "https://example.invalid/r"]]), NanoMuseUpdateCheck.Found(version: "1.2.0", page: "https://example.invalid/r"))
-        XCTAssertEqual(NanoMuseUpdateCheck.parseIndex(["latest": "1.1.0"])?.page, NanoMuseUpdateCheck.downloadPage)
+        XCTAssertEqual(NanoMuseUpdateCheck.parseIndex(["ios": ["version": "1.2.0", "page": "https://example.invalid/r"]]), "1.2.0")
+        XCTAssertEqual(NanoMuseUpdateCheck.parseIndex(["latest": "1.1.0"]), "1.1.0")
         // GitHub's release object.
-        XCTAssertEqual(NanoMuseUpdateCheck.parseGitHubLatest(["tag_name": "v1.0.0", "html_url": "https://example.invalid/tag"]), NanoMuseUpdateCheck.Found(version: "v1.0.0", page: "https://example.invalid/tag"))
+        XCTAssertEqual(NanoMuseUpdateCheck.parseGitHubLatest(["tag_name": "v1.0.0", "html_url": "https://example.invalid/tag"]), "v1.0.0")
         XCTAssertNil(NanoMuseUpdateCheck.parseGitHubLatest(["message": "Not Found"]))
+    }
+
+    @MainActor func testALinkToADocumentHasItsTitle() {
+        let files = NanoMuseSync.attachments(from: [
+            ["name": "rent.html", "mime": "text/html", "size": 9, "title": "Rent and power"],
+            ["name": "a[1].html", "mime": "text/html", "size": 9],
+            ["name": "b.html", "mime": "text/html", "size": 9, "title": "*Bold* [x](https://example.invalid) <b>"],
+            ["name": "c.html", "mime": "text/html", "size": 9, "title": " [] "],
+        ])
+        XCTAssertEqual(files?.map(\.linkLabel), ["Rent and power", "a1.html", "Bold x(https://example.invalid) b", "c.html"])
+    }
+
+    @MainActor func testTheLatestReleaseIsForgottenWithAnotherVersionOrBuild() throws {
+        let suite = "update-check-\(UUID().uuidString)"
+        let kept = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { kept.removePersistentDomain(forName: suite) }
+        func check(_ version: String, _ build: String) -> NanoMuseUpdateCheck { NanoMuseUpdateCheck(defaults: kept, version: version, build: build) }
+        // what a version before this one kept, which did not say who had looked
+        kept.set("v1.1.0", forKey: "nm.update.latest")
+        kept.set(Date().timeIntervalSince1970, forKey: "nm.update.checked_at")
+        XCTAssertNil(check("1.3.0", "37").latest)
+        XCTAssertTrue(check("1.3.0", "37").isStale())
+
+        check("1.3.0", "37").keep("v1.3.0")
+        XCTAssertEqual(check("1.3.0", "37").latest, "v1.3.0")
+        XCTAssertFalse(check("1.3.0", "37").isStale())
+        XCTAssertTrue(check("1.3.0", "37").isStale(now: Date().addingTimeInterval(25 * 3600)))
+        XCTAssertNil(check("1.3.0", "38").latest, "another build")
+        XCTAssertNil(check("1.3.1", "37").latest, "another version")
+    }
+
+    @MainActor func testTheVersionRowKnowsATestVersion() throws {
+        let suite = "update-row-\(UUID().uuidString)"
+        let kept = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { kept.removePersistentDomain(forName: suite) }
+        let check = NanoMuseUpdateCheck(defaults: kept, version: "1.3.0", build: "38")
+        check.keep("v1.2.0")
+        XCTAssertEqual(check.latestLine, String(format: AppLocalized("You have a test version, %@ is published"), "1.2.0"))
+        XCTAssertFalse(check.latestIsNewer)
+        XCTAssertFalse(check.isStale(now: Date().addingTimeInterval(1800)))
+        XCTAssertTrue(check.isStale(now: Date().addingTimeInterval(3700)), "the release of the test version is likely next")
+        check.keep("v1.3.0")
+        XCTAssertEqual(check.latestLine, String(format: AppLocalized("Latest %@. You have it"), "1.3.0"))
+        check.keep("v1.4.0")
+        XCTAssertTrue(check.latestIsNewer)
+        XCTAssertEqual(check.latestLine, String(format: AppLocalized("%@ is out. It comes through TestFlight"), "1.4.0"))
     }
 
     // MARK: - Voice preferences

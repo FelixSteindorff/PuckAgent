@@ -19,7 +19,7 @@ import { Markdown, splitBlocks } from "../components/Markdown";
 import { MuseHeader, MuseRoundButton } from "../components/MuseHeader";
 import { ChatModelSheet } from "../components/ChatModelSheet";
 import { MoreMenu } from "../components/TabHeader";
-import { ReplyBar, ReplyButton, ReplyLine } from "../components/Reply";
+import { goToMessage, ReplyBar, ReplyButton, ReplyLine } from "../components/Reply";
 import { Suggestions, useSuggestions, type Suggestion } from "../components/Suggestions";
 import { UnsentMessages, UnsentNote } from "../components/Unsent";
 import { CallButton } from "../components/Call";
@@ -42,7 +42,7 @@ import { player } from "../voice/player";
 import { useReadAnswers } from "../voice/reading";
 
 export function ChatScreen({ drafts, fileDrafts }: { drafts: Map<string, string>; fileDrafts?: Map<string, AttachmentInfo[]> }) {
-  const { state, send, sendViaCloud, sendViaInternet, decide, loadEvents, openFile, toast, setDrawer, setTab } = useStore();
+  const { state, send, sendViaCloud, sendViaInternet, decide, loadEvents, openFile, toast, setDrawer, setTab, dispatch } = useStore();
   const t = useT();
   const { profile, status, activeThread, threads } = state;
   // undefined until the first fetch for this thread has returned — don't flash the empty state
@@ -245,6 +245,15 @@ export function ChatScreen({ drafts, fileDrafts }: { drafts: Map<string, string>
     return () => ro.disconnect();
   }, [pin, measure]);
 
+  // a search led to a message here. Not before the drawer it was found in has given the focus back
+  const { jump } = state;
+  useEffect(() => {
+    if (jump?.thread !== activeThread || !events.some((e) => e.id === jump.event)) return;
+    stickToBottom.current = false;
+    goToMessage(events, jump.event);
+    dispatch({ type: "landed" });
+  }, [jump, events, activeThread, dispatch]);
+
   const jumpToBottom = () => {
     const el = listRef.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
@@ -354,7 +363,7 @@ export function ChatScreen({ drafts, fileDrafts }: { drafts: Map<string, string>
       <div aria-hidden className="list-fade-top pointer-events-none absolute inset-x-0 top-0 z-[5] h-20" style={{ opacity: scrolledUp ? 1 : 0 }} />
 
       {/* Timeline */}
-      <div ref={listRef} onScroll={measure} className="relative flex-1 overflow-y-auto px-3 pb-3">
+      <div ref={listRef} onScroll={measure} style={{ scrollPaddingTop: headerHeight }} className="relative flex-1 overflow-y-auto px-3 pb-3">
         <div ref={contentRef} className="space-y-2.5">
           {/* the room the header takes; the first message starts under it, not behind it */}
           <div aria-hidden style={{ height: headerHeight }} />
@@ -516,7 +525,7 @@ function EventView({
   heading?: string;
   name: string;
   onDecide: (approved: boolean, reason?: string) => void | Promise<void>;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, title?: string) => void;
   onOpenBrowser: (id: string) => void;
   onOpenPage: () => void;
   files: readonly string[];

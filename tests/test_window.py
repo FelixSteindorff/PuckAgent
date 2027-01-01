@@ -67,7 +67,7 @@ async def test_between_two_moves_every_request_begins_with_the_one_before(
     agent.session_file = settings.data_dir / "sessions" / "w.json"
     memory.add("The parrot is called Kiwi")
     goals.create("Learn piano", steps=["Find a teacher"])
-    call = Calling("") if on_call else None
+    call = Calling() if on_call else None
     for i in range(turns):
         if i % 3 == 2:
             agent.load_session(agent.session_file)

@@ -13,10 +13,12 @@ a private network and how to point the runtimes at it.
 
 A relay address is a runtime setting. It is read from `[cloud].base_url` in `config.toml`, or
 from `NANOMUSE_CLOUD_BASE_URL` in the environment, so it can be set wherever a runtime can be
-configured: `nanomuse serve` on a computer, the Docker image, and the dsh bundle (the relay URL
-is the plugin's `config.baseURL`). A phone runs its own runtime inside the app and has no relay
-field in its settings, so a self hosted relay serves the computers and the web console first.
-Exposing the address on the phones is a separate change.
+configured: `nanomuse serve` on a computer and the Docker image. The iPhone and the Android app ask
+for the address before the sign-in. With `server/install.sh` the relay and the server are connected
+already, and you only need this page to put them on a private network.
+
+On the iPhone the address is your server's, entered under *Connect to your server*; away from home it
+needs the VPN on the phone too.
 
 ## 1. Start the relay on the private address
 

@@ -85,7 +85,7 @@ async def test_what_is_said_on_a_call_runs_on_it(
     monkeypatch.setattr(main.agent, "run", run)
 
     async def say(text: str) -> None:
-        svc.say_on_call(main, text, "en", Calling(""))
+        svc.say_on_call(main, text, "en", Calling())
         await main.worker
 
     await say("plain")
