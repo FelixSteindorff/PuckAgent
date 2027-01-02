@@ -4,6 +4,41 @@ All notable changes to Puck, then those of nanoMuse, which Puck is built on.
 
 **How we count.** A version is x.y.z: x for a rebuild, y for new functions, z for fixes only. Next to it runs a build number that goes up by one with every delivery and is never set back. It is the same on every device for the same state of the code; a device that is left out of a delivery skips the number. Test builds raise only the build. Puck starts at 1.1.0, build 18, because it was 1.0.12 before, like the nanoMuse it rests on; the builds up to 17 were the iPhone's.
 
+## [1.4.0] - 2027-01-02
+
+### Puck
+
+- When Puck needs a decision, it can offer two to five answers, and each is a button of its own under the question, in the web app and on the iPhone. A tap sends that answer as your message. You can still write or say anything else. The Android app shows the answers as a list in the question.
+- A question of Puck's is an ordinary message now and no longer runs out. It stays open until you answer or write something else, over days and a restart of the server, and goes away on all your devices at the same time. *Answer in the chat* under *Tasks* leads to the question, also when other messages came after it.
+- A question you answered while your server was set back to 1.3.0 is no longer open after the next update.
+- A chat has one open question at most. Work in the background that has a question of its own waits until the open one is settled.
+- A tap answers the question and allows nothing: sending, buying and deleting for good ask as before. What you allowed for the task holds on after your answer.
+- Your server's relay is 0.44. It tells your other devices which question is open, and can wake a closed iPhone for a question.
+- One place says what Puck may read and when: *What Puck uses* at the top of *Connections*, and *Settings → Sources* on the iPhone. For mail, calendars, contacts, messengers, the iPhone's photos, location, health, home, calendar and clipboard, and every connected service you choose *Automatically*, *Only on request* or *Off*, for a group or for one of them ([what each means](docs/app.md#what-puck-uses)). It is about reading: sending, buying and deleting ask as before.
+- Everything starts on *Automatically*, as it was, except private messages of a messenger: those are read only when you ask.
+- What you had set before holds on. A service on *Only when I ask for it in the chat* is on *Only on request*, and one that was switched off is *Off*. Where you had switched off the background review of mail or calendars, that source is now on *Only on request*; the page says so once, with the routines that rest because of it. Those switches are gone from the Feed's settings and from the forms.
+- If you never decided about the background review of a mailbox or calendar you connected, it is now looked at like everything else that is read automatically.
+- The Feed can use your mail, your calendars, your contacts and the open iPhone when it looks for new finds, at every level within the same limits as your other private sources. Each has its choice under *What Puck uses*.
+- A routine in the background no longer asks whether it may look at a source that is read automatically.
+- A routine that waits for a source Puck does not read automatically says that it rests, in the list of routines and when you ask for it in the chat.
+- Services set to *Only when I ask for it in the chat* in the app can be written to by a routine now: you are asked before each message anyway. A rule for one tool in `config.toml` stays as strict as it was.
+- A server that speaks for a messenger and for other things counts as two sources. For the messages to be one, the service marks the tools that read them ([what it has to offer](docs/messengers.md#what-the-service-offers)).
+- A private calendar no longer reaches the ideas and the Feed's context while it is not read automatically.
+- The Shortcuts app on the iPhone has the action *Tell Puck*. A shortcut or an automation can tell your server something in your words, without opening Puck and without a chat ([how it works](docs/app.md#the-iphone-tells-something)). It needs iOS 17.
+- A routine can wait for that: *When something happens → The iPhone tells something*. Without one, the *Mail and calendar watch* gets it with the mail and the events.
+- The iPhone can tell your server when it comes to a place, leaves it or has moved on, also while Puck is closed ([places](docs/app.md#places)). It begins with *Allow in the background* under *Settings → Sources* on the iPhone. iOS notices it with little battery, and no track is recorded in between.
+- You give a place its name where you are, under *Sources → Places* or in the chat on the iPhone: "remember this place as Gym". No map is needed. A routine can wait until the iPhone arrives there or leaves.
+- A change of place alone does not start the *Mail and calendar watch*. It goes along with the next mail, event or shortcut, or is looked at after twelve hours.
+- *Movement* is a new source: on foot, by bicycle, in a vehicle or standing still, together with a place or when you ask.
+- Puck can ask the iPhone also while it is closed there: for the location, how you move, health, calendar, reminders and the state of the iPhone. It does so with a silent message, which iOS does not always deliver; then Puck says that no answer came, and names the last place it knows with the time. Notifications from Puck have to be on there.
+- Your location goes sealed to your own server when Puck asks for it, also while the app is open. The relay can no longer read it.
+- Health can tell your server each night and each workout by itself, in a few numbers, with your resting heart rate and the steps of the day before ([sleep and workouts](docs/app.md#health)). It begins with *Allow in the background* under *Settings → Sources* on the iPhone. It starts nothing; a routine or the watch can use it, and Puck finds it when you ask, also while the iPhone is closed.
+- What the iPhone tells is sealed for your own server, so the relay cannot read it. Without a connection it waits on the iPhone for up to seven days.
+- *What Puck uses* says for how long your server keeps what the iPhone told (30 days at the start, from not at all to always) and deletes it. The data export has it too.
+- Taking back a change in a calendar account no longer overwrites what you or somebody else changed in the event since then. Puck leaves it alone and says what is different now. If the event was deleted meanwhile, taking back brings it back as it was before Puck's change.
+- Puck can take back its last change to one certain event, also when it changed others after it.
+- Update note: 1.3.0 can be put back. It then keeps to your choices as near as it can: a service on *Off* or *Only on request* is there only when you ask, mail, calendars and contacts that are not read automatically are switched off, and marked messenger tools are there only when you ask. Two things it cannot keep: the choices for the iPhone, and those for mailboxes and servers that stand only in `config.toml`. When you update again, your choices are as they were.
+
 ## [1.3.0] - 2027-01-01
 
 ### Puck
@@ -223,7 +258,7 @@ All notable changes to Puck, then those of nanoMuse, which Puck is built on.
 - Web app, in the desktop app's window: *Settings, Desktop app* lists the version and the system, and of switches and shortcuts only those the window has.
 - A connected tool or a whole tool server can be set to *Only when I ask for it in the chat* (`only_when_asked`). Routines, goals, reminders and the Feed cannot use it, and what a chat learned from it is not remembered, posted or passed on unless you agree. After an hour of silence your next message begins an ordinary part of the chat, and the model no longer has the earlier one ([configuration](docs/configuration.md#only-when-asked)). Relay 0.37 carries the mark to your other servers.
 - On a server newly set up with `server/install.sh`, commands and connector programs reach the internet but no device in the home network, not the server itself and nothing over IPv6. `commands_may_reach` under `[network]` in `config.toml` releases single addresses. An installation from before stays as it is and says in *Settings → Safety*, in the log and in `nanomuse doctor` how to turn it on (`guard_commands = true`).
-- A question as a notification says what it is about: in everyday words, such as “Puck wants to send a mail with the service Homelab”, instead of a technical line. A mail is named by recipients, copy, subject and attachments, also when it goes out through a connected service. The question in the app shows a mail with every word, before it was cut. When it was answered or has run out, its notification goes from the web app, the thin Linux app and the iPhone.
+- A question as a notification says what it is about: in everyday words, such as “Puck wants to send a mail with the service Office”, instead of a technical line. A mail is named by recipients, copy, subject and attachments, also when it goes out through a connected service. The question in the app shows a mail with every word, before it was cut. When it was answered or has run out, its notification goes from the web app, the thin Linux app and the iPhone.
 - Puck no longer asks for a name it knows. Names set in the settings or on another device end the first conversation's questions, and so do three replies about something else or a day.
 - Web and Linux: every post in the Feed has *Like*, as on the iPhone, and so have saved posts that are still in the Feed. A like set on one device shows on the others and can be taken back on any of them. After a post is deleted or removed from the saved ones, the focus goes to the next one.
 - In the Linux app *Let Puck notify this device* is the switch of the app itself, the same one as under *Settings…* in its menu. It used to try the push service of a browser, which a window does not have, and failed with advice about a phone. In a browser without a push service the message now fits the device.

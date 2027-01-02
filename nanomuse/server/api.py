@@ -112,6 +112,7 @@ from nanomuse.server.call_link import CallRefused, note_refusal
 from nanomuse.server.channels_api import install_channels
 from nanomuse.server.events import MAIN_THREAD
 from nanomuse.server.model_roles import build_router as build_model_router
+from nanomuse.server.questions import Answered
 from nanomuse.server.sent import SentConflict
 from nanomuse.server.service import MuseService, goal_to_dict
 from nanomuse.server.spaces import scan_spaces, valid_space_name
@@ -182,6 +183,8 @@ class SendBody(BaseModel):
     seconds: float = Field(0, ge=0, le=86_400)
     # what this answers: {"kind": "message" or "post", "id"} (nanomuse/replies.py)
     reply_to: dict[str, Any] | None = None
+    # a tapped answer: {"id" of the question, "n" of the answer from 0} (server/questions.py)
+    choice: dict[str, Any] | None = None
 
 
 class SpeakBody(BaseModel):
@@ -307,10 +310,21 @@ class PublicWatchAction(BaseModel):
     target: str = Field("", max_length=512)
 
 
+class SourceKeepBody(BaseModel):
+    days: int
+
+
+class SourceForgetBody(BaseModel):
+    id: str
+
+
+class SourceBody(BaseModel):
+    id: str = Field(min_length=1, max_length=120)  # of a source, or "group:" and a group's
+    reach: Literal["off", "on_request", "automatic", "group"]
+
+
 class ContextWatchBody(BaseModel):
     revision: str
-    mail: bool
-    calendar: bool
     resources: list[str] = Field(max_length=6)
     local_context: bool
 
@@ -518,7 +532,6 @@ class ConnectReviewChoice(BaseModel):
 
 
 class EmailBody(BaseModel):
-    review: ConnectReviewChoice | None = None
     enabled: bool | None = None
     address: str | None = None
     password: str | None = None
@@ -549,7 +562,6 @@ class BrowserBody(BaseModel):
 
 
 class CalendarFeedBody(BaseModel):
-    review: ConnectReviewChoice | None = None
     name: str = Field(min_length=1, max_length=40)
     url: str = Field(min_length=1, max_length=2000)
     # with these, ``url`` is a calendar account's server
@@ -977,8 +989,9 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
                     body.voice,
                     body.seconds,
                     body.reply_to,
+                    body.choice,
                 )
-            except SentConflict as exc:
+            except (SentConflict, Answered) as exc:
                 raise HTTPException(409, str(exc)) from exc
             except (ValueError, PermissionError) as exc:
                 raise HTTPException(400, str(exc)) from exc
@@ -999,7 +1012,10 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
                 voice=body.voice,
                 seconds=body.seconds,
                 reply_to=body.reply_to,
+                choice=body.choice,
             )
+        except Answered as exc:
+            raise HTTPException(409, str(exc)) from exc
         except (ValueError, PermissionError) as exc:
             raise HTTPException(400, str(exc)) from exc
         except CloudError as exc:
@@ -1718,6 +1734,39 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @app.get("/api/sources", dependencies=dep)
+    async def sources() -> dict[str, Any]:
+        """What Puck may read, and when."""
+        return conn.sources_view()
+
+    @app.put("/api/sources", dependencies=dep)
+    async def put_source(body: SourceBody) -> dict[str, Any]:
+        try:
+            return conn.set_source(body.id, body.reach)
+        except KeyError as exc:
+            raise HTTPException(404, "no such source") from exc
+
+    @app.post("/api/sources/seen", dependencies=dep)
+    async def sources_seen() -> dict[str, Any]:
+        return conn.sources_seen()
+
+    @app.put("/api/sources/keep", dependencies=dep)
+    async def sources_keep(body: SourceKeepBody) -> dict[str, Any]:
+        """For how many days what the iPhone told by itself stays: 0, 7, 30, 365, or -1."""
+        try:
+            svc.phone_inbox.set_keep(body.days)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return conn.sources_view()
+
+    @app.post("/api/sources/forget", dependencies=dep)
+    async def sources_forget(body: SourceForgetBody) -> dict[str, Any]:
+        try:
+            svc.phone_inbox.forget(body.id)
+        except KeyError as exc:
+            raise HTTPException(404, "no such source") from exc
+        return conn.sources_view()
+
     @app.post("/api/connections/search/test", dependencies=dep)
     async def test_search() -> dict[str, Any]:
         return await conn.test_search()
@@ -1730,7 +1779,6 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.put("/api/connections/email", dependencies=dep)
     async def put_email(body: EmailBody) -> dict[str, Any]:
-        check_connect_review(body.review)
         return conn.set_email(body.model_dump(exclude_none=True))
 
     @app.delete("/api/connections/email", dependencies=dep)
@@ -2252,7 +2300,6 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.post("/api/connections/calendar/feeds", dependencies=dep)
     async def add_calendar_feed(body: CalendarFeedBody) -> dict[str, Any]:
-        check_connect_review(body.review)
         try:
             return await conn.add_calendar_feed(body.model_dump())
         except ValueError as exc:

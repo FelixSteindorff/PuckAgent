@@ -21,6 +21,7 @@ const at = (ts: string | undefined): number => (ts ? new Date(ts).getTime() : Nu
 function waitingCard(e: TimelineEvent): HeadingKind | null {
   if (e.type === "approval" && e.status === "pending") return "approval";
   if (e.type === "question" && e.status === "pending") return "question";
+  if (e.type === "assistant" && e.ask?.open) return "question";
   if (e.type === "hold" && e.status === "on" && e.by === "agent") return "turn";
   if (e.type === "avatar" && (e.stage === "estimate" || e.stage === "choose")) return "look";
   if (e.type === "notice" && (e.level === "error" || e.code === "allowance")) return "error";

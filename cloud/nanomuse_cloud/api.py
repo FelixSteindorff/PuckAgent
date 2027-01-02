@@ -1194,6 +1194,11 @@ def create_app(
     async def push_wake(request: Request) -> dict:
         return await app.state.phone_push.wake(await _json(request))
 
+    @app.post("/v1/push/look")
+    async def push_look(request: Request) -> dict:
+        """0.44: the same without anything to see: the phone looks for a question of its server."""
+        return await app.state.phone_push.wake(await _json(request), look=True)
+
     @app.get("/v1/me/providers")
     async def me_providers(
         since_rev: int = 0,

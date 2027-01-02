@@ -36,7 +36,7 @@
   |---|---|
   | Browser | [demo.nanomuse.dev](https://demo.nanomuse.dev/): a nanoMuse on a simulated phone, after a sign-in; a demo, the apps below are the real thing |
   | Android 8.0+, arm64 | `nanoMuse-<version>-arm64.apk` |
-  | iPhone, iPad | [TestFlight](https://testflight.apple.com/join/ZHexbDqc): a beta; build <n>, delivered once Apple's beta review has passed |
+  | iPhone, iPad | TestFlight: a beta; build <n>, delivered once Apple's beta review has passed |
   | Windows 10+ | `nanoMuse-Desktop-<version>-win-x64.exe` (the desktop app, on DeepSeek Harness) |
   | macOS 12+ | `nanoMuse-Desktop-<version>-mac-arm64.dmg` / `-mac-x64.dmg` (or the `.zip`: unzip, drag to Applications) |
   | Linux | `nanoMuse-Desktop-<version>-linux-x64.deb` / `-linux-arm64.deb`, plus x64 `.AppImage` (needs FUSE; `--appimage-extract-and-run` without) / `.tar.gz` (unpack anywhere, run `./nanomuse-desktop`) |
@@ -77,7 +77,7 @@ Based on [OpenMinis](https://github.com/OpenMinis/OpenMinis) 1.13 (GPL-3.0), mod
   |---|---|
   | 浏览器 | [demo.nanomuse.dev](https://demo.nanomuse.dev/)：模拟手机里的一个 nanoMuse，登录后体验；这是演示，下面的应用才是正式版 |
   | Android 8.0+，arm64 | `nanoMuse-<version>-arm64.apk` |
-  | iPhone、iPad | [TestFlight](https://testflight.apple.com/join/ZHexbDqc)：测试版，公开链接等 Apple 审核；第 <n> 个构建，通过后即可安装 |
+  | iPhone、iPad | TestFlight：测试版，公开链接等 Apple 审核；第 <n> 个构建，通过后即可安装 |
   | Windows 10+ | `nanoMuse-Desktop-<version>-win-x64.exe`（桌面 App，基于 DeepSeek Harness） |
   | macOS 12+ | `nanoMuse-Desktop-<version>-mac-arm64.dmg` / `-mac-x64.dmg`（或 `.zip`：解压后拖进「应用程序」） |
   | Linux | `nanoMuse-Desktop-<version>-linux-x64.deb` / `-linux-arm64.deb`，x64 另有 `.AppImage`（需要 FUSE；没有就加 `--appimage-extract-and-run`）/ `.tar.gz`（解压到任意位置，运行 `./nanomuse-desktop`）|

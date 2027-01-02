@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { announce } from "../announce";
 import { chatTitle, useT } from "../i18n";
 import { useStore } from "../store";
+import type { TimelineEvent } from "../types";
 
 /** A line that drops and comes back within this time is not worth a word. */
 const DROP_MS = 2000;
@@ -51,7 +52,12 @@ export function LiveNews() {
       ...state.pendingApprovals.map((a) => ({ id: a.id, thread: a.thread, text: `${t("Approval needed")}: ${a.summary}` })),
       ...state.holds.filter((h) => h.by === "agent").map((h) => ({ id: h.id, thread: h.thread, text: h.reason ? t("Your turn: {reason}", { reason: h.reason }) : t("Your turn") })),
     ];
-    const questions = (opened ?? []).flatMap((e) => (e.type === "question" && e.status === "pending" ? [{ id: e.id, thread: e.thread, text: `${t("{name} asks", { name })}: ${e.text}` }] : []));
+    const asks = (e: TimelineEvent) => {
+      if (e.type !== "assistant" || !e.ask?.open) return [];
+      const answers = e.ask.options.length ? ` ${t("Answers to tap")}: ${e.ask.options.join(", ")}` : "";
+      return [{ id: e.id, thread: e.thread, text: `${t("{name} asks", { name })}: ${e.ask.text}${answers}` }];
+    };
+    const questions = (opened ?? []).flatMap((e) => (e.type === "question" && e.status === "pending" ? [{ id: e.id, thread: e.thread, text: `${t("{name} asks", { name })}: ${e.text}` }] : asks(e)));
     // a chat that has just been opened: its questions are read there, they are no news
     const fresh = seen.current === state.activeThread;
     if (opened) seen.current = state.activeThread;

@@ -101,7 +101,7 @@ final class NanoMuseServerChat {
 
     /// Written while an answer is under way: it goes to the server at once, which takes it into
     /// the running work (or as the answer to its question).
-    func interject(_ text: String, attachments: [InputAttachment], about: PuckReplyTo? = nil, in vm: AIChatViewModel) {
+    func interject(_ text: String, attachments: [InputAttachment], about: PuckReplyTo? = nil, choice: NanoMuseServerOutbox.Choice? = nil, in vm: AIChatViewModel) {
         guard let session = vm.sessionId else { return }
         let stopsBefore = stops(session)
         let line = ChatMessage(role: .user, content: text)
@@ -128,7 +128,7 @@ final class NanoMuseServerChat {
             guard vm.agentHistory.count > before, let id = vm.agentHistory[before...].last(where: { $0.role == .user })?.dbMessageId else { return }
             line.nmRow = id
             NanoMuseSync.shared.learnReply(about, of: id)
-            await enter(row: id, again: false, stops: stopsBefore)
+            await enter(row: id, again: false, stops: stopsBefore, choice: choice)
             NanoMuseSync.shared.messageWritten(session: session)
             guard outbox.message(id.lowercased()) != nil else { return } // stopped before it was ready
             // When the running turn ended meanwhile, this message gets one of its own.
@@ -138,6 +138,40 @@ final class NanoMuseServerChat {
 
     /// The chat is on the screen: a recording made in it finds it again.
     func opened(_ vm: AIChatViewModel) { register(vm) }
+
+    func open(in session: String) -> [AIChatViewModel] { chats.values.compactMap(\.vm).filter { $0.sessionId == session } }
+
+    /// An answer under a question was tapped. It goes out as the person's next message; what stands
+    /// in the message field stays there.
+    func tapped(_ question: PuckAsked, _ n: Int) {
+        guard let session = PuckQuestions.shared.open.first(where: { $0.value == question })?.key, let vm = chat(session),
+              question.options.indices.contains(n) else { return }
+        NanoMuseSync.shared.said(in: session)
+        if !vm.isProcessing { outbox.forget(session: session, failedOnly: true) }
+        interject(question.options[n], attachments: [], choice: .init(id: question.mid, n: n), in: vm)
+        // The button is gone, so VoiceOver goes on at the message it became.
+        PuckReaderView.goesToLatest(in: vm)
+    }
+
+    /// The question was settled before the tap got there: the answer is not in the chat then.
+    private func late(_ message: NanoMuseServerOutbox.Message) async {
+        outbox.remove(message.mid)
+        save()
+        for id in Set([message.mid, message.mid.uppercased()]) { await ChatStore.shared.deleteLocalMessage(messageId: id) }
+        for vm in open(in: message.session) {
+            vm.messages.removeAll { $0.nmRow?.lowercased() == message.mid }
+            vm.agentHistory.removeAll { $0.dbMessageId?.lowercased() == message.mid }
+        }
+        NanoMuseSync.shared.messageWritten(session: message.session)
+        let words = AppLocalized("This question is no longer open. Your answer was not sent.")
+        guard UIApplication.shared.applicationState == .active else { return }
+        MinisToast.show(words, duration: 3, systemImage: "exclamationmark.circle")
+        NanoMuseVoiceOver.say(words)
+    }
+
+    private func isLate(_ error: Error, _ message: NanoMuseServerOutbox.Message) -> Bool {
+        message.choice != nil && (error as? HubError)?.code == "answered"
+    }
 
     /// A recording becomes the person's message in its chat. When this returns it is stored with
     /// the chat, and the file it was recorded into is no longer needed.
@@ -427,6 +461,11 @@ final class NanoMuseServerChat {
                 }
             } catch {
                 if reply.stopped || Task.isCancelled { return .stopped }
+                if isLate(error, message) {
+                    reply.stop()
+                    await late(message)
+                    return .done
+                }
                 guard Self.passing(error) else {
                     fail(message, Self.describe(error), reply: reply)
                     await reply.store()
@@ -472,6 +511,8 @@ final class NanoMuseServerChat {
         if message.internet == true { args["via"] = "internet" }
         // Under a name of its own: an older server refuses it instead of running words without what they refer to.
         if let about = message.replyTo { args["reply_to"] = about.asked }
+        // An older server takes the words as they are.
+        if let choice = message.choice { args["choice"] = ["id": choice.id, "n": choice.n] as [String: Any] }
         // Leaving the app right after *Send* must not leave the message behind.
         let time = UIApplication.shared.beginBackgroundTask(withName: "puck-send")
         defer { UIApplication.shared.endBackgroundTask(time) }
@@ -521,6 +562,8 @@ final class NanoMuseServerChat {
             let spoken = message.files.first?.voice != nil, personal = outcome["stays_here"] as? Bool == true
             NanoMuseSync.shared.learnPictures(outcome["pictures"], of: answer)
             NanoMuseSync.shared.learnStoodIn(outcome["stood_in"], of: answer)
+            let asked = outcome["ask"] as? [String: Any]
+            NanoMuseSync.shared.learnQuestion(asked, of: answer, in: message.session, at: (asked?["at"] as? NSNumber)?.doubleValue ?? 0)
             if !answer.isEmpty, await ChatStore.shared.loadSingleMessage(id: answer) != nil {
                 // Two messages of one run have one answer, and the sync may have been faster.
                 reply.answered("", mid: answer)
@@ -611,6 +654,10 @@ final class NanoMuseServerChat {
                     stopped(mid)
                     continue
                 }
+                if isLate(error, message) {
+                    await late(message)
+                    continue
+                }
                 change(mid) {
                     $0.stage = .failed
                     $0.reason = Self.describe(error)
@@ -639,11 +686,12 @@ final class NanoMuseServerChat {
 
     /// A stored line of the person's becomes a message for the server, under its own id.
     /// `stops` is the count from when the person sent it: after a later stop it stays out.
-    private func enter(row id: String, again: Bool, stops before: Int, internet: Bool = false) async {
+    private func enter(row id: String, again: Bool, stops before: Int, internet: Bool = false, choice: NanoMuseServerOutbox.Choice? = nil) async {
         guard let row = await ChatStore.shared.loadSingleMessage(id: id), stops(row.sessionId) == before else { return }
         let voice = NanoMuseVoiceNote(row)
         let (words, paths) = NanoMuseUserRow.read(row.parts)
         guard !words.isEmpty || !paths.isEmpty else { return }
+        if !again { NanoMuseSync.shared.said(in: row.sessionId) }
         // Of a voice message the server gets the recording; the words are its own.
         let text = voice == nil ? words : ""
         let mid = row.id.lowercased()
@@ -659,12 +707,14 @@ final class NanoMuseServerChat {
         if let before = outbox.message(mid) {
             message.files = before.files
             message.server = before.server
+            message.choice = before.choice
         }
         let last = outbox.attempts[mid]
         message.attempt = (last ?? 0) + (again ? 1 : 0)
         // Asked before, here or before a new install: the server may know it.
         if message.server == nil, again || last != nil || Date().timeIntervalSince(row.createdAt) > 60 { message.server = server?.id }
         if internet { message.internet = true }
+        if let choice { message.choice = choice }
         outbox.put(message)
         save()
     }

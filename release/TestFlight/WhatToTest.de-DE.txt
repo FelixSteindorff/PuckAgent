@@ -1,12 +1,20 @@
-Version 1.3.0, Build 38. Neu gegenüber Build 37:
+Version 1.4.0, Build 40. Der Server sollte auch 1.4.0 haben. Neu in 1.4.0:
 
-- Der Link zu einem Dokument im Chat trägt jetzt den Titel des Dokuments statt des Dateinamens, sofern es einen Titel hat. Das gilt für neue Dokumente.
-- Im geöffneten Dokument heißt der Knopf oben für VoiceOver „Schließen“, und der Name des Dokuments ist eine Überschrift.
-- Puck antwortet möglichst direkt im Chat, auch mit Vergleichen, Plänen und Tabellen. Eine Datei macht es, wenn du sie willst oder behalten sollst.
-- Die Versionszeile in den Einstellungen stimmt auch bei einer Testversion und vergisst nach einem Update, was vorher galt.
+- Braucht Puck eine Entscheidung, stehen die Antworten als Knöpfe unter der Frage. Die Frage bleibt offen, bis du antwortest oder etwas anderes schreibst.
+- Unter Einstellungen, „Quellen“ legst du fest, was Puck lesen darf: „Automatisch“, „Nur auf Anfrage“ oder „Aus“.
+- Das iPhone kann Puck auch bei geschlossener App melden, wenn du an einem Ort ankommst oder weggehst, dazu jede Nacht und jedes Training. Kurzbefehle haben die Aktion „Puck Bescheid geben“.
+- Nimmt Puck eine Änderung im Kalender zurück, überschreibt es nicht mehr, was du seither selbst am Termin geändert hast.
 
 Bitte ausprobieren:
-- Bitte Puck um ein Dokument, zum Beispiel einen Packzettel als Datei. Trägt der Link im Chat einen verständlichen Titel?
-- Öffne das Dokument, lies darin und schließe es wieder. Liest VoiceOver „Schließen“ und den Namen als Überschrift?
-- Bitte Puck um einen Vergleich. Steht er direkt im Chat?
-- Geh in den Einstellungen zur Zeile „Version“ und tippe doppelt. VoiceOver soll sagen, welche Version veröffentlicht ist. Build 38 soll dort stehen.
+1. Geh in den Einstellungen zu „Quellen“ und geh die Seite mit VoiceOver durch. Ist klar, was zu welcher Gruppe gehört und was eingestellt ist?
+2. Öffne dort „Orte“. Tippe zu Hause auf „Ich bin jetzt hier: Zuhause“. Gib später an einem zweiten Ort diesem einen Namen.
+3. Tippe unter „Quellen“ beim Standort auf „Im Hintergrund erlauben“ und wähle bei iOS „Immer“. Fragt iOS nicht, öffne die iOS-Einstellungen und wähle dort unter „Standort“ „Immer“. Erlaube auch die Bewegung.
+4. Tippe bei Gesundheit auf „Im Hintergrund erlauben“ und schalte in der Abfrage von iOS die Werte ein, die Puck lesen darf.
+5. Die Mitteilungen von Puck müssen an sein. Geh zum Home-Bildschirm und sperre das iPhone. Frag Puck im Web oder am Computer, wo du bist.
+6. Bitte Puck: „Stell mir eine Frage mit drei Antworten zum Antippen.“ Tippe eine Antwort an. Erscheint sie als deine Nachricht?
+7. Nur mit einem Kalenderkonto: Lass Puck einen Testtermin verschieben, ändere ihn danach selbst im Kalender und bitte Puck, seine Änderung zurückzunehmen. Puck soll deine Änderung stehen lassen und sagen, was anders ist.
+
+Gut zu wissen:
+- Beende Puck nicht im App-Umschalter. Sonst kann iOS es im Hintergrund nicht mehr zuverlässig wecken. Hast du es beendet, öffne Puck einmal.
+- iOS meldet Ankommen und Weggehen manchmal erst nach einigen Minuten.
+- Gesundheit kann Puck nur lesen, wenn das iPhone entsperrt ist.

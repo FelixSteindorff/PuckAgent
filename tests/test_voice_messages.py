@@ -199,11 +199,13 @@ def test_a_question_is_answered_by_voice(server, speech: Service) -> None:
     llm.script.append(LLMResponse(tool_calls=[tc("ask_user", question="Welche Seite?")]))
     llm.script.append(LLMResponse(content="Gut."))
     client.post(f"/api/threads/{MAIN_THREAD}/send", json={"text": "Such etwas"}, headers=WEB)
-    wait_for(lambda: service.ui.has_pending_question(MAIN_THREAD))
-    say(client, upload(client, tone()))
-    wait_for(lambda: bubbles(service, kind="assistant"))
-    question = bubbles(service, kind="question")[0]
-    assert question["answer"] == speech.words
+    question = wait_for(lambda: service.questions.open(MAIN_THREAD))
+    speech.go.clear()
+    sent = say(client, upload(client, tone()))
+    assert question["ask"]["by"] == sent["id"]  # the buttons go before the words are there
+    speech.go.set()
+    wait_for(lambda: len(bubbles(service, kind="assistant")) == 2)
+    assert "“Welche Seite?” was open until now" in str(llm.calls[1]["messages"][-1].content)
     sentinel = service.app.sentinel
     assert sentinel._last_said[MAIN_THREAD] == speech.words
     assert speech.words not in sentinel._said[MAIN_THREAD]
@@ -535,32 +537,19 @@ def test_stop_ends_the_waiting_and_what_waits_behind(server, speech: Service) ->
     assert not service.threads[MAIN_THREAD].behind and not llm.calls
 
 
-def test_a_question_does_not_wait_for_a_recording(server, speech: Service) -> None:
+def test_what_is_typed_behind_a_recording_keeps_its_place(server, speech: Service) -> None:
     client, service, llm, _relay = server
     ask_user = ToolCall(function=Function(name="ask_user", arguments='{"question": "Wann?"}'))
     llm.script += [LLMResponse(tool_calls=[ask_user]), LLMResponse(content="Gut.")]
     client.post(f"/api/threads/{MAIN_THREAD}/send", json={"text": "Termin"}, headers=WEB)
-    wait_for(lambda: service.ui.has_pending_question(MAIN_THREAD))
+    wait_for(lambda: service.questions.open(MAIN_THREAD))
     speech.go.clear()
     say(client, upload(client, tone()))
     client.post(f"/api/threads/{MAIN_THREAD}/send", json={"text": "Um acht"}, headers=WEB)
-    wait_for(lambda: bubbles(service, kind="assistant"))
-    assert "Um acht" in str(llm.calls[1]["messages"][-1].content)
-
-
-def test_no_trace_of_a_spoken_answer_stays(server, speech: Service) -> None:
-    client, service, llm, _relay = server
-    sentinel = service.app.sentinel
-    llm.script.append(LLMResponse(content="Ja."))
-    say(client, upload(client, tone()))
-    wait_for(lambda: bubbles(service, kind="assistant"))
-    assert not sentinel._spoken_answers
-    # one that was given and never taken, because the run was stopped
-    sentinel.spoken_answer(MAIN_THREAD, "bank.example")
-    llm.script.append(LLMResponse(content="Ja."))
-    client.post(f"/api/threads/{MAIN_THREAD}/send", json={"text": "bank.example"}, headers=WEB)
-    wait_for(lambda: len(bubbles(service, kind="assistant")) == 2)
-    assert not sentinel._spoken_answers and "bank.example" in sentinel._said[MAIN_THREAD]
+    assert len(bubbles(service, kind="assistant")) == 1 and len(llm.calls) == 1
+    speech.go.set()
+    wait_for(lambda: len(bubbles(service, kind="assistant")) >= 2)
+    wait_for(lambda: "Um acht" in str(llm.calls[-1]["messages"]))
 
 
 # ------------------------------------------------------------------ a reply

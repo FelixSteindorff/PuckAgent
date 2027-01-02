@@ -250,14 +250,18 @@ written there runs in the same synced chat on the server, and the phone shows wh
   ended once more. The same `mid` with other words is a `conflict`. `via: "internet"` is the
   person's *Allow this time*: a model on the internet may answer this one message in place of the
   one at home ([models.md](models.md#from-home-to-the-internet)).
+- `chat.send` with `choice {id, n}` is a tapped answer to the
+  [question that is open](app.md#questions): `id` is the question's `mid`, `n` counts from 0, and
+  `text` is the answer's words. The error `answered` means that the question is not open any more;
+  the message is not in the chat then, and the phone takes its bubble away. A server before 1.4.0
+  does not know `choice` and runs the words as a message.
 - `chat.reply` is `chat.send` with `reply_to {kind: message | post, id}`: the message answers an
   earlier message of the chat (its `mid`) or an entry of the Feed (its `id`). The server looks up
   the words itself and tells the model what is answered; a post is material and allows nothing.
   A post may come with `whole: true`, `title` and `text` (8,000 characters), which count only when
   the server does not have it: the iPhone keeps some of its posts to itself.
-  While Puck waits for an answer to a question of its own, only a message without a reference, or
-  one that answers the question's card or the message right before it in the same run, is taken as
-  the answer. With a recording, the whole text of such a post stays in the server's list of
+  It closes a question of Puck's that is open. It counts as the answer only when it refers to that
+  question; otherwise the model is told of both. With a recording, the whole text of such a post stays in the server's list of
   recordings until the words are there or the recording is deleted; the chat and the relay keep
   280 characters. An older server answers
   `unknown_action`, so the words never run without what they refer to: the phone says so and keeps
@@ -266,11 +270,13 @@ written there runs in the same synced chat on the server, and the phone shows wh
   calls again while the state is `accepted`. A run itself has no time limit of the hub's. The
   `event` frames carry an `id`, so a repeated one changes a card and adds none. Stages: `status`,
   `tool`, `tool_result`, `text {text, growing, pictures?}` (the whole text so far; empty takes a draft
-  away; [`pictures`](cloud.md#pictures) comes with the finished text), `question {text, pending}`, `approval`, `approval_result`.
+  away; [`pictures`](cloud.md#pictures) comes with the finished text), `approval`, `approval_result`. A server before 1.4.0 also sends `question {text, pending}` and
+  waits for the answer within the run; since then a question ends the run as its answer.
 - `chat.status {mid}` answers `{state, attempt}`, where `state` is `unknown`, `accepted`,
   `completed` (with the answer's `mid`, `text`, `attachments` (each with the document's `title` where it has one) and `pictures`, and `stays_here: true` when it
   holds something very personal; `stood_in {model, instead}` when another model answered than the one
-  that was asked), `failed` (with `error` and the sentence `text`; where that has names in it also
+  that was asked, `ask {text, options, at}` when the answer is a question that is still open, with
+  `at` in seconds by the server's clock), `failed` (with `error` and the sentence `text`; where that has names in it also
   `say`, the sentence with `{name}` in their place, and `names`; `home_only` means that only a model on the
   internet could answer and it was not asked), `cancelled` or
   `interrupted` (the server restarted). A phone that lost the connection asks this first.
@@ -345,6 +351,26 @@ or `other`. A service with a
 key that could not be connected answers with `connect_<why>`: `unreachable`, `certificate`,
 `key`, `missing` (something else answers there, or access is switched off), `trouble` or `tools`.
 
+Five `source.` actions are for the page *Sources* ([what Puck uses](app.md#what-puck-uses)), since runtime 1.4.0:
+
+- `source.list {}` answers `{groups[{id, reach, sources[{id, name, reach, own, resting?, reads?, exceptions?, kept?}]}], taken[], keep?}`, as `GET /api/sources` does. `reach` is `off`, `on_request` or `automatic`. `name` is that of a connected service; the apps have words for the other ids (`mail`, `calendar`, `contacts`, `phone.<part>`).
+- `source.set {id, reach}` chooses for a source, or for a group with `group:<id>`; `reach: "group"` puts a source back to its group. It answers the new list, or `not_found`.
+- `source.seen {}` says that the person has read what an update took over (`taken`).
+- `source.keep {days}` and `source.forget {id}` are for what the iPhone told ([below](#events-of-the-iphone)): for how many days it stays, and deleting it. Both answer the new list.
+
+A phone that does not find `source.list` among the server's actions says that the server is too old. A phone without these actions needs nothing: the server holds to the choices before it asks the phone.
+
+#### Events of the iPhone
+
+What the iPhone tells by itself goes another way than the hub, because its app is closed then and holds no connection: as a change to `POST /v1/me/plan`, since runtime 1.4.0. The relay hands such a body to the runtime unread and keeps nothing of it.
+
+- `{op: "phone_key"}` answers `{key}`, the public key (P-256) this server has for this alone. It lies in `<data_dir>/phone.key`. The phone remembers it the first time. When the server has another one later, the phone sends nothing and asks the person.
+- `{op: "phone_sealed", key, nonce, data}` is a message sealed for that key as for the [password vault](../tresor/README.md), with the label `puck-phone-1`: a new key pair for each message, ECDH, HKDF-SHA256, AES-256-GCM. It answers `{sealed: {nonce, data}}`, which opens only for the phone that asked. 400 when it was sealed for another key or came before.
+
+Inside is `{call: "events", device, events[{id, source, at, text?, kind?, place?, lat?, lon?, motion?, ...}]}`, at most 50. `source` is `phone.shortcuts` with a `text` of at most 6000 characters, or `phone.location` with a `kind`: `arrive` and `leave` with the name of the `place`, `move` with `lat` and `lon`. Or `phone.health`: `night` and `workout` with `start`, `end` (seconds) and `minutes`, a night also with `resting` and `steps`, a workout with `name` and `km`, all but the first three optional; a later `night` within twelve hours takes the place of the first. `motion` is `walking`, `running`, `cycling`, `driving` or `still`; the server drops it unless `phone.movement` is on `automatic`. `at` is the time it happened in seconds. The answer is `{taken[], refused {id: why}, reach {source: level}}`. The phone deletes both from what waits; `refused` says `off` (the source is off), `on_request` (a place, a night or a workout, which only comes by itself on `automatic`) or `unknown` (older than eight days, or nothing this server knows). An `id` counts once, so an answer that got lost does no harm.
+
+The relay sees that the phone sent something, when, and how long it is. It cannot read it. It could make up an event, as it could make up any change to the plan, which is one more reason why an event is a hint and never a yes. What Puck then writes into a chat or the Feed is synced like every other message, and the relay can read that ([what it keeps](cloud.md)).
+
 `confirm.status {}` and `confirm.person {key, nonce, data}` belong to the [confirmation for buying and deleting for good](sentinel.md#by-hand): what is set up on this server, and a message sealed for it, answered sealed. The relay can read neither. A card that takes it carries `by_hand: true`, with `kind` and `amount` where known. An `approve` with `allow: true` for such a card answers `{ok: false, error: "confirm_needed", message}` and the card goes on waiting; `message` is a sentence an older app can show.
 
 With a password vault beside it (`tresor/README.md`) the server also takes:
@@ -353,12 +379,24 @@ With a password vault beside it (`tresor/README.md`) the server also takes:
 - `tresor.person {key, nonce, data, pair?}` passes a message on that the device sealed for the guard and answers with `{nonce, data}`, sealed too. Neither the relay nor the server can read or make one. An error is the guard's own code, such as `wrong_code`, `no_code` or `unreachable`. The iPhone app approves this way ([tresor/IPHONE.md](../tresor/IPHONE.md)); that a request is open it learns from `vault_waits` in the rooms ([cloud.md](cloud.md)).
 
 `phone.tool {area, args[], file? {name, data}}` is the other direction: the server asks the
-iPhone for one thing of its own. The areas are `photos`, `location`, `health`, `homekit`,
+iPhone for one thing of its own. The areas are `photos`, `location`, `movement`, `health`, `homekit`,
 `calendar`, `reminders`, `weather`, `maps`, `clipboard`, `alarm`, `notification` and `device`.
 The app runs that one command without its Linux system, behind the permissions given on the
 phone, and answers `{ok, output, error?, files[{name, mime, data}]}` with the files in base64.
 The agent's tool for it is `phone_data`; what is deleted there or operates the home asks first.
-With Puck closed on the phone the tool says so instead of waiting.
+With Puck closed on the phone the tool says so instead of waiting, unless it can ask as below.
+
+#### Questions to the iPhone
+
+Where the person is (`location`, `movement`) never goes open past the relay, and neither does anything a closed phone is asked. The server cannot seal a question first, because it has no key of the phone. So the phone fetches it, since runtime and relay (0.44) of 1.4.0:
+
+1. The server keeps the question and tells the phone to have a look: with `phone.look {}` over the hub while Puck is open there, else with a [silent push](cloud.md#silent-push) that says nothing but `look`.
+2. The phone sends `{call: "questions", device_id}` sealed [as above](#events-of-the-iphone) and gets `{questions[{id, area, args}]}`, sealed for it alone.
+3. It carries out each as `phone.tool` does and sends `{call: "answers", answers[{id, device, ok, output, error?}]}`, sealed, without files and with at most 20,000 bytes of output each. The answer `{taken}` says how many somebody still waited for.
+
+A closed phone can be asked for `location` and `movement`, and for a look at `health`, `calendar`, `reminders` and `device`. The server waits 30 seconds. An iPhone that was just locked still counts as connected on the relay for more than a minute. So before such a look the server sends `phone.look` over the hub too, and when nobody says within six seconds that it was heard, it wakes the phone. iOS decides whether it delivers a silent push: not when the person closed Puck in the app switcher, when *Background App Refresh* (also in Low Power Mode) or Puck's notifications are off, or when there were too many. Without an answer the tool says so and names the last place the phone told of, with its time. Runs nobody asked for (routines, the Feed, goals) wake the phone at most twice an hour together; a question of the person's in the chat or on a call is always tried.
+
+The relay sees that a question was fetched and answered, when, and how long both are. A relay changed for that could fetch the question in the phone's place and make up an answer, because the server cannot tell who sealed a message for it. It cannot read the phone's answer. An app or a server from before this asks for the location over the hub as before, where the relay can read it. So can it with the other areas while Puck is open: photos, health, HomeKit, calendar and reminders, clipboard and device then pass it unsealed.
 
 ### A computer's own cards on the phone
 

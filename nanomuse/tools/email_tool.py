@@ -119,6 +119,7 @@ def _body_of(msg: email.message.Message) -> str:
 
 
 class _EmailBase(BaseTool):
+    source: str = "mail"
     settings: EmailSettings
     vault: CredentialVault | None = None
 
@@ -262,6 +263,9 @@ def _addresses(field: Any) -> list[str]:
 
 
 class SendEmail(_EmailBase):
+    def delivering(self, args: dict[str, Any]) -> bool:
+        return True
+
     name: str = "send_email"
     description: str = (
         "Send an email from the user's account over SMTP. Always show the user the draft (to, subject, "

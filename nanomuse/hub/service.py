@@ -36,6 +36,7 @@ from nanomuse.hub import (
     chat_turns,
     confirm_calls,
     connector_calls,
+    source_calls,
     tresor_calls,
     voice_calls,
 )
@@ -95,6 +96,7 @@ class HubService:
         self.chats = chat_turns.ChatEndpoint(self)
         self.voice_calls = voice_calls.VoiceCallEndpoint(self)
         self.services = connector_calls.ConnectorEndpoint(self)
+        self.sources = source_calls.SourceEndpoint(self)
         self.client: HubClient | None = None
         self.cloud = CloudClient(self.settings.cloud.base_url, self._key())
         # the relay's last /v1/me (models with prices, usage)
@@ -182,7 +184,12 @@ class HubService:
         from nanomuse.coding.service import ACTIONS as CODING_ACTIONS
 
         chats: tuple[str, ...] = (
-            (*chat_turns.ACTIONS, *connector_calls.ACTIONS, *confirm_calls.ACTIONS)
+            (
+                *chat_turns.ACTIONS,
+                *connector_calls.ACTIONS,
+                *source_calls.ACTIONS,
+                *confirm_calls.ACTIONS,
+            )
             if self.chats.offered
             else ()
         )
@@ -368,7 +375,16 @@ class HubService:
         if present and "devices" not in tools:
             weather = tools.get("weather")
             note = weather.last.note if isinstance(weather, WeatherTool) else None
-            tools.add(*device_tools(self, self.svc.ui, self.svc.workspace(), note))
+            tools.add(
+                *device_tools(
+                    self,
+                    self.svc.ui,
+                    self.svc.workspace(),
+                    note,
+                    self.svc.app.phone_events,
+                    self.svc.app.phone_questions,
+                )
+            )
         elif not present and "devices" in tools:
             for name in DEVICE_TOOL_NAMES:
                 tools.remove(name)
@@ -878,6 +894,9 @@ class HubService:
             return
         if call.action in connector_calls.ACTIONS:
             await self.services.handle(call)
+            return
+        if call.action in source_calls.ACTIONS:
+            await self.sources.handle(call)
             return
         if call.action in confirm_calls.ACTIONS:
             await confirm_calls.handle(self, call)

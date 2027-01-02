@@ -41,6 +41,7 @@ from nanomuse.computer.link import ComputerLink
 from nanomuse.computer.mac_window import normalise_key
 from nanomuse.config import Settings
 from nanomuse.schema import STEP_KEY, RiskLevel, ToolResult
+from nanomuse.sources import CALENDAR, CONTACTS, MAIL, Sources
 from nanomuse.tools.base import BaseTool, with_step
 from nanomuse.tools.computer import ComputerAct, ComputerScreen
 from nanomuse.workspace import open_checked
@@ -73,20 +74,27 @@ def connector_tools(settings: Settings) -> list[BaseTool]:
     from nanomuse.vault.vault import CredentialVault
 
     c = settings.connectors
-    if not (c.email.enabled or c.calendar.enabled or c.contacts.enabled):
+    # another program asks here, and not the person in a chat of Puck's
+    by_itself = Sources(settings).automatic
+    mail, calendar, contacts = (
+        c.email.enabled and by_itself(MAIL),
+        c.calendar.enabled and by_itself(CALENDAR),
+        c.contacts.enabled and by_itself(CONTACTS),
+    )
+    if not (mail or calendar or contacts):
         return []
     vault = CredentialVault(settings.vault_file, settings.vault_key_file)
     book = ContactBook(
         c.contacts, vault=vault, own_file=settings.contacts_file, cache_file=settings.contacts_cache
     )
     tools: list[BaseTool] = []
-    if c.email.enabled:
+    if mail:
         tools.append(ReadEmails(settings=c.email, vault=vault))
         tools.append(SendEmail(settings=c.email, vault=vault, book=book))
-    if c.calendar.enabled:
+    if calendar:
         feeds = CalendarFeeds(c.calendar, vault=vault, cache_file=settings.calendar_cache)
         tools.append(Calendar(feeds=feeds, workspace=settings.agent.workspace))
-    if c.contacts.enabled:
+    if contacts:
         tools.append(Contacts(book=book))
     return tools
 

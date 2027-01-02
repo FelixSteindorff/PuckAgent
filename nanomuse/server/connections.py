@@ -56,6 +56,16 @@ from nanomuse.server.failures import describe_failure
 from nanomuse.server.handover import Handovers, NoMatch
 from nanomuse.server.watch_discovery import WatchCandidate
 from nanomuse.social.atproto import Refused
+from nanomuse.sources import (
+    AS_GROUP,
+    CALENDAR,
+    CONTACTS,
+    GROUPS,
+    MAIL,
+    Reach,
+    Source,
+    server_source,
+)
 from nanomuse.tools import (
     Calendar,
     Contacts,
@@ -1253,14 +1263,11 @@ class Connections:
         self.data["email"] = email
         self._save()
         apply_app_settings(self.settings, {"email": email})
-        if body.get("review") is not None:
-            self.svc.context_watch.connection_saved("mail", body["review"]["enabled"])
         self._sync_email_tools()
         self._publish()
         return self.view()["email"]
 
     def disconnect_email(self) -> dict[str, Any]:
-        self.svc.context_watch.disconnect_mail()
         self.vault.delete(EMAIL_PASSWORD)
         self.vault.delete(EMAIL_ADDRESS)
         self.data["email"] = {**(self.data.get("email") or {}), "enabled": False}
@@ -1450,8 +1457,6 @@ class Connections:
         calendar["feeds"] = feeds
         calendar["enabled"] = True
         self._apply_calendar(calendar)
-        if body.get("review") is not None:
-            self.svc.context_watch.connection_saved("calendar", body["review"]["enabled"])
         status = await self.svc.app.calendar.refresh(force=True)
         state = next((f for f in status["feeds"] if f["name"] == name), None)
         if state and state.get("error"):
@@ -1947,11 +1952,139 @@ class Connections:
         self._publish()
         return self.view()["browser"]
 
+    # ------------------------------------------------------------------ what Puck may read
+    def sources_view(self) -> dict[str, Any]:
+        """Every source and what was chosen for it, in groups, for the page that shows them."""
+        sources = self.svc.app.sources
+        found = sources.all()
+        resting: dict[str, list[str]] = {}
+        for trigger in self.svc.app.triggers.standing():
+            # "": a watch nobody named, which each client calls by its own word
+            title = trigger.title or ("" if trigger.kind == "watch" else trigger.text[:80])
+            for source in self.svc.rests(trigger.kind):
+                resting.setdefault(source, []).append(title)
+
+        kept = self.svc.app.phone_events.counts()
+
+        def one(source: Source) -> dict[str, Any]:
+            own = sources.own(source.id)
+            row: dict[str, Any] = {
+                "id": source.id,
+                "name": source.name,
+                "reach": sources.reach(source.id).value,
+                "own": own.value if own else AS_GROUP,
+            }
+            if source.id in resting:
+                row["resting"] = resting[source.id]
+            if source.id in kept:
+                row["kept"] = kept[source.id]
+            if source.group == "messages":
+                # without a mark on them, those that read are with the rest of the server
+                row["reads"] = bool(sources.messengers().get(source.server))
+            elif source.server and (own_rules := sources.exceptions(source.server)):
+                row["exceptions"] = own_rules
+            return row
+
+        return {
+            "groups": [
+                {
+                    "id": group,
+                    "reach": sources.group(group).value,
+                    "sources": rows,
+                }
+                for group in GROUPS
+                if (rows := [one(s) for s in found if s.group == group])
+            ],
+            "taken": [s.id for s in found if s.id in self.settings.sources.taken],
+            # for how long what the iPhone told by itself stays
+            **({"keep": self.svc.phone_inbox.view()} if sources.phone() or kept else {}),
+        }
+
+    def set_source(self, source: str, reach: str) -> dict[str, Any]:
+        """``source`` is the id of a source, or ``group:`` and the id of a group."""
+        chosen = self.settings.sources
+        if group := source.removeprefix("group:") if source.startswith("group:") else "":
+            if group not in GROUPS:
+                raise KeyError(group)
+            chosen.groups[group] = Reach(reach).value
+        else:
+            if source not in {s.id for s in self.svc.app.sources.all()}:
+                raise KeyError(source)
+            chosen.own[source] = AS_GROUP if reach == AS_GROUP else Reach(reach).value
+            chosen.taken = [s for s in chosen.taken if s != source]
+            self._switch_on(source)
+        self._keep_sources()
+        self.svc.context_watch.start()  # lets go of what it has seen of one that is closed now
+        return self.sources_view()
+
+    def _switch_on(self, source: str) -> None:
+        """One that was off by its older switch: from now on only the choice here counts."""
+        email, calendar, contacts = (
+            self.settings.connectors.email,
+            self.settings.connectors.calendar,
+            self.settings.connectors.contacts,
+        )
+        for raw in (self.data.get("mcp") or {}).get("servers") or []:
+            parts = server_source(raw["name"]), server_source(raw["name"], True)
+            if source in parts and raw.get("only_when_asked"):
+                # said for both parts of a server at once
+                raw["only_when_asked"] = False
+                cfg = next(m for m in self.settings.mcp.servers if m.name == raw["name"])
+                cfg.only_when_asked = False
+                for part in parts:
+                    self.settings.sources.own.setdefault(part, Reach.ASKED.value)
+        if source == MAIL and not email.mailboxes():
+            self.data["email"] = {**(self.data.get("email") or {}), "enabled": True}
+            email.enabled = True
+            self._sync_email_tools()
+        elif source == CALENDAR and not calendar.enabled:
+            self.data["calendar"] = {**self._calendar_data(), "enabled": True}
+            calendar.enabled = True
+            self._sync_calendar_tool()
+        elif source == CONTACTS and not contacts.enabled:
+            self.data["contacts"] = {**self._contacts_data(), "enabled": True}
+            contacts.enabled = True
+            self._sync_contacts_tool()
+
+    def sources_seen(self) -> dict[str, Any]:
+        """The person read what was taken over."""
+        self.settings.sources.taken = []
+        self._keep_sources()
+        return self.sources_view()
+
+    def take_over_sources(self, sources: list[str]) -> None:
+        """The background did not look at these; that is now said for the source itself."""
+        chosen = self.settings.sources
+        for source in sources:
+            if self.svc.app.sources.automatic(source):
+                chosen.own[source] = Reach.ASKED.value
+                chosen.taken = sorted({*chosen.taken, source})
+        self._keep_sources()
+
+    def _keep_sources(self) -> None:
+        self.data["sources"] = self.settings.sources.model_dump(mode="json")
+        self._save()
+        self.svc.context_watch.next_poll = 0.0
+        self.svc.bus.publish({"kind": "sources"})
+        self.svc.bus.publish({"kind": "triggers"})
+        self.svc.wake()
+
+    def _learn_messengers(self) -> None:
+        """Kept, so that the choice is shown and held while a server cannot be reached."""
+        found = self.svc.app.sources.messengers()
+        known = {m.name for m in self.settings.mcp.servers}
+        found = {name: tools for name, tools in found.items() if name in known}
+        if found != self.settings.sources.messengers:
+            self.settings.sources.messengers = found
+            self._keep_sources()
+
     # ------------------------------------------------------------------ mcp
     def _context_readers(self) -> dict[str, MCPResourceReader]:
         readers: dict[str, MCPResourceReader] = {}
         base = self.svc.app.mcp
         for cfg in self.settings.mcp.servers:
+            if not self.svc.app.sources.automatic(server_source(cfg.name)):
+                continue  # these are read with nobody asking
             manager = self._mcp.get(cfg.name, base)
             if manager is not None and (reader := manager.resource_readers.get(cfg.name)):
                 readers[cfg.name] = reader
@@ -2035,6 +2168,13 @@ class Connections:
         )
         return [row for group in groups for row in group]
 
+    def _said_with_server(self, cfg: MCPServerSettings) -> None:
+        """A client of before says it with the server."""
+        own = self.settings.sources.own
+        if cfg.only_when_asked and own.get(server_source(cfg.name)) != Reach.OFF.value:
+            own[server_source(cfg.name)] = Reach.ASKED.value
+            self.data["sources"] = self.settings.sources.model_dump(mode="json")
+
     async def add_mcp(self, body: dict[str, Any]) -> dict[str, Any]:
         """Connect a server and keep it. The values of its ``env`` and ``headers`` go
         into the vault (``MCP_<SERVER>_<KEY>``, headers under
@@ -2090,6 +2230,8 @@ class Connections:
             managed = self._store_mcp_secrets(cfg, self._managed_mcp_secrets(previous))
             servers.append({**cfg.model_dump(mode="json"), "managed_secrets": sorted(managed)})
             self.data["mcp"] = {"servers": servers}
+            if "only_when_asked" in body:
+                self._said_with_server(cfg)
             self._save()
             apply_app_settings(self.settings, {"mcp": {"servers": [cfg.model_dump(mode="json")]}})
             manager = MCPManager(
@@ -2113,6 +2255,7 @@ class Connections:
             # finish before returning its view, without publishing the old connection.
             async with self._mcp_lock:
                 return self.view()
+        self._learn_messengers()
         if not tools and cfg.name not in manager.resource_readers:
             del self._mcp[cfg.name]
             await manager.close()

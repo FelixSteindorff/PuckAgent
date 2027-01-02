@@ -32,6 +32,8 @@ class Delivery:
     created_at: str = ""
     #: no model answered: ``waits`` for one, or ``begun`` when the run had done something by then
     held: str = ""
+    #: it waits with a question of its own, behind one that is open
+    asks: bool = False
 
 
 class DeliveryOutbox:
@@ -59,11 +61,16 @@ class DeliveryOutbox:
                 finalized INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 completed_at TEXT NOT NULL DEFAULT '',
-                held TEXT NOT NULL DEFAULT ''
+                held TEXT NOT NULL DEFAULT '',
+                asks INTEGER NOT NULL DEFAULT 0
             )
             """
         )
         columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(scheduled_deliveries)")}
+        if "asks" not in columns:
+            self._conn.execute(
+                "ALTER TABLE scheduled_deliveries ADD COLUMN asks INTEGER NOT NULL DEFAULT 0"
+            )
         if "held" not in columns:
             self._conn.execute(
                 "ALTER TABLE scheduled_deliveries ADD COLUMN held TEXT NOT NULL DEFAULT ''"
@@ -150,12 +157,12 @@ class DeliveryOutbox:
     def waits(self, delivery_id: str) -> bool:
         return any(d.id == delivery_id for d in self.pending())
 
-    def hold(self, delivery_id: str, begun: bool) -> None:
-        """Its run found no model that answers. What was begun stays begun."""
+    def hold(self, delivery_id: str, begun: bool, asks: bool = False) -> None:
+        """Its run found no model that answers, or may not ask yet. What was begun stays begun."""
         self._conn.execute(
             "UPDATE scheduled_deliveries SET held=CASE WHEN held='begun' OR ? THEN 'begun' "
-            "ELSE 'waits' END WHERE id=?",
-            (begun, delivery_id),
+            "ELSE 'waits' END, asks=? WHERE id=?",
+            (begun, asks, delivery_id),
         )
         self._conn.commit()
 
@@ -275,6 +282,7 @@ class DeliveryOutbox:
             label=row["label"],
             created_at=row["created_at"],
             held=row["held"],
+            asks=bool(row["asks"]),
         )
 
 

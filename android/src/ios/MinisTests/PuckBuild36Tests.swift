@@ -70,8 +70,8 @@ final class PuckBuild36Tests: XCTestCase {
             XCTAssertEqual(Set(texts.keys.filter { $0.hasSuffix("UsageDescription") }), keys, language)
         }
         for (key, value) in info where keys.contains(key) { XCTAssertFalse("\(value)".contains("session history"), key) }
-        // The location is asked for while Puck is in use, never in the background.
-        XCTAssertFalse(keys.contains { $0.hasPrefix("NSLocationAlways") })
+        // Places come by the events of iOS (PuckPlaces); Puck never follows the iPhone.
+        XCTAssertFalse(keys.contains("NSLocationAlwaysUsageDescription"))
         XCTAssertFalse(try XCTUnwrap(info["UIBackgroundModes"] as? [String]).contains("location"))
     }
 

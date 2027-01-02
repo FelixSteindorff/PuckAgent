@@ -46,7 +46,7 @@ from nanomuse.llm.factory import llm_ready
 from nanomuse.llm.usage_log import tokens as reported
 from nanomuse.logger import logger
 from nanomuse.page_date import published_in
-from nanomuse.permissions import MODES, Level
+from nanomuse.permissions import MODES, Kind, Level
 from nanomuse.private import keep_private
 from nanomuse.schema import MAIN_THREAD, Message, RiskLevel, ToolResult, new_id, now_iso
 from nanomuse.sentinel import Sentinel
@@ -362,12 +362,11 @@ class Discovery:
         svc = self.svc
         now = datetime.now().astimezone()
         scope, epoch = svc._chat_followup_scope(), svc.hub.account_epoch
+        svc.context_watch.start()  # what an earlier version kept from the background stays so
         followed = self._followed(now)
         connects = self.connects()
         sources = self._sources()
-        personal = sorted(
-            {t.server for t in sources if isinstance(t, MCPTool) and feed_privacy.is_private(t)}
-        )
+        personal = sorted({feed_privacy.place(t) for t in sources if feed_privacy.is_private(t)})
         turn = int(state.get("turn") or 0)
         lead = _lead(turn, sources, bool(followed), connects)
         topics, looked = self._topics(state, now)
@@ -389,7 +388,8 @@ class Discovery:
             or told != self._material(state, now, topics, followed, lead, False)
         )
         way = feed_privacy.OneWay(connects)
-        named = {n.casefold(): s for s in personal for n in (s, feed_privacy.source_name(s))}
+        called = {s: feed_privacy.source_name(s, svc._german()) for s in personal}
+        named = {n.casefold(): s for s in personal for n in (s, called[s])}
         heard: set[str] = set()  # the private sources that have answered
         guard = self._sentinel()
         conversation = new_id("discovery")
@@ -414,7 +414,7 @@ class Discovery:
                 if inside not in heard:
                     return "Not posted. `source` has to be one you have asked in this round."
                 follow_up = False  # a development needs another page, and there is none here
-                host = feed_privacy.source_name(inside)
+                host = called[inside]
             else:
                 if canonical(source) not in read:
                     return "Not posted. `source` has to be a page you have read in this round."
@@ -517,6 +517,8 @@ class Discovery:
                         )
                     elif await way.refuses(tool):  # a private source came before it in this step
                         result = ToolResult.fail(feed_privacy.CLOSED)
+                    elif not _only_reads(tool, call.arguments):
+                        result = ToolResult.fail(feed_privacy.ONLY_READS)
                     elif tool.name == "web_fetch" and not guard.links.knows(
                         conversation, str(call.arguments.get("url") or "")
                     ):
@@ -532,8 +534,7 @@ class Discovery:
                             guard.links.freeze(conversation)
                         result = await guard.guard(call, tool)
                         if result.ok and feed_privacy.is_private(tool):
-                            assert isinstance(tool, MCPTool)
-                            heard.add(tool.server)
+                            heard.add(feed_privacy.place(tool))
                         if tool is not post_tool:
                             asked += 1
                             answered += result.ok
@@ -559,16 +560,18 @@ class Discovery:
         so that no standing permission, no address and no taint of a chat reaches the round."""
         svc = self.svc
         settings = svc.settings.sentinel
-        return Sentinel(
+        guard = Sentinel(
             settings,
             audit=svc.app.audit,
             ui=HeadlessUI(approve=False),
             vault=svc.app.vault,
         )
+        guard.sources = svc.app.sources
+        return guard
 
     def _sources(self) -> list[BaseTool]:
-        """The web, and what the connected servers offer for reading."""
-        return feed_privacy.offered(list(self.svc.app.tools))
+        """The web, and what the person's sources offer for reading."""
+        return feed_privacy.offered(list(self.svc.app.tools), self.svc.app.sources)
 
     def _withheld(self, connects: bool) -> set[str]:
         """Interests that may come from a private post alone: a round is not told of them,
@@ -730,7 +733,7 @@ def _lead(turn: int, sources: list[BaseTool], followed: bool, connects: bool) ->
     is closed after it."""
     tools = [t for t in sources if isinstance(t, MCPTool)]
     public = [t for t in tools if not feed_privacy.is_private(t)]
-    private = sorted(t.name for t in tools if feed_privacy.is_private(t)) if connects else []
+    private = sorted(t.name for t in sources if feed_privacy.is_private(t)) if connects else []
     first = ["followed_sources"] if followed else []
     names = sorted({t.name if connects else t.server for t in public})
     leads = [*first, *names, "web_search"]
@@ -776,6 +779,16 @@ def _too_old(published: date | None, due: str, lasting: bool, today: date) -> st
             "from and call feed_post again with lasting=true. Otherwise leave it out."
         )
     return ""
+
+
+def _only_reads(tool: BaseTool, args: dict[str, Any]) -> bool:
+    """Puck's own tools change things as well, by another word in the same call."""
+    if isinstance(tool, MCPTool) or not feed_privacy.place(tool):
+        return True
+    try:
+        return tool.assess(args).step() == Kind.READ
+    except Exception:  # noqa: BLE001 - arguments the tool cannot read
+        return False
 
 
 def _host(url: str) -> str:

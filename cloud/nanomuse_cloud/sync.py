@@ -60,6 +60,11 @@ of anybody else's rows.
 
 A message of the person's may say `reply_to` (0.42): which message or Feed entry it answers, with
 the beginning of its text as it was then, so that a device without the original can show it.
+
+A reply may say `ask` (0.44): it is a question, with the answers a person can tap. Taken from the
+account's own runtime alone, like `pictures`. A chat has one open question at most, so a later
+message of the person's or a later question takes `ask` off the earlier ones. The message keeps its
+`seq`: a device that has it already sees the later message itself.
 """
 
 from __future__ import annotations
@@ -205,6 +210,19 @@ def clean_reply(value: object) -> str:
     return json.dumps(out, ensure_ascii=False)
 
 
+def clean_ask(value: object) -> str:
+    """The question without its list, and up to five short answers (0.44), as JSON; "" for
+    anything else. Nothing is cut: an answer has to mean here what it means to the runtime."""
+    if not isinstance(value, dict):
+        return ""
+    text, options = value.get("text"), value.get("options")
+    if not isinstance(text, str) or not text.strip() or cut_text(text)[1] or not isinstance(options, list):
+        return ""
+    if len(options) > 5 or not all(isinstance(o, str) and o.strip() and len(o) <= 120 for o in options):
+        return ""
+    return json.dumps({"text": text, "options": options}, ensure_ascii=False)
+
+
 def _ts(value: object, default: int, ceiling: int | None = None) -> int:
     """A Unix time in seconds from what a device sent: milliseconds are divided down, anything
     unreadable, non-positive or more than a week past `ceiling` (the relay's clock; `default`
@@ -255,6 +273,7 @@ def _message_row(r: sqlite3.Row, names: dict[str, str]) -> dict:
         **({"stays_here": True} if r["stays_here"] else {}),
         **_pictures(r),
         **({"reply_to": json.loads(r["reply_to"])} if r["reply_to"] else {}),
+        **({"ask": json.loads(r["ask"])} if r["ask"] else {}),
     }
 
 
@@ -619,7 +638,7 @@ class SyncStore:
         """`POST /v1/sync/changes`. Idempotent: a known mid is left alone unless the new one
         is a tombstone; a known cid takes the newer title / updated_at / deleted. Returns
         the new cursor, how many changes took a seq, and what was refused and why. `pictures`
-        counts only from the account's `server`, which checks every address itself."""
+        counts only from the account's `server`, which checks every address itself, and so does `ask`."""
         if not isinstance(conversations, list) or not isinstance(messages, list):
             raise CloudError(400, "bad_request", "conversations and messages are lists")
         if len(messages) > MAX_POST_MESSAGES:
@@ -743,7 +762,7 @@ class SyncStore:
                     if deleted and not row["deleted"]:
                         seq = self._next_seq(c, account_id)
                         c.execute(
-                            "UPDATE sync_messages SET deleted=1, deleted_at=?, text='', truncated=0, attachments='[]', pictures='[]', reply_to='', "
+                            "UPDATE sync_messages SET deleted=1, deleted_at=?, text='', truncated=0, attachments='[]', pictures='[]', reply_to='', ask='', "
                             "feedback='', feedback_reason='', feedback_at=0, feedback_seq=0, recording_seq=0, seq=? WHERE account_id=? AND mid=?",
                             (t, seq, account_id, mid),
                         )
@@ -763,9 +782,18 @@ class SyncStore:
                 text, truncated = cut_text(msg.get("text"))
                 clean = [] if deleted else clean_attachments(msg.get("attachments"), allowed_shas=allowed_shas)
                 seq = self._next_seq(c, account_id)
+                created_at = _ts(msg.get("created_at"), t)
+                ask = clean_ask(msg.get("ask")) if server and role == "assistant" and not deleted else ""
+                if ask and self._went_on(c, account_id, cid, created_at):
+                    ask = ""
+                if ask or (role == "user" and not deleted):
+                    c.execute(
+                        "UPDATE sync_messages SET ask='' WHERE account_id=? AND cid=? AND ask!='' AND created_at<?",
+                        (account_id, cid, created_at),
+                    )
                 c.execute(
-                    "INSERT INTO sync_messages(account_id, mid, cid, seq, device, role, text, truncated, attachments, created_at, deleted, deleted_at, stays_here, pictures, reply_to) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO sync_messages(account_id, mid, cid, seq, device, role, text, truncated, attachments, created_at, deleted, deleted_at, stays_here, pictures, reply_to, ask) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         account_id,
                         mid,
@@ -776,12 +804,13 @@ class SyncStore:
                         "" if deleted else text,
                         0 if deleted else (1 if truncated else 0),
                         "[]" if deleted else json.dumps(clean, ensure_ascii=False),
-                        _ts(msg.get("created_at"), t),
+                        created_at,
                         1 if deleted else 0,
                         t if deleted else None,
                         1 if msg.get("stays_here") and not deleted else 0,
                         json.dumps(clean_pictures(msg.get("pictures")) if server and role == "assistant" and not deleted else []),
                         clean_reply(msg.get("reply_to")) if role == "user" and not deleted else "",
+                        ask,
                     ),
                 )
                 for att in clean:
@@ -798,6 +827,17 @@ class SyncStore:
                 self._retain(c, account_id, touched_cids)
             cursor = self._cursor(c, account_id)
         return {"cursor": cursor, "accepted": accepted, "rejected": rejected}
+
+    @staticmethod
+    def _went_on(c: sqlite3.Connection, account_id: str, cid: str, since: int) -> bool:
+        """Whether the person wrote, or was asked something else, after that time."""
+        return (
+            c.execute(
+                "SELECT 1 FROM sync_messages WHERE account_id=? AND cid=? AND deleted=0 AND created_at>? AND (role='user' OR ask!='')",
+                (account_id, cid, since),
+            ).fetchone()
+            is not None
+        )
 
     def _tombstone(self, c: sqlite3.Connection, account_id: str, cid: str, t: int) -> int:
         """The conversation marked deleted (title gone) with a new seq; its texts removed at once."""

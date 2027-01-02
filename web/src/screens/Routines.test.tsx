@@ -19,7 +19,7 @@ const watch = (over: Partial<Trigger> = {}): Trigger => ({
   id: "t1", title: "", kind: "watch", match: "", text: "My own words", thread: "main", status: "active", lead_minutes: 0, secret: "", created_at: "", last_fired_at: null, fired: 0, ...over,
 });
 const data = (items: Trigger[]): TriggersData => ({
-  items, available: { mail: true, event: true, watch: true, hook: true, device: false }, mail_checked_at: null, mail_error: "", mail_poll_minutes: 5,
+  items, available: { mail: true, event: true, watch: true, hook: true, device: false, phone: false, arrive: false, leave: false }, mail_checked_at: null, mail_error: "", mail_poll_minutes: 5,
 });
 let screen: ReactTestRenderer;
 const onChange = vi.fn();
@@ -43,10 +43,15 @@ describe("Routines", () => {
   it("lists what runs at a time and on an event together, with the same actions", async () => {
     await mount([timed()], [watch()]);
     expect(screen.root.findAllByType("li")).toHaveLength(2);
-    expect(words()).toContain("On new mail or a changed event");
+    expect(words()).toContain("On new mail, a changed event or something from the iPhone");
     for (const name of ["News", "Mail and calendar watch"])
       for (const action of ["Edit", "Run now", "Pause", "Delete"]) expect(screen.root.findAllByProps({ "aria-label": `${action}: ${name}` }).length).toBeGreaterThan(0);
     expect(screen.root.findAllByProps({ role: "switch" })).toHaveLength(0);
+  });
+
+  it("says at the routine itself when it rests", async () => {
+    await mount([timed()], [watch({ rests: ["mail", "calendar"] }), watch({ id: "t2", status: "paused", rests: ["mail"] })]);
+    expect(words().match(/Rests for Mailboxes, Calendars: not read automatically/g)).toHaveLength(1);
   });
 
   it("pauses an event routine without losing it", async () => {
@@ -72,6 +77,15 @@ describe("Routines", () => {
     await mount([], [watch({ status: "paused" })]);
     await act(async () => { button("New routine")!.props.onClick(); });
     expect(button("Add this routine")).toBeUndefined();
+  });
+
+  it("names the place a routine waits for, and where a place gets its name", async () => {
+    await mount([], [watch({ kind: "arrive", match: "Gym", title: "Bag" }), watch({ id: "t2", kind: "leave", title: "Lights" })]);
+    expect(words()).toContain("When the iPhone arrives: Gym");
+    expect(words()).toContain("When the iPhone leaves a place with a name");
+    await press("Edit: Bag");
+    expect(words()).toContain("Only this place (empty: every place with a name)");
+    expect(words()).toContain("A place gets its name on the iPhone");
   });
 
   it("does not store the shown name when only the words change", async () => {

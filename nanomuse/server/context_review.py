@@ -47,13 +47,16 @@ _LABELS = {
     "public_watch": ("A source you follow", "你关注的公开来源"),
     "mail": ("Your email", "邮件"),
     "calendar": ("Your calendar", "日历"),
+    "phone": ("Your iPhone", "你的 iPhone"),
+    "place": ("Where your iPhone was", "你的 iPhone 所在的位置"),
+    "health": ("Your sleep and workouts", "你的睡眠和锻炼"),
     "mcp": ("Your connected resource", "已接入的资源"),
     "conversation": ("Our chat", "之前的聊天"),
     "goal": ("Your goal", "你的目标"),
     "memory": ("Your saved note", "你保存的笔记"),
     "profile": ("Your preferences", "你的偏好"),
 }
-_EXTERNAL = {"mail", "calendar", "mcp", "public_watch"}
+_EXTERNAL = {"mail", "phone", "calendar", "mcp", "public_watch"}
 _QUESTIONS = {
     "triage_issue": ("Would you like me to help triage this issue?", "要我帮你梳理这个 issue 吗？"),
     "read_research": ("Would you like me to look into this paper?", "要我帮你看看这篇论文吗？"),

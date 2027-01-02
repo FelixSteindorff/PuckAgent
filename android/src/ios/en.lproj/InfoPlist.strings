@@ -1,6 +1,8 @@
 /* Info.plist permission strings — English */
 
 "NSLocationWhenInUseUsageDescription" = "Puck looks up where you are when an answer needs it, such as the weather, places nearby or a reminder at a place. The position goes to your server and the model it uses.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "With Always, your server hears also while Puck is closed when you arrive at a place you named, leave it or move further away. Nothing is recorded in between.";
+"NSMotionUsageDescription" = "Puck reads whether you walk, drive or stand still when you ask or when a change of place is told. It goes to your server and the model it uses.";
 "NSCalendarsUsageDescription" = "Puck looks up your appointments, finds free time and adds or changes events when you ask for it. Your server receives what it asks for.";
 "NSCalendarsFullAccessUsageDescription" = "Puck looks up your appointments, finds free time and adds or changes events when you ask for it. Your server receives what it asks for.";
 "NSRemindersUsageDescription" = "Puck looks up your reminders and adds, changes or completes them when you ask for it. Your server receives what it asks for.";
@@ -8,7 +10,7 @@
 "NSCameraUsageDescription" = "Puck uses the camera for photos you take to send in the chat.";
 "NSPhotoLibraryUsageDescription" = "Puck attaches pictures you choose, and looks for photos and opens them when you ask about them. Those it opens go to your server and the model it uses.";
 "NSPhotoLibraryAddUsageDescription" = "Puck saves pictures and videos to your photo library when you ask for it.";
-"NSHealthShareUsageDescription" = "Puck reads health data such as steps, heart rate, sleep and workouts when you ask about it. What it reads goes to your server and the model it uses.";
+"NSHealthShareUsageDescription" = "Puck reads health data such as steps, heart rate, sleep and workouts when you ask about it, and each night and workout in a few numbers if you allow that in the background. What it reads goes to your server and the model it uses.";
 "NSHealthUpdateUsageDescription" = "Puck records health data such as weight, water or a workout when you ask for it.";
 "NSMicrophoneUsageDescription" = "Puck uses the microphone to record voice messages while you speak them, for calls with Puck, and for voice-to-text input in chat.";
 "NSSpeechRecognitionUsageDescription" = "Puck turns what you say into text for the message field.";

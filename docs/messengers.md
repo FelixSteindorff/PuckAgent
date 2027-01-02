@@ -34,6 +34,14 @@ It answers with a `status`: `sent`, `not_sent` or `unknown`.
 
 `message_status` takes a `request_id` and gives the same `status`.
 
+Tools that **read** messages need a mark, because a name such as `list_chats` proves nothing. The service sets it in the `_meta` of each of them, in its list of tools:
+
+```json
+{"name": "read_messages", "_meta": {"puck/source": "messages"}}
+```
+
+The marked tools and the three above are then one source under *Private messages*, which Puck reads only when you ask unless you [choose otherwise](app.md#what-puck-uses). Without the mark a reading tool counts with the rest of the service under *Other services*, and is read automatically. Looking up a recipient and the status of a message are part of sending: a routine may do that, and the sending itself is asked about.
+
 A tool of another service that has *message* or *SMS* in its name and says that it sends is read by the usual names of its fields as well. A telephone number is shown as the recipient. An identifier nobody can read means that you answer in the app.
 
 ## Nothing goes out twice

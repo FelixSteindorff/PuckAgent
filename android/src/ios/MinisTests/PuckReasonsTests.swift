@@ -16,7 +16,7 @@ final class PuckReasonsTests: XCTestCase {
     }
 
     func testWhatIsFilledInStays() throws {
-        XCTAssertEqual(try said("'homelab__mail_senden' is in always_ask_tools"), "homelab__mail_senden steht auf deiner Liste „Immer fragen“")
+        XCTAssertEqual(try said("'office__mail_senden' is in always_ask_tools"), "office__mail_senden steht auf deiner Liste „Immer fragen“")
         XCTAssertEqual(try said("command looks dangerous: recursive force delete"), "gefährlicher Befehl: löscht Ordner samt Inhalt ohne Nachfrage")
         XCTAssertEqual(try said("Routine: {title} am Montag"), "Routine: {title} am Montag")
         XCTAssertEqual(try said("Working on your goal: 10 km laufen"), "Arbeitet an deinem Ziel: 10 km laufen")
@@ -33,7 +33,7 @@ final class PuckReasonsTests: XCTestCase {
     /// The everyday words of a question (nanomuse/server/ask_note.py) come finished; a mail stands in
     /// the step, the reasons above it, and neither is said twice.
     func testTheEverydayWordsAreNotTranslatedOrRepeated() throws {
-        for words in ["Puck möchte mit dem Dienst Homelab eine Mail senden.", "Nicht im Adressbuch: ben@example.com.", "An anna@example.com.\nBetreff: „Freitag“."] {
+        for words in ["Puck möchte mit dem Dienst Office eine Mail senden.", "Nicht im Adressbuch: ben@example.com.", "An anna@example.com.\nBetreff: „Freitag“."] {
             XCTAssertEqual(try said(words), words)
         }
         let row = try JSONDecoder().decode(NanoMuseServerTask.self, from: Data(#"""

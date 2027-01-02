@@ -93,6 +93,8 @@ struct NanoMuseSettingsHomeView: View {
             Group {
                 NanoMuseLinkRow(title: AppLocalized("Connectors")) { NanoMuseServerConnectorsView() }
                 NanoMuseRowDivider()
+                NanoMuseLinkRow(title: AppLocalized("Sources")) { PuckSourcesView() }
+                NanoMuseRowDivider()
                 NanoMuseLinkRow(title: AppLocalized("Computers"), value: computers == 0 ? AppLocalized("None") : "\(computers)") { NanoMuseComputersView() }
                 NanoMuseRowDivider()
                 NanoMuseLinkRow(title: AppLocalized("Coding agents")) { NanoMuseCodingView() }

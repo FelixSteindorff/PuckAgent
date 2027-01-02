@@ -25,6 +25,10 @@ class Day:
     """A calendar whose agenda the test sets."""
 
     configured = True
+
+    def by_itself(self) -> bool:
+        return True
+
     tz = None
     items: list[str] = []
 

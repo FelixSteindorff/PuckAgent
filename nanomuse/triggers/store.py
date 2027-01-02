@@ -44,7 +44,7 @@ from pathlib import Path
 
 from nanomuse.reminders.store import name_of
 
-KINDS = ("mail", "event", "watch", "hook", "device")
+KINDS = ("mail", "event", "watch", "hook", "device", "phone", "arrive", "leave")
 STATUSES = ("active", "paused", "cancelled")
 MAX_LEAD_MINUTES = 24 * 60
 
@@ -94,7 +94,7 @@ def arrivals(
 @dataclass
 class Trigger:
     id: str
-    kind: str  # mail | event | watch | hook | device
+    kind: str  # mail | event | watch | hook | device | phone | arrive | leave
     match: str  # words to look for; for a hook, the name shown next to its URL
     text: str  # what to do when it fires
     thread: str
@@ -136,8 +136,14 @@ class Trigger:
             what = f"events matching “{self.match}”" if self.match else "any event"
             return f"{self.lead_minutes} min before {what}"
         if self.kind == "watch":
-            what = "new mail or a changed event"
+            what = "new mail, a changed event or something the iPhone tells"
             return f"{what} matching “{self.match}”" if self.match else what
+        if self.kind == "phone":
+            what = "something the iPhone tells"
+            return f"{what} matching “{self.match}”" if self.match else what
+        if self.kind in ("arrive", "leave"):
+            where = f"“{self.match}”" if self.match else "a place the user named"
+            return f"the iPhone {'arriving at' if self.kind == 'arrive' else 'leaving'} {where}"
         if self.kind == "device":
             who = f"device “{self.match}”" if self.match else "any device"
             return f"{who} coming online"

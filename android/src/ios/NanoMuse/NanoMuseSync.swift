@@ -129,6 +129,8 @@ final class NanoMuseSync: ObservableObject {
         var stoodIn: [String: [String: String]]?
         /// Message id → what it answers (PuckReply).
         var replies: [String: PuckReplyTo]?
+        /// The questions that are open (PuckQuestion).
+        var asked: PuckAskedBook?
 
         init(account: String = "") {
             self.account = account
@@ -153,6 +155,7 @@ final class NanoMuseSync: ObservableObject {
             pictures = try c.decodeIfPresent([String: [String]].self, forKey: .pictures) ?? [:]
             stoodIn = try c.decodeIfPresent([String: [String: String]].self, forKey: .stoodIn)
             replies = try c.decodeIfPresent([String: PuckReplyTo].self, forKey: .replies)
+            asked = try c.decodeIfPresent(PuckAskedBook.self, forKey: .asked)
         }
     }
 
@@ -353,6 +356,7 @@ final class NanoMuseSync: ObservableObject {
             generation += 1
             store = Store(account: account)
             NanoMuseFeedback.shared.show([:])
+            PuckQuestions.shared.show([:])
             pushDebounce?.cancel()
         }
         guard let data = try? JSONEncoder().encode(tables) else { return }
@@ -788,6 +792,24 @@ final class NanoMuseSync: ObservableObject {
         // What is known here may be more than the relay keeps of it.
         guard store.replies?[mid.lowercased()] == nil else { return }
         store.replies = (store.replies ?? [:]).merging([mid.lowercased(): about]) { $1 }
+        save()
+    }
+
+    /// A message that is a question, as long as the relay or the server calls it open.
+    func learnQuestion(_ raw: Any?, of mid: String, in session: String, at: Double) {
+        guard let question = PuckAsked(raw, mid: mid, at: at) else { return }
+        changeQuestions { $0.ask(question, in: session) }
+    }
+
+    /// The person wrote in this chat, which closes its question.
+    func said(in session: String, at: Double? = nil) { changeQuestions { $0.said(in: session, at: at) } }
+
+    private func changeQuestions(_ edit: (inout PuckAskedBook) -> Void) {
+        load()
+        var book = store.asked ?? PuckAskedBook()
+        edit(&book)
+        guard book != store.asked ?? PuckAskedBook() else { return }
+        store.asked = book
         save()
     }
 
@@ -1528,12 +1550,17 @@ final class NanoMuseSync: ObservableObject {
                 store.remoteMids.removeValue(forKey: mid)
                 store.pictures.removeValue(forKey: mid)
                 store.replies?.removeValue(forKey: mid)
+                changeQuestions { $0.gone(mid) }
                 store.deferred.removeAll { $0.mid == mid }
                 changed = true
                 continue
             }
             learnPictures(record["pictures"], of: mid)
             learnReply(PuckReplyTo(record["reply_to"]), of: mid)
+            let at = (record["created_at"] as? NSNumber)?.doubleValue ?? 0
+            learnQuestion(record["ask"], of: mid, in: sessionId, at: at)
+            // What was written here has closed it here already.
+            if record["role"] as? String == "user", record["device"] as? String != me { said(in: sessionId, at: at) }
             // A voice message that was spoken here: its words come back from the server.
             let files = record["attachments"] as? [[String: Any]] ?? []
             if files.contains(where: { $0["voice"] as? Bool == true }), let found = await NanoMuseVoiceRows.find(mid), found.row.sessionId == sessionId {
@@ -1931,6 +1958,7 @@ final class NanoMuseSync: ObservableObject {
             loaded = true
             store = tables.stores[tables.current] ?? Store(account: tables.current)
             NanoMuseFeedback.shared.show(store.votes.known)
+            PuckQuestions.shared.show(store.asked?.open ?? [:])
         }
         // Signed out: the tables wait for an account; what is on the phone is the person's to see.
         guard !account.isEmpty else { return }
@@ -1943,6 +1971,7 @@ final class NanoMuseSync: ObservableObject {
     private func save() {
         guard loaded else { return }
         NanoMuseFeedback.shared.show(store.votes.known)
+        PuckQuestions.shared.show(store.asked?.open ?? [:])
         if !store.account.isEmpty { tables.stores[store.account] = store }
         if tables.current.isEmpty { tables.current = store.account }
         guard let data = try? JSONEncoder().encode(tables) else { return }

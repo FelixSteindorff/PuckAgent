@@ -11,6 +11,7 @@ from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.text import Text
 
+from nanomuse.agent.ask import Ask, chosen
 from nanomuse.schema import ToolCall, ToolResult
 from nanomuse.ui import ApprovalDecision, ApprovalRequest
 
@@ -161,16 +162,18 @@ class ConsoleUI:
         )
         return ApprovalDecision(approved=False, reason=reason.strip()[:400], remember_reason=True)
 
-    async def ask_user(self, question: str) -> str:
+    async def ask_user(self, question: Ask) -> str:
         self._end_stream()
         self.console.print(
-            Panel(Markdown(question), title=f"{self.name} asks", border_style="blue")
+            Panel(Markdown(question.written()), title=f"{self.name} asks", border_style="blue")
         )
         if self.unattended:
             return "(nobody is here to answer; leave this for the user and go on with what you can)"
-        return await asyncio.to_thread(
+        answer = await asyncio.to_thread(
             Prompt.ask, "[bold green]You[/bold green]", console=self.console
         )
+        n = chosen(question.options, answer)
+        return answer if n is None else question.options[n]
 
 
 __all__ = ["ConsoleUI"]

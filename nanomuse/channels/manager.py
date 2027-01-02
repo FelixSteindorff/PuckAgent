@@ -344,9 +344,10 @@ class ChannelManager(ChannelBus):
             return
         # the answer to a question delivered here from another conversation
         delivered = self._questions.get(key)
-        if delivered and text and self.svc.ui.has_pending_question(delivered):
+        asked = self.svc.questions.open(delivered) if delivered and text else None
+        if delivered and asked is not None:
             self._questions.pop(key, None)
-            self.svc.ui.answer_question(delivered, text)
+            self.svc.send(delivered, text, reply_to={"kind": "message", "id": asked["id"]})
             await self._send(msg.channel, msg.chat_id, self.say("Passed on.", "已转达。"))
             return
         self._questions.pop(key, None)
@@ -572,6 +573,9 @@ class ChannelManager(ChannelBus):
         if kind == "event":
             await self._route_event(msg.get("event") or {})
             return
+        if kind == "asked":
+            await self._question(msg["event"])
+            return
         if kind == "update":
             event = msg.get("update") or msg.get("event") or {}
             if event.get("type") == "approval" and event.get("status") != "pending":
@@ -586,8 +590,8 @@ class ChannelManager(ChannelBus):
         ours = thread in self.routes
         if kind == "assistant":
             text = str(event.get("text") or "")
-            if event.get("quiet"):
-                return
+            if event.get("quiet") or event.get("ask"):
+                return  # a question comes with the rest of its list (`asked`)
             if ours:
                 await self._finish(thread, text)
             elif event.get("source") == "background" and event.get("final") and text.strip():
@@ -617,28 +621,29 @@ class ChannelManager(ChannelBus):
                 for channel, chat_id in self._targets(exclude_thread=thread):
                     await self._ask(channel, chat_id, approval_id, text)
             return
-        if kind == "question" and event.get("status") == "pending":
-            question = str(event.get("text") or "")
-            if ours:
-                await self._set_typing(thread, False)
-                await self._finish(thread, question)
-            else:
-                for channel, chat_id in self._targets(exclude_thread=thread):
-                    self._questions[_delivery_key(channel, chat_id)] = thread
-                    await self._send(
-                        channel,
-                        chat_id,
-                        self.say(
-                            f"{self.muse_name} asks: {question}\n(Reply here to answer.)",
-                            f"{self.muse_name} 问：{question}\n（直接回复即可。）",
-                        ),
-                    )
-            return
         if kind == "notice" and ours and event.get("level") == "warn":
             await self._finish(thread, str(event.get("text") or ""))
             return
         if kind == "artifact" and ours and event.get("path"):
             self._artifacts.setdefault(thread, []).append(str(event["path"]))
+
+    async def _question(self, event: dict[str, Any]) -> None:
+        thread = str(event.get("thread") or "")
+        question = str(event.get("text") or "")
+        if thread in self.routes:
+            await self._set_typing(thread, False)
+            await self._finish(thread, question)
+        else:
+            for channel, chat_id in self._targets(exclude_thread=thread):
+                self._questions[_delivery_key(channel, chat_id)] = thread
+                await self._send(
+                    channel,
+                    chat_id,
+                    self.say(
+                        f"{self.muse_name} asks: {question}\n(Reply here to answer.)",
+                        f"{self.muse_name} 问：{question}\n（直接回复即可。）",
+                    ),
+                )
 
     async def _run_ended(self, thread: str) -> None:
         live = self._live.get(thread)

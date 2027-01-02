@@ -45,6 +45,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate { // nanoMuse: a res
             QuickActionRouter.registerShortcutItems()
         }
         Task { @MainActor in PuckPush.shared.start() }
+        PuckPlaces.shared.start() // Puck: iOS may have started the app for a place; the one who hears of it must be there now
+        PuckHealth.shared.start() // Puck: the same for Health
         logger.info("didFinishLaunching (scene-based; shortcut routing happens in SceneDelegate)")
         // In a scene-based SwiftUI app, `launchOptions[.shortcutItem]`
         // is NOT populated for cold-launch shortcuts — the item is
@@ -71,9 +73,15 @@ final class AppDelegate: UIResponder, UIApplicationDelegate { // nanoMuse: a res
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
-        guard let puck = userInfo["puck"] as? [String: Any], puck["kind"] as? String == "settled" else { return completionHandler(.noData) }
+        guard let puck = userInfo["puck"] as? [String: Any], let kind = puck["kind"] as? String else { return completionHandler(.noData) }
+        if kind == "look" {
+            PuckPhoneEvents.woken { completionHandler(.newData) }
+            return
+        }
+        guard kind == "settled" else { return completionHandler(.noData) }
         Task { @MainActor in
             await PuckAnswer.settled(puck)
+            await PuckPhoneEvents.wake()
             completionHandler(.newData)
         }
     }

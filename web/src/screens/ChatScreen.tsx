@@ -13,6 +13,7 @@ import { BrowserPageSheet } from "../components/BrowserPage";
 import { BrowserViewer } from "../components/BrowserViewer";
 import { BusyDot } from "../components/ChatsDrawer";
 import { MicButton, useDictation } from "../components/Dictation";
+import { Answers } from "../components/Answers";
 import { ApprovalCard, ArtifactCard, BrowserCard, HandsCard, HoldCard, Notice, QuestionCard, ToolChip } from "../components/Cards";
 import { IntroLines, NamingCard } from "../components/FirstConversation";
 import { Markdown, splitBlocks } from "../components/Markdown";
@@ -452,7 +453,7 @@ export function ChatScreen({ drafts, fileDrafts }: { drafts: Map<string, string>
         fileDrafts={fileDrafts}
         name={name}
         busy={!!thread?.busy && pendingApprovals === 0}
-        waiting={events.some((e) => e.type === "question" && e.status === "pending")}
+        waiting={events.some((e) => (e.type === "question" && e.status === "pending") || (e.type === "assistant" && !!e.ask?.open && !thread?.busy))}
         onStop={stopActive}
         onSend={(text, files, about) =>
           send(activeThread, text, files, about).catch((e: Error) => {
@@ -551,8 +552,9 @@ function EventView({
       case "assistant":
         if (event.quiet) return <QuietLine text={event.text} about={event.about} ts={event.ts} />;
         return (
+          <>
           <AssistantBubble
-            text={event.text}
+            text={event.ask?.open ? event.ask.text : event.text}
             reasoning={event.reasoning}
             streaming={streaming}
             continued={!streaming && prev?.type === "assistant"}
@@ -565,6 +567,8 @@ function EventView({
             aloud={canSpeak && !streaming ? { id: event.id, held } : undefined}
             thumbs={thread && !streaming ? { thread, eventId: event.id, vote: event.feedback ?? "", newest: event.id === newestReplyId } : undefined}
           />
+          {event.ask && thread && <Answers event={event} thread={thread} />}
+          </>
         );
       case "tool":
         return <ToolChip event={event} />;

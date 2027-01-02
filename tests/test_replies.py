@@ -16,7 +16,7 @@ from nanomuse.prompts import NOTE_ENDS
 from nanomuse.schema import LLMResponse, Message
 from tests.noted import notes, words
 from tests.test_links import AskingUI, Opens, call, gate_with
-from tests.test_server import events_of, tc, wait_for, wait_idle
+from tests.test_server import events_of, wait_idle
 from tests.test_server import server as server_fixture
 
 server = server_fixture
@@ -84,90 +84,6 @@ def test_the_reference_stays_with_its_message(server: Any) -> None:
     writer = note_keys.Writer(lambda _i: "", lambda _i, _l: "", 5)
     (shown,) = writer.write(history, history[at : at + 1])
     assert "> The lighthouse" in notes([shown])
-
-
-def test_a_reply_to_another_message_does_not_answer_the_open_question(server: Any) -> None:
-    client, service, llm = server
-    llm.script += [
-        LLMResponse(content="earlier words"),
-        LLMResponse(tool_calls=[tc("ask_user", question="Delete the folder?")]),
-        LLMResponse(content="Fine, about the earlier one."),
-    ]
-    say(client, "hello")
-    wait_idle(service)
-    earlier = events_of(client, kind="assistant")[0]
-    say(client, "tidy up")
-    question = wait_for(
-        lambda: [e for e in events_of(client, kind="question") if e["status"] == "pending"]
-    )[0]
-    say(client, "yes", {"kind": "message", "id": earlier["id"]})
-    wait_idle(service)
-    card = next(e for e in events_of(client, kind="question") if e["id"] == question["id"])
-    assert card["status"] != "answered" and not card.get("answer")
-    tool = [m for m in llm.calls[2]["messages"] if m.role.value == "tool"][-1]
-    assert "yes" not in (tool.content or "")
-    note, text = last_words(llm, 2)
-    assert text == "yes" and "> earlier words" in note
-
-
-@pytest.mark.parametrize("where", ["question", "none"])
-def test_a_reply_to_the_question_answers_it(server: Any, where: str) -> None:
-    client, _service, llm = server
-    llm.script += [
-        LLMResponse(tool_calls=[tc("ask_user", question="Which city?")]),
-        LLMResponse(content="Kyoto it is."),
-    ]
-    say(client, "plan a trip")
-    question = wait_for(
-        lambda: [e for e in events_of(client, kind="question") if e["status"] == "pending"]
-    )[0]
-    about = {"kind": "message", "id": question["id"]} if where == "question" else None
-    say(client, "Kyoto", about)
-    wait_for(lambda: [e for e in events_of(client, kind="question") if e.get("answer") == "Kyoto"])
-    wait_for(lambda: events_of(client, kind="assistant"))
-
-
-@pytest.mark.parametrize("which", ["older", "before"])
-def test_only_the_message_right_before_the_question_stands_for_it(server: Any, which: str) -> None:
-    """The same question was asked before, about something else."""
-    client, service, llm = server
-    llm.script += [
-        LLMResponse(content="Shall I send it? Draft A"),
-        LLMResponse(
-            content="Draft B. Shall I send it?",
-            tool_calls=[tc("ask_user", question="Shall I send it?")],
-        ),
-        LLMResponse(content="Done."),
-    ]
-    say(client, "write to Ada")
-    wait_idle(service)
-    say(client, "write to Bob")
-    question = wait_for(
-        lambda: [e for e in events_of(client, kind="question") if e["status"] == "pending"]
-    )[0]
-    older, before = events_of(client, kind="assistant")
-    assert "Draft B" in before["text"]
-    say(client, "yes", {"kind": "message", "id": (older if which == "older" else before)["id"]})
-    wait_idle(service)
-    card = next(e for e in events_of(client, kind="question") if e["id"] == question["id"])
-    assert card.get("answer") == ("yes" if which == "before" else None)
-
-
-def test_a_question_without_a_message_before_it_has_only_its_card(server: Any) -> None:
-    client, service, llm = server
-    llm.script += [
-        LLMResponse(content="Shall I send it? Draft A"),
-        LLMResponse(tool_calls=[tc("ask_user", question="Shall I send it?")]),
-        LLMResponse(content="Done."),
-    ]
-    say(client, "write to Ada")
-    wait_idle(service)
-    older = events_of(client, kind="assistant")[0]
-    say(client, "write to Bob")
-    wait_for(lambda: service.ui.has_pending_question("main"))
-    say(client, "yes", {"kind": "message", "id": older["id"]})
-    wait_idle(service)
-    assert not events_of(client, kind="question")[0].get("answer")
 
 
 def test_a_post_is_material_and_the_persons_sentence_counts(server: Any) -> None:

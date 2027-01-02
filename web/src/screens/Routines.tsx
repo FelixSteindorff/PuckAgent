@@ -5,6 +5,7 @@ import {
   Copy,
   Loader2,
   Mail,
+  MapPin,
   Pause,
   Pencil,
   Play,
@@ -17,6 +18,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { LoadError } from "../components/LoadError";
+import { sourceName } from "../components/SourcesCard";
 import { describeCadence } from "../goals";
 import { intlLocale, useT } from "../i18n";
 import { useStore } from "../store";
@@ -89,16 +91,22 @@ export function nameOf(r: Routine, t: Words): string {
 
 /** When an event routine runs, in words. */
 export function describeTrigger(tr: Pick<Trigger, "kind" | "match" | "lead_minutes">, t: Words): string {
+  if (tr.kind === "arrive" || tr.kind === "leave") {
+    if (tr.match) return tr.kind === "arrive" ? t("When the iPhone arrives: {place}", { place: tr.match }) : t("When the iPhone leaves: {place}", { place: tr.match });
+    return tr.kind === "arrive" ? t("When the iPhone arrives at a place with a name") : t("When the iPhone leaves a place with a name");
+  }
   const what =
     tr.kind === "mail"
       ? t("On new mail")
       : tr.kind === "event"
         ? t("{n} minutes before an event", { n: tr.lead_minutes })
         : tr.kind === "watch"
-          ? t("On new mail or a changed event")
+          ? t("On new mail, a changed event or something from the iPhone")
           : tr.kind === "device"
             ? t("When a device comes online")
-            : t("When its webhook is called");
+            : tr.kind === "phone"
+              ? t("When the iPhone tells something")
+              : t("When its webhook is called");
   return tr.match ? `${what}, ${t("with: {match}", { match: tr.match })}` : what;
 }
 
@@ -109,7 +117,13 @@ function whenOf(r: Routine, t: Words): string {
   return [...paused, describeCadence(r.at.repeat), ...next].join(" · ");
 }
 
-const EVENT_ICON: Record<TriggerKind, typeof Mail> = { mail: Mail, event: CalendarClock, watch: Bell, hook: Webhook, device: Smartphone };
+/** Why it does not hear of anything, or not of all it waits for. */
+function restsOf(tr: Trigger, t: Words): string {
+  const names = (tr.rests ?? []).map((id) => sourceName({ id, name: "" }, t)).join(", ");
+  return t("Rests for {names}: not read automatically. You can change that under Connections.", { names });
+}
+
+const EVENT_ICON: Record<TriggerKind, typeof Mail> = { mail: Mail, event: CalendarClock, watch: Bell, hook: Webhook, device: Smartphone, phone: Smartphone, arrive: MapPin, leave: MapPin };
 
 export function RoutineList({ reminders, triggers, name, onChange }: { reminders: Reminder[]; triggers: TriggersData; name: string; onChange: () => void }) {
   const { toast } = useStore();
@@ -187,6 +201,9 @@ export function RoutineList({ reminders, triggers, name, onChange }: { reminders
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[13.5px] font-medium">{title}</div>
                 <div className="text-[11.5px] text-muted">{whenOf(r, t)}</div>
+                {!isPaused(r) && r.on?.rests?.length && (
+                  <div className="text-[11.5px] text-amber-700 dark:text-amber-300">{restsOf(r.on, t)}</div>
+                )}
               </div>
               {url && (
                 <button type="button" onClick={() => void copy(url)} aria-label={t("Copy the webhook URL: {text}", { text: title })} className={round}>
@@ -254,8 +271,11 @@ function RoutineForm({ item, triggers, onDone, onCancel }: { item?: Routine; tri
   // when something happens
   const kinds: Array<[TriggerKind, string]> = [
     ["mail", t("New mail")],
-    ["watch", t("New mail or a changed event")],
+    ["watch", t("New mail, a changed event or something from the iPhone")],
     ["event", t("Before an event")],
+    ["arrive", t("The iPhone arrives at a place")],
+    ["leave", t("The iPhone leaves a place")],
+    ["phone", t("The iPhone tells something")],
     ["device", t("A device comes online")],
     ["hook", t("Webhook")],
   ];
@@ -265,6 +285,7 @@ function RoutineForm({ item, triggers, onDone, onCancel }: { item?: Routine; tri
   const [saving, setSaving] = useState(false);
   const [made, setMade] = useState<Trigger | null>(null);
 
+  const place = kind === "arrive" || kind === "leave";
   const missing = when === "event" && !item && !triggers.available[kind];
   const template = !item && triggers.available.watch && !triggers.items.some((r) => r.status !== "cancelled" && r.kind === "watch" && !r.match);
   const repeat = cadence === "weekly" ? `weekly ${weekday} ${time}` : cadence === "monthly" ? `monthly ${day} ${time}` : `${cadence} ${time}`;
@@ -401,8 +422,10 @@ function RoutineForm({ item, triggers, onDone, onCancel }: { item?: Routine; tri
                 : kind === "event"
                   ? t("Add a calendar under Connections first.")
                   : kind === "watch"
-                    ? t("Connect a mailbox or a calendar under Connections first.")
-                    : t("Join the hub under Devices first.")}
+                    ? t("Connect a mailbox, a calendar or an iPhone first.")
+                    : kind === "phone" || place
+                      ? t("Sign in to this server on the iPhone first.")
+                      : t("Join the hub under Devices first.")}
             </div>
           )}
           {kind === "event" && (
@@ -411,8 +434,10 @@ function RoutineForm({ item, triggers, onDone, onCancel }: { item?: Routine; tri
               <input type="number" min={0} max={1440} value={lead} onChange={(e) => setLead(e.target.value)} className={wide} />
             </label>
           )}
+          {kind === "phone" && <div className="text-muted">{t("Add the action Tell Puck to a shortcut on the iPhone. What it says comes here.")}</div>}
+          {place && <div className="text-muted">{t("A place gets its name on the iPhone: under Settings, Sources, Places, or in the chat there, such as: remember this place as Gym.")}</div>}
           <label className="block">
-            {kind === "hook" ? t("A name for this hook") : t("Only with these words (empty: always)")}
+            {place ? t("Only this place (empty: every place with a name)") : kind === "hook" ? t("A name for this hook") : t("Only with these words (empty: always)")}
             <input value={match} maxLength={200} onChange={(e) => setMatch(e.target.value)} className={wide} />
           </label>
         </>

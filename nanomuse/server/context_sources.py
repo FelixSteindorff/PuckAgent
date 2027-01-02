@@ -12,6 +12,7 @@ from email.utils import parseaddr
 from typing import Any
 
 from nanomuse.calendar.feeds import CalendarFeeds
+from nanomuse.phone_events import PhoneEvent
 from nanomuse.server.followups import fresh_busy_events
 from nanomuse.server.watch_discovery import WatchCandidate, reference_watches, suggest_watches
 from nanomuse.tools.email_tool import scrub_email_secrets
@@ -58,6 +59,10 @@ def connected_candidates(
         return ()
     clean = scrub_email_secrets(text)
     return tuple(suggest_watches(redact(clean) if redact else clean, personal=False))
+
+
+def phone_samples(events: list[PhoneEvent], source: str = "phone") -> list[ContextSample]:
+    return [ContextSample(source, e.id, "", f"{e.when()}: {preview(e.text, 450)}") for e in events]
 
 
 def resource_preview(

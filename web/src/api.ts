@@ -17,6 +17,8 @@ import type {
   ConnectionsData,
   ContextResource,
   ContextWatchSettings,
+  Reach,
+  SourcesView,
   CustomEndpoint,
   Contact,
   FeedItem,
@@ -334,10 +336,10 @@ export const api = {
   /** `language` is the locale of this console's screens; the reply is written in it. `via: "cloud"` is
    * *Use nanoMuse Cloud this time*: this one turn on the account's model (401 `signed_out` when signed out).
    * `mid` is the message's own id: the same one again is the same message (outbox.ts). */
-  send: (m: { thread: string; text: string; files: string[]; language: string; via: string; mid: string; voice?: boolean; seconds?: number; reply_to?: ReplyTo }) =>
+  send: (m: { thread: string; text: string; files: string[]; language: string; via: string; mid: string; voice?: boolean; seconds?: number; reply_to?: ReplyTo; choice?: { id: string; n: number } }) =>
     inTime((signal) =>
       request<MessageState>(`/api/threads/${encodeURIComponent(m.thread)}/send`, {
-        ...json({ text: m.text, files: m.files, language: m.language, mid: m.mid, ...(m.via ? { via: m.via } : {}), ...(m.voice ? { voice: true, seconds: m.seconds } : {}), ...(m.reply_to ? { reply_to: { kind: m.reply_to.kind, id: m.reply_to.id } } : {}) }),
+        ...json({ text: m.text, files: m.files, language: m.language, mid: m.mid, ...(m.via ? { via: m.via } : {}), ...(m.voice ? { voice: true, seconds: m.seconds } : {}), ...(m.reply_to ? { reply_to: { kind: m.reply_to.kind, id: m.reply_to.id } } : {}), ...(m.choice ? { choice: m.choice } : {}) }),
         signal,
       }),
     ),
@@ -433,9 +435,16 @@ export const api = {
     request<PublicWatchView>("/api/feed/watches", json({ revision, kind, target })),
   changePublicWatch: (id: string, body: PublicWatchChange) =>
     request<PublicWatchView>(`/api/feed/watches/${encodeURIComponent(id)}`, { ...json(body), method: "PATCH" }),
+  /** What Puck may read, and when. */
+  sources: () => request<SourcesView>("/api/sources"),
+  /** `id` of a source, or `group:` and the id of a group. */
+  setSource: (id: string, reach: Reach | "group") => request<SourcesView>("/api/sources", { ...json({ id, reach }), method: "PUT" }),
+  keepPhoneEvents: (days: number) => request<SourcesView>("/api/sources/keep", { ...json({ days }), method: "PUT" }),
+  forgetSource: (id: string) => request<SourcesView>("/api/sources/forget", json({ id })),
+  sourcesSeen: () => request<SourcesView>("/api/sources/seen", { method: "POST" }),
   contextWatch: () => request<ContextWatchSettings>("/api/feed/context"),
   contextResources: () => request<ContextResource[]>("/api/feed/context/resources"),
-  setContextWatch: (body: Pick<ContextWatchSettings, "revision" | "mail" | "calendar" | "local_context"> & { resources: string[] }) =>
+  setContextWatch: (body: Pick<ContextWatchSettings, "revision" | "local_context"> & { resources: string[] }) =>
     request<ContextWatchSettings>("/api/feed/context", { method: "PUT", body: JSON.stringify(body) }),
   refreshFeedPosts: (revision?: string) => request<FeedPostsData>("/api/feed/posts/refresh?prepare_only=true", json({ revision })),
   handlePreparation: (id: string) => request<{ ok: boolean }>(`/api/feed/posts/${encodeURIComponent(id)}/handled`, { method: "PUT" }),
@@ -577,8 +586,8 @@ export const api = {
   calendar: () => request<CalendarData>("/api/calendar"),
   setCalendar: (body: Record<string, unknown>) =>
     request<ConnectionsData["calendar"]>("/api/connections/calendar", { method: "PUT", body: JSON.stringify(body) }),
-  addCalendarFeed: (name: string, url: string, review?: { revision: string; enabled: boolean }, account?: { user: string; password: string }) =>
-    request<ConnectionsData["calendar"] & { error?: string }>("/api/connections/calendar/feeds", json({ name, url, review, ...account })),
+  addCalendarFeed: (name: string, url: string, account?: { user: string; password: string }) =>
+    request<ConnectionsData["calendar"] & { error?: string }>("/api/connections/calendar/feeds", json({ name, url, ...account })),
   removeCalendarFeed: (name: string) =>
     request<ConnectionsData["calendar"]>(`/api/connections/calendar/feeds/${encodeURIComponent(name)}`, { method: "DELETE" }),
   testCalendar: () => request<TestResult>("/api/connections/calendar/test", { method: "POST" }),

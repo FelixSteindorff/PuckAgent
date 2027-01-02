@@ -22,6 +22,8 @@ Puck is built on [nanoMuse](https://github.com/nano-muse/nanoMuse) 1.0.12 and sh
 - **Tasks.** See what runs, what waits for you and what comes next, and stop it. Routines repeat at a time or when something happens, goals are larger plans with steps.
 - **Feed.** Posts about what matters to you, with finds from the web.
 - **Memory** that you can read, add to and correct.
+- **Questions with answers to tap.** When Puck needs a decision from you, it offers two to five answers. The question stays open until you answer or write something else.
+- **The iPhone as a source,** from app 1.4.0 on also while the app is closed: places you gave a name, nights and workouts, and what you let a shortcut tell. Each only after you allow it.
 - **Services.** Mail, calendar and contacts, more than 80 others from a list, and any MCP server.
 - **Messengers.** Talk to Puck from Telegram, Feishu, DingTalk or WeCom. It can write to people through a messenger service you run yourself; Puck brings none.
 
@@ -36,6 +38,8 @@ You choose one of three levels, and it holds for all your devices:
 - **Independent:** decides for itself and tells you afterwards.
 
 At every level Puck asks each time before it sends something in your name, buys something, deletes something for good or uses a login from your password vault. For buying and deleting you can ask for more than a yes: Face ID, Touch ID, a passkey or a PIN. [The whole table](docs/sentinel.md#levels)
+
+For each source, from your mail to the location of your iPhone, you choose whether Puck reads it automatically, only when you ask, or not at all: [What Puck uses](docs/app.md#what-puck-uses).
 
 ## What is different from nanoMuse
 
@@ -60,7 +64,7 @@ It asks for your e-mail address, the model and, if you have one, a domain. For a
 
 - **Web:** the link the installer shows.
 - **Linux:** a window for the web app. The [release page](https://github.com/FelixSteindorff/PuckAgent/releases/latest) has it as `.deb`, `.rpm` and archive for x64 ([how to install it](docs/desktop.md#packages)).
-- **iPhone:** the [public test version on TestFlight](https://testflight.apple.com/join/WqaHE1qv). It can be somewhat behind a new version of the server, because Apple reviews each new version first (at the moment app 1.2.0, server 1.3.0). You can also [build it yourself](release/README.md) with Xcode and your own Apple developer account.
+- **iPhone:** the [public test version on TestFlight](https://testflight.apple.com/join/WqaHE1qv). It can be somewhat behind a new version of the server, because Apple reviews each new version first (at the moment app 1.2.0, server 1.4.0). Until the app follows, you choose [what Puck may read](docs/app.md#what-puck-uses) in the web app, the iPhone answers only while Puck is open there, you answer a question of Puck's in writing instead of with a button, and the search in the web app leaves out the chats that are on your iPhone. You can also [build the app yourself](release/README.md) with Xcode and your own Apple developer account.
 - **Android:** the code is here and carries the Puck name, but is only built automatically so far, not tried on real devices.
 - **Windows, macOS:** there is no app yet. The web app works there in the browser.
 

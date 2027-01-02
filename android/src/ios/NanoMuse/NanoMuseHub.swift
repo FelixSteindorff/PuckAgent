@@ -117,7 +117,7 @@ struct NanoMusePullQueue {
 final class NanoMuseHub: ObservableObject {
     static let shared = NanoMuseHub()
 
-    static let actions = ["info", "open", "notify", NanoMuseDeviceTools.action, "approve.any"]
+    static let actions = ["info", "open", "notify", NanoMuseDeviceTools.action, "phone.look", "approve.any"]
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
 
     /// Where the connection stands, for the Devices page; `connected` is the short form.
@@ -561,6 +561,9 @@ final class NanoMuseHub: ObservableObject {
                     connection()?.refuse(id, hub?.code ?? "failed", hub?.message ?? error.localizedDescription)
                 }
             }
+        case "phone.look":
+            connection()?.reply(id, body: ["ok": true])
+            Task { await PuckPhoneEvents.inBackground { await PuckPhoneEvents.shared.look() } }
         case "task":
             refuse(id, "not_supported", "the Puck on this iPhone does not work on its own; ask the account's server, which can use this iPhone's data with phone.tool")
         case "stop":

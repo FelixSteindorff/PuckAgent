@@ -322,6 +322,8 @@ BOOL noff_try_objc(void (NS_NOESCAPE ^block)(void)) {
 }
 @end
 
+bool nm_app_is_closed = false;
+
 CLAuthorizationStatus nm_location_consent(void) {
     NMLocationConsent *consent = [[NMLocationConsent alloc] init];
     consent.answered = dispatch_semaphore_create(0);

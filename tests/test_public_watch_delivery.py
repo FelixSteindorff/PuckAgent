@@ -79,7 +79,7 @@ async def test_default_public_review_pushes_a_single_normal_assistant_message(
     if choice is not None:
         configure(svc, share_public_updates=choice)
     assert watch.watches.view()["share_public_updates"] is True
-    watch.configure(watch.view()["revision"], False, False, [], True)
+    watch.configure(watch.view()["revision"], [], True)
     svc.ui.emit(
         dict(
             type="user",
@@ -135,7 +135,7 @@ async def test_private_mixed_and_sync_off_reviews_never_backfill(
     now = noon()
     if mixed:
         watch = svc.context_watch
-        watch.configure(watch.view()["revision"], True, False, [], False)
+        watch.configure(watch.view()["revision"], [], False)
 
         async def mailbox(_watcher, _cursor):
             return [

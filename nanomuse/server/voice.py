@@ -225,6 +225,7 @@ class VoiceMessages:
                     self._unlink(str(old.get("path") or ""))
             svc.ui.patch(thread.id, known["id"], **data, **origin)
             event = known
+            svc.questions.wrote(event)
         else:
             event = svc.ui.emit({"type": "user", "thread": thread.id, **data, **(origin or {})})
         self.note(thread, event, entry, sha, reply_to)

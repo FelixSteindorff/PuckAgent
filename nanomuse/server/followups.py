@@ -125,7 +125,7 @@ _windows: WeakKeyDictionary[CalendarFeeds, _CachedWindow] = WeakKeyDictionary()
 
 
 def fresh_busy_events(calendar: CalendarFeeds, now: datetime) -> list[Occurrence]:
-    if not calendar.configured:
+    if not calendar.by_itself():
         _windows.pop(calendar, None)
         return []
     stamp = now.timestamp()

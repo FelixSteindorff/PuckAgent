@@ -591,7 +591,7 @@ def test_feed_is_written_in_the_language_of_the_persons_screens(server):
 
 @pytest.mark.parametrize("mode", ["ask", "strict", "auto"])
 def test_ask_user_question_is_answered_by_next_message(server, mode):
-    client, _, llm = server
+    client, service, llm = server
     client.put("/api/settings", json={"sentinel_mode": mode}).raise_for_status()
     llm.script.extend(
         [
@@ -600,20 +600,34 @@ def test_ask_user_question_is_answered_by_next_message(server, mode):
         ]
     )
     client.post("/api/threads/main/send", json={"text": "plan a trip"})
-    q = wait_for(
-        lambda: [e for e in events_of(client, kind="question") if e["status"] == "pending"]
-    )[0]
-    assert q["text"] == "Which city?"
+    (asked,) = wait_for(lambda: [e for e in events_of(client, kind="assistant") if e.get("ask")])
+    assert asked["text"] == "Which city?" and asked["ask"]["open"]
+    wait_idle(service)
     client.post("/api/threads/main/send", json={"text": "Kyoto"})
-    answered = wait_for(
-        lambda: [e for e in events_of(client, kind="question") if e["status"] == "answered"]
-    )[0]
-    assert answered["answer"] == "Kyoto"
-    final = wait_for(lambda: events_of(client, kind="assistant"))
+    final = wait_for(lambda: events_of(client, kind="assistant")[1:])
     assert final[-1]["text"] == "Great, Kyoto it is."
-    # the user's answer went to the model as a tool result, not as a new task
-    tool_msgs = [m for m in llm.calls[1]["messages"] if m.role.value == "tool"]
-    assert any("Kyoto" in (m.content or "") for m in tool_msgs)
+    assert not events_of(client, kind="assistant")[0]["ask"]["open"]
+
+
+def test_a_tap_over_the_api_counts_once(server):
+    client, service, llm = server
+    question = {"question": "Which city?", "options": ["Kyoto", "Osaka"]}
+    llm.script += [LLMResponse(tool_calls=[tc("ask_user", **question)]), LLMResponse(content="Ok.")]
+    client.post("/api/threads/main/send", json={"text": "plan a trip"})
+    wait_for(lambda: service.questions.open("main"))
+    wait_idle(service)
+    asked = events_of(client, kind="assistant")[0]
+
+    def tap(n: int, mid: str) -> Any:
+        body = {"text": "", "choice": {"id": asked["id"], "n": n}, "mid": mid}
+        return client.post("/api/threads/main/send", json=body)
+
+    first = tap(1, "tap-one")
+    assert first.json()["event"]["text"] == "Osaka"
+    assert tap(1, "tap-one").json()["event"]["id"] == first.json()["event"]["id"]
+    assert tap(0, "tap-two").status_code == 409
+    wait_idle(service)
+    assert [e["text"] for e in events_of(client, kind="user")] == ["plan a trip", "Osaka"]
 
 
 def test_messages_sent_while_busy_are_folded_into_the_run(server):
@@ -3374,6 +3388,9 @@ def test_triggers_start_work_from_mail_events_and_webhooks(
         "watch": False,
         "hook": True,
         "device": False,
+        "phone": False,
+        "arrive": False,
+        "leave": False,
     }
     assert client.get("/api/upcoming").json()["triggers"]["items"] == []
 
@@ -4421,70 +4438,6 @@ def test_chat_followup_skips_another_account_and_dismissed_or_settled_wait(serve
     main.timeline.add({"type": "user", "text": "I received the Atlas quote.", "ts": svc_time})
     assert service.waiting_followup(now) is None
     assert "chat_outreach" not in client.get("/api/feed/posts").json()
-
-
-def test_new_connection_defaults_respect_declines_and_stale_settings(server, tmp_path):
-    client, _, _ = server
-
-    def view():
-        return client.get("/api/feed/context").json()
-
-    def choice(kind):
-        v = view()
-        return {"revision": v["revision"], "enabled": v["on_connect"][kind]}
-
-    assert choice("mail")["enabled"] and choice("calendar")["enabled"]
-    email = {
-        "enabled": True,
-        "address": "fixture",
-        "imap_host": "fixture",
-        "smtp_host": "fixture",
-        "password": "fixture",
-    }
-    client.put(
-        "/api/connections/email", json={**email, "review": choice("mail")}
-    ).raise_for_status()
-    assert view()["mail"]
-    old = choice("mail")
-    client.put(
-        "/api/feed/context",
-        json={
-            "revision": old["revision"],
-            "mail": False,
-            "calendar": False,
-            "resources": [],
-            "local_context": False,
-        },
-    ).raise_for_status()
-    assert client.put("/api/connections/email", json={**email, "review": old}).status_code == 409
-    assert not choice("mail")["enabled"] and not view()["mail"]
-    client.delete("/api/connections/email").raise_for_status()
-    assert not choice("mail")["enabled"]
-    client.put(
-        "/api/connections/email", json={**email, "review": choice("mail")}
-    ).raise_for_status()
-    assert not view()["mail"]
-    link = tmp_path / "busy.ics"
-    link.write_text("BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n")
-    body = {"name": "Desk", "url": str(link)}
-    client.post(
-        "/api/connections/calendar/feeds", json={**body, "review": choice("calendar")}
-    ).raise_for_status()
-    assert view()["calendar"] and not view()["mail"]
-    # An old client adding a link without a review choice cannot extend an old grant.
-    client.post(
-        "/api/connections/calendar/feeds", json={**body, "name": "Archive"}
-    ).raise_for_status()
-    assert not view()["calendar"] and not choice("calendar")["enabled"]
-
-
-def test_existing_unreviewed_connector_keeps_preference_on_upgrade(server):
-    client, _, _ = server
-    client.put(
-        "/api/connections/email", json={"enabled": True, "imap_host": "fixture"}
-    ).raise_for_status()
-    view = client.get("/api/feed/context").json()
-    assert view["available_mail"] and not view["mail"] and not view["on_connect"]["mail"]
 
 
 @pytest.mark.parametrize("choice", [None, False, True])

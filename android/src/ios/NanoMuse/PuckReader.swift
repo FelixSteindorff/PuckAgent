@@ -423,6 +423,20 @@ final class PuckReaderView: UIView {
         }
     }
 
+    /// To one reply, further up as well. False while its chat is not on the screen with it.
+    static func goes(toAnswer mid: String) -> Bool {
+        for reader in readers.allObjects where reader.window != nil && reader.reachable {
+            reader.answered = nil
+            let found = reader.stops.lazy.compactMap { $0 as? PuckReadElement }.first {
+                if case .reply(_, let blocks, _) = $0.row { return blocks.contains { $0.nmMid == mid } } else { return false }
+            }
+            guard let found else { continue }
+            if reader.takesOver { reader.move(found) } else { reader.focused(found) }
+            return true
+        }
+        return false
+    }
+
     static func goesToLatest(in chat: AIChatViewModel) {
         for reader in readers.allObjects where reader.source?.nmShows(chat) == true && reader.window != nil { reader.goes(to: nil) }
     }

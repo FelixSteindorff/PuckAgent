@@ -1181,6 +1181,8 @@ class ConversationSync:
                 wire["reply_to"] = dict(ev["reply_to"])  # and so does it with this
             if ev.get("pictures"):
                 wire["pictures"] = list(ev["pictures"])  # an older relay drops them
+            if (ask := ev.get("ask") or {}).get("open"):
+                wire["ask"] = {"text": ask["text"], "options": ask["options"]}  # and so does it
             out.append((ev, wire))
         return out
 
@@ -1578,6 +1580,7 @@ class ConversationSync:
                     ),
                 )
                 thread.timeline.remove(existing["id"])
+                self.svc.questions.gone(thread)
                 self.svc.bus.publish(
                     {"kind": "event_removed", "thread": thread.id, "id": existing["id"]}
                 )
@@ -1659,6 +1662,9 @@ class ConversationSync:
             ui.kept.add(thread.id)
         elif not busy:
             ui.kept.discard(thread.id)
+        asked = self.svc.questions.open(thread.id)
+        if role == "user" and asked is not None and ev["ts"] > str(asked["ts"]):
+            self.svc.questions.wrote(ev)
         # Show the bubble now, but do not mutate a running model's history.
         # A restart before the turn finishes must not lose this pending merge.
         ev["sync_pending_history"] = True

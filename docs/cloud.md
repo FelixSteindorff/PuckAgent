@@ -579,7 +579,7 @@ keeps the same conversation ID.
 A conversation is `{cid, kind: main | side, title, device, device_name,
 created_at, updated_at, deleted, seq, title_auto?}` and a message `{mid, cid, seq, device,
 device_name, role: user | assistant, text, truncated, attachments[{name, mime,
-size, sha256?, title?}], created_at, deleted, stays_here?, pictures?, reply_to?}` (`sha256` names the file at `/v1/blobs`;
+size, sha256?, title?}], created_at, deleted, stays_here?, pictures?, reply_to?, ask?}` (`sha256` names the file at `/v1/blobs`;
 `title`, relay 0.43, is what a document Puck made calls itself, at most 100 characters;
 `stays_here: true`, relay 0.37, marks a message of a conversation that used a tool with
 [`only_when_asked`](configuration.md#only-when-asked): the device that pulls it shows it and
@@ -629,6 +629,15 @@ drops the field, and an older app does not know it.
 of its text as they were then. A device shows that above the message, also where it does not have
 the original. The relay keeps the field on `user` messages only, drops anything else in it and
 removes it with the message. An older relay drops the field; the message arrives without it.
+
+<a id="ask"></a>**A question with answers to tap (relay 0.44).** An `assistant` message that is an
+[open question](app.md#questions) carries `ask {text, options}`: the question without the list its
+`text` ends with, and two to five answers of at most 120 characters, or none. The relay takes the field
+from the account's own runtime only, as it does with [`pictures`](#pictures). A conversation has one
+open question at most: a later message of the person's, or a later question, takes `ask` away from
+the earlier ones, and so does the question's own deletion. The rows get no new `seq` for that. A device
+that has the question already closes it by the same rule, and does not open it again when a message
+is deleted afterwards. An older relay drops the field; the question arrives with the list in its text.
 
 **The thumbs on replies (relay 0.36).** A thumb belongs to the reply, not to the
 device it was set on. `POST /v1/sync/feedback` puts `up`, `down` or `""` (taken
@@ -890,11 +899,12 @@ DELETE /v1/me/profile       Bearer                            → 204
 GET  /v1/me/docs            Bearer  ?since_rev=0&meta=false   → {rev, docs: [{name, rev, content?, sha256, updated_at, device}]}
 PUT  /v1/me/docs/{name}     Bearer  {content, base_rev?, device?} → {name, rev, sha256, updated_at, device, changed}; 400 bad_doc_name, no_secrets_in_docs; 409 doc_conflict (with current); 413 too_large
 DELETE /v1/me/docs          Bearer                            → {deleted}; deletes all synced documents
-GET  /v1/me/push            Bearer                             → {available, settled, phones: [{device, preview, updated_at, end}]}; `settled: true`: `send` can take a notification back
-PUT  /v1/me/push/phone      Bearer  {token, environment, preview, device, forms?} → the same; an iPhone's APNs token; `forms` are the forms of a question it has buttons for, `ask` and `open` ([below](#answering-on-the-notification))
+GET  /v1/me/push            Bearer                             → {available, settled, look, phones: [{device, preview, updated_at, end}]}; `settled: true`: `send` can take a notification back; `look: true` (0.44): it can have a phone look for a question
+PUT  /v1/me/push/phone      Bearer  {token, environment, preview, device, forms?} → the same; an iPhone's APNs token; `forms` are the forms of a question it has buttons for, `ask` and `open` ([below](#answering-on-the-notification)), and `look` for an app that knows the [silent push](#silent-push) of that name
 POST /v1/me/push/phone/remove  Bearer  {token}                 → the same
-POST /v1/me/push/send       Bearer  {title, body, kind, tag, url, badge, id?, form?, until?} → {sent, phones, error?}; kind: approval, question, background, test; or {kind: "settled", ids, badge?} when questions were answered or ran out
+POST /v1/me/push/send       Bearer  {title, body, kind, tag, url, badge, id?, form?, until?} → {sent, phones, error?}; kind: approval, question, background, test; or {kind: "settled", ids, badge?} when questions were answered or ran out; or {kind: "look"}, [silent](#silent-push)
 POST /v1/push/wake          -       {token, environment, kind} → {sent}; only with PUSH_GATEWAY_OPEN=1: another relay wakes a phone, without any text
+POST /v1/push/look          -       {token, environment} → {sent}; 0.44, the same for a silent `look`; an address of its own, because an older relay would show a notification for it
 GET  /v1/me/connectors      Bearer  ?kind=phone (iPhone apps before 1.2.0) → {connectors: [{name, note?, label?, url, headers?, shared?, device?}], can_share, share_new}; the MCP servers this device connects to: those a self-hosted relay's operator set up in the CLOUD_CONNECTORS file, by account and device kind, and those the person shared from any device (`shared`). For the same name or address the operator's comes, so a device keeps its own key
 PUT  /v1/me/connectors/{name}  Bearer  {url, headers?, label?, note?} → {ok}; shares one HTTP server with every device of the account, encrypted at rest like provider keys; 400 bad_name, bad_url, url_userinfo, local_url, bad_headers; 409 connector_limit (32)
 DELETE /v1/me/connectors/{name}  Bearer                      → {deleted}; the devices that got it from here drop it. Either change sends the Hub frame `{"type": "connectors", "device"}` to the other devices
@@ -942,6 +952,7 @@ carries `voice {listen, speak, keep_days, kept, would_go}`, where `would_go` say
 `idea_accept {id, idea?, language?}` (answers with `chat:<thread>`, `routine:<id>` or `goal:<id>`),
 `idea_dismiss {id, idea?}`, `idea_refresh`, `trigger_new`, `trigger_change`, `trigger_delete`,
 `trigger_run`,
+`phone_key` and `phone_sealed {key, nonce, data}` (what the iPhone tells by itself, sealed for the runtime and answered by it alone, [hub.md](hub.md#events-of-the-iphone)),
 `locks {phone, sign_in, chats}` (the ids of all conversations locked on this phone, sent again whenever that changes and when the
 app comes to the front, so that the [search](app.md#searching-the-chats) leaves them out; `phone` is its id on the hub, `sign_in` the first
 ten characters of its key, by which the runtime sees in `GET /v1/me/sessions` whether it is still signed in),
@@ -1074,6 +1085,11 @@ that does not count gets 410 `gone` with a `reason`:
 When a question ends, `settled` reaches the phones with `forms` as a silent push,
 `puck: {kind: "settled", ids, badge?}`, and the app removes their notifications. Apple promises no
 delivery for these, so nothing depends on it.
+
+<a id="silent-push"></a>`look` (0.44) is the other silent push, `puck: {kind: "look"}` and nothing else: the
+runtime has a question for the phone itself, which fetches it sealed
+([hub.md](hub.md#questions-to-the-iphone)). Only phones with `look` among their `forms` get it. Apple
+drops it after a minute.
 
 ## Official announcements
 

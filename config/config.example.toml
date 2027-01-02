@@ -352,6 +352,7 @@ settle_s = 0.6           # pause after each action before the next screenshot
 # reads_private_data = true
 #
 # Something very personal, an archive of old conversations say: only when you ask in the chat.
+# "What Puck uses" in the app says the same for a whole service, and goes before this line.
 # [[mcp.servers]]
 # name = "archive"
 # url = "http://localhost:8100/mcp"

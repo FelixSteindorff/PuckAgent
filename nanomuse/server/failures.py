@@ -43,6 +43,8 @@ HELD_DE = {
 #: work in the background that waits for the model at home
 WAITS = "{model} at home does not answer right now. This waits and runs as soon as it does."
 WAITS_HELD = WAITS + " {other} on the internet could do it at once, but you have not allowed that."
+#: work in the background that has a question while another one is open in its chat
+WAITS_TO_ASK = "There is a question here too. It comes when the one that is open is settled."
 
 
 class HeldBack(Exception):

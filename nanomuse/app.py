@@ -44,6 +44,8 @@ from nanomuse.memory.embeddings import embedding_target
 from nanomuse.persona_docs import PersonaDocStore
 from nanomuse.phone import PhoneLink
 from nanomuse.phone.operator import AUTO_LANGUAGE, COMPUTER, PhoneOperator
+from nanomuse.phone_events import KEEP_DEFAULT, PhoneEvents
+from nanomuse.phone_questions import PhoneQuestions
 from nanomuse.reminders import ReminderStore
 from nanomuse.runtime import device, device_mcp_server
 from nanomuse.sandbox import Sandbox
@@ -52,6 +54,7 @@ from nanomuse.sentinel import AuditLog, Sentinel
 from nanomuse.sentinel.review import ReviewClient, SentinelReviewer
 from nanomuse.skills import SkillLibrary
 from nanomuse.skills.optional import settle
+from nanomuse.sources import CALENDAR, Sources
 from nanomuse.tools import (
     AskUser,
     Browser,
@@ -138,6 +141,13 @@ class NanoMuseApp:
         )
         self.reminders = ReminderStore(settings.reminders_db)
         self.triggers = TriggerStore(settings.triggers_db)
+        #: what the iPhone told by itself (the server says for how long it is kept)
+        self.phone_keep: Callable[[], int] = lambda: KEEP_DEFAULT
+        self.phone_events = PhoneEvents(
+            settings.data_dir / "phone-events.db", keep=lambda: self.phone_keep()
+        )
+        #: what this server asks the iPhone; the server says how it is told
+        self.phone_questions = PhoneQuestions()
         self.calendar = CalendarFeeds(
             settings.connectors.calendar, vault=self.vault, cache_file=settings.calendar_cache
         )
@@ -208,6 +218,17 @@ class NanoMuseApp:
             )
         self.docs = PersonaDocStore(settings.data_dir)
         self.tools = self._build_tools()
+        self.sources = Sources(
+            settings,
+            tools=lambda: self.tools,
+            readable=lambda value: bool(
+                value and not self.vault.has_placeholders(self.vault.resolve(value, strict=False))
+            ),
+        )
+        self.tools.sources = self.sentinel.sources = self.sources
+        self.sources.phone_kept = self.phone_events.counts
+        self.sources.people = lambda: len(self.contacts) > 0
+        self.calendar.allowed = lambda: self.sources.automatic(CALENDAR)
         self.agent = MuseAgent(
             settings=settings,
             llm=self.llm,
@@ -650,14 +671,15 @@ class NanoMuseApp:
 
     def trigger_kinds(self) -> dict[str, bool]:
         """Which trigger kinds have their connector: mail needs the mailbox, event the
-        calendar, watch either of them, device a Cloud account with this computer joining the hub."""
+        calendar, phone an iPhone that is signed in, watch any of them, device a Cloud account with this computer joining the hub."""
         s = self.settings
         mail = bool(s.connectors.email.mailboxes())
         calendar = bool(s.connectors.calendar.enabled and s.connectors.calendar.feeds)
         return {
             "mail": mail,
             "event": calendar,
-            "watch": mail or calendar,
+            "watch": mail or calendar or self.sources.phone(),
+            **dict.fromkeys(("phone", "arrive", "leave"), self.sources.phone()),
             "hook": True,
             "device": bool(s.hub.enabled and self.cloud_signed_in()),
         }
@@ -683,6 +705,7 @@ class NanoMuseApp:
         self.shadow_goals.close()
         self.reminders.close()
         self.triggers.close()
+        self.phone_events.close()
         self.sentinel.links.close()
 
     async def __aenter__(self) -> NanoMuseApp:

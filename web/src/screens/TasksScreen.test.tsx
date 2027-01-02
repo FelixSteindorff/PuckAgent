@@ -43,6 +43,14 @@ describe("Tasks, now", () => {
     expect(store.openThread).toHaveBeenCalledWith("t2");
   });
 
+  it("leads to the question itself, and says what comes after it", async () => {
+    store.state.rooms = { tasks: { ...none, waiting: [row({ id: "q", kind: "question", title: "Where to?", state: "waiting", thread: "t2", event: "q" })], planned: [row({ id: "g", kind: "step", title: "Buy shoes", goal_id: "g1", state: "queued", asks: true })] } };
+    await mount(<NowView />);
+    await press("Answer in the chat: Where to?");
+    expect(store.openThread).toHaveBeenCalledWith("t2", "q");
+    expect(JSON.stringify(screen.toJSON())).toContain("Has a question, after the one that is open");
+  });
+
   it("stops the run of its card, and says when that one is over", async () => {
     store.state.rooms = { tasks: { ...none, running: [row({ thread: "t2" })] } };
     await mount(<NowView />);

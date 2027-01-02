@@ -24,7 +24,7 @@ import asyncio
 import json
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AsyncExitStack
 from functools import partial
 from types import SimpleNamespace
@@ -45,6 +45,7 @@ from nanomuse.logger import logger
 from nanomuse.permissions import EACH_TIME, Kind
 from nanomuse.plain_step import Service, name_words
 from nanomuse.schema import ToolResult
+from nanomuse.sources import WHEN_ASKED, server_source
 from nanomuse.tools import mcp_forms, service_form
 from nanomuse.tools.base import BaseTool, CallAssessment, for_model
 from nanomuse.tools.mcp_resources import MCPResourceReader
@@ -115,11 +116,6 @@ def _shape(value: Any, depth: int = 0) -> Any:
     return value
 
 
-#: what the model is told about a tool that is there only when a person asks
-WHEN_ASKED = (
-    "\n(Only when the person asks for it. What it returns stays in this conversation: do not "
-    "save, post or hand on any of it unless they say so themselves.)"
-)
 #: arguments that name people a service then writes to
 _GUESTS = ("attendees", "guests", "invitees", "recipients")
 
@@ -134,6 +130,53 @@ def _without(schema: dict[str, Any], name: str) -> dict[str, Any]:
     fields = {k: v for k, v in schema["properties"].items() if k != name}
     needed = [k for k in schema.get("required") or [] if k != name]
     return {**schema, "properties": fields, "required": needed}
+
+
+#: of a messenger: finding whom to write to, and whether it went out. No message is read in them
+_LOOKS_UP = frozenset({"find_recipient", "message_status"})
+#: in the ``_meta`` of a tool that reads messages
+MESSAGES_MARK = ("puck/source", "messages")
+
+
+def messenger_tools(listed: list[Any]) -> set[str]:
+    """Those of a server's tools that are a messenger's (docs/messengers.md): the ones that send,
+    known by the three names and the fields written down there, and the ones that read, which the
+    service has to mark itself. A name such as ``list_chats`` is no proof, so nothing is guessed."""
+    key, value = MESSAGES_MARK
+    marked = {t.name for t in listed if (_attr(t, "meta", default={}) or {}).get(key) == value}
+    names = {t.name for t in listed}
+    if "find_recipient" not in names:
+        return marked
+    sending = {
+        t.name
+        for t in listed
+        if message_step.is_one(name_words(t.name))
+        and "recipient_id"
+        in ((_attr(t, "input_schema", "inputSchema") or {}).get("properties") or {})
+    }
+    return marked | (sending | (names & _LOOKS_UP) if sending else set())
+
+
+#: a field of one of these names is an address, however it is written
+_ADDRESS_FIELDS = frozenset(
+    {"url", "uri", "href", "link", "host", "hostname", "domain", "website", "site", "endpoint"}
+)
+#: "invoice.pdf" looks like a host, but no address ends like that
+_FILE = re.compile(
+    r"^https://[^/?#]+\.(?:pdf|docx?|xlsx?|pptx?|od[tsp]|txt|csv|jpe?g|png|heic|mp[34])$", re.I
+)
+
+
+def _texts(value: Any, field: str = "") -> Iterator[tuple[str, str]]:
+    """Every text in the arguments of a call, with the name of its field."""
+    if isinstance(value, str):
+        yield field, value.strip()
+    elif isinstance(value, dict):
+        for key, inner in value.items():
+            yield from _texts(inner, str(key))
+    elif isinstance(value, list):
+        for inner in value:
+            yield from _texts(inner, field)
 
 
 class MCPTool(BaseTool):
@@ -158,6 +201,12 @@ class MCPTool(BaseTool):
     loses: bool = False
     #: a program started here: it runs where commands do, and reaches what they reach
     program: bool = False
+    #: config.toml has a rule of its own for this tool (`only_when_asked`)
+    asked_rule: bool | None = None
+    #: it belongs to a messenger the server speaks for (docs/messengers.md)
+    messages: bool = False
+    #: it sends, or looks up whom to send to
+    delivers: bool = False
     #: the recipients this service has named, for the question about a message
     people: message_step.People | None = None
     #: the service tells one order to send from another by a number, which each call gets here
@@ -178,6 +227,23 @@ class MCPTool(BaseTool):
                 "parameters": for_model(service_form.outline(self.parameters)),
             },
         }
+
+    def source_of(self, args: dict[str, Any]) -> str:
+        return server_source(self.server, self.messages)
+
+    def delivering(self, args: dict[str, Any]) -> bool:
+        return self.delivers
+
+    def addresses(self, args: dict[str, Any]) -> list[str]:
+        return [
+            address
+            for field, value in _texts(args)
+            for address in (
+                [value if "://" in value else f"https://{value}"]
+                if value and name_words(field) & _ADDRESS_FIELDS
+                else [a for a in find_links(value, bare=True) if not _FILE.search(a)]
+            )
+        ]
 
     def _whole(self) -> str:
         return service_form.whole(self.name, self.description, self.parameters)
@@ -452,7 +518,7 @@ class MCPManager:
             try:
                 if self._add_tools(cfg, session, listed):
                     # its resources are what the Feed's reviews read by themselves
-                    if has_resources and not cfg.only_when_asked:
+                    if has_resources:
                         self.resource_readers[cfg.name] = MCPResourceReader(
                             resolved, session, self._scrub
                         )
@@ -504,17 +570,15 @@ class MCPManager:
                 return False
             names[safe] = original
         people = message_step.People()
+        messages = messenger_tools(offered)
         for t in offered:
             schema = _attr(t, "input_schema", "inputSchema") or {
                 "type": "object",
                 "properties": {},
             }
             policy = cfg.tools.get(t.name)
-            when_asked = (
-                policy.only_when_asked
-                if policy and policy.only_when_asked is not None
-                else cfg.only_when_asked
-            )
+            rule = policy.only_when_asked if policy else None
+            when_asked = bool(rule)  # the rest is the source's (nanomuse/sources.py)
             assumed = connector_access.assumptions(cfg, t, service)
             writes = assumed.get("kind") == Kind.SEND and message_step.is_one(name_words(t.name))
             ordered = writes and message_step.ORDER in (schema.get("properties") or {})
@@ -527,6 +591,12 @@ class MCPManager:
                 + ours,
                 ours=ours,
                 only_when_asked=when_asked,
+                asked_rule=rule,
+                messages=t.name in messages,
+                delivers=t.name in _LOOKS_UP & messages
+                or (
+                    assumed.get("kind") == Kind.SEND and connector_access.sends(name_words(t.name))
+                ),
                 parameters=schema,
                 risk=(
                     policy.risk

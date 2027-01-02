@@ -30,6 +30,7 @@ class Server:
     def __init__(self) -> None:
         self.files = {"/cal/home/one.ics": EVENT}
         self.rev = 1
+        self.names_version = True
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, body = request.url.path, request.content.decode()
@@ -76,12 +77,20 @@ class Server:
                 if p.startswith(path)
             )
             return multi(rows)
+        if request.method == "GET":
+            if path not in self.files:
+                return httpx.Response(404)
+            return httpx.Response(200, text=self.files[path], headers={"etag": str(self.rev)})
         if request.headers.get("if-match") not in (None, str(self.rev)):
+            return httpx.Response(412)
+        if request.headers.get("if-none-match") == "*" and path in self.files:
             return httpx.Response(412)
         self.rev += 1
         if request.method == "PUT":
             self.files[path] = body
-            return httpx.Response(201)
+            return httpx.Response(
+                201, headers={"etag": str(self.rev)} if self.names_version else {}
+            )
         return httpx.Response(204 if self.files.pop(path, None) else 404)
 
 
@@ -147,6 +156,59 @@ async def test_a_change_made_elsewhere_is_not_overwritten(server: Server):
     server.rev += 1
     with pytest.raises(CalDavError, match="changed elsewhere"):
         await account._put(item.url, item.text, **{"If-Match": item.etag})
+
+
+PLACE = "/cal/home/one.ics"
+
+
+@pytest.mark.parametrize("names_version", (True, False))
+async def test_undo_never_overwrites_what_was_changed_elsewhere(
+    tool: Calendar, server: Server, names_version: bool
+):
+    server.names_version = names_version
+    known = short_id("one@x")
+    await tool.execute("change", id=known, title="Dentist")
+    ours = server.files[PLACE]
+    server.files[PLACE], server.rev = ours.replace("SUMMARY:Dentist", "SUMMARY:Surgery"), 90
+    refused = str((await tool.execute("undo")).error)
+    assert "SUMMARY:Surgery" in server.files[PLACE]
+    assert "now: “SUMMARY:Surgery”" in refused and "no longer there: “SUMMARY:Dentist”" in refused
+
+    # the server or another app only touched it: that is no change of anybody's
+    server.files[PLACE], server.rev = ours + "", 91
+    server.files[PLACE] = ours.replace("SEQUENCE:3", "SEQUENCE:9\r\nX-SEEN:1")
+    assert (await tool.execute("undo")).error is None and server.files[PLACE] == EVENT
+
+
+async def test_undo_of_what_is_gone_or_back_again(tool: Calendar, server: Server):
+    known = short_id("one@x")
+    await tool.execute("change", id=known, title="Dentist")
+    server.files.clear()  # deleted elsewhere: what stood there before comes back
+    assert (await tool.execute("undo")).error is None and server.files[PLACE] == EVENT
+    await tool.execute("delete", id=known)
+    server.files[PLACE] = EVENT.replace("Dentist", "Somebody's")
+    assert "one again" in str((await tool.execute("undo")).error)
+    assert "Somebody's" in server.files[PLACE]
+
+
+async def test_one_change_further_back_is_taken_back_by_its_id(tool: Calendar, server: Server):
+    known = short_id("one@x")
+    await tool.execute("change", id=known, title="Dentist")
+    await tool.execute("add", title="Tea", start=f"{TOMORROW:%Y-%m-%d} 15:00")
+    assert "changed" in (await tool.execute("undo", id=known)).output
+    assert server.files[PLACE] == EVENT and len(server.files) == 2
+    assert "no change" in str((await tool.execute("undo", id=known)).error)
+
+
+async def test_a_change_from_before_the_versions_were_kept(tool: Calendar, server: Server):
+    account = tool.feeds.accounts()[0]
+    old = {"at": 1.0, "what": "changed “x”", "url": f"{HOST}{PLACE}"}
+    account._store([{**old, "before": EVENT.replace("late", "early")}])
+    assert "nobody can tell" in str((await tool.execute("undo")).error)
+    assert server.files[PLACE] == EVENT
+    account._store([{**old, "what": "deleted “x”", "before": EVENT}])
+    server.files.clear()
+    assert (await tool.execute("undo")).error is None and server.files[PLACE] == EVENT
 
 
 def test_only_a_sibling_host_gets_the_password():

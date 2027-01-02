@@ -250,7 +250,7 @@ open src/ios/Minis.xcodeproj
 
 ## TestFlight {#testflight}
 
-Puck 的构建在 Mac 上用 [release/README.md](../../release/README.md) 里的脚本制作并上传，需要你自己的 Apple 开发者账号。以下是 nanoMuse 在 GitHub 上的做法：其中的账号、测试组和公开链接都属于 nanoMuse，通过该链接安装的是 nanoMuse，不是 Puck。
+Puck 的构建在 Mac 上用 [release/README.md](../../release/README.md) 里的脚本制作并上传，需要你自己的 Apple 开发者账号。以下是 nanoMuse 在 GitHub 上的做法：其中的账号、测试组和所说的公开链接都属于 nanoMuse。Puck 测试版的链接在[本页开头](#ios)。
 
 <!-- puck-brand: off (nanoMuse's own, told under its name) -->
 
@@ -267,7 +267,7 @@ TestFlight 内部测试员是加入 App Store Connect 团队的用户，最多 1
 - 下表六项仓库 secrets 均已配置。
 - 内部组「nanoMuse Core」开启自动分发，处理完成后构建自动提供给测试员。此流程不需要注册设备，设备列表特意留空。
 - 首个构建 0.1.31 (2) 于 2026-10-03 归档上传，App Store Connect 处理为 `VALID`，Info.plist 已回答出口合规问题，并分发到内部组，成为首个可经 TestFlight 安装的版本。
-- 外部测试资料均有英文和简体中文，包括测试版介绍、反馈地址、营销页、隐私政策链接、各构建「What to Test」，不提其他产品。外部组「nanoMuse Beta」公开链接为 `https://testflight.apple.com/join/ZHexbDqc`，「Beta App Review Information」中已设置审核联系人和中继审核账号。
+- 外部测试资料均有英文和简体中文，包括测试版介绍、反馈地址、营销页、隐私政策链接、各构建「What to Test」，不提其他产品。外部组「nanoMuse Beta」已有公开链接，「Beta App Review Information」中已设置审核联系人和中继审核账号。
 - 1.0.0 构建 16 于 2026-10-09 加入外部组并提审，通过后经公开链接提供，取代此前的 0.1.41 构建 14；标签后修复的 1.0.0 构建 17 只供内部。1.0.1 构建 18 于 2026-10-10、1.0.2 构建 19 于 2026-10-11 提审，两者在 2026-10-12 通过，当时公开链接提供构建 19。1.0.3 构建 22 于 2026-10-12、1.0.4 构建 26 于 2026-10-13 提审，两者在 2026-10-13 通过，当时公开链接提供构建 26。1.0.5 构建 28 于 2026-10-14 提审。1.0.6 构建 29 于 2026-10-24 从 `v1.0.6` 上传，先供内部测试。构建 20、21 是 1.0.2，23、24、25 是标签后修复的 1.0.3，27 是同类 1.0.4，均只供内部。公开链接须审核通过后才提供对应构建，审核按版本进行，同版后续构建不重复审核。项目不计划上架 App Store。
 
 ### 首次配置 App Store Connect {#once-in-app-store-connect}
@@ -344,6 +344,8 @@ Android 是 Puck 界面与交互的参照。0.1.34 起，iPhone 在 OpenMinis �
 | `reach`：手机操控电脑 | 已通过 hub 在 `NanoMuseReach.swift` 实现。 |
 | `hands`：手机自己的屏幕 | 无对应能力，iOS 不允许 App 操作其他 App；可通过 App Intents 或快捷指令接入。 |
 | 小组件 | 直接沿用上游 `AgentWidget`。 |
+
+「设置 → 来源」决定 Puck 什么时候可以读取邮件、日历、联系人、已连接的服务和这台 iPhone 上的内容：自动、仅在要求时，或关闭（[Puck 会用到什么](app.md#what-puck-uses)）。设置保存在服务器上，对所有设备有效；服务器早于 1.4.0 时，页面会说明版本太旧。快捷指令里的「告诉 Puck」操作（iOS 17 起）在应用关闭时也会送达（`PuckPhoneEvents.swift`，[iPhone 传来消息](app.md#the-iphone-tells-something)）；页面会显示还在等待的消息和保留时间，并可删除。[地点](app.md#places)（`PuckPlaces.swift`）使用 iOS 的区域监测（最多 20 个，半径 150 米）和显著位置变化，不持续定位；需要「始终」、「精确位置」和「后台 App 刷新」，缺少哪一项，页面会说明。低电量模式会暂时关闭「后台 App 刷新」：圆形区域保留，结束后重新向 iOS 询问当前位置状态，不会因此通知服务器。[睡眠与锻炼](app.md#health)（`PuckHealth.swift`）使用 HealthKit 后台投递，最多每小时一次，只发送几个数字，不发送样本。iPhone 的日历不是自动读取时，「聊天中的日历变化」也会暂停。
 
 仍需依次在真机验证：用新账号完整走首次引导；检查托管图像生成和人物视频入口，再用百炼 key 在聊天更换形象并生成后续四段短片；App 在后台时例程到期，检查测试设备是否获 iOS 刷新机会及频率；连接同账号电脑的编程会话；第二台设备登录后查看连接器列表。
 

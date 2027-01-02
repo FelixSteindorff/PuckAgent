@@ -232,6 +232,7 @@ final class NanoMuseServerReply {
         message?.nmPictures(of: mid)
         guard !text.isEmpty else {
             if let last = message?.blocks.last, last.kind == .text { last.nmMid = mid }
+            if let vm { PuckQuestions.shared.refresh(vm) }
             close()
             return
         }
@@ -246,6 +247,7 @@ final class NanoMuseServerReply {
             set(block, of: message, text, final: true)
         }
         message.blocks.last?.nmMid = mid
+        if let vm { PuckQuestions.shared.refresh(vm) }
         close()
     }
 

@@ -116,7 +116,7 @@ async def test_watches_from_an_inbox_never_claim_its_senders_identity(settings, 
     settings.connectors.email.imap_host = "localhost"
     svc = MuseService(settings, llm=MockLLM())
     watch = svc.context_watch
-    watch.configure(watch.view()["revision"], True, False, [], False)
+    watch.configure(watch.view()["revision"], [], False)
     candidates = context_sources.connected_candidates("My GitHub account is sample-owner")
     assert len(candidates) == 1
     sample = context_sources.ContextSample("mail", "message", "note", "OK", candidates=candidates)
@@ -280,7 +280,7 @@ async def test_connected_url_can_corroborate_chat_but_cannot_activate_on_its_own
     settings.connectors.email.imap_host = "localhost"
     svc = MuseService(settings, llm=MockLLM())
     watch = svc.context_watch
-    watch.configure(watch.view()["revision"], True, False, [], False)
+    watch.configure(watch.view()["revision"], [], False)
     link = "https://github.com/sample/draw"
     text = link + "/issues/31"
     refs = tuple(reference_watches(text + "\nhttps://github.com/another/project"))

@@ -97,10 +97,10 @@ def test_nothing_is_said_twice_in_a_question() -> None:
     known = set(reasons["words"])
     known |= {said for words in reasons["words"].values() for said in words.values()}
     shapes = [re.compile(shape["like"]) for shape in reasons["shapes"]]
-    service = Service("Homelab", "send_mail", "Sends a mail through your server")
+    service = Service("Office", "send_mail", "Sends a mail through your server")
     for german in (False, True):
         for asked in (
-            request(Kind.SEND, whole=MAIL.model_copy(update={"service": "Homelab"})),
+            request(Kind.SEND, whole=MAIL.model_copy(update={"service": "Office"})),
             request(Kind.SEND, service=service),
             *(request(kind, service=service) for kind in Kind),
             *(request(kind) for kind in Kind),

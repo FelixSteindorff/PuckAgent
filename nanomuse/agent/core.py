@@ -14,6 +14,7 @@ from typing import Any
 
 from nanomuse import prompts
 from nanomuse.agent import notes, summary
+from nanomuse.agent.ask import Ask
 from nanomuse.agent.calling import Calling
 from nanomuse.agent.context import (
     SHORT,
@@ -57,7 +58,7 @@ from nanomuse.sentinel import AuditLog, Sentinel
 from nanomuse.sentinel.gate import WAITING, current_task
 from nanomuse.skills import SkillLibrary
 from nanomuse.tools.base import BaseTool, CallAssessment, ToolCollection
-from nanomuse.tools.terminate import Terminate
+from nanomuse.tools.terminate import AskUser, Terminate
 from nanomuse.ui import UI
 
 MAX_SANDBOX_WRITE_RETRIES = 2
@@ -81,6 +82,8 @@ CUT_SHORT = (
     "look before doing it again)"
 )
 NOT_BEGUN = "(not run: the app was restarted before its turn came)"
+#: calls that hold what the person got to read
+LAST_WORDS = ("terminate", "ask_user")
 #: in the meta of a message: the conversation holds private data (read when a chat is opened,
 #: MuseService, by 1.2.0 as well)
 PRIVATE = "connected_context"
@@ -124,6 +127,8 @@ class Incoming:
         "mid",
         "model",
         "once",
+        "picked",
+        "question",
         "relayed",
         "run",
         "spoken",
@@ -163,6 +168,10 @@ class Incoming:
         self.beside = beside
         self.once = False
         self.about = about
+        #: what it is to the question that was open, for the model (nanomuse/server/questions.py)
+        self.question: list[str] = []
+        #: a tapped answer: the words are the model's
+        self.picked = False
 
 
 class MuseAgent:
@@ -229,7 +238,7 @@ class MuseAgent:
         #: what the model said it takes, in this run
         self._window = 0
         # messages folded into the run whose note is still to be written
-        self._came_in: list[tuple[Message, str, Calling | None, Quote | None]] = []
+        self._came_in: list[tuple[Message, str, Calling | None, Quote | None, list[str]]] = []
         #: called after each step where somebody sums up what gets out of view
         self.sums_up: Callable[[], None] | None = None
         #: what the model takes beside instructions and tools, 0 while it has named no limit
@@ -246,26 +255,14 @@ class MuseAgent:
         if self.inbox is None:
             return 0
         count = 0
-        while not self.inbox.empty():
-            # a look at the head before taking it: what must run as a turn of its own stays
-            item = self.inbox._queue[0]  # type: ignore[attr-defined]
-            incoming = item if isinstance(item, Incoming) else Incoming(item)
-            if incoming.run != "person" and self._run_kind == "person":
-                # nobody typed it: it does not get what a person's own run may do
-                break
-            if incoming.llm is not None or incoming.model or incoming.once or incoming.delivery:
-                # A one-turn client belongs to the queued turn, not to the run that happens
-                # to be in progress, and scheduled work (a reminder, a routine, a trigger)
-                # is a background run with a purpose of its own that acknowledges its
-                # source when it ends.
-                break
+        while (incoming := self.next_heard()) is not None:
             try:
                 self.inbox.get_nowait()
             except asyncio.QueueEmpty:  # pragma: no cover
                 break
             if incoming.language:
                 self.ui_language = incoming.language
-            text = self._expand_skill(incoming.text)
+            text = incoming.text if incoming.picked else self._expand_skill(incoming.text)
             asked = self._asked(incoming.about)
             on_call = incoming.call is not None
             message = self.user_message(
@@ -276,14 +273,32 @@ class MuseAgent:
                 if self.stays_from() is not None:
                     message.meta["stays_here"] = True  # typed there, though that run hears it
             self.messages.append(message)
-            self._came_in.append((message, text, incoming.call, incoming.about))
+            self._came_in.append((message, text, incoming.call, incoming.about, incoming.question))
             self.audit.record("user_message", content=text, interjected=True)
             if incoming.run == "person" and not incoming.relayed:
                 said = _own_words(incoming.text, incoming.about)
-                self.sentinel.heard(said, asked, spoken=incoming.spoken)
+                self.sentinel.heard(said, asked, spoken=incoming.spoken, picked=incoming.picked)
             self._look_at_post(incoming.about)
             count += 1
         return count
+
+    def next_heard(self) -> Incoming | None:
+        """The message the run under way takes in with its next step. None when there is none, or
+        when it must run as a turn of its own."""
+        if self.inbox is None or self.inbox.empty():
+            return None
+        item = self.inbox._queue[0]  # type: ignore[attr-defined]
+        incoming = item if isinstance(item, Incoming) else Incoming(item)
+        if incoming.run != "person" and self._run_kind == "person":
+            # nobody typed it: it does not get what a person's own run may do
+            return None
+        if incoming.llm is not None or incoming.model or incoming.once or incoming.delivery:
+            # A one-turn client belongs to the queued turn, not to the run that happens
+            # to be in progress, and scheduled work (a reminder, a routine, a trigger)
+            # is a background run with a purpose of its own that acknowledges its
+            # source when it ends.
+            return None
+        return incoming
 
     def _asked(self, about: Quote | None) -> str:
         """The words of the agent's that a message answers: its last ones, unless the person says
@@ -299,8 +314,10 @@ class MuseAgent:
     def _last_reply(self) -> str:
         """The agent's last words to the person."""
         for message in reversed(self.messages):
+            if message.role == Role.TOOL and message.meta.get("reply"):
+                return str(message.meta["reply"])
             if message.role == Role.TOOL and message.name == "terminate":
-                return message.meta.get("reply") or message.content or ""
+                return message.content or ""
             if message.role == Role.ASSISTANT and (message.content or "").strip():
                 return message.content or ""
         return ""
@@ -464,7 +481,7 @@ class MuseAgent:
 
     def calendar_status(self) -> str | None:
         """Today and tomorrow, from the cache: the tool fetches when more is needed."""
-        if self.calendar is None or not self.calendar.configured:
+        if self.calendar is None or not self.calendar.by_itself():
             return None
         today = datetime.now(self.calendar.tz).date()
         events = self.calendar.agenda(today, 2)
@@ -475,7 +492,8 @@ class MuseAgent:
     def contacts_note(self) -> str:
         """One line on the address book, when there is one (the tool does the looking up)."""
         book = self.contacts
-        if book is None or "contacts" not in self.tools or not book.configured:
+        tool = self.tools.get("contacts")
+        if book is None or not self._reached(tool) or not book.configured:
             return ""
         n = len(book)
         return (
@@ -498,7 +516,12 @@ class MuseAgent:
 
     # ------------------------------------------------------------------ notes with the messages
     async def _take_note(
-        self, message: Message, text: str, call: Calling | None, about: Quote | None = None
+        self,
+        message: Message,
+        text: str,
+        call: Calling | None,
+        about: Quote | None = None,
+        question: list[str] | None = None,
     ) -> None:
         """What the model should know with this message and does not yet (agent/notes.py)."""
         head: dict[str, Any] = {
@@ -508,8 +531,8 @@ class MuseAgent:
             head["language"] = prompts.detect_language(text)
         if call is not None:
             head["call"] = ["This was said on the call.", *call.news()]
-        if about is not None:
-            head[notes.REPLY] = about.note()
+        if about is not None or question:
+            head[notes.REPLY] = [*(about.note() if about else []), *(question or [])]
         interests = None
         if self.memory is not None and self.settings.memory.enabled:
             interests = Interests(self.memory).levels()
@@ -595,7 +618,8 @@ class MuseAgent:
             sections.insert(0, prompts.MEMORY_SECTION)
         if self.goals is not None:
             sections.append(prompts.GOALS_SECTION)
-        if self.calendar is not None and self.calendar.configured:
+        calendar = self.tools.get("calendar")
+        if self.calendar is not None and self.calendar.configured and self._reached(calendar):
             sections.append(prompts.CALENDAR_SECTION)
         if self.phone_status() is not None:
             sections.append(prompts.PHONE_SECTION)
@@ -731,12 +755,23 @@ class MuseAgent:
     # ------------------------------------------------------------------ calls
     @staticmethod
     def _final_text(
-        run: str, response: LLMResponse, call: ToolCall, tool: BaseTool | None, result: ToolResult
+        run: str,
+        response: LLMResponse,
+        call: ToolCall,
+        tool: BaseTool | None,
+        result: ToolResult,
+        on_call: bool = False,
     ) -> str:
         """What a turn that ends with this call says. To a person it is the text beside
         ``terminate``, as in the chat, and the summary only when there is none. A run nobody
         waits for is told that the summary is its message, so there it comes first."""
         beside = (response.content or "").strip()
+        if isinstance(tool, AskUser) and result.stop:
+            if not result.system:
+                return ""  # it may not ask yet
+            asked = Ask.of(call.arguments.get("question"), call.arguments.get("options"))
+            # on a call the words beside it were said already
+            return asked.written("" if on_call else prompts.split_quiet(beside)[1])
         if not (isinstance(tool, Terminate) and result.ok and beside):
             return result.output
         given = call.arguments.get("summary")
@@ -751,8 +786,8 @@ class MuseAgent:
         if at is None:
             return
         # a final answer can stand in the call of `terminate` as well, and in its result
-        ids = {c.id for c in reply.tool_calls or [] if c.name == "terminate"}
-        if reply.role == Role.TOOL and reply.name == "terminate":
+        ids = {c.id for c in reply.tool_calls or [] if c.name in LAST_WORDS}
+        if reply.role == Role.TOOL and reply.name in LAST_WORDS:
             ids.add(reply.tool_call_id or "")
         else:
             reply.content = heard or None
@@ -762,8 +797,7 @@ class MuseAgent:
                 message.meta.pop("reply", None)
             for call in message.tool_calls or []:
                 if call.id in ids:
-                    said = {**call.arguments, "summary": heard}
-                    call.function.arguments = json.dumps(said, ensure_ascii=False)
+                    self._say_instead(call, heard)
         if reply.role == Role.ASSISTANT and not heard and not reply.tool_calls:
             del self.messages[at]
             if self.state == AgentState.RUNNING and at < self._task_start:
@@ -783,6 +817,10 @@ class MuseAgent:
             if role == Role.USER:  # files and notes may stand below the words
                 asked = m.role == Role.USER and bool(m.meta.get("user_request"))
                 return asked and (said == text or said.startswith(f"{text}\n\n"))
+            if any(c.name == "ask_user" for c in m.tool_calls or []):
+                return False  # its words are at the result, with the question
+            if m.name == "ask_user":
+                return m.meta.get("reply") == text
             return said == text and (m.role == role or m.name == "terminate")
 
         found = [i for i, m in enumerate(self.messages) if m.meta.get("mid") == mid]
@@ -796,14 +834,25 @@ class MuseAgent:
             self.messages[i] = old.model_copy(
                 update={"content": prompts.DELETED, "images": None, "meta": meta}
             )
-            for call in (c for m in self.messages for c in m.tool_calls or []):
-                if old.tool_call_id and call.id == old.tool_call_id:
-                    given = {**call.arguments, "summary": prompts.DELETED}
-                    call.function.arguments = json.dumps(given, ensure_ascii=False)
+            for m in self.messages if old.tool_call_id else []:
+                for call in m.tool_calls or []:
+                    if call.id == old.tool_call_id:
+                        self._say_instead(call, prompts.DELETED)
+                        if old.name == "ask_user" and m.content:
+                            m.content = prompts.DELETED  # it stood above the question
         # where it stood is not known: then it may be in any of them
         for message in self.messages[found[0] if found else 0 :]:
             message.meta.pop(summary.KEY, None)
         self._save_session()
+
+    @staticmethod
+    def _say_instead(call: ToolCall, words: str) -> None:
+        """What was said with this call, ``terminate`` or ``ask_user``, was something else."""
+        if call.name == "ask_user":
+            said = {"question": words}
+        else:
+            said = {**call.arguments, "summary": words}
+        call.function.arguments = json.dumps(said, ensure_ascii=False)
 
     def said(self, text: str, interrupted: bool = False) -> Message:
         """Something the person heard that no finished reply of the model holds."""
@@ -842,6 +891,8 @@ class MuseAgent:
         call: Calling | None = None,
         relayed: bool = False,
         about: Quote | None = None,
+        question: list[str] | None = None,
+        picked: bool = False,
     ) -> str:
         if self.state == AgentState.RUNNING:
             raise RuntimeError("agent is already running")
@@ -867,6 +918,8 @@ class MuseAgent:
                     call=call,
                     relayed=relayed,
                     about=about,
+                    question=question,
+                    picked=picked,
                 )
         except (task_budget.BudgetExceeded, TimeoutError) as exc:
             if isinstance(exc, TimeoutError) and not deadline.expired():
@@ -1101,6 +1154,8 @@ class MuseAgent:
         call: Calling | None = None,
         relayed: bool = False,
         about: Quote | None = None,
+        question: list[str] | None = None,
+        picked: bool = False,
     ) -> str:
         """One task: a user message (or a background prompt) worked to completion.
 
@@ -1111,7 +1166,7 @@ class MuseAgent:
         script of the message. ``run`` is what set the turn going (``person`` by default;
         ``schedule``, ``feed``, ``goal``, ``hub`` for the runs nobody typed), told to the
         relay with every call of the turn. ``task`` carries on an earlier task. ``call``,
-        ``relayed`` and ``about``: see :class:`Incoming`.
+        ``relayed``, ``about``, ``question`` and ``picked``: see :class:`Incoming`.
         """
         if self.state == AgentState.RUNNING:
             raise RuntimeError("agent is already running")
@@ -1131,7 +1186,7 @@ class MuseAgent:
             self.calling = call
             typed = _own_words(user_input, about)
             asked = self._asked(about)
-            user_input = self._expand_skill(user_input)
+            user_input = user_input if picked else self._expand_skill(user_input)
             request = self.user_message(user_input, files, mid, spoken and call is None)
             request.meta["turn_start"] = True
             if run != "person":
@@ -1139,7 +1194,7 @@ class MuseAgent:
             self.messages.append(request)
             attached = {"files": [a.path for a in files]} if files else {}
             self.audit.record("user_message", content=user_input, **attached)
-            await self._take_note(request, user_input, call, about)
+            await self._take_note(request, user_input, call, about, question)
             system_prompt = self.build_system_prompt()
             tool_params = self.tools.to_params()
             step = 0
@@ -1154,6 +1209,7 @@ class MuseAgent:
                 question=asked,
                 stays_here=run == "person" and self.stays_from() is not None,
                 spoken=spoken,
+                picked=picked,
                 aside=call is not None,
             )
             self._look_at_post(about)
@@ -1285,9 +1341,11 @@ class MuseAgent:
                     tool_message.meta["tool_ok"] = result.ok  # read by the task ledger
                     if result.outcome_unknown:
                         tool_message.meta["outcome_unknown"] = True
-                    if tool is not None and tool.only_when_asked and not result.blocked:
+                    if tool is not None and not result.blocked and self._stays(tool, tool_call):
                         tool_message.meta["stays_here"] = True
-                    final_text = self._final_text(run, response, tool_call, tool, result)
+                    final_text = self._final_text(
+                        run, response, tool_call, tool, result, call is not None
+                    )
                     if result.stop and final_text != result.output:
                         tool_message.meta["reply"] = final_text  # what the person got to read
                     self.messages.append(tool_message)
@@ -1306,7 +1364,11 @@ class MuseAgent:
                         break
                 if stop:
                     # Keep tool_calls/tool-result parity if the model bundled another call after terminate.
-                    self._repair_dangling_tool_calls(reason="Skipped after terminate.")
+                    self._repair_dangling_tool_calls(
+                        reason="Not run: you asked the user first."
+                        if self.messages[-1].name == "ask_user"
+                        else "Skipped after terminate."
+                    )
                     break
                 if (
                     pictures
@@ -1558,6 +1620,20 @@ class MuseAgent:
             if not any(m.meta.get(PRIVATE) for m in self.messages):
                 self.messages[-1].meta[PRIVATE] = True
 
+    def _reached(self, tool: BaseTool | None) -> bool:
+        """Whether the model is told of it at all."""
+        sources = self.tools.sources
+        return tool is not None and (sources is None or sources.note(tool) is not None)
+
+    def _stays(self, tool: BaseTool, call: Any) -> bool:
+        sources = self.sentinel.sources
+        try:
+            return tool.only_when_asked or (
+                sources is not None and sources.stays(tool, call.arguments)
+            )
+        except Exception:  # noqa: BLE001 - arguments no tool can read
+            return True
+
     def _may_hold_private(self) -> bool:
         """The same for a conversation saved before that was written down: by the tools it used.
         One that is not there now belongs to a service, and may have read anything."""
@@ -1567,7 +1643,11 @@ class MuseAgent:
             for call in message.tool_calls or []:
                 tool = self.tools.get(call.name)
                 try:
-                    if tool is None or tool.assess(call.arguments).reads_private_data:
+                    if (
+                        tool is None
+                        or tool.assess(call.arguments).reads_private_data
+                        or self._stays(tool, call)
+                    ):
                         return True
                 except Exception:  # noqa: BLE001 - arguments no tool can read were never run
                     continue
@@ -1673,7 +1753,7 @@ class MuseAgent:
                     result.meta["outcome_unknown"] = True
                 if not reason:
                     tool = self.tools.get(call.function.name)
-                    if tool is not None and tool.only_when_asked:
+                    if tool is not None and self._stays(tool, call):
                         result.meta["stays_here"] = True  # it may have shown something
                 under_way = False
                 repaired.append(result)

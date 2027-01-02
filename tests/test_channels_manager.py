@@ -357,13 +357,8 @@ def test_deliver_here_gets_background_events(chan):
     emit(
         manager,
         {
-            "kind": "event",
-            "event": {
-                "type": "question",
-                "thread": "side-task",
-                "text": "Which week?",
-                "status": "pending",
-            },
+            "kind": "asked",
+            "event": {"type": "assistant", "thread": "side-task", "text": "Which week?"},
         },
     )
     wait_for(lambda: any("Which week?" in t for t in fake.texts()))
@@ -371,6 +366,40 @@ def test_deliver_here_gets_background_events(chan):
     assert client.put("/api/channels/fake/chats/u1", json={"deliver": False}).status_code == 200
     assert client.post("/api/channels/deliver", json={"text": "ping2"}).json() == {"sent": 0}
     assert client.put("/api/channels/fake/chats/nobody", json={"deliver": True}).status_code == 404
+
+
+def test_a_question_from_another_chat_is_answered_here(chan, settings: Settings):
+    client, service, llm, _manager, fake = chan
+    pair(client, fake)
+    client.put("/api/channels/fake/chats/u1", json={"deliver": True}).raise_for_status()
+    given = {"question": "Which week?", "options": ["This one", "The next"]}
+    llm.script += [
+        LLMResponse(tool_calls=[tc("ask_user", **given)]),
+        LLMResponse(content="The next one then."),
+    ]
+    client.post("/api/threads/main/send", json={"text": "plan it"}).raise_for_status()
+    wait_for(lambda: any("2. The next" in t for t in fake.texts()))
+    assert sum("Which week?" in t for t in fake.texts()) == 1
+    fake.bus.inbound(dm("2"))
+    wait_for(lambda: len(llm.calls) == 2)
+    assert "a reply to an earlier message of yours" in str(llm.calls[1]["messages"][-1].content)
+    assert service.questions.open("main") is None
+
+
+def test_a_question_in_the_channels_own_chat_is_sent_once(chan, settings: Settings):
+    client, service, llm, _manager, fake = chan
+    pair(client, fake)
+    given = {"question": "Which week?", "options": ["This one", "The next"]}
+    llm.script += [
+        LLMResponse(content="Both are free.", tool_calls=[tc("ask_user", **given)]),
+        LLMResponse(content="The next one then."),
+    ]
+    fake.bus.inbound(dm("plan it"))
+    wait_for(lambda: any("2. The next" in t for t in fake.texts()))
+    fake.bus.inbound(dm("the next"))
+    wait_for(lambda: any("The next one then." in t for t in fake.texts()))
+    assert sum("Which week?" in t for t in fake.texts()) == 1
+    assert "It answers your question" in str(llm.calls[1]["messages"][-1].content)
 
 
 def test_files_in_and_out(chan, settings: Settings):

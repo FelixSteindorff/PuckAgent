@@ -17,13 +17,13 @@ export function ConnectedContextSettings() {
     return () => { live = false; };
   }, [attempt]);
 
-  const save = async (change: Partial<Pick<ContextWatchSettings, "mail" | "calendar" | "local_context">> & { resources?: string[] }) => {
+  const save = async (change: Partial<Pick<ContextWatchSettings, "local_context">> & { resources?: string[] }) => {
     if (!settings || busy) return;
     setBusy(true);
     setError("");
     try {
       setSettings(await api.setContextWatch({
-        revision: settings.revision, mail: settings.mail, calendar: settings.calendar,
+        revision: settings.revision,
         local_context: settings.local_context, resources: settings.resources.map(r => r.id), ...change,
       }));
     } catch (e) {
@@ -44,11 +44,9 @@ export function ConnectedContextSettings() {
   return (
     <div className="space-y-2 rounded-2xl bg-surface-2 px-3.5 py-3">
       <h3 className="text-sm font-semibold">{t("Updates from connected sources")}</h3>
-      <p className="text-[13px] text-muted">{t("Your configured model can review changes in the sources you select and leave a message in your main chat when something needs attention.")}</p>
+      <p className="text-[13px] text-muted">{t("Your configured model can review what is new in your sources and leave a message in your main chat when something needs attention. Mail and calendars are in as long as they are read automatically: see Connections. Resources of a server are chosen here.")}</p>
       {error && <div role="alert" className="text-sm text-muted">{error} <button type="button" onClick={() => { setError(""); setAttempt(n => n + 1); }}>{t("Retry")}</button></div>}
       {settings && <>
-        <Toggle label={t("New email in my connected inbox")} disabled={busy || !settings.available_mail} checked={settings.mail} onChange={mail => void save({ mail })} />
-        <Toggle label={t("Changes in my connected calendars")} disabled={busy || !settings.available_calendar} checked={settings.calendar} onChange={calendar => void save({ calendar })} />
         <button type="button" disabled={busy} className="text-sm font-medium text-accent" onClick={() => void discover()}>{t("Choose MCP resources")}</button>
         {listed && !listed.length && <p className="text-xs text-muted">{t("No connected server offered a text resource.")}</p>}
         {[...options.values()].map(r => <Toggle key={r.id} label={r.label} checked={selected.includes(r.id)} disabled={busy || (selected.length >= 6 && !selected.includes(r.id))}

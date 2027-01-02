@@ -192,7 +192,7 @@ CREATE TABLE IF NOT EXISTS phones (
     preview       INTEGER NOT NULL DEFAULT 1,  -- 0: never put the words on the lock screen
     device        TEXT NOT NULL DEFAULT '',
     updated_at    INTEGER NOT NULL,
-    forms         TEXT NOT NULL DEFAULT ''     -- the forms of a question it has buttons for: ask,open
+    forms         TEXT NOT NULL DEFAULT ''     -- the forms of a question it has buttons for: ask,open; look
 );
 -- Account-synced own-key API providers (AES-256-GCM encrypted payload per provider_id).
 -- Separate from profiles so secrets stay isolated, encrypted at rest, and deleted when turned off.
@@ -273,6 +273,7 @@ CREATE TABLE IF NOT EXISTS sync_messages (
     stays_here    INTEGER NOT NULL DEFAULT 0, -- no device learns from it or posts it by itself
     pictures      TEXT NOT NULL DEFAULT '[]', -- JSON [address]: what the account's server lets the apps load by itself
     reply_to      TEXT NOT NULL DEFAULT '',   -- JSON {kind, id, by, title, text}: what a message of the person's answers
+    ask           TEXT NOT NULL DEFAULT '',   -- JSON {text, options}: a question with answers to tap, while it can be open
     recording_seq INTEGER NOT NULL DEFAULT 0, -- the account's change counter when its recording was deleted; the text stays
     PRIMARY KEY (account_id, mid)
 );
@@ -862,6 +863,8 @@ class Database:
         add("sync_feed", "pictures", "TEXT NOT NULL DEFAULT '[]'")
         # 0.42: what a message answers
         add("sync_messages", "reply_to", "TEXT NOT NULL DEFAULT ''")
+        # 0.44: a question with answers to tap
+        add("sync_messages", "ask", "TEXT NOT NULL DEFAULT ''")
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS sync_messages_recording ON sync_messages(account_id, recording_seq) WHERE recording_seq>0"
         )

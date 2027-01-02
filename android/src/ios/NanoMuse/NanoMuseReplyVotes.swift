@@ -108,6 +108,7 @@ extension ChatMessage {
     func nmAnswer(of raw: RawMessage, in whole: ChatMessage? = nil) {
         guard raw.role == .assistant, !raw.parts.contains(where: { if case .toolUse = $0 { return true } else { return false } }) else { return }
         for block in blocks where block.kind == .text { block.nmMid = raw.id.lowercased() }
+        PuckQuestions.shared.dress(self)
         (whole ?? self).nmPictures(of: raw.id)
     }
 }

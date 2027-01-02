@@ -40,6 +40,7 @@ A reply can bundle `terminate` with other calls. If one of the calls before it f
 | Agent loop | `nanomuse/agent/core.py` | prompt assembly, context trimming, what is [written down of a long chat](configuration.md#long-chats), stuck detection, session persistence, inbox; optional shared [task budgets](runtime-budgets.md), with logged tool-result shortening |
 | Prompts | `nanomuse/prompts.py` | system prompt, language rule and script detection, goal-advance prompt |
 | Sentinel | `nanomuse/sentinel/gate.py`, `policy.py`, `audit.py`, `review.py` | guard, decision order, approvals, taint, vault resolution, redaction, JSONL audit; optional background model observations never change execution permissions |
+| What may be read | `nanomuse/sources.py` | the [choice for each source](app.md#what-puck-uses) and its group: off, only on request, automatic. The Sentinel asks here before every call, and so does everything that reads without one: the Feed, the reviews, the routines, the calendar in the notes. A new source needs an id, a group and `source` on its tool |
 | Vault | `nanomuse/vault/vault.py` | Fernet store, `{{vault:NAME}}` placeholders |
 | Tool base | `nanomuse/tools/base.py` | `BaseTool`, `CallAssessment`, `ToolCollection`, `safe_execute` |
 | Built-in tools | `nanomuse/tools/files.py`, `shell.py`, `web.py`, `email_tool.py`, `browser.py` + `browser_backends.py` (Playwright on the server or the phone's WebView; see [browser.md](browser.md)), `memory_tools.py`, `goal_tools.py`, `terminate.py` | |

@@ -112,16 +112,6 @@ def test_a_card_nobody_listens_to_is_not_waiting(world):
     assert svc.tasks.view()["waiting"] == []
 
 
-async def test_a_question_waits_until_it_is_answered(world):
-    svc, _ = world
-    asking = asyncio.create_task(svc.ui.ask_user("Which day?"))
-    await asyncio.sleep(0)
-    assert [r["title"] for r in svc.tasks.view()["waiting"]] == ["Which day?"]
-    svc.ui.answer_question("main", "Monday")
-    await asking
-    assert svc.tasks.view()["waiting"] == []
-
-
 def test_a_changed_plan_waits_for_an_answer(world):
     svc, ask = world
     goal = svc.app.goals.create("Move", "", ["Boxes"])

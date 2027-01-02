@@ -206,6 +206,7 @@ final class OffloadPermissionManager: ObservableObject {
             if sessionGrants[sessionId]?.contains(command) == true {
                 return .allowed
             }
+            if nm_app_is_closed { return .denied(PuckPhoneEvents.nobodyThere) } // nanoMuse: stop without a popup
             if NanoMuseSafetyLevel.current == .unattended { // nanoMuse: stop without a popup
                 return .denied(NanoMuseSafetyLevel.needsPermission)
             }

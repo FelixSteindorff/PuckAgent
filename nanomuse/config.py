@@ -839,6 +839,22 @@ class MCPSettings(BaseModel):
     servers: list[MCPServerSettings] = Field(default_factory=list)
 
 
+SOURCE_GROUPS = ("mail", "calendar", "messages", "phone", "home", "other")
+
+
+class SourceSettings(BaseModel):
+    """What Puck may read, and when (:mod:`nanomuse.sources`): ``off``, ``on_request`` or
+    ``automatic``, for a group or for one source. Set in the app."""
+
+    groups: dict[str, Literal["off", "on_request", "automatic"]] = Field(default_factory=dict)
+    # "group": as its group says, also where an older setting said otherwise
+    own: dict[str, Literal["off", "on_request", "automatic", "group"]] = Field(default_factory=dict)
+    # server → its tools that read messages, as last seen
+    messengers: dict[str, list[str]] = Field(default_factory=dict)
+    # taken over from an older switch, until the person has seen it
+    taken: list[str] = Field(default_factory=list)
+
+
 class HandsSettings(BaseModel):
     """Hands on *this* computer's screen — the GUI operator with the machine it runs on
     under it (``computer_screen``, ``computer_act``, ``computer_task``). Off by default;
@@ -961,6 +977,7 @@ class Settings(BaseModel):
     memory: MemorySettings = Field(default_factory=MemorySettings)
     connectors: ConnectorSettings = Field(default_factory=ConnectorSettings)
     triggers: TriggerSettings = Field(default_factory=TriggerSettings)
+    sources: SourceSettings = Field(default_factory=SourceSettings)
     skills: SkillsSettings = Field(default_factory=SkillsSettings)
     sandbox: SandboxSettings = Field(default_factory=SandboxSettings)
     network: NetworkSettings = Field(default_factory=NetworkSettings)
@@ -1217,13 +1234,18 @@ def load_app_settings(data_dir: Path) -> dict[str, Any]:
         # defaults apply until the next save rewrites it
         logger.warning("{} could not be read ({}); the app's settings are ignored", path, exc)
         return {}
-    return data if isinstance(data, dict) else {}
+    from nanomuse.sources import from_older
+
+    return from_older(data) if isinstance(data, dict) else {}
 
 
 def save_app_settings(data_dir: Path, data: dict[str, Any]) -> None:
     """Write the file whole or not at all: a temporary file next to it, mode 0600 before any
     content is in it, then renamed over the old one, so a crash mid-write cannot leave a
     truncated file that the next start reads as a first start."""
+    from nanomuse.sources import for_older
+
+    data = for_older(data)
     data_dir.mkdir(parents=True, exist_ok=True)
     path = data_dir / APP_SETTINGS_FILE
     tmp = path.with_suffix(".tmp")
@@ -1238,6 +1260,13 @@ def save_app_settings(data_dir: Path, data: dict[str, Any]) -> None:
 
 def apply_app_settings(settings: Settings, data: dict[str, Any]) -> None:
     """Layer app-managed settings over ``settings`` in place."""
+    if isinstance(sources := data.get("sources"), dict):
+        try:
+            settings.sources = SourceSettings.model_validate(sources)
+        except ValueError:
+            # what somebody closed must not open because a word in the file is wrong
+            logger.warning("the sources in the app's settings cannot be read; all are on request")
+            settings.sources = SourceSettings(groups=dict.fromkeys(SOURCE_GROUPS, "on_request"))
     if (mode := current_mode(data.get("sentinel_mode"))) in SENTINEL_MODES:
         settings.sentinel.mode = mode
     if isinstance(review := data.get("sentinel_review"), dict):

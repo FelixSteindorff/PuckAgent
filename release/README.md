@@ -28,7 +28,7 @@ No tag and no release: test builds raise only the build. They have no ready imag
 
 ## An official version
 
-1. `python3 scripts/version.py version 1.2.0`. It takes the next build with it. In `CHANGELOG.md` replace *in progress* with the date.
+1. `python3 scripts/version.py version 1.2.0`. It takes the next build with it. In `CHANGELOG.md` replace *in progress* with the date. In `README.md`, under *Apps*, the line *iPhone* names the version of the app and of the server (“at the moment app 1.2.0, server 1.3.0”): put in the new server version, and for the app the one Apple has approved by then.
 2. Write the text of the release into `release/notes/1.2.0.md`, a few lines from the changelog.
 3. Commit, deliver and try it as above. Merge it to `main` on GitHub and wait until CI is green. A new push to `main` cancels the checks still running there, so let them finish first. *Actions → release → Run workflow* on `main` builds the packages and the server images without a tag, to try them ([more](#the-server-images)).
 4. Tag that commit and push this one tag by name: `git tag -a v1.2.0 -m "Puck 1.2.0"`, `git push github v1.2.0`. Never `git push --tags`: this clone may hold nanoMuse's tags.
@@ -94,6 +94,7 @@ Needs a Mac with Xcode and an Apple developer account.
 2. In `android/src/ios/Configs`: copy `Local.xcconfig.example` to `Local.xcconfig` and enter your own bundle id and team.
 3. `release/ios-archive.sh`. The result is in `~/puck-release`.
 4. For TestFlight: copy `release.env.example` to `release.env`, enter the app and the group, then `release/ios-upload.sh`. Needs the `asc` command, signed in.
+5. When Apple has approved a version for the public link, put its number into the same line of `README.md`. When app and server are the same again, take the bracket out.
 
 Over ssh the signing key is locked; run the script through `release/gui-run.sh "<command>"`.
 
@@ -111,6 +112,7 @@ Over ssh the signing key is locked; run the script through `release/gui-run.sh "
 
 ## CHANGELOG
 
+- 2027-01-02: The app's and the server's version in `README.md` belong to every release.
 - 2027-01-01: Ready server images for x64 and arm64, `images.sh` and `images-try.sh`.
 - 2026-12-31: First official version, 1.1.0; a push to `main` cancels the checks running there.
 - 2026-12-31: A tag builds the packages for Linux and a draft; `index.json` comes with publishing.

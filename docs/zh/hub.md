@@ -113,8 +113,10 @@ Python 运行时把 `notify` 的标题和正文作为普通文本交给系统，
 账户里可以有一台常开的服务器：设置了 `[server] share_url` 的那个 runtime，`server/install.sh` 会设置好。只有它会声明 `chat.send`、`chat.watch`、`chat.status`、`chat.stop` 和 `chat.seen`，所以手机不会把普通电脑当成服务器。iPhone 自己不思考：在手机上写的消息会在服务器上的同一个同步对话里运行，手机只显示过程。
 
 - `chat.send {chat {cid, kind, title}, mid, text, attachments, language, attempt}` 保存消息并立即返回。同一个 `mid` 再发一次不会重复运行；只有更大的 `attempt`（用户自己点“重试”）才会再运行一次。附件先用 `PUT /v1/blobs/{sha256}` 上传。
-- `chat.reply` 等于带有 `reply_to {kind: message | post, id}` 的 `chat.send`：这条消息回复对话中较早的一条消息（用它的 `mid`），或动态中的一条内容（用它的 `id`）。原文由服务器自己查找，并告诉模型回复的是什么；动态内容只是材料，不代表任何许可。动态内容可以附带 `whole: true`、`title` 和 `text`（最多 8000 个字符），只在服务器上没有这条内容时使用，因为 iPhone 有些内容只留在本机。Puck 正在等待回答时，只有不带引用的消息，或者回复提问卡片（或同一次运行中紧挨在它前面的那条消息）的消息，才算作回答。如果回复是录音，这类动态内容的全文会留在服务器的录音列表里，直到文字识别完成或录音被删除；对话和中继只保留 280 个字符。较旧的服务器返回 `unknown_action`，因此不会在缺少引用的情况下执行这些话：手机会说明情况并保留消息。
-- `chat.watch {mid}` 回放并跟随各个步骤，每次最多十分钟；运行本身没有 Hub 的时间限制。写完的 `text` 会带上 [`pictures`](cloud.md)，列出可以自动加载的地址；`completed` 的结果里也有。
+- 带有 `choice {id, n}` 的 `chat.send` 是对[未结束的问题](app.md#questions)点选的回答：`id` 是问题的 `mid`，`n` 从 0 开始，`text` 是回答的文字。错误 `answered` 表示问题已经结束；这条消息不会进入对话，手机会撤下它的气泡。1.4.0 之前的服务器不认识 `choice`，会把文字当作普通消息运行。
+- `chat.reply` 等于带有 `reply_to {kind: message | post, id}` 的 `chat.send`：这条消息回复对话中较早的一条消息（用它的 `mid`），或动态中的一条内容（用它的 `id`）。原文由服务器自己查找，并告诉模型回复的是什么；动态内容只是材料，不代表任何许可。动态内容可以附带 `whole: true`、`title` 和 `text`（最多 8000 个字符），只在服务器上没有这条内容时使用，因为 iPhone 有些内容只留在本机。它会让 Puck 还没结束的问题结束；只有回复的正是那个问题时才算作回答，否则会把两者分别告诉模型。如果回复是录音，这类动态内容的全文会留在服务器的录音列表里，直到文字识别完成或录音被删除；对话和中继只保留 280 个字符。较旧的服务器返回 `unknown_action`，因此不会在缺少引用的情况下执行这些话：手机会说明情况并保留消息。
+- `chat.watch {mid}` 回放并跟随各个步骤，每次最多十分钟；运行本身没有 Hub 的时间限制。写完的 `text` 会带上 [`pictures`](cloud.md)，列出可以自动加载的地址；`completed` 的结果里也有。1.4.0 之前的服务器还会发送 `question {text, pending}` 并在运行中等待回答；从 1.4.0 起，问题就是这次运行的最后一条消息，`completed` 的结果在问题未结束时带有 `ask {text, options, at}`，`at` 是服务器时钟的 Unix 秒。
+- `source.list {}` 返回[「来源」页](app.md#what-puck-uses)的内容，与 `GET /api/sources` 相同：`{groups[{id, reach, sources[…]}], taken[], keep?}`；`source.set {id, reach}` 设置一个来源，或用 `group:<id>` 设置分组，`reach: "group"` 让来源重新跟随分组，返回新的列表或 `not_found`；`source.seen {}` 表示已读过沿用设置的说明。三者从服务端 1.4.0 起提供。手机在服务器的动作里找不到 `source.list` 时，会说明服务器版本太旧；没有这些动作的手机无需改动，因为服务器在询问手机之前就会执行你的选择。
 - `chat.status {mid}` 返回 `unknown`、`accepted`、`completed`、`failed`、`cancelled` 或 `interrupted`。断线后手机先问这个。
 - `chat.stop {mid, attempt}` 是停止按钮，对正在接收附件或尚未到达的消息同样有效，这次尝试不会运行；`chat.seen {mid}` 表示答案已经显示，否则服务器会在四秒后发通知。
 
@@ -138,6 +140,17 @@ Python 运行时把 `notify` 的标题和正文作为普通文本交给系统，
 - `call.end {call}` 挂断。
 - `call.yes {call, card, seen}` 返回 `{ok}`。如果这一步光说「好」还不够，则返回 `{ok: false, error, message}`；通话继续，问题留在应用里等待。`call.no {call, card}` 返回 `{ok}`。
 
+#### iPhone 传来的事件 {#events-of-the-iphone}
+
+iPhone 自己传来的内容不走 hub，因为那时应用已关闭，没有连接。它作为更改发送到 `POST /v1/me/plan`（运行时 1.4.0 起），中继原样转交，不保存。
+
+- `{op: "phone_key"}` 返回 `{key}`，即服务器专用于此的公钥（P-256），保存在 `<data_dir>/phone.key`。手机第一次会记住它；以后服务器换了密钥，手机不再发送，而是询问本人。
+- `{op: "phone_sealed", key, nonce, data}` 是用这个密钥加密的消息，方法与密码保险库相同，标签为 `puck-phone-1`。返回 `{sealed: {nonce, data}}`，只有发送的手机能打开。密钥不符或重复的消息返回 400。
+
+里面是 `{call: "events", device, events[{id, source, at, text?, kind?, place?, lat?, lon?, motion?}]}`，最多 50 条。`source` 为 `phone.shortcuts`（带 `text`）或 `phone.location`（带 `kind`：`arrive`、`leave` 附地点名称 `place`，`move` 附 `lat` 和 `lon`）。或 `phone.health`（`night`、`workout`，附 `start`、`end`、`minutes`，睡眠另有 `resting` 和 `steps`，锻炼另有 `name` 和 `km`）。`motion` 为 `walking`、`running`、`cycling`、`driving` 或 `still`，`phone.movement` 不是 `automatic` 时服务器会丢弃它。`at` 为发生时间（秒），`text` 最多 6000 个字符。回应是 `{taken[], refused {id: 原因}, reach {来源: 级别}}`，手机把两者都从等待列表中删除。同一个 `id` 只算一次。
+
+中继能看到手机何时发送了多长的内容，但读不到。它可以伪造事件，正如它可以伪造对计划的任何更改，所以事件只是提示，不是同意。Puck 随后写进聊天或动态的内容像其他消息一样同步，中继可以读到。
+
 购买和彻底删除的[确认](sentinel.md#by-hand)使用 `confirm.status {}` 和 `confirm.person {key, nonce, data}`：前者返回这台服务器上已设置的方式，后者转交加密消息，回应同样加密，中继都读不到。需要确认的卡片带有 `by_hand: true`，已知时还有 `kind` 和 `amount`。对这种卡片发送 `allow: true` 的 `approve`，返回 `{ok: false, error: "confirm_needed", message}`，卡片继续等待；`message` 是旧版 App 也能显示的一句话。
 
 旁边装有密码保管库（`tresor/README.md`）时，服务器还接受：
@@ -145,7 +158,19 @@ Python 运行时把 `notify` 的标题和正文作为普通文本交给系统，
 - `tresor.status`：`{available, missing, waiting, open, id, key}`，说明是否有请求在等待，以及保管库守卫的公钥。
 - `tresor.person {key, nonce, data, pair?}`：转交设备为守卫密封的消息，回应 `{nonce, data}` 同样是密封的。中继和服务器都读不到，也伪造不了。出错时返回守卫自己的代码，例如 `wrong_code`、`no_code` 或 `unreachable`。
 
-`phone.tool {area, args[], file?}` 方向相反：服务器向 iPhone 要一样它自己的数据，例如照片、位置、健康、HomeKit 或日历。应用直接执行这一条命令，不启动 Linux，并遵守手机上已给的权限。应用关闭时，工具会明确说明，不会一直等待。
+`phone.tool {area, args[], file?}` 方向相反：服务器向 iPhone 要一样它自己的数据，例如照片、位置、活动状态、健康、HomeKit 或日历。应用直接执行这一条命令，不启动 Linux，并遵守手机上已给的权限。应用关闭时，工具会明确说明，不会一直等待，除非能按下面的方式询问。
+
+#### 向 iPhone 提问 {#questions-to-the-iphone}
+
+位置和活动状态（`location`、`movement`），以及向已关闭的手机提出的一切问题，都不会以中继可读的形式经过中继。服务器没有手机的密钥，所以由手机来取问题（运行时 1.4.0、中继 0.44 起）：
+
+1. 服务器保存问题，并让手机查看：Puck 打开时通过 hub 发送 `phone.look {}`，关闭时用只写着 `look` 的静默推送。
+2. 手机发送加密的 `{call: "questions", device_id}`，得到只有它能打开的 `{questions[{id, area, args}]}`。
+3. 手机像 `phone.tool` 一样执行，再加密发送 `{call: "answers", answers[{id, device, ok, output, error?}]}`，不带文件，每个回答最多 20,000 字节。
+
+关闭时可以询问 `location`、`movement`，以及查看 `health`、`calendar`、`reminders` 和 `device`。服务器等待 30 秒。刚锁定的 iPhone 在中继上还会显示为已连接一分多钟，所以查看之前服务器先通过 hub 发送 `phone.look`，六秒内没有回应就改为唤醒。静默推送是否送达由 iOS 决定。没有回答时，工具会说明，并给出最后已知的地点和时间。没有人要求的运行每小时合计最多唤醒两次；本人在聊天或通话中的提问总会尝试。
+
+被改动过的中继可以代替手机取走问题并编造回答，但读不到手机的回答。Puck 打开时，其他类别仍以中继可读的形式经过中继。
 
 ### 在手机上回答电脑自身任务的审批 {#a-computer-s-own-cards-on-the-phone}
 

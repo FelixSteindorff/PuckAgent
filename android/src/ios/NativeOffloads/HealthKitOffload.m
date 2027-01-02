@@ -831,6 +831,9 @@ static NSString *workoutActivityTypeName(HKWorkoutActivityType type) {
     }
 }
 
+// nanoMuse: the same names for what the app tells by itself (PuckHealth).
+NSString *nm_workout_name(NSUInteger type) { return workoutActivityTypeName((HKWorkoutActivityType)type); }
+
 // ── Subcommands ──
 
 #pragma mark - steps

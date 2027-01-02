@@ -232,7 +232,7 @@ TECHNICAL = re.compile(r"[\[\]{}()_=]|mcp|str\d|\w\.\w")
 @pytest.mark.parametrize("german", [False, True])
 @pytest.mark.parametrize("kind", list(Kind))
 def test_a_step_is_asked_about_in_everyday_words(kind: Kind, german: bool):
-    summary = 'mcp:homelab.mail_senden({"konto":"str[6]", "text":"str[80]"})'
+    summary = 'mcp:office.mail_senden({"konto":"str[6]", "text":"str[80]"})'
     for service in (None, Service("home_lab", "mail_senden", "Sends a mail (konto: str).")):
         request = asked(None, kind, summary=summary, service=service, args={"text": "Dear Ben"})
         said = noted(request, german)
@@ -260,17 +260,17 @@ def test_a_connected_tool_names_its_service_and_not_itself():
         assert said.service is not None and "mail_senden" in said.summary
         return noted(asked(None, summary=said.summary, service=said.service), german=True).short
 
-    assert step("homelab").startswith("Puck möchte mit dem Dienst Homelab eine Mail senden.")
+    assert step("office").startswith("Puck möchte mit dem Dienst Office eine Mail senden.")
     assert step("home-assistant").startswith("Puck möchte mit dem Dienst Home Assistant eine")
 
 
 def test_a_service_and_what_it_says_are_named():
-    service = Service("homelab", "mail_senden", "Sendet eine Mail über ein Konto. Mehr dazu.")
-    said = noted(asked(None, summary="mcp:homelab.mail_senden({})", service=service), german=True)
+    service = Service("office", "mail_senden", "Sendet eine Mail über ein Konto. Mehr dazu.")
+    said = noted(asked(None, summary="mcp:office.mail_senden({})", service=service), german=True)
     assert said.title == "Eine Mail senden?"
     assert said.short == (
-        "Puck möchte mit dem Dienst Homelab eine Mail senden.\n"
-        "Homelab beschreibt es so: „Sendet eine Mail über ein Konto“."
+        "Puck möchte mit dem Dienst Office eine Mail senden.\n"
+        "Office beschreibt es so: „Sendet eine Mail über ein Konto“."
     )
 
 
@@ -296,7 +296,7 @@ def test_a_description_cannot_leave_its_quotation(says: str):
     ],
 )
 def test_the_sentence_claims_no_more_than_the_name_says(tool: str, kind: Kind, words: str):
-    assert words in say(kind, False, service=Service("homelab", tool))[1]
+    assert words in say(kind, False, service=Service("office", tool))[1]
 
 
 def test_a_risk_that_quotes_a_command_is_only_named():
@@ -346,11 +346,11 @@ def through(args: dict[str, Any], tool: str = "mail_senden", fields: str = "", *
     """The question about a connected service's tool with these arguments."""
     known = {**dict.fromkeys(args, {"type": "string"}), **{f: {} for f in fields.split()}}
     made = MCPTool(
-        name=f"homelab__{tool}",
+        name=f"office__{tool}",
         description="Sendet eine Mail.",
         parameters={"type": "object", "properties": known},
         session=None,
-        server="homelab",
+        server="office",
         original_name=tool,
         kind=kind.get("kind", Kind.SEND),
     )
@@ -376,7 +376,7 @@ def test_a_services_mail_is_read_by_the_usual_names_of_its_fields(tool: str, arg
     said = noted(through(args, tool), german=True)
     assert said.form == "ask" and said.title == "Mail an anna@example.com und 1 weitere senden?"
     assert said.body == (
-        "An anna@example.com.\nKopie an ben@example.com.\nKonto „privat“, Dienst Homelab.\n"
+        "An anna@example.com.\nKopie an ben@example.com.\nKonto „privat“, Dienst Office.\n"
         "Betreff: „Freitag“.\nText: „Hallo Anna“"
     )
 

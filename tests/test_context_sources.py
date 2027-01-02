@@ -163,7 +163,7 @@ async def test_connecting_can_follow_only_one_resource_and_respects_removal(sett
         await svc.connections.remove_mcp("project")
         await connect(True, True)
         assert len(watch.view()["resources"]) == 1
-        watch.configure(watch.view()["revision"], False, False, [], False)
+        watch.configure(watch.view()["revision"], [], False)
         await svc.connections.remove_mcp("project")
         await connect(True, True)
         assert watch.view()["resources"] == []

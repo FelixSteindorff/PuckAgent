@@ -1,5 +1,5 @@
 """What Puck wants to do, in a sentence a person says: "Puck wants to send a mail with the service
-Homelab". For a notification, which VoiceOver reads and a watch shows, where a tool's name and the
+Office". For a notification, which VoiceOver reads and a watch shows, where a tool's name and the
 types of its fields help nobody.
 
 The sentence is put together here, from the kind of step (:mod:`nanomuse.permissions`), the name

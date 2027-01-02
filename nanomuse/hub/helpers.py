@@ -51,6 +51,7 @@ def refusal(device: dict[str, Any], action: str) -> str:
 #: what a device announces, and the tool that uses it
 _TOOLS = {
     "phone.tool": "phone_data",
+    "phone.look": "phone_data",
     "shell": "device_shell",
     "files": "device_files",
     "file.get": "device_get",

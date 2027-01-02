@@ -1,6 +1,8 @@
 /* Info.plist permission strings — Français */
 
 "NSLocationWhenInUseUsageDescription" = "Puck consulte votre position quand une réponse en a besoin, par exemple pour la météo, des lieux à proximité ou un rappel lié à un lieu. Elle est envoyée à votre serveur et au modèle qu’il utilise.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Avec « Toujours », votre serveur apprend aussi quand Puck est fermé que vous arrivez à un lieu que vous avez nommé, le quittez ou vous éloignez davantage. Rien n’est enregistré entre-temps.";
+"NSMotionUsageDescription" = "Puck lit si vous marchez, roulez ou êtes immobile quand vous le demandez ou quand un changement de lieu est signalé. C’est envoyé à votre serveur et au modèle qu’il utilise.";
 "NSCalendarsUsageDescription" = "Puck consulte vos rendez-vous, trouve du temps libre et ajoute ou modifie des événements quand vous le demandez. Votre serveur reçoit ce qu’il demande.";
 "NSCalendarsFullAccessUsageDescription" = "Puck consulte vos rendez-vous, trouve du temps libre et ajoute ou modifie des événements quand vous le demandez. Votre serveur reçoit ce qu’il demande.";
 "NSRemindersUsageDescription" = "Puck consulte vos rappels et en ajoute, modifie ou termine quand vous le demandez. Votre serveur reçoit ce qu’il demande.";
@@ -8,7 +10,7 @@
 "NSCameraUsageDescription" = "Puck utilise l’appareil photo pour les photos que vous prenez et envoyez dans la discussion.";
 "NSPhotoLibraryUsageDescription" = "Puck joint les images que vous choisissez, et cherche et ouvre des photos quand vous le demandez. Celles qu’il ouvre sont envoyées à votre serveur et au modèle qu’il utilise.";
 "NSPhotoLibraryAddUsageDescription" = "Puck enregistre des images et des vidéos dans votre photothèque quand vous le demandez.";
-"NSHealthShareUsageDescription" = "Puck lit des données de santé telles que les pas, la fréquence cardiaque, le sommeil et les entraînements quand vous le demandez. Ce qu’il lit est envoyé à votre serveur et au modèle qu’il utilise.";
+"NSHealthShareUsageDescription" = "Puck lit des données de santé comme les pas, la fréquence cardiaque, le sommeil et les entraînements quand vous les demandez, et chaque nuit et chaque entraînement en quelques chiffres si vous l’autorisez en arrière-plan. Ce qu’il lit va à votre serveur et au modèle qu’il utilise.";
 "NSHealthUpdateUsageDescription" = "Puck enregistre des données de santé telles que le poids, l’eau ou un entraînement quand vous le demandez.";
 "NSMicrophoneUsageDescription" = "Puck utilise le microphone pour enregistrer les messages vocaux pendant que vous parlez, pour les appels avec Puck et pour la saisie vocale dans le chat.";
 "NSSpeechRecognitionUsageDescription" = "Puck transforme ce que vous dites en texte pour le champ de message.";

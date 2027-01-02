@@ -44,6 +44,7 @@ from nanomuse.place import HERE, HOME, INTERNET, Places
 from nanomuse.server import failures
 from nanomuse.server.ask_note import Refused
 from nanomuse.server.chat_models import CALL_PREFIX, CALLS, PREFIX
+from nanomuse.server.phone_inbox import OPS as PHONE_OPS
 
 if TYPE_CHECKING:
     from nanomuse.server.service import MuseService
@@ -773,6 +774,8 @@ def build_router(roles: ModelRoles) -> APIRouter:
             body = json.loads(await request.body())
             if not isinstance(body, dict):
                 raise ValueError("the body is not a JSON object")
+            if body.get("op") in PHONE_OPS:
+                return roles.svc.phone_inbox.apply(body)  # no change of the plan
             answer = roles.svc.shared_plan.apply(body)
         except Refused as exc:
             return _error(410, str(exc.args[0]), **exc.facts)

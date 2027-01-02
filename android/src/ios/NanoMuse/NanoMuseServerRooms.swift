@@ -64,6 +64,10 @@ struct NanoMuseServerTask: Decodable, Identifiable, Equatable {
     var routine_id: String?
     /// Its model at home is away, and it runs when that answers again.
     var held: Bool?
+    /// It has a question too, and the one that is open comes first.
+    var asks: Bool?
+    /// A question: its message.
+    var mid: String?
     var `repeat`: String?
 
     /// What a row offers beside opening its chat; the words are the same on every device.
@@ -135,6 +139,8 @@ struct NanoMuseServerRoomsData: Decodable {
         var match: String?
         var text: String?
         var lead_minutes: Int?
+        /// The sources it waits for that are not read automatically: it does not hear of them.
+        var rests: [String]?
     }
 
     struct Triggers: Decodable {
@@ -463,11 +469,15 @@ struct NanoMuseNowView: View {
         .onAppear { rooms.refresh() }
     }
 
+    private func openChat(_ task: NanoMuseServerTask) {
+        onOpenChat(task.chat ?? "")
+        if task.kind == "question" { PuckQuestions.shared.find(task.mid) }
+    }
+
     private func row(_ task: NanoMuseServerTask) -> some View {
         let acts = task.acts
-        let chat = task.chat ?? ""
         let waiting = task.state == "waiting"
-        let open: (() -> Void)? = acts.contains(.openChat) || acts.contains(.answer) ? { onOpenChat(chat) }
+        let open: (() -> Void)? = acts.contains(.openChat) || acts.contains(.answer) ? { openChat(task) }
             : acts.contains(.showGoal) ? onGoals : nil
         return NanoMuseRoomRow(
             symbol: Self.symbol(task.kind),
@@ -482,7 +492,7 @@ struct NanoMuseNowView: View {
                         PuckServerApprovals.shared.allow(task) { failure = $0 }
                     } else if let change = task.change(act) {
                         NanoMuseServerRooms.run(change, said: Self.said(act)) { failure = $0 }
-                    } else if act == .showGoal { onGoals() } else { onOpenChat(chat) }
+                    } else if act == .showGoal { onGoals() } else { openChat(task) }
                 }
             },
             open: open)
@@ -495,7 +505,7 @@ struct NanoMuseNowView: View {
         let state: String
         switch task.state ?? "" {
         case "paused": state = AppLocalized("Paused")
-        case "queued": state = task.held == true ? AppLocalized("Waits for its model") : AppLocalized("Next in line")
+        case "queued": state = task.asks == true ? AppLocalized("Has a question, after the one that is open") : task.held == true ? AppLocalized("Waits for its model") : AppLocalized("Next in line")
         case "waiting_for": state = [AppLocalized("Waiting for this"), coming.isEmpty ? "" : String(format: AppLocalized("asks again %@"), coming)].filter { !$0.isEmpty }.joined(separator: ", ")
         case "failed": state = [AppLocalized("Did not work"), past].filter { !$0.isEmpty }.joined(separator: ", ")
         case "stopped": state = [AppLocalized("Stopped"), past].filter { !$0.isEmpty }.joined(separator: ", ")
@@ -603,8 +613,13 @@ extension NanoMuseServerRoomsData.Trigger {
         let what: String
         switch kind {
         case "mail": what = AppLocalized("On new mail")
-        case "watch": what = AppLocalized("On new mail or a changed event")
+        case "watch": what = AppLocalized("On new mail, a changed event or something from the iPhone")
         case "event": what = String(format: AppLocalized("%lld minutes before an event"), lead_minutes ?? 0)
+        case "phone": what = AppLocalized("When the iPhone tells something")
+        case "arrive", "leave":
+            let every = match?.isEmpty ?? true
+            if kind == "arrive" { return every ? AppLocalized("When the iPhone arrives at a place with a name") : String(format: AppLocalized("When the iPhone arrives: %@"), match ?? "") }
+            return every ? AppLocalized("When the iPhone leaves a place with a name") : String(format: AppLocalized("When the iPhone leaves: %@"), match ?? "")
         case "device": what = AppLocalized("When a device comes online")
         default: what = AppLocalized("When its webhook is called")
         }
@@ -612,15 +627,23 @@ extension NanoMuseServerRoomsData.Trigger {
         return what + ", " + String(format: AppLocalized("with: %@"), match)
     }
 
-    var detail: String { paused ? AppLocalized("Paused") + " · " + when : when }
+    var detail: String {
+        guard !paused else { return AppLocalized("Paused") + " · " + when }
+        guard let rests, !rests.isEmpty else { return when }
+        let names = rests.map { PuckSource.title($0) }.joined(separator: ", ")
+        return when + ". " + String(format: AppLocalized("Rests for %@: not read automatically. You can change that under Sources in the settings."), names)
+    }
 
-    static let kinds = ["mail", "watch", "event", "device"]
+    static let kinds = ["mail", "watch", "event", "arrive", "leave", "phone", "device"]
 
     static func words(kind: String) -> String {
         switch kind {
         case "mail": return AppLocalized("New mail")
-        case "watch": return AppLocalized("New mail or a changed event")
+        case "watch": return AppLocalized("New mail, a changed event or something from the iPhone")
         case "event": return AppLocalized("Before an event")
+        case "phone": return AppLocalized("The iPhone tells something")
+        case "arrive": return AppLocalized("The iPhone arrives at a place")
+        case "leave": return AppLocalized("The iPhone leaves a place")
         default: return AppLocalized("A device comes online")
         }
     }
@@ -661,7 +684,16 @@ struct NanoMuseEventFields: View {
             if choice.kind == "event" {
                 Stepper(String(format: AppLocalized("%lld minutes before"), choice.lead), value: $choice.lead, in: 0...1440, step: 5)
             }
-            TextField(AppLocalized("Only with these words (empty: always)"), text: $choice.match)
+            if choice.kind == "arrive" || choice.kind == "leave" {
+                let names = PuckPlaces.shared.kept.places.map(\.name)
+                Picker(AppLocalized("Place"), selection: $choice.match) {
+                    Text(AppLocalized("Every place with a name")).tag("")
+                    ForEach(choice.match.isEmpty || names.contains(choice.match) ? names : names + [choice.match], id: \.self) { Text($0).tag($0) }
+                }
+                NavigationLink(AppLocalized("Places")) { PuckPlacesView() }
+            } else {
+                TextField(AppLocalized("Only with these words (empty: always)"), text: $choice.match)
+            }
         } footer: {
             if let available, available[choice.kind] != true { Text(AppLocalized("Connect a mailbox, a calendar or a device on the server first.")) }
         }

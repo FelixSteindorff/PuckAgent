@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from nanomuse.agent.ask import Ask
 from nanomuse.confirm import Confirm, ConfirmNeeded, Ticket
 from nanomuse.links import known_pictures
 from nanomuse.llm import session as llm_session
@@ -38,7 +39,7 @@ current_thread: contextvars.ContextVar[str] = contextvars.ContextVar(
 _FRAMES_KEPT = 12
 
 #: events that wait for the person and get a notification
-CARDS = ("approval", "question", "hold")
+CARDS = ("approval", "hold")
 _TOOL_LABELS = {
     "web_search": "Searching the web",
     "web_fetch": "Reading a web page",
@@ -56,7 +57,7 @@ _TOOL_LABELS = {
     "recall": "Recalling memories",
     "chats": "Looking through the chats",
     "forget": "Forgetting a memory",
-    "ask_user": "Waiting for you",
+    "ask_user": "Writing a question",
     "saved_login": "Waiting for you",
     "terminate": "Wrapping up",
 }
@@ -122,8 +123,9 @@ class WebUI:
         self.pending_approvals: dict[str, asyncio.Future[ApprovalDecision]] = {}
         #: the questions behind those cards, whole: what a yes given elsewhere is checked against
         self.asked: dict[str, ApprovalRequest] = {}
-        self.pending_questions: dict[str, asyncio.Future[str]] = {}  # thread -> future
-        self.question_events: dict[str, str] = {}  # thread -> id of that question's card
+        #: what ``ask_user`` comes back with, and whom the person's words concern (questions.py)
+        self.ask: Callable[[str, Ask], ToolResult] | None = None
+        self.on_person: Callable[[dict[str, Any]], None] = lambda event: None
         self.status: dict[str, dict[str, Any]] = {}
         # streaming state per thread
         self._stream_ids: dict[str, str] = {}
@@ -451,6 +453,8 @@ class WebUI:
             event.setdefault("id", new_id())
             event.setdefault("ts", now_iso())
         self.bus.publish({"kind": "event", "event": event})
+        if persist and event.get("type") == "user":
+            self.on_person(event)
         if persist and self.on_event is not None:
             try:
                 self.on_event(event)
@@ -578,8 +582,7 @@ class WebUI:
     def on_tool_call(self, call: ToolCall, summary: str) -> None:
         thread = self.thread()
         if call.name in ("terminate", "ask_user"):
-            # The final summary becomes the assistant bubble and questions get their own
-            # card — a chip for either would only duplicate them.
+            # Both become the last bubble of the run; a chip would only duplicate them.
             if call.name == "terminate" and self._step_text.get(thread):
                 # The model already said its piece in the same response; the summary it
                 # hands to terminate would be the same thing twice.
@@ -826,49 +829,10 @@ class WebUI:
         fut.set_result(decision)
         return True
 
-    async def ask_user(self, question: str) -> str:
-        thread = self.thread()
-        loop = asyncio.get_running_loop()
-        fut: asyncio.Future[str] = loop.create_future()
-        self.pending_questions[thread] = fut
-        ev = self.emit({"type": "question", "text": question, "status": "pending"})
-        self.question_events[thread] = ev["id"]
-        self.set_status("waiting", "Waiting for your answer", thread)
-        try:
-            answer = await asyncio.wait_for(fut, timeout=self.approval_timeout)
-        except TimeoutError:
-            answer = ""
-        finally:
-            self.pending_questions.pop(thread, None)
-            self.question_events.pop(thread, None)
-        if answer:
-            self.patch(thread, ev["id"], status="answered", answer=answer)
-        else:
-            self.patch(thread, ev["id"], status="expired")
-        self.set_status("working", "", thread)
-        return answer
-
-    def answer_question(self, thread: str, text: str) -> bool:
-        fut = self.pending_questions.get(thread)
-        if fut is None or fut.done():
-            return False
-        fut.set_result(text)
-        return True
-
-    def open_question(self, thread: str) -> dict[str, Any] | None:
-        """The card of the question that waits in ``thread``."""
-        if not self.has_pending_question(thread):
-            return None
-        return self.get_timeline(thread).get(self.question_events.get(thread, ""))
-
-    def leave_question(self, thread: str) -> None:
-        """The person wrote about something else: the run goes on without an answer and reads
-        that instead of waiting."""
-        self.answer_question(thread, "")
-
-    def has_pending_question(self, thread: str) -> bool:
-        fut = self.pending_questions.get(thread)
-        return fut is not None and not fut.done()
+    async def ask_user(self, question: Ask) -> ToolResult:
+        if self.ask is None:
+            return ToolResult.fail("nobody can be asked here")
+        return self.ask(self.thread(), question)
 
     # ------------------------------------------------------------------ internals
     _timelines_provider: Callable[[], list[tuple[str, Timeline]]] | None = None

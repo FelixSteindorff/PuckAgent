@@ -83,6 +83,8 @@ export interface AssistantEvent extends BaseEvent {
   stays_here?: boolean;
   /** addresses in the text that did not come from the model: their pictures load by themselves */
   pictures?: string[];
+  /** Puck asks: the question without the list `text` ends with, the answers to tap, and whether it is open */
+  ask?: { text: string; options: string[]; open: boolean };
   /** the person's thumb on this reply (`POST /api/threads/{id}/feedback`), "" or absent when none */
   feedback?: "up" | "down" | "";
 }
@@ -1020,17 +1022,51 @@ export interface ContextResource {
 }
 
 export interface ContextWatchSettings {
-  on_connect?: { mail: boolean; calendar: boolean; mcp: boolean } | null;
+  on_connect?: { mcp: boolean } | null;
   local_goals: boolean;
   checked_at: string | null;
   unavailable: boolean;
   revision: string;
-  available_mail: boolean;
-  available_calendar: boolean;
+  /** whether new mail and calendar changes are looked at: they are read automatically (*What Puck uses*) */
   mail: boolean;
   calendar: boolean;
   local_context: boolean;
   resources: ContextResource[];
+}
+
+/** When something may be read (nanomuse/sources.py). */
+export type Reach = "off" | "on_request" | "automatic";
+
+export interface PuckSource {
+  /** "mail", "phone.photos", "mcp:<server>", … */
+  id: string;
+  /** of a connected service; the others have words of the app's */
+  name: string;
+  reach: Reach;
+  /** its own answer, "group" while it goes by its group */
+  own: Reach | "group";
+  /** the routines that wait for it and rest; "" for a watch nobody named */
+  resting?: string[];
+  /** of a messenger: whether the service says which tools read messages */
+  reads?: boolean;
+  /** its tools with a rule of their own in config.toml */
+  exceptions?: string[];
+  /** how much there is of what the iPhone told by itself */
+  kept?: number;
+}
+
+export interface SourceGroup {
+  id: string;
+  reach: Reach;
+  sources: PuckSource[];
+}
+
+export interface SourcesView {
+  groups: SourceGroup[];
+  /** the sources an older switch was taken over for, until the person has read it */
+  taken: string[];
+  /** for how many days what the iPhone told stays (0 none, -1 always), and how much each choice deletes */
+  keep?: { days: number; would_go: Record<string, number> };
 }
 
 /** The look around for new finds (nanomuse/server/discovery.py). */
@@ -1679,7 +1715,7 @@ export interface MailboxView {
   from_app: boolean;
 }
 
-export type TriggerKind = "mail" | "event" | "watch" | "hook" | "device";
+export type TriggerKind = "mail" | "event" | "watch" | "hook" | "device" | "phone" | "arrive" | "leave";
 export type TriggerStatus = "active" | "paused" | "cancelled";
 
 export interface Trigger {
@@ -1687,7 +1723,7 @@ export interface Trigger {
   /** Its short name; "" for a watch nobody named, which each client calls by its own word. */
   title?: string;
   kind: TriggerKind;
-  /** Words that must all appear in the sender/subject (mail), title/place (event) or the device's name and kind (device); a hook's name. */
+  /** Words that must all appear in the sender/subject (mail), title/place (event), the device's name and kind (device) or what the iPhone tells (phone); a hook's name. */
   match: string;
   /** What to do when it fires. */
   text: string;
@@ -1702,6 +1738,8 @@ export interface Trigger {
   created_at: string;
   last_fired_at: string | null;
   fired: number;
+  /** the sources it waits for that are not read automatically: it does not hear of them */
+  rests?: string[];
 }
 
 export interface TriggersData {
@@ -1775,6 +1813,8 @@ export interface TaskRow {
   by_hand?: boolean;
   /** queued: its model at home does not answer, and it runs when that does */
   held?: boolean;
+  /** queued: it has a question too, and the one that is open comes first */
+  asks?: boolean;
   /** a planned reminder or routine: its id and how it repeats ("" once) */
   routine_id?: string;
   repeat?: string;
@@ -1845,6 +1885,7 @@ export type WsMessage =
   | { kind: "memory" }
   | { kind: "reminders" }
   | { kind: "triggers" }
+  | { kind: "sources" }
   | { kind: "calendar"; calendar: CalendarData }
   | { kind: "feed_posts" }
   | { kind: "ideas"; ideas: IdeasData }

@@ -319,7 +319,7 @@ function upsertApproval(list: ApprovalEvent[], ev: TimelineEvent): ApprovalEvent
 
 /** Events that belong in the Feed: background work, cards waiting for you, artifacts. */
 function isFeedWorthy(ev: TimelineEvent): boolean {
-  if (ev.type === "approval" || ev.type === "question") return true;
+  if (ev.type === "approval" || ev.type === "question" || (ev.type === "assistant" && ev.ask)) return true;
   return ev.source === "background" || ev.source === "goal";
 }
 
@@ -627,6 +627,7 @@ function applyWs(state: AppState, msg: WsMessage): AppState {
       };
     case "settings":
       return { ...state, settings: msg.settings, profile: msg.settings.profile };
+    case "sources":
     case "connections":
       return { ...state, connectionsVersion: state.connectionsVersion + 1 };
     case "hub":
@@ -692,6 +693,8 @@ interface StoreValue {
   /** the words again, and this once a model on the internet may answer them */
   sendViaInternet: (thread: string, text: string, files?: string[], about?: ReplyTo) => Promise<void>;
   /** *Try again* on a message that was refused, in this chat. */
+  /** A tapped answer: its words, and which question it is the answer `n` to. */
+  answer: (thread: string, choice: { id: string; n: number }, text: string) => void;
   retryUnsent: (mid: string, thread: string) => void;
   dropUnsent: (mid: string) => void;
   decide: (id: string, approved: boolean, reason?: string) => Promise<void>;
@@ -790,6 +793,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
       onWaiting: () => announce(t("Not sent yet. The message goes out by itself as soon as Puck can be reached.")),
       onFailed: (m) => announce(t("Not sent: {reason}", { reason: localDetail(m.failed ?? "") })),
+      onLate: () => dispatch({ type: "toast", toast: t("This question is no longer open. Your answer was not sent.") }),
       onAuthError: () => dispatch({ type: "authError" }),
     });
     outbox.current = box;
@@ -1007,6 +1011,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const send = useCallback(async (thread: string, text: string, files: string[] = [], about?: ReplyTo) => queueMessage(thread, text, files, "", about), [queueMessage]);
   const sendViaCloud = useCallback(async (thread: string, text: string, files: string[] = [], about?: ReplyTo) => queueMessage(thread, text, files, "cloud", about), [queueMessage]);
   const sendViaInternet = useCallback(async (thread: string, text: string, files: string[] = [], about?: ReplyTo) => queueMessage(thread, text, files, "internet", about), [queueMessage]);
+  const answer = useCallback((thread: string, choice: { id: string; n: number }, text: string) => void outbox.current?.add({ thread, text, files: [], language: getLocale(), via: "", choice }), []);
   const retryUnsent = useCallback((mid: string, thread: string) => outbox.current?.retry(mid, thread), []);
   const dropUnsent = useCallback((mid: string) => outbox.current?.remove(mid), []);
   const decide = useCallback(async (id: string, approved: boolean, reason = "") => {
@@ -1042,6 +1047,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       send,
       sendViaCloud,
       sendViaInternet,
+      answer,
       retryUnsent,
       dropUnsent,
       decide,
@@ -1068,6 +1074,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       send,
       sendViaCloud,
       sendViaInternet,
+      answer,
       retryUnsent,
       dropUnsent,
       decide,

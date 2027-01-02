@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -74,6 +75,8 @@ class CalendarFeeds:
         self.cache_file = cache_file
         self.tz: tzinfo = tz or datetime.now().astimezone().tzinfo or UTC
         self.states: dict[str, FeedState] = {}
+        #: whether it may be read with nobody asking (nanomuse/sources.py)
+        self.allowed: Callable[[], bool] = lambda: True
         self._accounts: dict[str, tuple[tuple[str, ...], CalDavAccount]] = {}
         self._lock = asyncio.Lock()
         self._load_cache()
@@ -119,6 +122,10 @@ class CalendarFeeds:
     @property
     def configured(self) -> bool:
         return self.settings.enabled and bool(self.settings.feeds)
+
+    def by_itself(self) -> bool:
+        """Whether what reads it without having been asked may do so."""
+        return self.configured and self.allowed()
 
     @property
     def fetched_at(self) -> float:

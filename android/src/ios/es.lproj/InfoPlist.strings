@@ -1,6 +1,8 @@
 /* Info.plist permission strings — Spanish (neutral, for Spain and Latin America) */
 
 "NSLocationWhenInUseUsageDescription" = "Puck consulta tu ubicación cuando una respuesta la necesita, por ejemplo para el tiempo, lugares cercanos o un recordatorio en un lugar. Se envía a tu servidor y al modelo que este usa.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Con «Siempre», tu servidor se entera también con Puck cerrado de cuándo llegas a un lugar al que pusiste nombre, sales de él o te alejas más. Entre medias no se registra nada.";
+"NSMotionUsageDescription" = "Puck lee si caminas, vas en un vehículo o estás parado cuando preguntas o cuando se comunica un cambio de lugar. Se envía a tu servidor y al modelo que este usa.";
 "NSCalendarsUsageDescription" = "Puck consulta tus citas, busca huecos libres y añade o cambia eventos cuando se lo pides. Tu servidor recibe lo que pregunta.";
 "NSCalendarsFullAccessUsageDescription" = "Puck consulta tus citas, busca huecos libres y añade o cambia eventos cuando se lo pides. Tu servidor recibe lo que pregunta.";
 "NSRemindersUsageDescription" = "Puck consulta tus recordatorios y los añade, cambia o completa cuando se lo pides. Tu servidor recibe lo que pregunta.";
@@ -8,7 +10,7 @@
 "NSCameraUsageDescription" = "Puck usa la cámara para las fotos que tomas y envías en el chat.";
 "NSPhotoLibraryUsageDescription" = "Puck adjunta las imágenes que eliges, y busca y abre fotos cuando preguntas por ellas. Las que abre se envían a tu servidor y al modelo que este usa.";
 "NSPhotoLibraryAddUsageDescription" = "Puck guarda imágenes y videos en tu fototeca cuando se lo pides.";
-"NSHealthShareUsageDescription" = "Puck lee datos de salud como pasos, frecuencia cardíaca, sueño y entrenamientos cuando preguntas por ellos. Lo que lee se envía a tu servidor y al modelo que este usa.";
+"NSHealthShareUsageDescription" = "Puck lee datos de salud como pasos, frecuencia cardíaca, sueño y entrenamientos cuando preguntas por ellos, y cada noche y cada entrenamiento en unas pocas cifras si lo permites en segundo plano. Lo que lee va a tu servidor y al modelo que usa.";
 "NSHealthUpdateUsageDescription" = "Puck registra datos de salud como el peso, el agua o un entrenamiento cuando se lo pides.";
 "NSMicrophoneUsageDescription" = "Puck usa el micrófono para grabar mensajes de voz mientras hablas, para las llamadas con Puck y para la entrada de voz a texto en el chat.";
 "NSSpeechRecognitionUsageDescription" = "Puck convierte lo que dices en texto para el campo de mensaje.";

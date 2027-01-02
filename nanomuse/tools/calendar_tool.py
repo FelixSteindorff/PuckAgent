@@ -52,7 +52,7 @@ class Calendar(BaseTool):
         "tap (`title`, `start` 'YYYY-MM-DD HH:MM' or 'YYYY-MM-DD' for all-day, `end` likewise "
         "or `duration_minutes`, optional `location`, `notes`). With a calendar account connected "
         "(its events show an id): `add` an event (as `draft`, optional `calendar` name), `change` "
-        "or `delete` the event with that `id`, `undo` your last change. Without an account, "
+        "or `delete` the event with that `id`, `undo` your last change or the last one to that `id`. Without an account, "
         "`draft` is how you propose an event. Times are the user's local time."
     )
     parameters: dict[str, Any] = {
@@ -82,13 +82,14 @@ class Calendar(BaseTool):
             "duration_minutes": {"type": "integer", "minimum": 5},
             "location": {"type": "string"},
             "notes": {"type": "string"},
-            "id": {"type": "string", "description": "change, delete: the event's id"},
+            "id": {"type": "string", "description": "change, delete, undo: the event's id"},
             "calendar": {"type": "string", "description": "add: which calendar of the account"},
         },
         "required": ["action"],
     }
     risk: RiskLevel = RiskLevel.SAFE
     reads_private_data: bool = True
+    source: str = "calendar"
     feeds: CalendarFeeds
     workspace: Path
 
@@ -275,7 +276,11 @@ class Calendar(BaseTool):
             when = f"{start:%a %Y-%m-%d}" if all_day else f"{start:%a %Y-%m-%d %H:%M}–{end:%H:%M}"
             done = f"Added “{title}” ({when}) to {put}."
         elif action == "undo":
-            done = f"Taken back: {await max(accounts, key=lambda a: a.last_change).undo()}."
+            latest = max(accounts, key=lambda a: a.last_change)
+            wanted = str(args.get("id") or "").strip()
+            if wanted:
+                latest = next((a for a in accounts if a.changed(wanted)), latest)
+            done = f"Taken back: {await latest.undo(wanted)}."
         else:
             wanted = str(args.get("id") or "").strip()
             if not wanted:

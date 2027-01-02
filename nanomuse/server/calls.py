@@ -344,8 +344,7 @@ class Call:
             if taken:
                 self.svc.show_on_call(self.thread, text)
                 return
-        if not self.svc.say_on_call(self.thread, text, self.language, self.mode):
-            return
+        self.svc.say_on_call(self.thread, text, self.language, self.mode)
         run = self.thread.running
         if run is not None and run.run == "person" and (stop or not self._tools or self._stuck()):
             # it has not begun to act on anything: better one answer to all that was said
@@ -511,8 +510,6 @@ class Call:
             self._replied(event)
         elif kind == "tool" and event.get("status") == "running":
             self._tools.add(event["id"])
-        elif kind == "question" and waits:
-            self._line_of(str(event.get("text") or ""))
         elif kind == "notice" and event.get("level") == "error":
             self._line(HOME_ONLY if event.get("code") == HOME_ONLY else "failed")
 

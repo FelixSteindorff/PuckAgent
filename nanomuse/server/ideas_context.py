@@ -75,7 +75,7 @@ async def memories(store: MemoryStore, about: str, limit: int = MEMORIES) -> lis
 
 def coming_up(calendar: CalendarFeeds, today: date) -> str:
     """The events of the next days, as lines."""
-    if not calendar.configured:
+    if not calendar.by_itself():
         return ""
     events = calendar.agenda(today, days=DAYS)[:15]
     return calendar.render(events, today) if events else ""

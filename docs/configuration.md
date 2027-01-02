@@ -394,7 +394,7 @@ user     = "you@example.com"
 password = "{{vault:CALENDAR_ICLOUD}}"   # an app-specific password
 ```
 
-With a `user`, `url` is the server of a calendar account. The tool then also has `add`, `change`, `delete` and `undo`; deleting asks first, and the state before each of the last changes is kept in the data directory so it can be brought back. An event changed elsewhere in the meantime is never overwritten. The start of a repeating event cannot be moved. The password goes to the configured host only, or to a sibling of it (`p42-caldav.icloud.com`), over the same scheme.
+With a `user`, `url` is the server of a calendar account. The tool then also has `add`, `change`, `delete` and `undo`; deleting asks first, and the state before each of the last changes is kept in the data directory so it can be brought back. An event changed elsewhere in the meantime is never overwritten, by `undo` neither: it says what is different now. With an `id`, `undo` takes back the last change to that event. The start of a repeating event cannot be moved. The password goes to the configured host only, or to a sibling of it (`p42-caldav.icloud.com`), over the same scheme.
 
 The `calendar` tool reads (agenda, search, free time) and *drafts*: an event it proposes is written as `calendar/<date>-<title>.ics` in the workspace, and the app shows it as a card with an *Add to calendar* button. To a calendar given by link it never writes. Today's and tomorrow's events go along with your message; the Feed shows them under *Today*. `nanomuse calendar add NAME URL` does the same as the Connections screen.
 
@@ -497,7 +497,7 @@ While a `mail` or `watch` trigger is active, the runtime keeps a connection open
 
 A program that watches something itself, such as a sensor or a parcel service, can report at once by sending JSON to a webhook: `{"title": "…", "text": "…", "key": "…", "private": true}`. Only `text` is needed; the same `key` never fires twice, and `private` marks personal data for [taint tracking](sentinel.md#taint-tracking).
 
-Mail triggers need the [email connector](#email); event triggers need a [calendar](#calendar); `watch` needs either. Triggers live in `<data_dir>/triggers.db`.
+Mail triggers need the [email connector](#email); event triggers need a [calendar](#calendar); `watch` needs either or an iPhone that is signed in to the server, and `phone` needs that iPhone. Triggers live in `<data_dir>/triggers.db`.
 
 ### Browser
 
@@ -588,13 +588,15 @@ only_when_asked    = true         # only in a run you started yourself in the ch
 
 <a id="only-when-asked"></a>
 
-`only_when_asked = true` is for what is so personal that Puck should not look at it by itself. It can be set for a server or for one tool (a tool's own value wins), in `config.toml` or with *Only when I ask for it in the chat* when you add a server in the app. Then:
+`only_when_asked = true` is for what is so personal that Puck should not look at it by itself. For a whole service you choose it in the app, as *Only on request* under [*What Puck uses*](app.md#what-puck-uses). In `config.toml` it can be set for a server, which counts until you choose something in the app, and for one tool, whose own value wins over what the app says, except *Off*. Then:
 
-- The tool runs only when you started the run with a message in the chat. In goals, routines, reminders, triggers and tasks from another device the server refuses it before it runs, without asking you. They see its name and description, because every run of a chat gets the same tools; a Feed round has a list of its own and does not see it.
+- The tool runs only when you started the run with a message in the chat or on a call. In goals, routines, reminders, triggers and tasks from another device the server refuses it before it runs, without asking you. They see its name and description, because every run of a chat gets the same tools; a Feed round has a list of its own and does not see it.
 - From the question that led to its first use on, the conversation stays where it is. Nothing of it goes by itself into the memory, your interests, ideas, the Feed or check-ins, and a routine that runs in the same chat does not see that part. This part ends by itself: after 60 minutes without a message of yours or a reply to you, your next message begins an ordinary part, and Puck learns from the chat again. A routine in between does not end it, and a restart does not either.
 - Once the part is over, Puck no longer has it: the model gets a note in its place and not a word of what it said. You still see it in the chat. When you ask about it again, Puck uses the tool again, and a new such part begins.
 - When the agent wants to remember something from that conversation, to save a skill, a goal, a routine, a contact or a post, to write to a connected service, or to hand work to another device or a coding agent, you are asked each time a task does so, at every level.
 - It includes `reads_private_data` and switches `public_source` off. The server is not shared with your other devices, and with the setting on the whole server its resources are not offered for the Feed's reviews.
+
+One thing differs between the two ways. With a rule for one tool in `config.toml` nothing of that tool runs by itself. *Only on request* in the app is about reading, so a routine may still send through that service, which you are asked about each time.
 
 The chat itself is kept and synced like any other. Files the agent writes into the workspace and commands it runs are not covered by the question above; the rules for private data hold for them ([taint tracking](sentinel.md#taint-tracking)). A phone app that works without your server does not know the mark. In `nanomuse chat` in the terminal there is no pause: the part lasts until `/reset`.
 

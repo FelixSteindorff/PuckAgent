@@ -48,6 +48,7 @@ from nanomuse.sentinel.grants import (
     wire_grant_target,
 )
 from nanomuse.sentinel.policy import Decision, Policy, PolicyResult, host_allowed
+from nanomuse.sources import SWITCHED_OFF, Reach, Sources
 from nanomuse.tools.base import BaseTool, CallAssessment, safe_execute
 from nanomuse.tools.browser_sites import site_of
 from nanomuse.ui import UI, ApprovalDecision, ApprovalRequest
@@ -264,11 +265,12 @@ class Sentinel:
         # calls the person declined, by task; the same call is not asked about twice
         self._declined: dict[str, set[str]] = {}
         self.reviewer: SentinelReviewer | None = None
+        #: what may be read, and when (nanomuse/sources.py)
+        self.sources: Sources | None = None
         # what the person wrote, by conversation; not kept over a restart
         self._said: dict[str, deque[str]] = {}
-        # the last of it, also when it was spoken; and spoken answers on their way to a question
+        # the last of it, also when it was spoken
         self._last_said: dict[str, str] = {}
-        self._spoken_answers: dict[str, set[str]] = {}
         # Wait only for this conversation's open question about a kind of step, then look at
         # the answers again. Other conversations must not wait on its unanswered card.
         # Idle locks disappear, including ones for short-lived standalone tasks.
@@ -382,16 +384,18 @@ class Sentinel:
     def untaint(self, conversation: str | None = None) -> None:
         self._tainted.discard(self._taint_key() if conversation is None else conversation)
 
-    def heard(self, text: str, question: str = "", spoken: bool = False) -> None:
+    def heard(
+        self, text: str, question: str = "", spoken: bool = False, picked: bool = False
+    ) -> None:
         """What the person wrote in the running conversation: the addresses in it are theirs,
         so opening one is what they asked for. ``question`` is what they were asked before.
         ``spoken`` words are the person's too, but they name no address and no website: one
-        letter misheard leads to somebody else's."""
-        self._heard_captcha(text, question)
-        self._last_said[self._taint_key()] = text.strip()[:2000]
-        # no question is open any more: one that was stopped never took its spoken answer
-        self._spoken_answers.pop(self._taint_key(), None)
-        if not spoken:
+        letter misheard leads to somebody else's. An answer they ``picked`` is the agent's own
+        wording: it names nothing, and is no yes to anything but the question."""
+        if not picked:
+            self._heard_captcha(text, question)
+        self._last_said[self._taint_key()] = "" if picked else text.strip()[:2000]
+        if not (spoken or picked):
             self.vouch(self._taint_key(), text)
             said = self._said.setdefault(self._taint_key(), deque(maxlen=20))
             said.append(text.strip()[:2000])
@@ -414,10 +418,6 @@ class Sentinel:
     def said(self) -> str:
         """The person's latest message in the running conversation, word for word."""
         return self._last_said.get(self._taint_key(), "")
-
-    def spoken_answer(self, conversation: str, text: str) -> None:
-        """The answer the running question is about to get was spoken (:meth:`heard`)."""
-        self._spoken_answers.setdefault(conversation, set()).add(text.strip())
 
     def named(self, host: str) -> bool:
         """Whether the person wrote this website's name in the running conversation."""
@@ -449,8 +449,39 @@ class Sentinel:
         bare = parts.path in ("", "/") and not parts.query and not parts.username
         return bare and host in (site, f"www.{site}") and self.named(host)
 
+    def _by_source(self, tool: BaseTool, args: dict[str, Any], assessment: CallAssessment) -> None:
+        """Add what the person chose for the source the call reads. Looked up again right before it
+        runs: they may have chosen something else while it waited."""
+        if self.sources is None or (reach := self.sources.of_tool(tool, args)) is None:
+            return
+        assessment.switched_off = reach is Reach.OFF
+        if reach is Reach.ASKED and not tool.delivering(args):
+            assessment.person_only = assessment.stays_here = True
+            assessment.reads_private_data = True
+        task = _current_task.get()
+        if (
+            reach is Reach.AUTO
+            and assessment.step() == Kind.READ
+            and task is not None
+            and task.run != "person"
+            and not getattr(tool, "public_source", False)
+            and all(self._known(a) for a in tool.addresses(args))
+        ):
+            # chosen for this very use: nobody is there to be asked about looking. A search or a
+            # fetch elsewhere is no look at a source of one's own, and an address the model wrote
+            # can carry something out wherever it is given
+            assessment.egress_configured = True
+
+    def _known(self, address: str) -> bool:
+        """Whether the address came from the person or a public place, not from the model."""
+        return canonical(address) is not None and (
+            self.links.knows(self._taint_key(), address) or self._pointed_at(address)
+        )
+
     def _nobody_asked(self, assessment: CallAssessment, task: TaskContext | None) -> str:
         """Why a call that only a person may set off does not run here, or nothing."""
+        if assessment.switched_off:
+            return SWITCHED_OFF
         if not assessment.person_only:
             return ""
         if assessment.stays_here and (task is None or task.run != "person"):
@@ -506,13 +537,14 @@ class Sentinel:
         question: str = "",
         stays_here: bool = False,
         spoken: bool = False,
+        picked: bool = False,
         aside: bool = False,
     ) -> Any:
         """Mark the start of an agent run, within ``conversation`` when it has one.
         ``request`` is the text that started it: the person's own words, or in a background
         run a standing text the model may have written itself, which vouches for nothing.
         ``question`` is the agent's last reply, which that text may answer. ``stays_here``: the
-        conversation has used a tool that is there only when asked. ``spoken``: see
+        conversation has used a tool that is there only when asked. ``spoken``, ``picked``: see
         :meth:`heard`. ``aside``: its questions wait beside it.
         Returns a token for :meth:`end_task`."""
         ctx = TaskContext(
@@ -529,7 +561,7 @@ class Sentinel:
         if stays_here and self.settings.taint_tracking:
             self.taint()
         if run == "person" and request:
-            self.heard(request, question, spoken=spoken)
+            self.heard(request, question, spoken=spoken, picked=picked)
         return token
 
     def end_task(self, token: Any) -> None:
@@ -553,7 +585,6 @@ class Sentinel:
         self._tainted.discard(conversation_id or "")
         self._said.pop(conversation_id or "", None)
         self._last_said.pop(conversation_id or "", None)
-        self._spoken_answers.pop(conversation_id or "", None)
         self._sensitive_calls.pop(conversation_id or "", None)
         self._sensitive_unknown_calls.pop(conversation_id or "", None)
 
@@ -775,6 +806,7 @@ class Sentinel:
                 return ToolResult.fail(why)
             await tool.look(args)
             assessment = tool.assess(args)
+            self._by_source(tool, args, assessment)
         except Exception as exc:  # noqa: BLE001
             # assess() reads the model's arguments before anything is approved or run; an
             # argument of the wrong shape (a list for a path, a dict for a number) must be
@@ -1029,6 +1061,11 @@ class Sentinel:
         was_tainted = self.settings.taint_tracking and self.tainted
         covers = ("once" if policy.once else "task") if approved or settled_by == "task" else ""
 
+        if decision != Decision.DENY:
+            self._by_source(tool, args, assessment)
+            if nobody := self._nobody_asked(assessment, task):
+                decision, reasons = Decision.DENY, [nobody]
+
         # Approval can suspend this call. Recheck immediately before execution so a
         # retry cannot follow a changed target or become an outward/sensitive action.
         if retry_identity is not None and decision != Decision.DENY:
@@ -1171,11 +1208,9 @@ class Sentinel:
             if answer != result.output:
                 self._heard_captcha(answer, str(args.get("question") or ""))
                 self._last_said[self._taint_key()] = answer.strip()[:2000]
-                spoken = self._spoken_answers.pop(self._taint_key(), set())
-                if answer.strip() not in spoken:
-                    self._said.setdefault(self._taint_key(), deque(maxlen=20)).append(
-                        answer.strip()[:2000]
-                    )
+                self._said.setdefault(self._taint_key(), deque(maxlen=20)).append(
+                    answer.strip()[:2000]
+                )
 
         if call_hash is not None and result.ok:
             self._sensitive_calls.setdefault(conversation_key, set()).add(call_hash)

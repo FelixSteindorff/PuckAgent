@@ -40,7 +40,7 @@ async def test_a_phone_registers_and_hears_from_the_runtime(tmp_path):
     app, client, sender, _up, _cloud, settings = make()
     key = (await sign_up(client, sender, "13800138088", "phone"))["api_key"]
     other = (await sign_up(client, sender, "13800138099", "phone"))["api_key"]
-    assert (await client.get("/v1/me/push", headers=auth(key))).json() == {"available": False, "settled": True, "phones": []}
+    assert (await client.get("/v1/me/push", headers=auth(key))).json() == {"available": False, "settled": True, "look": True, "phones": []}
     answers: list[httpx.Response] = []
     seen = with_key(app, settings, tmp_path, answers)
     path = "/v1/me/push/phone"
@@ -116,6 +116,9 @@ async def test_a_relay_without_a_key_asks_the_gateway():
     assert out.json() == {"sent": 1, "phones": 1}
     assert str(seen[-1].url) == "https://push.example.org/v1/push/wake"
     assert json.loads(seen[-1].content) == {"token": TOKEN, "environment": "production", "kind": "approval"}
+    await client.put("/v1/me/push/phone", headers=auth(key), json={"token": TOKEN, "forms": ["look"]})
+    await client.post("/v1/me/push/send", headers=auth(key), json={"kind": "look"})
+    assert str(seen[-1].url) == "https://push.example.org/v1/push/look"
 
 
 def test_half_a_key_is_refused_at_startup(tmp_path):
@@ -190,6 +193,24 @@ async def test_an_answered_question_is_taken_back_silently(tmp_path):
     request, body = await send(kind="settled", ids=["ap_1", "ap_2"], badge=1)
     assert (request.headers["apns-push-type"], request.headers["apns-priority"]) == ("background", "5")
     assert body == {"aps": {"content-available": 1}, "puck": {"kind": "settled", "ids": ["ap_1", "ap_2"], "badge": 1}}
+
+
+async def test_a_phone_looks_for_a_question_and_only_one_that_knows_how(tmp_path):
+    app, client, sender, _up, _cloud, settings = make()
+    key = (await sign_up(client, sender, "13800138088", "phone"))["api_key"]
+    seen = with_key(app, settings, tmp_path, [], push_gateway_open=True)
+    for token, forms in ((TOKEN, ["ask", "open", "look"]), ("cd" * 32, ["ask", "open"])):
+        await client.put("/v1/me/push/phone", headers=auth(key), json={"token": token, "forms": forms})
+    # whatever the runtime sends along stays here
+    body = {"kind": "look", "title": "where are you", "url": "/x", "badge": 3}
+    assert (await client.post("/v1/me/push/send", headers=auth(key), json=body)).json() == {"sent": 1, "phones": 2}
+    (sent,) = seen
+    assert sent.url.path.endswith(TOKEN) and sent.headers["apns-push-type"] == "background" and sent.headers["apns-priority"] == "5"
+    assert json.loads(sent.content) == {"aps": {"content-available": 1}, "puck": {"kind": "look"}}
+    assert int(sent.headers["apns-expiration"]) <= time.time() + 61
+    # for another person's relay the same, at an address an older one does not have
+    assert (await client.post("/v1/push/look", json={"token": TOKEN})).json() == {"sent": 1}
+    assert json.loads(seen[-1].content) == json.loads(sent.content)
 
 
 async def test_an_older_app_is_not_sent_what_it_does_not_know(tmp_path):

@@ -53,10 +53,10 @@ async def test_selected_mcp_changes_can_start_the_first_conversation(settings, t
         )
         before = watch.view()["revision"]
         with pytest.raises(ValueError, match="listed"):
-            watch.configure(before, False, False, ["board://work/updates"], False)
+            watch.configure(before, ["board://work/updates"], False)
         options = await watch.resources()
         key = next(o["id"] for o in options if "Team updates" in o["label"])
-        watch.configure(before, False, False, [key], False)
+        watch.configure(before, [key], False)
         await watch.poll(now)
         assert not llm.calls and not watch.view()["unavailable"]
         board.write_text("Draft complete.\n" + quote, "utf-8")
@@ -103,9 +103,11 @@ async def test_unmentioned_mail_can_be_matched_with_local_context_only_if_enable
         return [ContextSample("mail", "message2", "Proof", quote, now.isoformat())], {"uid": 2}
 
     monkeypatch.setattr(context_sources, "mail_samples", mailbox)
+    svc.connections.set_source("mail", "on_request")
     await watch.poll(now)
     assert not cursors
-    watch.configure(watch.view()["revision"], True, False, [], True)
+    svc.connections.set_source("mail", "automatic")
+    watch.configure(watch.view()["revision"], [], True)
     await watch.poll(now)
     assert cursors == [{}] and not llm.calls
     await watch.poll(now)
@@ -116,10 +118,10 @@ async def test_unmentioned_mail_can_be_matched_with_local_context_only_if_enable
         and goal in delivery["text"]
         and quote in delivery["text"]
     )
+    # another mailbox begins anew
     settings.connectors.email.address = "other-fixture"
-    assert not watch.view()["mail"]
     await watch.poll(now + timedelta(days=1))
-    assert len(cursors) == 2
+    assert len(cursors) == 3 and cursors[-1] == {}
 
 
 async def test_revoked_while_model_running_never_posts_or_restores_the_cursor(
@@ -127,10 +129,11 @@ async def test_revoked_while_model_running_never_posts_or_restores_the_cursor(
 ):
     settings.connectors.email.enabled = True
     settings.connectors.email.imap_host = "localhost"
+    settings.connectors.email.address = "fixture-account"
     svc = MuseService(settings, llm=MockLLM())
     watch = svc.context_watch
     now = datetime.now().astimezone().replace(hour=12)
-    watch.configure(watch.view()["revision"], True, False, [], False)
+    watch.configure(watch.view()["revision"], [], False)
 
     async def mailbox(watcher, cursor):
         if not cursor:
@@ -149,7 +152,7 @@ async def test_revoked_while_model_running_never_posts_or_restores_the_cursor(
     await watch.poll(now)
     running = asyncio.create_task(watch.poll(now))
     await asyncio.wait_for(entered.wait(), 3)
-    watch.configure(watch.view()["revision"], False, False, [], False)
+    svc.connections.set_source("mail", "on_request")
     release.set()
     await running
     assert not any(
@@ -184,7 +187,7 @@ async def test_account_change_during_first_read_invalidates_even_a_return_to_loc
     svc = MuseService(settings, llm=MockLLM())
     watch = svc.context_watch
     now = datetime.now().astimezone().replace(hour=12)
-    watch.configure(watch.view()["revision"], True, False, [], False)
+    watch.configure(watch.view()["revision"], [], False)
     before = watch.view()["revision"]
     entered, resume = asyncio.Event(), asyncio.Event()
 
@@ -229,7 +232,7 @@ async def test_each_calendar_establishes_its_own_silent_baseline(settings):
     cal.states["Desk"] = FeedState("Desk", [], now.timestamp())
     cal.states["Studio"] = FeedState("Studio", [], 0, error="temporarily offline")
     watch = svc.context_watch
-    watch.configure(watch.view()["revision"], False, True, [], False)
+    watch.configure(watch.view()["revision"], [], False)
     await watch.poll(now)
     assert watch.view()["unavailable"]
     meeting = Event(
@@ -246,20 +249,17 @@ async def test_each_calendar_establishes_its_own_silent_baseline(settings):
 
 
 @pytest.mark.parametrize("choice", [None, False, True])
-async def test_local_context_defaults_to_on_without_enrolling_sources(
-    settings, monkeypatch, choice
-):
+async def test_local_context_defaults_to_on(settings, monkeypatch, choice):
     settings.connectors.email.enabled = True
     settings.connectors.email.imap_host = "localhost"
     settings.connectors.email.address = "fixture-account"
     svc = MuseService(settings, llm=MockLLM())
     watch = svc.context_watch
     assert watch.view()["local_context"] is True
-    assert not watch.view()["mail"] and not watch.view()["calendar"]
+    assert watch.view()["mail"] and not watch.view()["calendar"]  # none is connected
     assert watch.view()["resources"] == []
     if choice is not None:
-        watch.configure(watch.view()["revision"], False, False, [], choice)
-    watch.connection_saved("mail", True)
+        watch.configure(watch.view()["revision"], [], choice)
     restored = MuseService(settings, llm=MockLLM())
     watch = restored.context_watch
     assert watch.view()["local_context"] is (choice is not False)

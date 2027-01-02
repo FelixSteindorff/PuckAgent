@@ -328,6 +328,34 @@ async def test_a_question_of_puck_is_heard_and_answered(svc: MuseService) -> Non
     assert "Anna Berg" in str(llm(svc).calls[-1]["messages"])
 
 
+async def test_the_answers_are_read_and_the_spoken_one_counts(svc: MuseService) -> None:
+    given = {"question": "Welche Anna?", "options": ["Anna Berg", "Anna Tal"]}
+    llm(svc).script = [use("ask_user", **given), ["Danke."]]
+    call, voice = dial(svc)
+    call.heard("Ruf Anna an.")
+    await voice.hears("Welche Anna?")
+    await voice.hears("Anna Berg")
+    await voice.hears("Anna Tal")
+    call.heard("Anna Tal.")
+    await voice.hears("Danke.")
+    assert "It answers your question" in str(llm(svc).calls[-1]["messages"])
+    assert svc.questions.open("main") is None
+
+
+async def test_work_beside_a_call_asks_through_the_call(svc: MuseService) -> None:
+    """Nobody answers in the chat it works in: the question is told here, and answered here."""
+    call, voice = dial(svc)
+    llm(svc).script = [use("ask_user", question="Welcher Laden?", options=["Nord", "Süd"])]
+    svc.create_reminder("Blumen kaufen", at="2099-01-01T08:00:00+00:00", kind="task")
+    svc.fire_reminder(svc.app.reminders.list("active")[0].id)
+    await voice.hears("Welcher Laden?")
+    assert svc.questions.count() == 0 and svc.questions.open("main") is None
+    llm(svc).script = [["Gut, Nord."]]
+    call.heard("Nord.")
+    await voice.hears("Gut, Nord.")
+    assert "Welcher Laden?" in str(llm(svc).calls[-1]["messages"])
+
+
 async def test_a_table_alone_and_a_failure_are_not_silent(svc: MuseService) -> None:
     def broken(_: Any) -> LLMResponse:
         raise RuntimeError("no model")

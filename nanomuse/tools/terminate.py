@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from nanomuse.agent.ask import LONGEST, MOST, Ask
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.tools.base import BaseTool
 from nanomuse.ui import UI
@@ -38,23 +39,39 @@ class Terminate(BaseTool):
 class AskUser(BaseTool):
     name: str = "ask_user"
     description: str = (
-        "Ask the user a clarifying question and wait for the answer. Use it when the request is "
-        "ambiguous, when you need a decision or missing information (never guess credentials, "
-        "addresses, amounts or dates)."
+        "Ask the user a question you need answered to go on: the request is ambiguous, a decision "
+        "is theirs, or something is missing (never guess credentials, addresses, amounts or "
+        "dates). It ends your turn; the answer is their next message, perhaps days later. When "
+        "the likely answers are few, offer them as `options`, which the user can tap; they can "
+        "always answer in their own words instead."
     )
     parameters: dict[str, Any] = {
         "type": "object",
-        "properties": {"question": {"type": "string"}},
+        "properties": {
+            "question": {"type": "string"},
+            "options": {
+                "type": "array",
+                "items": {"type": "string", "maxLength": LONGEST},
+                "minItems": 2,
+                "maxItems": MOST,
+                "description": "Short answers to choose from.",
+            },
+        },
         "required": ["question"],
     }
     risk: RiskLevel = RiskLevel.SAFE
     ui: Any = None  # UI protocol instance
 
-    async def execute(self, question: str = "", **_: Any) -> ToolResult:
+    async def execute(self, question: str = "", options: Any = None, **_: Any) -> ToolResult:
         if self.ui is None:
             return ToolResult.fail("no UI available to ask the user")
         ui: UI = self.ui
-        answer = await ui.ask_user(question)
+        try:
+            answer = await ui.ask_user(Ask.of(question, options))
+        except ValueError as exc:
+            return ToolResult.fail(str(exc))
+        if isinstance(answer, ToolResult):
+            return answer  # the question stands in a chat
         if answer is None or not str(answer).strip():
             return ToolResult(output="(the user did not answer)")
         return ToolResult(output=f"User answered: {answer}")

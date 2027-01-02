@@ -33,6 +33,12 @@ struct NanoMuseServerOutbox: Codable, Equatable {
         var voice: Double?
     }
 
+    /// The answer `n` to the question `id`.
+    struct Choice: Codable, Equatable {
+        var id: String
+        var n: Int
+    }
+
     struct Message: Codable, Equatable {
         var mid: String
         var account: String
@@ -55,6 +61,8 @@ struct NanoMuseServerOutbox: Codable, Equatable {
         var internet: Bool?
         /// What it answers.
         var replyTo: PuckReplyTo?
+        /// It is a tapped answer.
+        var choice: Choice?
 
         var open: Bool { stage != .failed }
     }

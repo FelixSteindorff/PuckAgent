@@ -123,6 +123,13 @@ struct NanoMuseFenceBlockView: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(NanoMuseFences.pieces(content).enumerated()), id: \.offset) { _, piece in
                 switch piece {
+                case .prose(let text) where NanoMuseFences.contains(content, kind: PuckAsked.block):
+                    // An open question looks like any message of the agent's.
+                    SelectableMarkdownView(markdown: text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .modifier(MinisOpenURLHandler())
+                        .modifier(NanoMuseAssistantBubble(content: text))
+                        .modifier(PuckSaidElsewhere())
                 case .prose(let text):
                     NanoMuseInlineMarkdown(text: text)
                         .font(.body)
@@ -153,6 +160,7 @@ struct NanoMuseFenceCard: View {
             case NanoMuseGoalFlow.blockUpdate: NanoMuseGoalUpdateCard(object: o)
             case NanoMuseFeedFlow.block: NanoMuseFeedFenceCard(object: o)
             case NanoMuseAvatarFlow.blockOptions: NanoMuseAvatarFenceCard(object: o)
+            case PuckAsked.block: PuckAnswers(mid: o["mid"] as? String ?? "")
             case NanoMuseFirstConversation.block: EmptyView()
             default: raw
             }

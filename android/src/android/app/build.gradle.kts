@@ -66,8 +66,8 @@ android {
         applicationId = "io.github.felixsteindorff.puck"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1038
-        versionName = "1.3.0"
+        versionCode = 1040
+        versionName = "1.4.0"
 
         // nanoMuse: show the checkout and actual signing configuration on the About page.
         buildConfigField("String", "NM_REVISION", "\"$nanoMuseRevision\"")

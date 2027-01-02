@@ -22,6 +22,7 @@ enum NanoMuseDeviceTools {
         "homekit": "apple-homekit", "calendar": "apple-calendar", "reminders": "apple-reminders",
         "weather": "apple-weather", "maps": "apple-maps", "clipboard": "apple-clipboard",
         "alarm": "apple-alarm", "notification": "apple-notification", "device": "apple-device",
+        "movement": "apple-location",
     ]
 
     /// A hub frame holds this much of files, before base64.
@@ -77,6 +78,7 @@ enum NanoMuseDeviceTools {
             case .denied(let why): return ["ok": false, "output": "", "error": why]
             }
         }
+        if !help, let own = await PuckPlaces.shared.answer(area: call.area, words: call.words) { return own }
         var imported: URL?
         if let file = call.file {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("phone-tool-\(UUID().uuidString)", isDirectory: true)

@@ -125,6 +125,7 @@ struct NanoMuseRoot: View {
             NanoMuseDocsSync.shared.pull()
             NanoMuseProviderSync.shared.pull()
             NanoMuseFeedSync.shared.sync()
+            Task { await PuckPhoneEvents.wake() }
             offerServerPush()
         }
         .nmOnChange(of: needsSetup) { _ in offerServerPush() }

@@ -24,6 +24,7 @@ from nanomuse import connectors
 from nanomuse.links import as_markdown, find_links
 from nanomuse.permissions import Kind
 from nanomuse.place import at_home
+from nanomuse.sources import Reach, Sources
 from nanomuse.tools.base import BaseTool
 from nanomuse.tools.mcp_tools import MCPTool
 
@@ -33,18 +34,87 @@ CLOSED = (
 )
 
 
+ONLY_READS = "not done: a round for the Feed only reads."
+#: of Puck's own tools, those that read a source, and what a round is shown of each: how it is
+#: described, and the words its first argument may have
+_OWN: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
+    "read_emails": ("", (), ()),
+    "calendar": (
+        "The person's calendar: `agenda` from `day` for `days`, `search` for a `query`.",
+        ("agenda", "search"),
+        ("day", "days", "query"),
+    ),
+    "contacts": (
+        "The person's address book: `search` by any part of a name, address or note, `get` one.",
+        ("search", "get"),
+        ("query", "contact_id", "limit"),
+    ),
+    "phone_data": ("", (), ()),
+}
+#: what a source of Puck's own is called under a post, in English and in German
+_CALLED = {
+    "mail": ("Mail", "Mail"),
+    "calendar": ("Calendar", "Kalender"),
+    "contacts": ("Contacts", "Kontakte"),
+    "phone": ("iPhone", "iPhone"),
+}
+
+
+def place(tool: BaseTool) -> str:
+    """The source behind a tool, as a round counts them; "" for the web."""
+    if isinstance(tool, MCPTool):
+        return tool.server
+    return "phone" if tool.name == "phone_data" else tool.source
+
+
 def is_private(tool: BaseTool) -> bool:
     """What the owner did not declare public counts as private, whatever else is said of it."""
-    return isinstance(tool, MCPTool) and (tool.reads_private_data or not tool.public_source)
+    if isinstance(tool, MCPTool):
+        return tool.reads_private_data or not tool.public_source
+    return bool(place(tool))
 
 
-def offered(tools: list[BaseTool]) -> list[BaseTool]:
-    """The web, and everything connected that only reads, but for what waits for a request."""
+def _reading(tool: BaseTool, sources: Sources) -> BaseTool | None:
+    """One of Puck's own tools as a round has it, None when there is nothing in it to read."""
+    said, words, fields = _OWN[tool.name]
+    if parts := tool.source_parts():
+        open_now = [area for area, source in parts.items() if sources.automatic(source)]
+        told, there = sources.phone_kept(), sources.phone_open()
+        # what it told earlier is here, the rest is asked of the phone
+        open_now = [a for a in open_now if parts[a] in told or (there and a != "shortcuts")]
+        if not open_now:
+            return None
+        props = tool.parameters["properties"]
+        area = {**props["area"], "enum": open_now}
+        parameters = {**tool.parameters, "properties": {"area": area, "command": props["command"]}}
+        return tool.model_copy(update={"parameters": parameters})
+    if not sources.connected(tool.source) or not sources.automatic(tool.source):
+        return None
+    if not words:
+        return tool
+    props = tool.parameters["properties"]
+    kept = {"action": {"type": "string", "enum": list(words)}, **{f: props[f] for f in fields}}
+    return tool.model_copy(
+        update={"description": said, "parameters": {**tool.parameters, "properties": kept}}
+    )
+
+
+def offered(tools: list[BaseTool], sources: Sources) -> list[BaseTool]:
+    """The web, and everything connected that only reads, as far as it may be read with nobody
+    asking (nanomuse/sources.py)."""
     found: list[BaseTool] = []
     for tool in tools:
         if tool.name in ("web_search", "web_fetch"):
             found.append(tool)
-        elif isinstance(tool, MCPTool) and tool.kind == Kind.READ and not tool.only_when_asked:
+        elif tool.name in _OWN and not isinstance(tool, MCPTool):
+            if (own := _reading(tool, sources)) is not None:
+                found.append(own)
+        elif (
+            isinstance(tool, MCPTool)
+            and tool.kind == Kind.READ
+            and not tool.only_when_asked
+            and sources.of_tool(tool) in (Reach.AUTO, None)
+        ):
             # the Sentinel is told that it is private. Where it may be asked is decided here, more
             # strictly than there, so the place counts as chosen
             marks = {"reads_private_data": True, "settled": True}
@@ -74,7 +144,10 @@ class OneWay:
         if not self.closed:
             return False
         if not isinstance(tool, MCPTool):
-            return tool.name == "web_search"
+            # a mailbox is searched at its provider; the calendars and the address book are here
+            # already, and the iPhone is the person's own
+            outside = tool.name == "read_emails" and self.asked != {place(tool)}
+            return tool.name == "web_search" or outside
         if tool.public_source:
             return True  # it fetches from outside, wherever it runs itself
         return self.asked != {tool.server} and not await self._at_home(tool)
@@ -82,8 +155,7 @@ class OneWay:
     def let(self, tool: BaseTool) -> None:
         """Note a call before it is made: what fails may have shown something already."""
         if is_private(tool):
-            assert isinstance(tool, MCPTool)
-            self.asked.add(tool.server)
+            self.asked.add(place(tool))
 
     async def _at_home(self, tool: MCPTool) -> bool:
         host = tool.remote_host if tool.serves is None else tool.serves
@@ -94,8 +166,8 @@ class OneWay:
         return self._home[host]
 
 
-def source_name(server: str) -> str:
-    return connectors.called(server)
+def source_name(source: str, german: bool = False) -> str:
+    return _CALLED[source][german] if source in _CALLED else connectors.called(source)
 
 
 #: what makes a link or a picture in Markdown, and an address without its scheme
@@ -118,4 +190,13 @@ def stray_link(text: str, knows: Callable[[str], bool], private: bool) -> bool:
     return bool(_LINKING.search(text)) or (private and bool(re.search(r"\S@\S+\.\w", text)))
 
 
-__all__ = ["CLOSED", "OneWay", "is_private", "offered", "source_name", "stray_link"]
+__all__ = [
+    "CLOSED",
+    "ONLY_READS",
+    "OneWay",
+    "is_private",
+    "offered",
+    "place",
+    "source_name",
+    "stray_link",
+]

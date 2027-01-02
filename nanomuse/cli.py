@@ -1138,21 +1138,25 @@ def triggers_list(
 
 @triggers_app.command("add")
 def triggers_add(
-    kind: Annotated[str, typer.Argument(help="mail | event | watch | hook | device")],
+    kind: Annotated[
+        str, typer.Argument(help="mail | event | watch | hook | device | phone | arrive | leave")
+    ],
     text: Annotated[str, typer.Argument(help="What to do each time it fires")],
     config: ConfigOpt = None,
     match: Annotated[
         str,
         typer.Option(
             help="Words that must all appear in the sender/subject (mail), title/place "
-            "(event) or the device's name and kind (device); a name for a hook. "
+            "(event), the device's name and kind (device) or what the iPhone tells (phone), the name of a place "
+            "(arrive, leave); "
+            "a name for a hook. "
             "Empty: anything."
         ),
     ] = "",
     lead: Annotated[int, typer.Option(help="event: minutes before the start")] = 30,
 ) -> None:
     """Add a trigger. Mail triggers need the email connector, event triggers a calendar,
-    device triggers a signed-in Cloud account with the hub on."""
+    device and phone triggers a signed-in Cloud account with the hub on."""
     from nanomuse.triggers import TriggerStore
 
     s = _settings(config)
@@ -1168,7 +1172,7 @@ def triggers_add(
     ):
         console.print("[red]connect a mailbox or a calendar first[/red]")
         raise typer.Exit(1)
-    if kind == "device":
+    if kind in ("device", "phone", "arrive", "leave"):
         if not s.hub.enabled:
             console.print("[red]the hub is turned off (hub.enabled)[/red]")
             raise typer.Exit(1)

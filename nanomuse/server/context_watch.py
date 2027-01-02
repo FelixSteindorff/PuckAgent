@@ -13,12 +13,14 @@ from typing import TYPE_CHECKING, Any
 
 from nanomuse.llm.factory import llm_ready
 from nanomuse.logger import logger
+from nanomuse.phone_events import HEALTH, PLACES, PhoneEvent
 from nanomuse.private import keep_private
 from nanomuse.server import context_review, context_sources
 from nanomuse.server.events import MAIN_THREAD, learnable
 from nanomuse.server.preparations import Source, fingerprint
 from nanomuse.server.public_watches import PublicWatches
 from nanomuse.server.waiting import personal_message
+from nanomuse.sources import CALENDAR, MAIL
 from nanomuse.triggers import MailWatcher
 
 if TYPE_CHECKING:
@@ -87,11 +89,6 @@ class ContextWatch:
         state = self._load(scope)
         mail, calendar = self._bindings()
         defaults = {"mcp": state.get("mcp_on_connect", True)}
-        for kind, binding in (("mail", mail), ("calendar", calendar)):
-            if binding:
-                defaults[kind] = state.get(kind) == binding
-            else:
-                defaults[kind] = state.get(kind + "_preference", state.get(kind) != "")
         return {
             "revision": fingerprint(
                 scope,
@@ -101,10 +98,8 @@ class ContextWatch:
                 calendar,
             ),
             "on_connect": defaults if scope else None,
-            "available_mail": bool(mail and scope),
-            "available_calendar": bool(calendar and scope),
-            "mail": bool(mail and state.get("mail") == mail),
-            "calendar": bool(calendar and state.get("calendar") == calendar),
+            "mail": bool(mail and scope) and self._automatic(MAIL),
+            "calendar": bool(calendar and scope) and self._automatic(CALENDAR),
             "local_context": bool(scope and state.get("local_context", True)),
             "local_goals": scope == "local" and not self.service.sync.account_id,
             "checked_at": state.get("checked_at"),
@@ -124,16 +119,43 @@ class ContextWatch:
         self.listed = {v["id"]: v["label"] for v in choices}
         return choices
 
-    def configure(
-        self, revision: str, mail: bool, calendar: bool, resources: list[str], local_context: bool
-    ) -> dict[str, Any]:
+    def _automatic(self, source: str) -> bool:
+        return self.service.app.sources.automatic(source)
+
+    def _follow(self, scope: str) -> dict[str, Any]:
+        """The saved choices, with the mailbox and the calendars that may be read now. Earlier
+        versions had a switch of their own for each: one that was off means on request."""
+        state = self._load(scope)
+        if not scope:
+            return state
+        found = dict(zip((MAIL, CALENDAR), self._bindings(), strict=True))
+        off = [
+            kind
+            for kind, binding in found.items()
+            if binding and not state.get(kind + "_preference", state.get(kind) != "")
+        ]
+        if off:
+            self.service.connections.take_over_sources(off)
+        changed = bool(off)
+        for kind, binding in found.items():
+            wanted = binding if self._automatic(kind) else None
+            if state.pop(kind + "_preference", None) is not None:
+                changed = True
+            if state.get(kind) != wanted:
+                self._forget(state, kind)
+                state.pop(kind, None)
+                if wanted:
+                    state[kind] = wanted
+                changed = True
+        if changed:
+            self._save(scope, state)
+        return state
+
+    def configure(self, revision: str, resources: list[str], local_context: bool) -> dict[str, Any]:
         scope = self.service._chat_followup_scope()
         view = self.view()
         if not scope or revision != view["revision"]:
             raise ValueError("The active account or settings changed. Open the settings again.")
-        mb, cb = self._bindings()
-        if (mail and not mb) or (calendar and not cb):
-            raise ValueError("Connect this source first.")
         state = self._load(scope)
         known = dict(state.get("resources", {}))
         if self.listed_for == (scope, self.service.hub.account_epoch):
@@ -145,10 +167,6 @@ class ContextWatch:
             state["mcp_on_connect"] = False
         removed = set(state.get("removed_resources", ())) | set(state.get("resources", {}))
         state["removed_resources"] = sorted(removed.difference(selected))
-        if mb or state.get("mail"):
-            self._set_source(state, "mail", mb, mail)
-        if cb or state.get("calendar"):
-            self._set_source(state, "calendar", cb, calendar)
         for field in ("mcp_seen", "mcp_facts"):
             state[field] = {k: v for k, v in state.get(field, {}).items() if k in selected}
         state.update(resources=selected, local_context=local_context)
@@ -156,34 +174,17 @@ class ContextWatch:
         return self.view()
 
     @staticmethod
-    def _set_source(state: dict[str, Any], kind: str, binding: str, enabled: bool) -> None:
-        new_binding = binding if enabled else ""
-        if state.get(kind) != new_binding:
-            if kind == "mail":
-                state.pop("cursor", None)
-            else:
-                for field in ("calendars_initialized", "calendar_seen", "calendar_facts"):
-                    state.pop(field, None)
-        state[kind] = new_binding
-        state[kind + "_preference"] = enabled
+    def _forget(state: dict[str, Any], kind: str) -> None:
+        """What was seen of a source: after a pause, nothing of the meantime is news."""
+        if kind == MAIL:
+            state.pop("cursor", None)
+        else:
+            for field in ("calendars_initialized", "calendar_seen", "calendar_facts"):
+                state.pop(field, None)
 
-    def connection_saved(self, kind: str, enabled: bool) -> None:
-        # The connection form displayed this choice and its revision was checked before saving.
-        # Only rebind the changed source. In particular, never inherit another source's consent.
-        scope = self.service._chat_followup_scope()
-        if not scope:
-            return
-        mb, cb = self._bindings()
-        state = self._load(scope)
-        self._set_source(state, kind, mb if kind == "mail" else cb, enabled)
-        self._save_choices(scope, state)
-
-    def disconnect_mail(self) -> None:
-        scope = self.service._chat_followup_scope()
-        state = self._load(scope)
-        if state.get("mail"):
-            self._set_source(state, "mail", "", True)
-            self._save_choices(scope, state)
+    def start(self) -> None:
+        """Before anything is read or shown: the switches of earlier versions."""
+        self._follow(self.service._chat_followup_scope())
 
     def mcp_connected(self, revision: str, enabled: bool, resource: tuple[str, str] | None) -> None:
         scope = self.service._chat_followup_scope()
@@ -214,6 +215,7 @@ class ContextWatch:
         if time.monotonic() < self.next_poll or self.task is not None and not self.task.done():
             return
         self.next_poll = time.monotonic() + INTERVAL
+        self.start()
         self.task = asyncio.create_task(self._bounded_poll(), name="connected-context")
 
     async def _bounded_poll(self) -> None:
@@ -284,11 +286,13 @@ class ContextWatch:
             return now or datetime.now().astimezone()
 
         start = current_time()
+        state = self._follow(scope)
         self.watches.discover(scope, start)
         if not (
             state.get("mail")
             or state.get("calendar")
             or state.get("resources")
+            or svc.app.phone_events.waiting(1)
             or self.watches.has_active(scope)
         ):
             return
@@ -303,11 +307,14 @@ class ContextWatch:
                 and svc.hub.account_epoch == epoch
                 and self._load(scope).get("generation") == generation
                 and self._bindings() == bindings
+                and all(self._automatic(kind) for kind in (MAIL, CALENDAR) if state.get(kind))
+                and all(self._automatic(e.source) for e in told)
                 and self.watches.revision(scope) == watch_revision
                 and svc.profile.proactive
             )
 
         samples: list[context_sources.ContextSample] = []
+        told: list[PhoneEvent] = []
         old_cursor = state.get("cursor", {})
         cursor = old_cursor
         mail_unavailable = False
@@ -334,6 +341,14 @@ class ContextWatch:
                 pass
         if not current():
             return
+        told = [e for e in svc.app.phone_events.waiting() if self._automatic(e.source)]
+        samples.extend(context_sources.phone_samples(told))
+        # where the person is and how they slept helps to judge the rest; it is no news by itself
+        for source, label, hours in ((PLACES, "place", 6), (HEALTH, "health", 18)):
+            if self._automatic(source):
+                since = start.timestamp() - hours * 3600
+                kept = svc.app.phone_events.list(source, since, limit=3)
+                samples.extend(context_sources.phone_samples(kept, label))
         calendars = svc.app.calendar
         selected_feeds = (
             {feed.name for feed in calendars.settings.feeds}
@@ -379,7 +394,9 @@ class ContextWatch:
             elif s.source == "mcp" and s.key not in mcp_seen:
                 mcp_seen[s.key] = record.revision
                 facts[s.source][s.key] = context_review.fact_hashes(record)
-            elif s.source == "mail" or record.revision != (
+            elif s.source in ("place", "health"):
+                pass
+            elif s.source in ("mail", "phone") or record.revision != (
                 cal_seen if s.source == "calendar" else mcp_seen
             ).get(s.key):
                 changed.add(key)
@@ -473,7 +490,7 @@ class ContextWatch:
                 or end.date() != start.date()
                 or not self._can_speak(end)
                 or any(
-                    sources[k].kind != "mail"
+                    sources[k].kind not in ("mail", "phone", "place", "health")
                     and (k not in live or live[k].revision != sources[k].revision)
                     for k in cited
                 )
@@ -504,6 +521,8 @@ class ContextWatch:
         state["cursor"] = cursor
         for k in changed:
             record = external[k]
+            if record.kind == "phone":
+                svc.app.phone_events.done([record.key])
             if record.kind in ("calendar", "mcp"):
                 (cal_seen if record.kind == "calendar" else mcp_seen)[record.key] = record.revision
                 facts[record.kind][record.key] = context_review.fact_hashes(record)

@@ -19,11 +19,15 @@ class Triggers(BaseTool):
         "subject contains every word of `match` arrives (empty match: any mail); kind=`event`, "
         "a calendar event whose title or place contains every word of `match` is `lead_minutes` "
         "(default 30) from starting; kind=`watch`, any new mail and any event added, moved, "
-        "called off or deleted, as it happens (`match` narrows it; without `text` a sensible "
+        "called off or deleted, and what the user's iPhone tells by itself, as it happens (`match` narrows it; without `text` a sensible "
         "standing instruction is used: tell the user only what matters); kind=`hook`, a program calls the trigger's webhook URL "
         "(`match` is just a name for it; the URL with its key is in the result and in the app); "
         "kind=`device`, a device of the account comes online, its name or kind containing every "
-        "word of `match` (empty: any device; this computer does not announce itself). "
+        "word of `match` (empty: any device; this computer does not announce itself); kind=`phone`, "
+        "a shortcut on the user's iPhone tells something with every word of `match` in it (they "
+        "add the action *Tell Puck* to it there); kind=`arrive` and kind=`leave`, the iPhone comes "
+        "to or leaves a place with a name, `match` is that name (empty: each of them; `phone_data` "
+        "location `places` lists them, `remember` adds the one the iPhone is at). "
         "`text` is the standing instruction: what to do each time, in the user's words; when it "
         "fires you get the mail, event, arrival or request as context and you do that work. "
         "Actions: `create` (kind, text, match, lead_minutes), `list`, `cancel` (trigger_id). "
@@ -35,7 +39,10 @@ class Triggers(BaseTool):
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": ["create", "list", "cancel"]},
-            "kind": {"type": "string", "enum": ["mail", "event", "watch", "hook", "device"]},
+            "kind": {
+                "type": "string",
+                "enum": ["mail", "event", "watch", "hook", "device", "phone", "arrive", "leave"],
+            },
             "match": {
                 "type": "string",
                 "description": (
@@ -72,7 +79,21 @@ class Triggers(BaseTool):
         "watch": True,
         "hook": True,
         "device": True,
+        "phone": True,
+        "arrive": True,
+        "leave": True,
     }
+
+    # the sources a kind waits for that may be read only when the user asks (nanomuse/sources.py)
+    rests: Callable[[str], list[str]] = lambda _kind: []
+
+    def _resting(self, kind: str) -> str:
+        if not (off := self.rests(kind)):
+            return ""
+        return (
+            f"\nIt does not hear of {' and '.join(off)} for now: the user set that to be read only "
+            "on request, or switched it off, under Sources in the settings. Tell them."
+        )
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         a = super().assess(args)
@@ -108,7 +129,9 @@ class Triggers(BaseTool):
                 if not text:
                     return ToolResult.fail("`text` is required")
                 if not kind:
-                    return ToolResult.fail("`kind` is required: mail, event, watch, hook or device")
+                    return ToolResult.fail(
+                        "`kind` is required: mail, event, watch, hook, device, phone, arrive or leave"
+                    )
                 have = self.available()
                 if kind == "mail" and not have.get("mail", False):
                     return ToolResult.fail(
@@ -121,8 +144,8 @@ class Triggers(BaseTool):
                 if kind == "watch":
                     if not have.get("watch", False):
                         return ToolResult.fail(
-                            "neither a mailbox nor a calendar is connected; the user connects "
-                            "one under Connections first"
+                            "neither a mailbox, a calendar nor an iPhone is connected; the user "
+                            "connects one first"
                         )
                     if any(t.match == (match or "").strip() for t in self.store.standing("watch")):
                         return ToolResult.fail("this is there already, perhaps paused; see `list`")
@@ -130,6 +153,10 @@ class Triggers(BaseTool):
                     return ToolResult.fail(
                         "this computer is not on the hub, so no device can be watched; "
                         "the user joins the hub under Devices first"
+                    )
+                if kind in ("phone", "arrive", "leave") and not have.get("phone", False):
+                    return ToolResult.fail(
+                        "no iPhone is signed in to this server; the user signs in there first"
                     )
                 item = self.store.create(
                     kind,
@@ -161,6 +188,8 @@ class Triggers(BaseTool):
                         "arrival, with the device's name as context. The devices already online "
                         "when the app started do not fire."
                     )
+                elif item.kind in ("phone", "arrive", "leave"):
+                    out += "\nIt fires when the iPhone tells it, and not for what comes late."
                 elif item.kind == "watch":
                     out += (
                         "\nIt fires within about a minute of a mail or a change, with what came "
@@ -172,12 +201,14 @@ class Triggers(BaseTool):
                         "announce it; mail that "
                         "arrived before now is not replayed."
                     )
-                return ToolResult(output=out)
+                return ToolResult(output=out + self._resting(item.kind))
             if action == "list":
                 items = self.store.standing()
                 if not items:
                     return ToolResult(output="No triggers.")
-                return ToolResult(output="\n".join(i.render() for i in items))
+                return ToolResult(
+                    output="\n".join(i.render() + self._resting(i.kind) for i in items)
+                )
             if action == "cancel":
                 if not trigger_id:
                     return ToolResult.fail("`trigger_id` is required")

@@ -10,6 +10,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from nanomuse.agent.ask import Ask
 from nanomuse.permissions import Kind
 from nanomuse.plain_step import Service
 from nanomuse.schema import RiskLevel, ToolCall, ToolResult, Whole
@@ -61,7 +62,8 @@ class UI(Protocol):
     def info(self, message: str) -> None: ...
     def warn(self, message: str) -> None: ...
     async def ask_approval(self, request: ApprovalRequest) -> ApprovalDecision: ...
-    async def ask_user(self, question: str) -> str: ...
+    # the answer, or what the tool comes back with where the answer is a message of its own
+    async def ask_user(self, question: Ask) -> str | ToolResult: ...
 
 
 class HeadlessUI:
@@ -106,8 +108,8 @@ class HeadlessUI:
         self._log("approval", request.summary)
         return ApprovalDecision(approved=self.approve, reason="headless")
 
-    async def ask_user(self, question: str) -> str:
-        self._log("ask_user", question)
+    async def ask_user(self, question: Ask) -> str | ToolResult:
+        self._log("ask_user", question.written())
         return self.user_answer
 
 

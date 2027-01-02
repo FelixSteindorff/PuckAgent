@@ -87,13 +87,17 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Puck uses Face ID so that only you can approve saved logins, buying and deleting for good, and open locked chats.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Puck reads health data such as steps, heart rate, sleep and workouts when you ask about it. What it reads goes to your server and the model it uses.</string>
+	<string>Puck reads health data such as steps, heart rate, sleep and workouts when you ask about it, and each night and workout in a few numbers if you allow that in the background. What it reads goes to your server and the model it uses.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Puck records health data such as weight, water or a workout when you ask for it.</string>
 	<key>NSHomeKitUsageDescription</key>
 	<string>Puck looks up the accessories and scenes in your home and switches them when you ask for it.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Puck uses the local network for calls with Puck and to reach a server or model in your own network.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>With Always, your server hears also while Puck is closed when you arrive at a place you named, leave it or move further away. Nothing is recorded in between.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Puck reads whether you walk, drive or stand still when you ask or when a change of place is told. It goes to your server and the model it uses.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Puck looks up where you are when an answer needs it, such as the weather, places nearby or a reminder at a place. The position goes to your server and the model it uses.</string>
 	<key>NSMicrophoneUsageDescription</key>

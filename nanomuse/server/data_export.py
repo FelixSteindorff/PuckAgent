@@ -48,6 +48,7 @@ FILES = (
     "goals.db",
     "reminders.db",
     "triggers.db",
+    "phone-events.db",
     "scheduled-deliveries.db",
     "nudges.json",
     "approvals.json",
@@ -61,7 +62,14 @@ FILES = (
 
 # The SQLite databases among the files: shipped as a self-consistent snapshot, not as the
 # raw bytes of a file a writer may be mid-way through (the rollback journal never ships).
-DATABASES = ("memory.db", "goals.db", "reminders.db", "triggers.db", "scheduled-deliveries.db")
+DATABASES = (
+    "memory.db",
+    "goals.db",
+    "reminders.db",
+    "triggers.db",
+    "phone-events.db",
+    "scheduled-deliveries.db",
+)
 
 # Retry budget for SQLite's online backup of an already-open database.
 DATABASE_WAIT_S = 5.0
@@ -79,6 +87,7 @@ memory.db                 what the agent remembers
 goals.db                  goals and their steps
 reminders.db              reminders and routines
 triggers.db               standing instructions that fire on something happening
+phone-events.db           what the iPhone told by itself
 scheduled-deliveries.db   what a reminder or routine still owes a chat, mid-delivery
 nudges.json               from before build 26: when to ask for a star
 approvals.json            the approvals it was given

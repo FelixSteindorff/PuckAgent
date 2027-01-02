@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 import uuid
 
 import pytest
@@ -1264,3 +1265,56 @@ async def test_what_a_message_answers_reaches_the_other_devices():
     assert (await client.post("/v1/sync/changes", json=gone, headers=head)).status_code == 200
     by = {r["mid"]: r for r in (await client.get("/v1/sync/changes?since=0", headers=head)).json()["messages"]}
     assert by[mine]["deleted"] and "reply_to" not in by[mine]
+
+
+# -- 0.44: a question with answers to tap ---------------------------------------------------------
+
+
+def test_only_the_open_question_has_answers(ws_client):
+    keys = {d: ws_sign_up(ws_client, SYNC_ACCOUNT, device_id=d, device_kind=k) for d, k in (("nas-1", "computer"), ("phone-1", "phone"))}
+    frame = hello("computer", "nas-1", "nas-1")
+    frame["device"]["actions"] = ["chat.send", "info"]
+    with connect(ws_client, keys["nas-1"]) as ws:
+        ws.send_json(frame)
+        assert ws.receive_json()["type"] == "welcome"
+    cid, start = uid(), int(time.time()) - 600
+    which = {"text": "Which city?", "options": ["Kyoto", "Osaka"]}
+
+    def push(device: str, role: str, at: int, **more: object) -> str:
+        mid = uid()
+        message = {**msg(mid, cid, role, "words", **more), "created_at": start + at}
+        body = {"device": device, "conversations": [conv(cid)], "messages": [message]}
+        head = {"Authorization": f"Bearer {keys[device]}"}
+        assert ws_client.post("/v1/sync/changes", json=body, headers=head).json()["rejected"] == []
+        return mid
+
+    def rows() -> dict[str, dict]:
+        head = {"Authorization": f"Bearer {keys['phone-1']}"}
+        return {m["mid"]: m for m in ws_client.get("/v1/sync/changes?since=0", headers=head).json()["messages"]}
+
+    first = push("nas-1", "assistant", 10, ask={**which, "goal": "g_1"})
+    assert rows()[first]["ask"] == which
+    push("phone-1", "user", 5)  # written before it, and on its way for a while
+    later = push("nas-1", "assistant", 20)  # a routine: the question stays
+    before = rows()
+    assert before[first]["ask"] == which and "ask" not in before[later]
+    push("phone-1", "user", 30)
+    after = rows()
+    assert "ask" not in after[first] and after[first]["seq"] == before[first]["seq"]
+    # one that comes late is not open any more, and a new one takes the place of the old one
+    late = push("nas-1", "assistant", 25, ask=which)
+    assert "ask" not in rows()[late]
+    second = push("nas-1", "assistant", 40, ask=which)
+    third = push("nas-1", "assistant", 50, ask={"text": "When?", "options": []})
+    assert "ask" not in rows()[second] and rows()[third]["ask"]["text"] == "When?"
+    # nobody else asks, and nothing is cut to fit
+    for device, role, ask in (
+        ("phone-1", "assistant", which),
+        ("nas-1", "user", which),
+        ("nas-1", "assistant", {"text": "?", "options": ["x" * 121, "b"]}),
+        ("nas-1", "assistant", {"text": "?", "options": list("abcdef")}),
+        ("nas-1", "assistant", {"text": "", "options": ["a", "b"]}),
+        ("nas-1", "assistant", "Which?"),
+    ):
+        mid = push(device, role, 60, ask=ask)
+        assert "ask" not in rows()[mid]

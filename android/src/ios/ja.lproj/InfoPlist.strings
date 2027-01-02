@@ -1,6 +1,8 @@
 /* Info.plist permission strings — 日本語 */
 
 "NSLocationWhenInUseUsageDescription" = "Puck は、天気、近くの場所、場所に応じたリマインダーなど、回答に必要なときに現在地を調べます。位置情報はあなたのサーバーと、そのサーバーが使うモデルに送られます。";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "「常に」を選ぶと、名前を付けた場所への到着や出発、遠くへの移動が、Puck を閉じていてもあなたのサーバーに伝わります。その間の動きは記録しません。";
+"NSMotionUsageDescription" = "質問されたときや場所の変化を伝えるときに、歩いているか、乗り物か、止まっているかを読み取ります。情報はあなたのサーバーと、そのサーバーが使うモデルに送られます。";
 "NSCalendarsUsageDescription" = "Puck は予定を調べ、空き時間を見つけ、頼まれたときにイベントを追加、変更します。サーバーには、求めた内容が送られます。";
 "NSCalendarsFullAccessUsageDescription" = "Puck は予定を調べ、空き時間を見つけ、頼まれたときにイベントを追加、変更します。サーバーには、求めた内容が送られます。";
 "NSRemindersUsageDescription" = "Puck はリマインダーを調べ、頼まれたときに追加、変更、完了します。サーバーには、求めた内容が送られます。";
@@ -8,7 +10,7 @@
 "NSCameraUsageDescription" = "Puck は、チャットで送る写真を撮るためにカメラを使います。";
 "NSPhotoLibraryUsageDescription" = "Puck は選んだ画像を添付し、写真について尋ねられたときに探して開きます。開いた写真は、あなたのサーバーと、そのサーバーが使うモデルに送られます。";
 "NSPhotoLibraryAddUsageDescription" = "Puck は、頼まれたときに画像やビデオをフォトライブラリに保存します。";
-"NSHealthShareUsageDescription" = "Puck は、尋ねられたときに歩数、心拍数、睡眠、ワークアウトなどの健康データを読み取ります。読み取った内容は、あなたのサーバーと、そのサーバーが使うモデルに送られます。";
+"NSHealthShareUsageDescription" = "Puck は、あなたが尋ねたときに歩数、心拍数、睡眠、ワークアウトなどのヘルスケアデータを読みます。バックグラウンドで許可すると、毎晩の睡眠と各ワークアウトもいくつかの数値で読みます。読んだ内容は、あなたのサーバーと Puck が使うモデルに送られます。";
 "NSHealthUpdateUsageDescription" = "Puck は、頼まれたときに体重、水分、ワークアウトなどの健康データを記録します。";
 "NSMicrophoneUsageDescription" = "Puck は、話している間のボイスメッセージの録音、Puck との通話、チャットでの音声テキスト入力にマイクを使います。";
 "NSSpeechRecognitionUsageDescription" = "Puck は、話した内容をメッセージ欄の文字に変換します。";

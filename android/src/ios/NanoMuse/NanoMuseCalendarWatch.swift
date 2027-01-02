@@ -134,6 +134,9 @@ struct NanoMuseCalendarWatchSettings: View {
                 }
             } footer: {
                 Text(AppLocalized("Choose which calendars Puck can check on this iPhone. It compares busy times locally and can message your main chat about a new overlap or a time change."))
+                if !selected.isEmpty, !PuckSources.calendarWasAutomatic {
+                    Text(AppLocalized("This rests: the iPhone's calendar is not read automatically. You can change that under Sources in the settings."))
+                }
             }
         }
         .navigationTitle(AppLocalized("Calendar changes in chat"))

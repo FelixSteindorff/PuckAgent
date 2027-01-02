@@ -9,6 +9,9 @@ A question can be answered on the notification (docs/notifications-approvals.md)
 which form it may have, the phone which forms it can show: `ask` has No and Yes, `open` only No. A
 Yes stands under the whole question or not at all: one that had to be cut, or a phone that shows no
 words, gets `open`.
+
+`look` (0.44) is the second silent push beside `settled`: the runtime has a question for the phone
+itself, which fetches it sealed (docs/hub.md, "Events of the iPhone"). It says nothing but that.
 """
 
 from __future__ import annotations
@@ -37,6 +40,8 @@ HOSTS = {"production": "https://api.push.apple.com", "sandbox": "https://api.san
 TOKEN = re.compile(r"[0-9a-f]{64,200}")
 KINDS = ("approval", "question", "background", "test")
 FORMS = ("ask", "open")
+#: a phone that knows what to do with the silent push of that name registers it among its forms
+LOOK = "look"
 MAX_PHONES = 10
 #: What Apple takes for one notification, in bytes.
 MAX_PAYLOAD = 4096
@@ -102,7 +107,7 @@ class PhonePush:
     def register(self, account_id: str, body: dict[str, Any]) -> dict[str, Any]:
         token, environment = self._address(body)
         given = body.get("forms")
-        forms = ",".join(f for f in FORMS if f in given) if isinstance(given, list) else ""
+        forms = ",".join(f for f in (*FORMS, LOOK) if f in given) if isinstance(given, list) else ""
         device = str(body.get("device") or "")[:80]
         self.db.put_phone(account_id, token, environment, bool(body.get("preview", True)), device, forms)
         self.db.trim_phones(account_id, MAX_PHONES)
@@ -112,6 +117,7 @@ class PhonePush:
         return {
             "available": self.available,
             "settled": True,  # `send` takes a notification back; a runtime asks before it tries
+            LOOK: True,  # and it can have a phone look for a question
             "phones": [
                 {"device": p["device"], "preview": bool(p["preview"]), "updated_at": p["updated_at"], "end": p["token"][-6:]}
                 for p in self.db.phones(account_id)
@@ -136,6 +142,8 @@ class PhonePush:
             return {"sent": 0, "phones": len(phones), "error": "this relay has no key for notifications"}
         if body.get("kind") == "settled":
             return await self._take_back(phones, body)
+        if body.get("kind") == LOOK:
+            return await self._have_look(phones)
         kind = str(body.get("kind") or "background")
         kind = kind if kind in KINDS else "background"
         sent, error = 0, ""
@@ -173,8 +181,25 @@ class PhonePush:
                 self.db.drop_phone(phone["token"])
         return {"sent": sent, "phones": len(phones)}
 
-    async def wake(self, body: dict[str, Any]) -> dict[str, Any]:
-        """For another person's relay: the phone's own token is the permission to wake it."""
+    async def _have_look(self, phones: list[Any]) -> dict[str, Any]:
+        sent = 0
+        for phone in phones:
+            if LOOK not in phone["forms"].split(","):
+                continue
+            ok, why = await (self._ask_gateway(phone, LOOK) if self.key is None else self._look(phone["token"], phone["environment"]))
+            sent += ok
+            if why == "gone":
+                self.db.drop_phone(phone["token"])
+        return {"sent": sent, "phones": len(phones)}
+
+    async def _look(self, token: str, environment: str) -> tuple[bool, str]:
+        """Nobody waits for the answer longer than a minute, so Apple need not keep it longer."""
+        payload = {"aps": {"content-available": 1}, "puck": {"kind": LOOK}, "until": 0}
+        return await self._apple(token, environment, payload, silent=True)
+
+    async def wake(self, body: dict[str, Any], *, look: bool = False) -> dict[str, Any]:
+        """For another person's relay: the phone's own token is the permission to wake it.
+        ``look`` has an address of its own: an older relay would show a notification for it."""
         if not self.s.push_gateway_open or self.key is None:
             raise CloudError(404, "not_found", "This relay wakes no phones for others")
         token, environment = self._address(body)
@@ -187,7 +212,11 @@ class PhonePush:
         while len(self._wakes) > 10_000:
             self._wakes.popitem(last=False)
         kind = str(body.get("kind") or "")
-        ok, why = await self._apple(token, environment, self._payload({}, kind if kind in KINDS else "background", False))
+        ok, why = await (
+            self._look(token, environment)
+            if look
+            else self._apple(token, environment, self._payload({}, kind if kind in KINDS else "background", False))
+        )
         if why == "gone":
             raise CloudError(410, "gone", "This phone no longer takes notifications")
         if not ok:
@@ -228,7 +257,7 @@ class PhonePush:
     async def _ask_gateway(self, phone: Any, kind: str) -> tuple[bool, str]:
         try:
             r = await self._client().post(
-                self.s.push_gateway.rstrip("/") + "/v1/push/wake",
+                self.s.push_gateway.rstrip("/") + ("/v1/push/look" if kind == LOOK else "/v1/push/wake"),
                 json={"token": phone["token"], "environment": phone["environment"], "kind": kind},
             )
         except httpx.HTTPError as e:

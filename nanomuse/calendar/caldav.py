@@ -13,6 +13,7 @@ import json
 import re
 import time
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -35,6 +36,8 @@ XMLNS = (
 )
 MAX_BYTES = 16 * 1024 * 1024
 KEEP_CHANGES = 50
+#: lines a server or an app writes by itself; they say nothing about what a person changed
+KEPT_BY_THEMSELVES = ("DTSTAMP", "LAST-MODIFIED", "CREATED", "SEQUENCE", "PRODID", "X-")
 BACK, AHEAD = timedelta(days=120), timedelta(days=400)
 
 
@@ -141,6 +144,22 @@ def edit_ics(text: str, new: dict[str, str | None], times: list[str] | None = No
     fresh += [f"{k.upper()}:{_escape(v)}" for k, v in new.items() if v]
     lines[a + 1 : b] = fresh + kept
     return "\r\n".join(_fold(line) for line in lines if line) + "\r\n"
+
+
+def differences(ours: str, theirs: str) -> str:
+    """What a person would notice between two states of an entry; empty when it is nothing."""
+
+    def lines(text: str) -> Counter[str]:
+        return Counter(
+            line for line in unfold(text) if not line.upper().startswith(KEPT_BY_THEMSELVES)
+        )
+
+    def said(some: Counter[str]) -> str:
+        return ", ".join(f"“{line[:120]}”" for line in list(some)[:5])
+
+    a, b = lines(ours), lines(theirs)
+    gone, new = said(a - b), said(b - a)
+    return "; ".join(x for x in (gone and f"no longer there: {gone}", new and f"now: {new}") if x)
 
 
 def _same_house(a: str, b: str) -> bool:
@@ -322,9 +341,8 @@ class CalDavAccount:
         text = make_ics(title, start, end, uid=uid, **more)
         url = target.url.rstrip("/") + f"/{uid}.ics"
         async with self._lock:
-            await self._put(url, text, **{"If-None-Match": "*"})
-            self._remember(f"added “{title}”", url, None)
-            self.own_changes[uid] = time.time()
+            etag = await self._put(url, text, **{"If-None-Match": "*"})
+            await self._remember(f"added “{title}”", url, uid, None, text, etag)
         return target.name
 
     async def change(
@@ -334,9 +352,10 @@ class CalDavAccount:
         if times is not None and item.repeats:
             raise CalDavError("this event repeats; its time cannot be changed here")
         async with self._lock:
-            await self._put(item.url, edit_ics(item.text, new, times), **_match(item))
-            self._remember(f"changed “{item.title}”", item.url, item.text)
-            self.own_changes[item.uid] = time.time()
+            text = edit_ics(item.text, new, times)
+            etag = await self._put(item.url, text, **_match(item))
+            what = f"changed “{item.title}”"
+            await self._remember(what, item.url, item.uid, item.text, text, etag)
         return item
 
     async def delete(self, wanted: str) -> Item:
@@ -344,8 +363,8 @@ class CalDavAccount:
         async with self._lock:
             answer = await self._call("DELETE", item.url, **_match(item))
             _check(answer)
-            self._remember(f"deleted “{item.title}”", item.url, item.text)
-            self.own_changes[item.uid] = time.time()
+            what = f"deleted “{item.title}”"
+            await self._remember(what, item.url, item.uid, item.text, None, "")
         return item
 
     @property
@@ -353,33 +372,62 @@ class CalDavAccount:
         changes = self._changes()
         return float(changes[-1].get("at") or 0) if changes else 0.0
 
-    async def undo(self) -> str:
-        """Take back the last change made here; the answer says what it was."""
+    def changed(self, wanted: str) -> bool:
+        """Whether a change to this event was made from here and can be taken back."""
+        return any(short_id(_uid(c)) == wanted.strip().lower() for c in self._changes())
+
+    async def undo(self, wanted: str = "") -> str:
+        """Take back the last change made here, or the last one to this event; the answer says
+        what it was. What somebody changed elsewhere since then is never overwritten."""
         async with self._lock:
             changes = self._changes()
-            if not changes:
+            wanted = wanted.strip().lower()
+            last = next((c for c in reversed(changes) if wanted in ("", short_id(_uid(c)))), None)
+            if last is None:
                 raise CalDavError("there is no change to take back")
-            last = changes[-1]
-            if last["before"] is None:
-                answer = await self._call("DELETE", last["url"])
-                if answer.status_code != 404:
-                    _check(answer)
-            else:
-                await self._put(last["url"], last["before"])
-            self._store(changes[:-1])
-            uid = (
-                _property(last["before"], "UID")
-                if last["before"]
-                else str(last["url"]).rsplit("/", 1)[-1].removesuffix(".ics")
-            )
-            self.own_changes[uid] = time.time()
+            await self._revert(last)
+            self._store([c for c in changes if c is not last])
+            self.own_changes[_uid(last)] = time.time()
             return str(last["what"])
 
-    async def _put(self, url: str, text: str, **headers: str) -> None:
+    async def _revert(self, last: dict[str, Any]) -> None:
+        before, now = last["before"], await self._get(last["url"])
+        if now is None:
+            if before is not None:
+                await self._put(last["url"], before, **{"If-None-Match": "*"})
+            return
+        # one from before this was kept cannot be compared
+        other = "nobody can tell whether it was changed elsewhere since"
+        if last.get("after") is not None:
+            same = bool(now.etag) and now.etag == last.get("etag")
+            other = "" if same else differences(last["after"], now.text)
+        elif "after" in last:
+            other = "there is one again at its place"
+        if other:
+            what, known = last["what"], short_id(_uid(last))
+            raise CalDavError(
+                f"{what} was not taken back, because the event (id {known}) is another now; {other}"
+            )
+        if before is not None:
+            await self._put(last["url"], before, **_match(now))
+        else:
+            _check(await self._call("DELETE", last["url"], **_match(now)))
+
+    async def _get(self, url: str) -> Item | None:
+        answer = await self._call("GET", url)
+        if answer.status_code in (404, 410):
+            return None
+        _check(answer)
+        return Item(url, answer.headers.get("etag", ""), answer.text)
+
+    async def _put(self, url: str, text: str, **headers: str) -> str:
+        """The version the server gave it, where it says so."""
         kind = {"Content-Type": "text/calendar; charset=utf-8"}
         # reading it out of XML turned the line ends into bare newlines; the format wants both
         text = text.replace("\r\n", "\n").replace("\n", "\r\n")
-        _check(await self._call("PUT", url, text, **kind | headers))
+        answer = await self._call("PUT", url, text, **kind | headers)
+        _check(answer)
+        return str(answer.headers.get("etag", ""))
 
     # ------------------------------------------------------------------ what stood there before
     def _changes(self) -> list[dict[str, Any]]:
@@ -396,12 +444,29 @@ class CalDavAccount:
             self.changes_file.write_text(json.dumps(changes, ensure_ascii=False), "utf-8")
             keep_private(self.changes_file)
 
-    def _remember(self, what: str, url: str, before: str | None) -> None:
-        self._store(
-            [*self._changes(), {"at": time.time(), "what": what, "url": url, "before": before}][
-                -KEEP_CHANGES:
-            ]
-        )
+    async def _remember(
+        self, what: str, url: str, uid: str, before: str | None, after: str | None, etag: str
+    ) -> None:
+        """``after`` is what stands there now: the server may have written it its own way, and
+        then it names no version."""
+        entry = {"at": time.time(), "what": what, "url": url, "uid": uid, "before": before}
+        if after is not None and not etag:
+            try:
+                now = await self._get(url)
+            except CalDavError:
+                now = None
+            if now is not None:
+                after, etag = now.text, now.etag
+        self._store([*self._changes(), {**entry, "after": after, "etag": etag}][-KEEP_CHANGES:])
+        self.own_changes[uid] = time.time()
+
+
+def _uid(change: dict[str, Any]) -> str:
+    if change.get("uid"):
+        return str(change["uid"])
+    if change["before"]:
+        return _property(change["before"], "UID")
+    return str(change["url"]).rsplit("/", 1)[-1].removesuffix(".ics")
 
 
 def _match(item: Item) -> dict[str, str]:

@@ -199,13 +199,15 @@ DELETE /v1/sync/conversations/{cid}     → {cursor, deleted: true}      a tombs
 
 重试必须沿用原 `mid`，即使中继已经接受消息、只是响应丢失，也不能生成新 ID。桌面使用设备、本地会话和本地消息行 ID 生成新消息 ID，同时继续识别已持久保存的旧 ID。允许的 ID 格式及其他客户端的 UUID 不变。上传前先保存对话映射，因此响应丢失后重启也会沿用同一对话 ID。
 
-对话格式为 `{cid, kind: main | side, title, device, device_name, created_at, updated_at, deleted, seq, title_auto?}`，消息格式为 `{mid, cid, seq, device, device_name, role: user | assistant, text, truncated, attachments[{name, mime, size}], created_at, deleted, stays_here?, pictures?, reply_to?}`。`pictures`（中继 0.41）见下文。`stays_here: true`（中继 0.37）标出用过 [`only_when_asked`](configuration.md#only-when-asked) 工具的对话中的消息：拉取它的设备照常显示，但不会自行从中学习或发布；旧版中继会丢弃该字段。`cid`、`mid` 是设备生成、无需解释内容含义的 ID，长度 4–64，使用 `a-z 0-9 . _ : -` 并转成小写；时间使用 Unix 秒。每个接受的变更取得账号下一个 `seq`。设备保存已拉取的最大 `cursor`，下次以它作为 `since=`。
+对话格式为 `{cid, kind: main | side, title, device, device_name, created_at, updated_at, deleted, seq, title_auto?}`，消息格式为 `{mid, cid, seq, device, device_name, role: user | assistant, text, truncated, attachments[{name, mime, size}], created_at, deleted, stays_here?, pictures?, reply_to?, ask?}`。`pictures`（中继 0.41）见下文。`stays_here: true`（中继 0.37）标出用过 [`only_when_asked`](configuration.md#only-when-asked) 工具的对话中的消息：拉取它的设备照常显示，但不会自行从中学习或发布；旧版中继会丢弃该字段。`cid`、`mid` 是设备生成、无需解释内容含义的 ID，长度 4–64，使用 `a-z 0-9 . _ : -` 并转成小写；时间使用 Unix 秒。每个接受的变更取得账号下一个 `seq`。设备保存已拉取的最大 `cursor`，下次以它作为 `since=`。
 
 **自动加载的图片（中继 0.41）。** 回答和动态条目可以带有 `pictures`，即一组完整地址。文字中写成 `![…](地址)` 的其他网站内容，只有地址在名单里，App 才自动加载；否则显示说明和按钮（见 [sentinel.md](sentinel.md#seen-addresses)）。没有名单，就是没有这样的地址。图片、视频首帧和声音都一样，因为请求方式相同。比较的是实际请求的地址，写法统一：主机名小写，不含片段，转义用大写。`?auto_play=true` 是地址的一部分，所以模型自己加上自动播放的声音不在名单里，需要等待。名单里也可能有文字只是链接到的地址。
 
 名单只由账号自己的 runtime 根据对话见过的地址生成。中继只有在密钥属于请求中的 `device`，并且该设备是提供 `chat.send` 的电脑时，才接受 `POST /v1/sync/changes` 和 `POST /v1/sync/feed` 中的 `pictures`（见 [hub.md](hub.md)）。来自其他设备时，条目照常保存，只去掉这个字段，不会拒绝。最多保留 50 个地址，并且只用于 `assistant` 消息。runtime 自己也不相信其他设备条目里的这个字段，只看自己见过什么。旧版中继会丢弃它，旧版 App 不认识它。
 
 **消息回复的是什么（中继 0.42）。** 用户的消息可以带有 `reply_to {kind: message | post, id, by?, title?, text?}`：较早消息的 `mid` 或动态条目的 `id`，以及作者（`puck` 或 `user`）、标题和当时正文的前 300 个字符。设备会把它显示在消息上方，即使本机没有原文。中继只在 `user` 消息上保留这个字段，去掉其中的其他内容，并随消息一起删除。较旧的中继会去掉这个字段，消息照常送达。
+
+<a id="ask"></a>**可以点选回答的问题（中继 0.44）。** [还没结束的问题](app.md#questions)是一条 `assistant` 消息，带有 `ask {text, options}`：不含 `text` 末尾列表的问题本身，以及两到五个回答，每个最多 120 个字符，也可以没有。和 `pictures` 一样，中继只接受账号自己的 runtime 给出的这个字段。一个对话里最多只有一个未结束的问题：用户之后的消息或之后的问题，会让中继去掉更早消息上的 `ask`，删除问题本身也一样；这些行不会因此得到新的 `seq`。已经拉取过问题的设备按同样的规则让它结束，之后删除消息也不会让它重新出现按钮。较旧的中继会丢弃这个字段，问题照常送达，回答列在正文里。
 
 **服务器生成的标题（中继 0.40）**。旁聊没有人命名时，运行时会在第一轮对话后给它一个标题（见 [app.md](app.md#what-is-on-the-screen)）。上传时带 `title_auto: true` 和 `instead_of`，后者是运行时查看时的旧名称。只有对话仍叫这个名称或没有标题时，中继才会接受，并保留这个标记。用户自己起的名称总会替换它，不受时间先后影响，离线设备上改的名称也一样。设备拉取到带 `title_auto` 的行时，会保留本机刚改好、尚未上传的名称。旧版 App 像普通标题一样显示它；旧版中继会丢弃这两个字段，把它当作一次改名。从中继 0.40 起，不带标题的对话行不会清除已有标题。
 

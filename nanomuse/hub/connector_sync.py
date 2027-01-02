@@ -86,6 +86,11 @@ class ConnectorSync(AccountSync):
         # only an address and its headers travel: another device would not know the tool is
         # there only when asked
         here_alone = server.auth == "oauth" or bool(server.service) or server.asks_apart
+        here_alone = here_alone or not all(
+            self.hub.svc.app.sources.automatic(s.id)
+            for s in self.hub.svc.app.sources.all()
+            if s.server == server.name
+        )
         return bool(url) and not here_alone and not is_loopback(url)
 
     def is_shared(self, server: MCPServerSettings) -> bool:

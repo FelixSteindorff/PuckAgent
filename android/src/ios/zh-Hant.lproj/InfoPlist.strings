@@ -1,6 +1,8 @@
 /* Info.plist permission strings — 繁體中文 */
 
 "NSLocationWhenInUseUsageDescription" = "當回答需要時，例如天氣、附近的地點或到達某地的提醒，Puck 會查詢你的位置。位置會傳送到你的伺服器和它使用的模型。";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "選擇「永遠」後，即使 Puck 已關閉，當你到達或離開你命名的地點，或移動得更遠時，你的伺服器也會知道。其間不做任何記錄。";
+"NSMotionUsageDescription" = "當你詢問或回報位置變化時，Puck 會讀取你是在步行、乘車還是靜止。內容會傳送到你的伺服器和它使用的模型。";
 "NSCalendarsUsageDescription" = "Puck 會查看你的行程、找出空閒時間，並在你要求時加入或修改行程。你的伺服器會收到它所查詢的內容。";
 "NSCalendarsFullAccessUsageDescription" = "Puck 會查看你的行程、找出空閒時間，並在你要求時加入或修改行程。你的伺服器會收到它所查詢的內容。";
 "NSRemindersUsageDescription" = "Puck 會查看你的提醒事項，並在你要求時加入、修改或標示完成。你的伺服器會收到它所查詢的內容。";
@@ -8,7 +10,7 @@
 "NSCameraUsageDescription" = "Puck 使用相機拍攝你要在聊天中傳送的照片。";
 "NSPhotoLibraryUsageDescription" = "Puck 會附加你選擇的圖片，並在你問到照片時尋找和開啟照片。開啟的照片會傳送到你的伺服器和它使用的模型。";
 "NSPhotoLibraryAddUsageDescription" = "Puck 會在你要求時把圖片和影片儲存到照片圖庫。";
-"NSHealthShareUsageDescription" = "你問到時，Puck 會讀取步數、心率、睡眠和體能訓練等健康資料。讀取的內容會傳送到你的伺服器和它使用的模型。";
+"NSHealthShareUsageDescription" = "當你詢問時，Puck 會讀取步數、心率、睡眠和體能訓練等健康資料；如果你允許在背景，還會用幾個數字讀取每晚的睡眠和每次體能訓練。讀取的內容會傳送到你的伺服器和它使用的模型。";
 "NSHealthUpdateUsageDescription" = "Puck 會在你要求時記錄體重、飲水或體能訓練等健康資料。";
 "NSMicrophoneUsageDescription" = "Puck 使用麥克風在你說話時錄製語音訊息、與 Puck 通話，並用於語音轉文字輸入。";
 "NSSpeechRecognitionUsageDescription" = "Puck 會把你說的話轉成訊息欄裡的文字。";

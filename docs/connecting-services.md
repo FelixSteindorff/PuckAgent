@@ -71,7 +71,7 @@ Works without setting anything up. If searches fail often, choose another search
 
 ## Keep a service to yourself
 
-With a service you added by its address, *Only when I ask for it in the chat* keeps it out of routines, goals and the Feed.
+At the top of *Connections*, and on the iPhone under *Settings → Sources*, you choose for each service and each group when Puck may read it: *Automatically*, *Only on request* or *Off*. Only on request keeps it out of routines, goals and the Feed. Messengers start that way. [What each choice means](app.md#what-puck-uses).
 
 *Disconnect* removes a service from Puck. For an app password or a sign-in, also end the access at the provider.
 

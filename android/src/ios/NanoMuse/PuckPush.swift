@@ -51,7 +51,8 @@ final class PuckPush: ObservableObject {
 
     private func forms() async -> [String] {
         let previews = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting
-        return Self.forms(answers: answers, appLock: SessionLockStore.shared.appLockEnabled, previews: previews)
+        // and it knows what to do when the server has a question for the phone itself
+        return Self.forms(answers: answers, appLock: SessionLockStore.shared.appLockEnabled, previews: previews) + ["look"]
     }
 
     private static var environment: String {

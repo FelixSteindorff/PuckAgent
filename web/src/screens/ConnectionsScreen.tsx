@@ -42,6 +42,7 @@ import { ChatGptSignIn } from "../components/ChatGptSignIn";
 import { CaptchaHelpCard } from "../components/BrowserCaptcha";
 import { BrowserSitesCard } from "../components/BrowserSites";
 import { ConnectorsCard } from "../components/ConnectorsCard";
+import { SourcesCard } from "../components/SourcesCard";
 import { TresorCard } from "../components/TresorCard";
 import { CloudCard } from "../components/CloudCard";
 import { Card, inputCls, primaryBtn, secondaryBtn, Toggle } from "../components/Form";
@@ -109,6 +110,7 @@ export function ConnectionsScreen() {
         )}
         {data && (
           <>
+            <SourcesCard version={state.connectionsVersion} />
             <CloudCard account={state.hub?.account ?? null} onChange={load} />
             <SearchCard data={data} onChange={load} />
             <EmailCard data={data} onChange={load} />
@@ -1349,7 +1351,7 @@ const MAIL_PRESETS: Array<{
 
 // Load the active account's choice when the connection form opens. Older runtimes and
 // accounts in transition can still connect a source without enrolling it for review.
-function useReviewOnConnect(source: "mail" | "calendar" | "mcp", open: boolean) {
+function useReviewOnConnect(open: boolean) {
   const [choice, setChoice] = useState<{ revision: string; enabled: boolean } | null>();
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -1358,12 +1360,12 @@ function useReviewOnConnect(source: "mail" | "calendar" | "mcp", open: boolean) 
     if (open) {
       api.contextWatch().then((view) => {
         if (active) setChoice(view.on_connect ? {
-          revision: view.revision, enabled: view.on_connect[source],
+          revision: view.revision, enabled: view.on_connect.mcp,
         } : null);
       }).catch(() => { if (active) setChoice(null); });
     }
     return () => { active = false; };
-  }, [source, open, attempt]);
+  }, [open, attempt]);
   return {
     choice: choice ?? undefined,
     loading: open && choice === undefined,
@@ -1397,7 +1399,6 @@ export function EmailCard({
   const t = useT();
   const e = data.email;
   const [open, setOpen] = useState(!!compact);
-  const review = useReviewOnConnect("mail", open);
   const [address, setAddress] = useState(e.address);
   const [password, setPassword] = useState("");
   const [imap, setImap] = useState(e.imap_host);
@@ -1431,7 +1432,6 @@ export function EmailCard({
     try {
       await api.setEmail({
         enabled: true,
-        review: review.choice,
         address: address.trim(),
         password: password || undefined,
         imap_host: imap.trim(),
@@ -1448,7 +1448,6 @@ export function EmailCard({
     } catch (err) {
       toast((err as Error).message);
     } finally {
-      review.reload();
       setBusy(null);
     }
   };
@@ -1463,7 +1462,6 @@ export function EmailCard({
     } catch (err) {
       toast((err as Error).message);
     } finally {
-      review.reload();
       setBusy(null);
     }
   };
@@ -1585,14 +1583,11 @@ export function EmailCard({
         />{" "}
         {t("STARTTLS for SMTP (off for port 465)")}
       </label>
-      {review.choice && <Toggle label={t("Follow up on important new email")}
-        hint={t("Your model can review new inbox excerpts in the background and message you in your main chat.")}
-        checked={review.choice.enabled} onChange={review.setEnabled} disabled={busy !== null} />}
       <div className="flex gap-2 pt-1">
         <button
           type="button"
           disabled={
-            busy !== null || review.loading ||
+            busy !== null ||
             !address.trim() ||
             !imap.trim() ||
             !smtp.trim() ||
@@ -1816,7 +1811,6 @@ export function CalendarCard({
   const c = data.calendar;
   const [open, setOpen] = useState(!!compact);
   const [adding, setAdding] = useState(false);
-  const review = useReviewOnConnect("calendar", (open || !!compact) && adding);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [kind, setKind] = useState<"account" | "link">("account");
@@ -1838,7 +1832,7 @@ export function CalendarCard({
     setTest(null);
     try {
       const view = await api.addCalendarFeed(
-        name.trim(), url.trim(), review.choice ?? undefined,
+        name.trim(), url.trim(),
         kind === "account" ? { user: user.trim(), password: password.trim() } : undefined,
       );
       if (view.error) {
@@ -1858,7 +1852,6 @@ export function CalendarCard({
     } catch (e) {
       toast((e as Error).message);
     } finally {
-      review.reload();
       setBusy(null);
     }
   };
@@ -2107,13 +2100,10 @@ export function CalendarCard({
               />
             </Field>
           )}
-          {review.choice && <Toggle label={t("Follow up on changes in my connected calendars")}
-            hint={t("Your model can review upcoming events across these calendar feeds and message you about changes.")}
-            checked={review.choice.enabled} onChange={review.setEnabled} disabled={busy !== null} />}
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={busy === "add" || review.loading || !name.trim() || !url.trim() || (kind === "account" && (!user.trim() || !password.trim()))}
+              disabled={busy === "add" || !name.trim() || !url.trim() || (kind === "account" && (!user.trim() || !password.trim()))}
               onClick={() => void add()}
               className={primaryBtn}
             >
@@ -2867,7 +2857,7 @@ export function MCPCard({
   const t = useT();
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
-  const review = useReviewOnConnect("mcp", open && adding);
+  const review = useReviewOnConnect(open && adding);
   const [name, setName] = useState("");
   const [command, setCommand] = useState("");
   const [url, setUrl] = useState("");
@@ -2875,7 +2865,6 @@ export function MCPCard({
   const [headers, setHeaders] = useState<Array<{ name: string; value: string }>>([]);
   const [risk, setRisk] = useState("moderate");
   const [publicSource, setPublicSource] = useState(false);
-  const [whenAsked, setWhenAsked] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
   const add = async () => {
@@ -2896,15 +2885,13 @@ export function MCPCard({
         url: url.trim() || null,
         headers: Object.fromEntries(headers.map((h) => [h.name.trim(), h.value.trim()])),
         risk,
-        public_source: publicSource && !whenAsked,
-        only_when_asked: whenAsked,
+        public_source: publicSource,
       });
       setName("");
       setCommand("");
       setUrl("");
       setEnvText("");
       setPublicSource(false);
-      setWhenAsked(false);
       setHeaders([]);
       setAdding(false);
       toast(t("Server connected"));
@@ -3004,7 +2991,6 @@ export function MCPCard({
                   {m.builtin ? t("clipboard, notifications, calendar, contacts, location, alarms, photos") : (m.url ?? [m.command, ...m.args].join(" "))} ·{" "}
                   {t("{n} tools", { n: m.tools })} · {t(m.risk)}
                   {m.public_source && ` · ${t("public content")}`}
-                  {m.only_when_asked && ` · ${t("only when you ask")}`}
                   {!m.from_app && !m.builtin && ` · ${t("from config.toml")}`}
                 </div>
                 {(m.env?.length ?? 0) > 0 && (
@@ -3203,10 +3189,8 @@ export function MCPCard({
           </Field>
           <Toggle label={t("Its tools only return public content")}
             hint={t("Links from it open without a question, and the Feed looks there for new finds. Leave this off for mail, calendars, notes or anything personal.")}
-            checked={publicSource && !whenAsked} onChange={setPublicSource} disabled={busy !== null || whenAsked} />
-          <Toggle label={t("Only when I ask for it in the chat")}
-            hint={t("Routines, goals, reminders and the Feed cannot use its tools. What a chat learns from them stays in that chat: it is not remembered, posted or passed on unless you say so.")}
-            checked={whenAsked} onChange={setWhenAsked} disabled={busy !== null} />
+            checked={publicSource} onChange={setPublicSource} disabled={busy !== null} />
+          <p className="text-[12.5px] text-muted">{t("Puck reads a new server automatically. At the top of this page you can set it to only on request.")}</p>
           {newServer && review.choice && <Toggle label={t("Follow the new server’s only text resource")}
             hint={t("If it offers exactly one readable resource, your model can review changes and message you. With several resources, choose what to follow in Feed.")}
             checked={review.choice.enabled} onChange={review.setEnabled} disabled={busy !== null} />}

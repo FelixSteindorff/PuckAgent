@@ -17,6 +17,11 @@ lends the server its own data. There is no switch and no local answer in its pla
 
 - **Chat.** Answer, steps, questions, approvals and the stop button are in the normal chat. What
   you write while Puck works goes to it at once. Photos and files go along, 25 MB each.
+- **Questions with answers to tap.** When Puck needs a decision, the answers it proposes stand under
+  its question, each a button of its own ([app.md](app.md#questions)). VoiceOver reads the question
+  and comes to the buttons next; nothing moves the focus. What you have begun to write stays in the
+  message field when you tap one. *Answer in the chat* under *Tasks* leads to the question itself.
+  With a server from before 1.4.0 a question has no buttons, and you answer in words.
 - **Approvals of other runs.** A step that waits for your yes in something you started in the web
   app, in the desktop app or as a goal comes up on the iPhone too, as the same sheet, while the main
   chat is open. *Later* puts it away; the button *Puck is waiting for you* over the message field
@@ -356,7 +361,13 @@ Cards an earlier version prepared for a goal or an appointment stay and include 
 
 Main chat check-ins are on by default. Puck can ask about an unfinished goal due today or a dated commitment in a new message you sent in your unlocked main chat with memory enabled. It checks the original message on this iPhone. Previously saved choices still apply, including a decision to exclude chat text. You can turn check-ins off under *Feed settings → Message me in my main chat*. Answer in the main chat to continue. It waits for an idle conversation and checks between 09:00 and 20:00, at most once a day per account on this device. Checks run while the app is active and when iOS grants a background refresh. Notification permission lets the app alert you when it delivers a message in the background.
 
-In Feed settings, open *Calendar changes in chat*, allow calendar access and choose individual calendars. The first read is silent. A new overlap or a start time moved by at least 15 minutes in the next 24 hours can prompt a message with the affected times, even without a prior chat request. iPhone checks timed busy events while active or during a background refresh granted by iOS. It compares times and opaque event identifiers on the device and shares the same daytime and daily message limit as chat check-ins. With conversation sync enabled, the resulting message and its times can appear on your other devices. Remove a calendar or tap *Stop watching calendars* to reset the comparison.
+**Settings → Sources** says for your mail, calendars, contacts, messengers, connected services and for what this iPhone holds (photos, location, movement, health, HomeKit, calendar and reminders, clipboard) when Puck may read it: *Automatically*, *Only on request* or *Off*, for a group or for one of them. The server keeps the choices for all your devices ([what Puck uses](app.md#what-puck-uses)). With a server older than 1.4.0 the page says that it is too old. While Puck is closed on the iPhone, the server can [wake it with a question](hub.md#questions-to-the-iphone) by a silent push (`PuckPhoneEvents.look`); nothing that needs a yes of iOS or of the person is asked then, it fails with a sentence instead (`nm_app_is_closed`), and the location needs *Always*. What it tells by itself is below. What a shortcut says with *Tell Puck* arrives all the same (`PuckPhoneEvents.swift`, [the iPhone tells something](app.md#the-iphone-tells-something)); the page shows what still waits on this iPhone, for how long the server keeps it, and deletes it. The action needs iOS 17. What waits lies in a file that is readable after the first unlock and is in no backup. A routine that rests because of a choice says so in the list of routines (`PuckSources.swift`).
+
+<a id="places"></a>**Places** (`PuckPlaces.swift`, [what Puck makes of them](app.md#places)). The app has iOS watch up to 20 circles of 150 metres (region monitoring) and larger moves (significant location changes). Both start the app again when it is closed, without the background mode *location* and without tracking in between. iOS notices a circle after a few minutes, and only with *Always*, *Precise Location* and *Background App Refresh*; the page *Sources* names the one that is missing. Low Power Mode switches *Background App Refresh* off for as long as it lasts: the circles stay, and afterwards iOS is asked again where the iPhone is, without telling the server. *Allow in the background* asks iOS first for *While Using* and then for *Always*. Nobody is asked before. When *Location* was taken off *Automatically* on another device, the next answer of the server stops the watching. Movement is read from the motion history of the last ten minutes at that moment (`CMMotionActivityManager`), so nothing runs for it. The names and circles lie in `puck-places.json`, readable after the first unlock. They belong to the account: another one has its own, and deleting the data of the account on the iPhone deletes them.
+
+<a id="health"></a>**Health** (`PuckHealth.swift`, [what Puck makes of it](app.md#health)). Two observer queries, for sleep and for workouts, with background delivery (`com.apple.developer.healthkit.background-delivery`, at most hourly). iOS starts the app for them; it reads the night since six in the evening and the workouts of the last two weeks it has not told yet, and sends a few numbers, never samples. Overlapping sleep of several devices counts once, two hours awake end a night, less than two hours of sleep is none. The yes of iOS is asked for by the button *Allow in the background*. iOS never tells an app whether reading was refused, so the page says where to look when nothing comes. What was told is remembered in `puck-health.json`, as the day, the minutes and the ids of the workouts.
+
+In Feed settings, open *Calendar changes in chat*, allow calendar access and choose individual calendars. The first read is silent. A new overlap or a start time moved by at least 15 minutes in the next 24 hours can prompt a message with the affected times, even without a prior chat request. iPhone checks timed busy events while active or during a background refresh granted by iOS. It compares times and opaque event identifiers on the device and shares the same daytime and daily message limit as chat check-ins. With conversation sync enabled, the resulting message and its times can appear on your other devices. Remove a calendar or tap *Stop watching calendars* to reset the comparison. It rests while the iPhone's calendar is not read automatically under *Sources*; without a connection the server's last answer counts.
 
 Applied by `python scripts/rebrand.py` (idempotent; run after every upstream pull):
 
@@ -1043,7 +1054,7 @@ with 9 levels against its ceiling of 8 in `NanoMuseChatHooks`, and did before bu
 
 ## TestFlight
 
-Puck's own builds are made and uploaded on a Mac with the scripts in [release/README.md](../release/README.md); you need an Apple developer account of your own. What follows is how nanoMuse does it on GitHub: the account, the groups and the public link in it are nanoMuse's, and that link installs nanoMuse, not Puck.
+Puck's own builds are made and uploaded on a Mac with the scripts in [release/README.md](../release/README.md); you need an Apple developer account of your own. What follows is how nanoMuse does it on GitHub: the account, the groups and the public link it speaks of are nanoMuse's. The link to Puck's test version stands [at the top of this page](#ios).
 
 <!-- puck-brand: off (nanoMuse's own, told under its name) -->
 
@@ -1085,7 +1096,7 @@ Set up on 2026-10-03, all of it under the account holder's developer account (te
 - the test information an external group needs, in English and Simplified Chinese: the beta app
   description, the feedback address, the marketing and privacy-policy links, and *What to Test*
   on each build (none of it names other products); the external group *nanoMuse Beta* with its
-  public link, `https://testflight.apple.com/join/ZHexbDqc`; the beta-review contact and a
+  public link; the beta-review contact and a
   review account on the relay in *Beta App Review Information*;
 - **build 16 (1.0.0)** was added to *nanoMuse Beta* and submitted to Apple's beta review on
   2026-10-09 and passed it, making it available through the public link (build 14, 0.1.41, was what the link

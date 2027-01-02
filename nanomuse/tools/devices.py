@@ -31,6 +31,8 @@ from nanomuse.hub import actions
 from nanomuse.hub.client import TASK_CALL_TIMEOUT_S, HubError
 from nanomuse.hub.helpers import not_offered
 from nanomuse.permissions import Kind, command_kind, dangers, loses_theirs
+from nanomuse.phone_events import PhoneEvents
+from nanomuse.phone_questions import PhoneQuestions
 from nanomuse.schema import RiskLevel, ToolResult
 from nanomuse.sentinel.gate import current_task
 from nanomuse.tools.base import BaseTool, CallAssessment, int_arg
@@ -610,6 +612,8 @@ def device_tools(
     ui: Any,
     workspace: Path,
     on_location: Callable[[str], None] | None = None,
+    events: PhoneEvents | None = None,
+    questions: PhoneQuestions | None = None,
 ) -> list[BaseTool]:
     from nanomuse.tools.phone_data import PhoneData
 
@@ -623,7 +627,13 @@ def device_tools(
         DeviceScreen(hub=hub, workspace=workspace),
         DeviceNotify(hub=hub),
         Delegate(hub=hub, ui=ui, workspace=workspace),
-        PhoneData(hub=hub, workspace=workspace, on_location=on_location),
+        PhoneData(
+            hub=hub,
+            workspace=workspace,
+            on_location=on_location,
+            events=events,
+            questions=questions,
+        ),
     ]
 
 

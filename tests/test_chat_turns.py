@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -633,3 +634,84 @@ def test_a_phone_can_allow_the_internet_for_one_message(
     assert (end["state"], end["text"]) == ("completed", "from outside")
     assert allowed == [False, True] and not service.roles.once
     assert len(bubbles(service)) == 1
+
+
+# ------------------------------------------------------------------ a question with answers to tap
+WHICH = {"question": "Which city?", "options": ["Kyoto", "Osaka"]}
+OFFERED = {"text": "Which city?", "options": ["Kyoto", "Osaka"]}
+
+
+def asked(server: Any, *then: str) -> dict[str, Any]:
+    _client, service, llm, relay = server
+    llm.script.append(LLMResponse(content="", tool_calls=[tc("ask_user", **WHICH)]))
+    llm.script += [LLMResponse(content=text) for text in then]
+    first = message("plan a trip")
+    ask(relay, "chat.send", first)
+    status = done(relay, first)
+    wait_for(lambda: not service.threads[MAIN_THREAD].busy)
+    return {**status, "args": first}
+
+
+def test_a_phone_gets_the_answers_and_taps_one(server) -> None:
+    client, service, llm, relay = server
+    status = asked(server, "Osaka it is.")
+    # an app from before reads the whole question and answers in words
+    assert status["state"] == "completed" and status["text"] == "Which city?\n\n1. Kyoto\n2. Osaka"
+    asked_at = status["ask"].pop("at")
+    assert status["ask"] == OFFERED and abs(asked_at - time.time()) < 60
+    store = client.sync_store
+    sent = wait_for(
+        lambda: [m for p in store.pushes for m in p["messages"] if m["mid"] == status["mid"]]
+    )
+    assert sent[0]["ask"] == OFFERED
+    tap = message("Osaka", choice={"id": status["mid"], "n": 1})
+    other = message("Kyoto", choice={"id": status["mid"], "n": 0})
+    assert ask(relay, "chat.send", tap)["body"]["state"] == "accepted"
+    refused = ask(relay, "chat.send", other)
+    assert refused["error"] == "answered"
+    assert ask(relay, "chat.status", other)["body"]["state"] == "unknown"
+    assert done(relay, tap)["text"] == "Osaka it is."
+    assert ask(relay, "chat.send", tap)["body"]["state"] == "completed"  # sent once more
+    assert [b["text"] for b in bubbles(service)] == ["plan a trip", "Osaka"]
+    # a phone that looks at the question only now gets no buttons for it
+    assert "ask" not in ask(relay, "chat.status", status["args"])["body"]
+
+
+def test_the_sync_can_be_ahead_of_the_tap(server) -> None:
+    """The bubble closes the question when it arrives; its own run may still answer it."""
+    client, service, llm, relay = server
+    status = asked(server, "Osaka it is.")
+    store = client.sync_store
+    cid = wait_for(lambda: service.sync.cid_of(MAIN_THREAD))
+    mine = store.add_message(cid, "user", "Osaka", created_at=int(time.time()) + 5)
+    late = store.add_message(cid, "user", "Kyoto", created_at=int(time.time()) + 6)
+    relay.send({"type": "sync", "what": "conversations", "from": "phone-1", "cursor": store.seq})
+    wait_for(lambda: len(bubbles(service)) == 3)
+    assert service.questions.open(MAIN_THREAD) is None
+    tap = {**message("Osaka", choice={"id": status["mid"], "n": 1}), "mid": mine}
+    other = {**message("Kyoto", choice={"id": status["mid"], "n": 0}), "mid": late}
+    assert ask(relay, "chat.send", other)["error"] == "answered"
+    assert ask(relay, "chat.send", tap)["body"]["state"] == "accepted"
+    assert done(relay, tap)["text"] == "Osaka it is."
+    assert len([b for b in bubbles(service) if b["text"] == "Osaka"]) == 1
+
+
+def test_a_message_from_before_the_question_leaves_it_open(server) -> None:
+    client, service, _llm, relay = server
+    asked(server)
+    store = client.sync_store
+    cid = wait_for(lambda: service.sync.cid_of(MAIN_THREAD))
+    store.add_message(cid, "user", "from long ago")
+    relay.send({"type": "sync", "what": "conversations", "from": "phone-1", "cursor": store.seq})
+    wait_for(lambda: len(bubbles(service)) == 2)
+    assert service.questions.open(MAIN_THREAD) is not None
+
+
+def test_an_app_from_before_answers_in_words(server) -> None:
+    _client, service, llm, relay = server
+    asked(server, "Osaka it is.")
+    words = message("2")
+    ask(relay, "chat.send", words)
+    assert done(relay, words)["text"] == "Osaka it is."
+    assert "It answers your question" in str(llm.calls[1]["messages"][-1].content)
+    assert service.questions.open(MAIN_THREAD) is None

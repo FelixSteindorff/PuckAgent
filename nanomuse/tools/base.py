@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -26,6 +26,9 @@ from nanomuse.logger import logger
 from nanomuse.permissions import EACH_TIME, Kind
 from nanomuse.plain_step import Service
 from nanomuse.schema import STEP_KEY, RiskLevel, ToolResult, Whole
+
+if TYPE_CHECKING:
+    from nanomuse.sources import Sources
 
 
 class CallAssessment(BaseModel):
@@ -77,6 +80,8 @@ class CallAssessment(BaseModel):
     # Runs only in answer to a person's own message, in no routine, goal, trigger or task from
     # another device, whatever the rules, grants and modes say.
     person_only: bool = False
+    # Its source is switched off: it runs for nobody.
+    switched_off: bool = False
     # What it returns stays in the conversation (`only_when_asked`): from here on nothing of
     # that conversation is learned, posted or handed on unless the person says so.
     stays_here: bool = False
@@ -172,6 +177,8 @@ class BaseTool(ABC, BaseModel):
     reads_private_data: bool = False
     # runs only when a person asked in the chat (an MCP server's `only_when_asked`)
     only_when_asked: bool = False
+    #: what it reads for the person (nanomuse/sources.py); "" for nothing of the kind
+    source: str = ""
     egress: bool = False
     accepts_secrets: bool = False
     # Acts on what is on a screen at this moment: a question about it is waited for, since the
@@ -211,6 +218,21 @@ class BaseTool(ABC, BaseModel):
                 "nothing: do the work yourself in this run."
             )
         return ""
+
+    def source_of(self, args: dict[str, Any]) -> str:
+        return self.source
+
+    def source_parts(self) -> dict[str, str]:
+        """For a tool that speaks for several sources: what the model calls each, and its id."""
+        return {}
+
+    def addresses(self, args: dict[str, Any]) -> list[str]:
+        """The web addresses a call to a connected service passes on."""
+        return []
+
+    def delivering(self, args: dict[str, Any]) -> bool:
+        """Whether the call only sends, which is asked about every time, or is a step of that."""
+        return False
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         return CallAssessment(
@@ -275,6 +297,8 @@ class ToolCollection:
     def __init__(self, *tools: BaseTool):
         self.tools: list[BaseTool] = []
         self.tool_map: dict[str, BaseTool] = {}
+        #: what may be read: a source that is off is not offered at all
+        self.sources: Sources | None = None
         self.add(*tools)
 
     def add(self, *tools: BaseTool) -> ToolCollection:
@@ -297,7 +321,15 @@ class ToolCollection:
         """The same for every run of a chat, because a provider keeps what it has read only as far
         as requests begin alike. What a run may not use is refused when it is called: by
         :meth:`BaseTool.out_of_place` and by the Sentinel."""
-        return [t.to_param() for t in self.tools]
+        if self.sources is None:
+            return [t.to_param() for t in self.tools]
+        params = []
+        for tool in self.tools:
+            if (note := self.sources.note(tool)) is not None:
+                param = tool.to_param()
+                param["function"]["description"] += note
+                params.append(param)
+        return params
 
     async def execute(self, name: str, args: dict[str, Any] | None = None) -> ToolResult:
         tool = self.get(name)

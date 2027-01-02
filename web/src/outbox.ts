@@ -23,6 +23,8 @@ export interface Unsent {
   seconds?: number;
   /** what it answers (replying.ts) */
   reply_to?: ReplyTo;
+  /** it is the tapped answer `n` to the question `id` */
+  choice?: { id: string; n: number };
   at: number;
   /** it may have reached the server, so it is asked about before it goes out again */
   tried?: boolean;
@@ -76,6 +78,8 @@ export interface OutboxHooks {
   /** it could not go out just now, said once per message */
   onWaiting: (m: Unsent) => void;
   onFailed: (m: Unsent) => void;
+  /** a tapped answer whose question was settled meanwhile; it is off the list */
+  onLate: (m: Unsent) => void;
   onAuthError: () => void;
 }
 
@@ -118,7 +122,7 @@ export class Outbox {
         if (m.mid !== mid) return m;
         const fresh = { ...m, at: Date.now(), failed: undefined, retried: true };
         // another chat makes another message of it, and that needs an id of its own
-        return m.thread === thread ? fresh : { ...fresh, thread, mid: newMid(), tried: false };
+        return m.thread === thread ? fresh : { ...fresh, thread, mid: newMid(), tried: false, choice: undefined };
       }),
     );
     void this.run();
@@ -201,6 +205,12 @@ export class Outbox {
       }
       const status = e instanceof RequestError ? e.status : 0;
       const tries = (this.stumbles.get(m.mid) ?? 0) + 1;
+      if (status === 409 && m.choice) {
+        this.stumbles.delete(m.mid);
+        this.remove(m.mid);
+        this.hooks.onLate(m);
+        return true;
+      }
       // 0: no answer; 502 to 504: whatever stands in front of the server says it is not there
       const away = [0, 408, 425, 429, 502, 503, 504].includes(status);
       if (!away && (status < 500 || tries >= STUMBLES)) return this.fail(m, status === 404 ? CHAT_GONE : (e as Error).message);

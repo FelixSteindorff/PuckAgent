@@ -19,6 +19,7 @@ from nanomuse.schema import Function, LLMResponse, RiskLevel, ToolCall
 from nanomuse.sentinel.gate import STAYS_HERE
 from nanomuse.server.events import MAIN_THREAD, learnable
 from nanomuse.server.service import MuseService
+from nanomuse.sources import Reach, Sources
 from nanomuse.tools.mcp_tools import MCPManager, MCPTool
 
 SECRET = "the violet lighthouse"
@@ -469,7 +470,11 @@ def test_the_setting_is_for_a_server_or_one_tool() -> None:
         name="a", command="x", only_when_asked=True, tools={"list": {"only_when_asked": False}}
     )
     tools = built(whole)
-    assert tools["read"].only_when_asked and not tools["list"].only_when_asked
+    settings = Settings()
+    settings.mcp.servers = [whole]
+    sources = Sources(settings, tools=tools.values)
+    assert sources.of_tool(tools["read"]) is Reach.ASKED
+    assert sources.of_tool(tools["list"]) is Reach.AUTO
     assert not MCPServerSettings(name="a", command="x").asks_apart
 
 

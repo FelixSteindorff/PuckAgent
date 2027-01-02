@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from nanomuse.server.service import MuseService, Thread
 
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
-#: what somebody can answer in a chat; a question of Puck's that waits is a card of its own
+#: what somebody can answer in a chat; a question from before 1.4 is a card of its own
 _KINDS = {"user": "user", "assistant": "puck", "question": "puck"}
 
 
@@ -109,43 +109,8 @@ def in_text(svc: MuseService, text: str) -> Quote | None:
     return mixed(text, posts(svc)) if text else None
 
 
-def answers_question(svc: MuseService, thread: Thread, quote: Quote | None) -> bool:
-    """Whether a message goes to the question that is open: one that answers nothing does, and one
-    that answers exactly this question. That is its card, or the bubble right in front of it in the
-    same run when it holds the question too: the same words further up asked about something
-    else."""
-    if quote is None or quote.mixed:
-        return True
-    question = svc.ui.open_question(thread.id)
-    if question is None or quote.kind != MESSAGE:
-        return False
-    if quote.id == question["id"]:
-        return True
-    asked = str(question.get("text") or "").strip()
-    before = _before(thread, question)
-    return (
-        before is not None
-        and quote.id in (before.get("id"), before.get("mid"))
-        and bool(asked)
-        and asked in str(before.get("text") or "")
-    )
-
-
-def _before(thread: Thread, question: dict[str, Any]) -> dict[str, Any] | None:
-    """The last message of Puck's before a question, from the run that asks it."""
-    seen = False
-    for event in reversed(thread.timeline.events):
-        if not seen:
-            seen = event is question or event.get("id") == question["id"]
-        elif event.get("type") == "assistant":
-            return event
-        elif event.get("type") == "user" or (event.get("type") == "notice" and event.get("source")):
-            return None  # the run began here
-    return None
-
-
 def _minute(ts: Any) -> str:
     return str(ts or "")[:16].replace("T", " ")
 
 
-__all__ = ["answers_question", "clean", "find_event", "in_text", "kept", "look_up", "posts"]
+__all__ = ["clean", "find_event", "in_text", "kept", "look_up", "posts"]

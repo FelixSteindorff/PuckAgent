@@ -35,7 +35,7 @@ let server: Server;
 const boxes: Outbox[] = [];
 const heard = { sent: vi.fn(), waiting: vi.fn(), failed: vi.fn(), auth: vi.fn() };
 const open = (more: Partial<OutboxHooks> = {}) => {
-  const box = new Outbox({ post: server.post, ask: server.ask, onChange: () => undefined, onSent: heard.sent, onWaiting: heard.waiting, onFailed: heard.failed, onAuthError: heard.auth, ...more });
+  const box = new Outbox({ post: server.post, ask: server.ask, onChange: () => undefined, onSent: heard.sent, onWaiting: heard.waiting, onFailed: heard.failed, onLate: () => undefined, onAuthError: heard.auth, ...more });
   boxes.push(box);
   return box;
 };

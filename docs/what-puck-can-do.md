@@ -10,6 +10,7 @@ Puck runs on your server. The browser, the iPhone and the Linux app show the sam
 
 - **Answer and do.** Puck searches the web, reads pages, writes and changes files, and runs commands on the server. You can send it photos and files.
 - **Reply to one message.** *Reply* under a message or a post tells Puck exactly what you mean.
+- **Questions.** When Puck needs a decision from you, it offers answers to tap. The question stays open until you answer or write something else, also for days.
 - **Side chats** keep separate matters apart. *Discuss in a new side chat* takes a post from the Feed along.
 - **Search** finds chats by what was said in them. Puck can look something up in an earlier chat too, when you ask.
 - **Voice messages.** You record, your server turns it into words, and the recording stays beside them as long as you choose. This needs a model that recognises speech: [Models](models.md#speech).
@@ -18,7 +19,7 @@ Puck runs on your server. The browser, the iPhone and the Linux app show the sam
 ### Take work off you
 
 - **Tasks.** The page shows what is running, what comes next and what waits for you. *Stop* ends a task.
-- **Routines** repeat: at a time, or when something happens, such as a new mail. Say "every Friday at four, remind me to write down my hours".
+- **Routines** repeat: at a time, or when something happens, such as a new mail or your iPhone arriving at a place you named. Say "every Friday at four, remind me to write down my hours".
 - **Goals** are larger plans with steps. Puck works on them, asks how it is going and adjusts the plan with you.
 - **The Feed** has posts about what matters to you: finds from the web, open matters, your day. Under *Feed settings* you say what it should be about.
 - **Ideas** are suggestions for what you could ask.
@@ -33,7 +34,7 @@ Puck runs on your server. The browser, the iPhone and the Linux app show the sam
 
 - **Mail, calendar, contacts, messengers** and other services: [Connecting services](connecting-services.md).
 - **Web sites.** Puck uses a browser on the server. Where a page wants a sign-in or a check, it hands the page to you.
-- **The iPhone's data,** each only after you allowed it in iOS: photos, location, health, home, calendar and reminders among others, while the app is open.
+- **The iPhone's data,** each only after you allowed it in iOS: photos, location, health, home, calendar and reminders among others, while the app is open. From app 1.4.0 on the iPhone can also tell something while the app is closed: that you came to a place you named or left it, your nights and workouts, and what you let a shortcut say. Puck can then also ask the closed iPhone, for example where it is, though iOS does not always let the question through: [What the iPhone tells](app.md#the-iphone-tells-something).
 - **Your Linux computer:** files and commands, once you switch on *Puck may use this computer* in the Linux app: [The helper](desktop.md#the-helper-steps-on-this-computer).
 
 ### What it does not do yet
@@ -52,6 +53,16 @@ One setting decides: **How often should Puck ask?** In the web app it is under *
 - **Cautious.** Asks before it changes anything or gives something out. Reading and searching is free.
 - **Balanced.** Reads and creates on its own. Asks before commands, before changing what was already there and before using a screen. New installations begin here.
 - **Independent.** Decides for itself and tells you briefly afterwards what it did.
+
+### What Puck may read
+
+For each source, or for a whole group, you choose one of three:
+
+- **Automatically.** Routines, the Feed and Puck's own thinking may read it too.
+- **Only on request.** Only when you ask in the chat or on a call, and what was read stays in that conversation.
+- **Off.** Not at all.
+
+In the web app this is *What Puck uses* at the top of *Settings → Connections*, on the iPhone *Settings → Sources* (app 1.4.0 or newer). Everything begins on *Automatically*, except private messages of a messenger: those begin on *Only on request*. [The details](app.md#what-puck-uses)
 
 ### When Puck asks {#when-puck-asks}
 

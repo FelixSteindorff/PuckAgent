@@ -209,6 +209,8 @@ final class NanoMuseAccountData {
         await reconcile(as: account)
         NanoMuseScheduler.shared.reload()
         reloadStores()
+        PuckPlaces.shared.start()
+        PuckHealth.shared.start()
         NanoMuseFeedWriter.accountChanging(false)
         NanoMuseChatOutreach.shared.changeAccount(false)
         NanoMuseDeadlineNotifications.shared.accountChanging(false)
@@ -319,6 +321,9 @@ final class NanoMuseAccountData {
             ("routines.json", NanoMuseDirs.root.appendingPathComponent("routines.json")),
             ("device-chats.json", NanoMuseDeviceConversations.fileURL),
             ("avatar", NanoMuseFaceStore.directory),
+            ("phone-events.json", PuckPhoneEvents.file),
+            ("places.json", PuckPlaces.file),
+            ("health.json", PuckHealth.file),
             ("avatar-options", NanoMuseDirs.root.appendingPathComponent("avatar-options", isDirectory: true)),
         ]
     }

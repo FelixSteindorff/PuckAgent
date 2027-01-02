@@ -42,6 +42,7 @@ class Contacts(BaseTool):
     risk: RiskLevel = RiskLevel.SAFE
     # the address book is the user's private data: after a look-up, sending to a new host asks
     reads_private_data: bool = True
+    source: str = "contacts"
     book: ContactBook
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:

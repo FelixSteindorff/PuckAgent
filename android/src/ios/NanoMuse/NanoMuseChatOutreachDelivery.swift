@@ -136,9 +136,12 @@ final class NanoMuseChatOutreach: ObservableObject {
                 defaults.removeObject(forKey: NanoMuseCalendarWatch.baseline)
             } else if now >= nextCalendarRead && (canSend || defaults.data(forKey: NanoMuseCalendarWatch.baseline) == nil) {
                 nextCalendarRead = now.addingTimeInterval(10 * 60)
-                sample = await NanoMuseCalendarReader.shared.snapshot(selection, at: now)
+                let mayRead = await PuckSources.calendarIsAutomatic()
+                if mayRead { sample = await NanoMuseCalendarReader.shared.snapshot(selection, at: now) }
                 guard !Task.isCancelled, permit.snapshot() == version, !switching, accounts.current == owner,
                       selection == NanoMuseCalendarWatch.selected, NanoMuseCalendarReader.readable else { return }
+                // what changes while it is shut is no news when it is read again
+                if !mayRead { defaults.removeObject(forKey: NanoMuseCalendarWatch.baseline) }
                 if let sample {
                     calendarItem = NanoMuseCalendarWatch.compare(sample)
                     if calendarItem == nil { NanoMuseCalendarWatch.save(sample) }

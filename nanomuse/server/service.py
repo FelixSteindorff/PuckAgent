@@ -67,6 +67,7 @@ from nanomuse.memory.consolidate import TidyReport, tidy
 from nanomuse.memory.interests import Event as InterestEvent
 from nanomuse.memory.interests import interest_lines, learn, liked_note, recent_enough
 from nanomuse.phone import PhoneLink
+from nanomuse.phone_events import PLACES, TOLD
 from nanomuse.place import INTERNET
 from nanomuse.private import keep_private
 from nanomuse.reminders import EXTRA_RUN, Reminder
@@ -103,13 +104,22 @@ from nanomuse.server.events import (
     pause_over,
     stays_open,
 )
-from nanomuse.server.failures import WAITS, WAITS_HELD, failure_notice, passes, spelled_out
+from nanomuse.server.failures import (
+    WAITS,
+    WAITS_HELD,
+    WAITS_TO_ASK,
+    failure_notice,
+    passes,
+    spelled_out,
+)
 from nanomuse.server.followups import current_followups
 from nanomuse.server.model_roles import ModelRoles
 from nanomuse.server.models_page import ModelsPage
 from nanomuse.server.outbox import Delivery, DeliveryOutbox
+from nanomuse.server.phone_inbox import PhoneInbox
 from nanomuse.server.providers import ChatGPTSignIn, Providers
 from nanomuse.server.push import PushService
+from nanomuse.server.questions import Meant, Questions
 from nanomuse.server.rooms import Rooms
 from nanomuse.server.sent import MID, Receipt, SentConflict, SentMessages, digest
 from nanomuse.server.shared_plan import SharedPlan
@@ -120,6 +130,7 @@ from nanomuse.server.titles import ChatTitles
 from nanomuse.server.voice import VoiceMessages, folder_of
 from nanomuse.server.waiting import waiting_for
 from nanomuse.server.webui import WebUI, current_thread
+from nanomuse.sources import CALENDAR, MAIL, Reach
 from nanomuse.sync import ConversationSync, parse_mention, system_note
 from nanomuse.telemetry import telemetry
 from nanomuse.titles import document_title
@@ -130,6 +141,7 @@ from nanomuse.tools.chats_tool import ChatsTool
 from nanomuse.tools.coding_tool import CodingAgents
 from nanomuse.tools.feed_tools import FEED_AREAS as IDEA_AREAS
 from nanomuse.tools.feed_tools import FeedPost
+from nanomuse.tools.phone_data import ACTION as PHONE_ACTION
 from nanomuse.tools.reminder_tools import Reminders
 from nanomuse.tools.terminate import NO_SUMMARY
 from nanomuse.tools.tresor_tool import SavedLogin
@@ -183,6 +195,8 @@ FEED_MIN_GAP_HOURS = 4  # Minimum gap between routine or legacy batches.
 FEED_RETRY_S = 3600  # after a failed batch (the model down), the next try an hour later
 #: work whose model at home does not answer: the pause after a try that failed, and the longest
 HOLD_S, HOLD_MOST_S = 60.0, 1800.0
+#: how long a phone that is off still gets the notification of a question; the relay keeps none longer
+QUESTION_S = 2 * 86_400
 #: what runs this long after its time is told so
 LATE = timedelta(minutes=15)
 FEED_KEEP = 500
@@ -537,6 +551,9 @@ class MuseService:
         self.ui.on_event = self._maybe_push
         self.ui.on_settled = self._settled
         self.ui.german = self._german
+        self.questions = Questions(self)
+        self.ui.ask = self.questions.ask
+        self.ui.on_person = self.questions.wrote
         #: cards a restart left without anybody behind them; their notifications go, too
         self._stale: list[dict[str, Any]] = []
         # The phone: whichever device announces itself on the WebSocket (see nanomuse.phone).
@@ -587,6 +604,15 @@ class MuseService:
         self.connections = Connections(self)
         # this computer on the hub: the Cloud account, the other devices, their side chats
         self.hub = HubService(self)
+        sources = self.app.sources
+
+        def phones(online: bool) -> bool:
+            return any(
+                PHONE_ACTION in (d.get("actions") or []) and (d.get("online") or not online)
+                for d in self.hub.others()
+            )
+
+        sources.phone, sources.phone_open = lambda: phones(False), lambda: phones(True)
         # the same conversations on every device of the account (contract C7; docs/every-device.md)
         self.sync = ConversationSync(self)
         self.sent_messages = SentMessages(self.data_dir)
@@ -667,6 +693,9 @@ class MuseService:
         self.context_watch = ContextWatch(self)
         self.discovery = Discovery(self)
         self.arrivals = Arrivals(self)
+        self.phone_inbox = PhoneInbox(self)
+        self.app.phone_questions.wake = self._phones_look
+        self.app.phone_keep = lambda: self.connections.data.get("phone_keep_days", -2)
         self._load_threads()
 
     def phone_view(self) -> dict[str, Any]:
@@ -705,6 +734,8 @@ class MuseService:
         if self.tresor is not None:
             await self._step("password vault", self._close_tresor(), 10)
         await self._step("cloud account and hub", self.hub.start(), 30)
+        self.context_watch.start()
+        self.connections._learn_messengers()
         self.sync.start()
         self._scheduler = asyncio.create_task(self._goal_scheduler(), name="goal-scheduler")
         self.arrivals.start()
@@ -1205,6 +1236,7 @@ class MuseService:
         )
         agent.sums_up = lambda: self.summaries.look(thread)
         self.threads[thread_id] = thread
+        self.questions.restore(thread)
         return thread
 
     def timeline(self, thread_id: str) -> Timeline:
@@ -1280,6 +1312,7 @@ class MuseService:
     def _drop_thread(self, thread: Thread) -> None:
         """Forget a thread and its files without the sync tombstone (the main chat put aside)."""
         self.calls.gone(thread.id)
+        self.questions.close(thread.id)
         self.threads.pop(thread.id, None)
         self._rescue_deliveries(thread)
         if thread.worker:
@@ -1355,6 +1388,8 @@ class MuseService:
             return False
         self.hub.turns.invalidate_thread(thread_id)
         self.calls.gone(thread_id)
+        if thread_id in self.threads:
+            self.questions.close(thread_id)
         thread = self.threads.pop(thread_id, None)
         if thread is None:
             return False
@@ -1375,7 +1410,7 @@ class MuseService:
 
     def stop_thread(self, thread_id: str) -> bool:
         """The stop button: end the run in progress and drop what was written behind it.
-        The conversation stays; a pending approval or question closes unanswered."""
+        The conversation stays; a pending approval closes unanswered."""
         if self.hub.turns.stop_pending(thread_id):
             return True
         thread = self.threads.get(thread_id)
@@ -1386,7 +1421,7 @@ class MuseService:
         if thread is None or not thread.busy or thread.worker is None or thread.worker.done():
             return waited
         for ev in list(thread.timeline.tail(50)):
-            if ev.get("type") in ("approval", "question") and ev.get("status") == "pending":
+            if ev.get("type") == "approval" and ev.get("status") == "pending":
                 self.ui.patch(thread_id, ev["id"], status="expired")
         thread.quietly = False
         self._cancel_run(thread)
@@ -1415,7 +1450,7 @@ class MuseService:
             return True
         self.calls.stopped(thread_id)
         for ev in list(thread.timeline.tail(50)):
-            if ev.get("type") not in ("approval", "question") or ev.get("status") != "pending":
+            if ev.get("type") != "approval" or ev.get("status") != "pending":
                 continue
             if str(ev.get("ts") or "") >= since:
                 self.ui.patch(thread_id, ev["id"], status="expired")
@@ -1434,15 +1469,15 @@ class MuseService:
 
     def pause_thread(self, thread: Thread) -> None:
         """End the run under way because the person said something: no notice, and what waits
-        behind it has its turn. A question the run itself waits for closes unanswered; one that
+        behind it has its turn. An approval the run itself waits for closes unanswered; one that
         waits beside it stays."""
         if not thread.busy or thread.stopping:
             return
         for ev in list(thread.timeline.tail(50)):
-            if ev.get("status") != "pending" or ev.get("type") not in ("approval", "question"):
+            if ev.get("status") != "pending" or ev.get("type") != "approval":
                 continue
             request = self.ui.asked.get(ev["id"])
-            if ev["type"] == "question" or request is None or request.wait_s is None:
+            if request is None or request.wait_s is None:
                 self.ui.patch(thread.id, ev["id"], status="expired")
         thread.quietly = True
         self._cancel_run(thread)
@@ -1539,6 +1574,7 @@ class MuseService:
         self.calls.gone(thread_id)
         self.voice.give_up(thread_id)
         self.voice.drop(thread.timeline.events)
+        self.questions.close(thread_id)
         thread.timeline.clear()
         self.ui.kept.discard(thread_id)
         self._drop_begun(thread_id)
@@ -1579,6 +1615,7 @@ class MuseService:
         voice: bool = False,
         seconds: float = 0.0,
         reply_to: dict[str, Any] | None = None,
+        choice: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """:meth:`send` for a message that has an id of its own: the same id again answers
         with the first one's event and runs nothing. The message is on the disk before this
@@ -1587,7 +1624,7 @@ class MuseService:
         known = self.sent(mid)
         mid = mid.strip().lower()
         reply_to = replies.clean(reply_to)
-        same = digest(thread_id, text, files or [], via, reply_to)
+        same = digest(thread_id, text, files or [], via, choice or reply_to)
         if known["state"] == "accepted":
             receipt = self.sent_messages.get(mid)
             if receipt is not None and receipt.digest != same:
@@ -1606,6 +1643,7 @@ class MuseService:
             voice=voice,
             seconds=seconds,
             reply_to=reply_to,
+            choice=choice,
         )
         thread.timeline.checkpoint()
         self.sent_messages.add(mid, Receipt(thread_id, str(event["id"]), same))
@@ -1627,6 +1665,7 @@ class MuseService:
         voice: bool = False,
         seconds: float = 0.0,
         reply_to: dict[str, Any] | None = None,
+        choice: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Queue a message for a thread. Returns the timeline event that was created.
 
@@ -1645,18 +1684,26 @@ class MuseService:
         ``voice``: the one file is a recording the person made just now, ``seconds`` long. Its
         words are the message and follow (:mod:`nanomuse.server.voice`).
         ``reply_to`` (``kind`` ``message`` or ``post``, and ``id``) is what the person answers
-        with it (:mod:`nanomuse.replies`)."""
+        with it (:mod:`nanomuse.replies`).
+        ``choice`` (``id`` of the question, ``n`` counted from 0) is a tapped answer. Its words
+        are the ones this server offered, whatever the app sends; ``Answered`` when the question
+        is not open any more (:mod:`nanomuse.server.questions`)."""
         if self.hub.turns.owns_input(thread_id):
             raise ValueError(
                 "This device conversation has an active remote turn; wait for its reply"
             )
+        thread = self.threads.get(thread_id) or self._make_thread(thread_id, thread_id)
+        known_as = mid or (origin or {}).get("mid", "")
+        answers = ""
+        if choice:
+            text, answers = self.questions.picked(thread, choice, known_as)
+            files, reply_to = None, None
         text = text.strip()
         language = language.strip()
         attachments = [self.attachment(path) for path in files or []]
         if not text and not attachments:
             raise ValueError("empty message")
         reply_to = replies.clean(reply_to)
-        thread = self.threads.get(thread_id) or self._make_thread(thread_id, thread_id)
         if reply_to is not None and thread.device:
             raise ValueError("a message for another device cannot be a reply")
         once = self.cloud_once() if via == "cloud" and not voice else None
@@ -1681,7 +1728,9 @@ class MuseService:
             self.hub.run_remote(thread, text)
             return event
         about: Quote | None = None
+        meant = Meant()
         if source in ("user", "device"):
+            asked = self.questions.before(thread, known_as)
             # A crash can land between saving an unsolicited question to the timeline
             # and adding it to the model's history. Restore the turn before its answer.
             if source == "user" and thread_id == MAIN_THREAD:
@@ -1705,6 +1754,10 @@ class MuseService:
             if reply_to is not None:
                 about = replies.look_up(self, thread, reply_to)
                 event_data["reply_to"] = about.shown()
+            elif answers:
+                about = replies.look_up(self, thread, {"kind": MESSAGE, "id": answers})
+                if self.questions.came_after(thread, answers):
+                    event_data["reply_to"] = about.shown()  # the question is further up
             else:
                 about = replies.in_text(self, text)
             if attachments:
@@ -1717,7 +1770,7 @@ class MuseService:
                 event_data["via"] = label
                 thread.purposes[text] = f"asked from {label}" if label else "asked from a device"
             note = ""
-            if source == "user" and text.startswith("@"):
+            if source == "user" and text.startswith("@") and not answers:
                 # "@Pixel 8 open the calendar": the work is for that device (contract C7, rule
                 # 8). The bubble shows the text without the mention and whom it is for; the
                 # agent gets one system note in front and hands the task over with `delegate`.
@@ -1735,6 +1788,7 @@ class MuseService:
                 fields = {k: v for k, v in event_data.items() if k not in ("type", "thread")}
                 self.ui.patch(thread_id, known["id"], **fields, **origin)
                 event = known
+                self.questions.wrote(event)
             else:
                 event = self.ui.emit(
                     {**event_data, **origin, "synced": True} if origin else event_data
@@ -1744,17 +1798,13 @@ class MuseService:
             self.bus.publish({"kind": "thread", "thread": thread.meta()})
             # the person's words reach the account's other devices now (C8), not after the turn
             self.sync.message_sent(thread)
-            if self.ui.has_pending_question(thread_id):
-                if not replies.answers_question(self, thread, about):
-                    self.ui.leave_question(thread_id)
-                elif not attachments:
-                    self.ui.answer_question(thread_id, text)
-                    return event
+            meant = self.questions.meant(asked, text, about, picked=bool(answers))
             # nanoMuse: a request for a new look (or the pick among four candidates) is the
             # studio's, not the agent's — the card in the chat takes it from here; a picture
             # attached to the request is the reference the candidates are drawn from
             if (
                 source == "user"
+                and not answers
                 and (about is None or about.kind == MESSAGE)
                 and all(a.kind == "image" for a in attachments)
                 and self.avatar.intercept(thread_id, text, [a.path for a in attachments])
@@ -1785,10 +1835,12 @@ class MuseService:
             incoming = Incoming(text, attachments, language, delivery=delivery, run=run, task=task)
         else:
             incoming = text
-        if via == "internet" or about is not None:
+        if via == "internet" or about is not None or meant.note:
             incoming = Incoming(incoming) if isinstance(incoming, str) else incoming
             incoming.once = via == "internet"
             incoming.about = about
+            incoming.question, incoming.picked = meant.note, bool(answers)
+            incoming.task = incoming.task or meant.task
         if calling := self.calls.mode(thread_id):
             incoming = Incoming(incoming) if isinstance(incoming, str) else incoming
             if self.calls.goes_beside(incoming):
@@ -1820,12 +1872,7 @@ class MuseService:
         mid = str(event.get("mid") or "") if event.get("via_device") else ""
         wanted = reply_to or event.get("reply_to")
         about = replies.look_up(self, thread, wanted) if wanted else None
-        if self.ui.has_pending_question(thread.id):
-            if replies.answers_question(self, thread, about):
-                self.app.sentinel.spoken_answer(thread.id, words)
-                self.ui.answer_question(thread.id, words)
-                return
-            self.ui.leave_question(thread.id)
+        meant = self.questions.meant(self.questions.closed_by(thread, event), words, about)
         if (about is None or about.kind == MESSAGE) and self.avatar.intercept(thread.id, words, []):
             if firstrun.bound_to(self.firstrun.state, thread.id):
                 self.dismiss_first_chooser()
@@ -1834,6 +1881,7 @@ class MuseService:
         call = self.calls.mode(thread.id)
         incoming = Incoming(words, [], language, mid=mid, spoken=True, call=call, about=about)
         incoming.once = once
+        incoming.question, incoming.task = meant.note, meant.task
         thread.inbox.put_nowait(incoming)
         self._ensure_worker(thread)
 
@@ -1841,22 +1889,20 @@ class MuseService:
         """What stands with a reply in the chat."""
         return replies.look_up(self, thread, wanted).shown() if wanted else None
 
-    def say_on_call(self, thread: Thread, text: str, language: str, call: Calling) -> bool:
+    def say_on_call(self, thread: Thread, text: str, language: str, call: Calling) -> None:
         """What the person said on a call: a message of theirs, that names no address, since the
-        microphone hears others too. False when it answered a question the run waits for."""
+        microphone hears others too."""
         self._end_what_stays(thread)
+        asked = self.questions.open(thread.id)
         self.show_on_call(thread, text)
-        if self.ui.has_pending_question(thread.id):
-            self.app.sentinel.spoken_answer(thread.id, text)
-            self.ui.answer_question(thread.id, text)
-            return False
-        incoming = Incoming(text, language=language, spoken=True, call=call)
+        meant = self.questions.meant(asked, text, None)
+        incoming = Incoming(text, language=language, spoken=True, call=call, task=meant.task)
+        incoming.question = meant.note
         if thread.behind:
             thread.behind.append(incoming)
-            return True
+            return
         thread.inbox.put_nowait(incoming)
         self._ensure_worker(thread)
-        return True
 
     def show_on_call(self, thread: Thread, text: str) -> None:
         thread.updated_at = now_iso()
@@ -2191,6 +2237,7 @@ class MuseService:
                     shadow_ctx = self._begin_shadow_goal(incoming.delivery)
                     self._posted.discard(thread.id)
                     self.ui.begin_run(thread.id, background=purpose, model_used=incoming.model)
+                    self.questions.begin(thread.id)
                     ran = True
                     final = await thread.agent.run(
                         text,
@@ -2204,7 +2251,18 @@ class MuseService:
                         call=incoming.call,
                         relayed=incoming.relayed,
                         about=incoming.about,
+                        question=incoming.question,
+                        picked=incoming.picked,
                     )
+                    if self.questions.put_back(thread.id):
+                        self._finish_shadow_goal(
+                            shadow_ctx, thread, state="interrupted", stop_reason="question_open"
+                        )
+                        shadow_ctx = None
+                        self._put_off(
+                            thread, incoming.delivery, self._waits_to_ask(thread), asks=True
+                        )
+                        continue
                     quiet, final = (
                         prompts.split_quiet(final or "") if purpose else (False, final or "")
                     )
@@ -2483,7 +2541,18 @@ class MuseService:
             final = f"{final_body}\n\n{note}" if final_body else note
         eid = self.ui.last_assistant_event.get(thread.id)
         existing = self.ui.get_timeline(thread.id).get(eid) if eid else None
-        if (
+        ask = self.questions.record(thread, final)
+        if ask and eid and existing and shown and final.startswith(shown):
+            # what the model said beside the question and the question are one message
+            if thread.timeline.events[-1] is existing:
+                self.ui.patch(thread.id, eid, text=final, final=True, ask=ask)
+                event = existing
+            else:
+                thread.timeline.remove(eid)
+                self.bus.publish({"kind": "event_removed", "thread": thread.id, "id": eid})
+        if event is not None:
+            pass
+        elif (
             note
             and shown
             and eid
@@ -2505,6 +2574,8 @@ class MuseService:
             event = {"type": "assistant", "text": final, "thread": thread.id, "final": True}
             if quiet:
                 event["quiet"] = True
+            if ask:
+                event["ask"] = ask
             if thread.id in self.ui.model_once:
                 event["model_used"] = self.ui.model_once[thread.id]
             event = self.ui.emit(event)
@@ -2516,7 +2587,11 @@ class MuseService:
                 if not existing.get("final"):
                     self.ui.patch(thread.id, eid, final=True)
                 event = existing
-        if purpose and quiet and (not final or thread.id in self._posted):
+        question = event is not None and ask is not None and ask["open"]
+        if question and event is not None:
+            self.questions.opened(thread, event)
+            self._push_question(thread, event)
+        elif purpose and quiet and (not final or thread.id in self._posted):
             # nothing to say, or its posts say it already: no result of its own in the Feed
             if event and event.get("source") == "background":
                 self.ui.patch(thread.id, event["id"], in_feed=False)
@@ -2525,7 +2600,8 @@ class MuseService:
                 self._push_background(event)
         if event is not None and not purpose:
             self._note_made(thread, event)
-            self._tell(thread, str(event.get("text") or ""))
+            if not question:
+                self._tell(thread, str(event.get("text") or ""))
         if event is not None and (stood := self.ui.stood_in.get(thread.id)) is not None:
             # once for the answer, not under each step: who gave it, and in whose place
             names = {"model": stood[0], "instead": stood[1]}
@@ -2939,8 +3015,8 @@ class MuseService:
 
     # ------------------------------------------------------------------ push
     def pending_count(self) -> int:
-        """Cards waiting for the user, across threads — the app badge number."""
-        return len(self.ui.pending_approvals) + len(self.ui.pending_questions)
+        """Cards and questions waiting for the user, across threads: the app badge number."""
+        return len(self.ui.pending_approvals) + self.questions.count()
 
     @staticmethod
     def _push_url(thread: str) -> str:
@@ -2965,6 +3041,21 @@ class MuseService:
         self.push.phones = int(answer.get("phones") or 0)
         if answer.get("error"):
             logger.warning("push: phones not reached: {}", str(answer["error"])[:200])
+
+    async def _phones_look(self) -> int:
+        """Have the closed iPhones look for a question of ours: how many were told. A relay that
+        does not know this would show a notification instead, so it is asked first."""
+        if not self.hub.signed_in:
+            return 0
+        self.hub.cloud.api_key = self.hub._key()
+        try:
+            view = await self.hub.cloud.push_view()
+            if view.get("look") is not True:
+                return 0
+            return int((await self.hub.cloud.push_send({"kind": "look"})).get("sent") or 0)
+        except CloudError as exc:
+            logger.info("push: no phone could be woken: {}", exc)
+            return 0
 
     def count_phones_soon(self) -> None:
         """The relay says a phone was added or left: count on the next round, which is now."""
@@ -3020,17 +3111,6 @@ class MuseService:
                 mark=said.mark,
                 until=int(time.time() + float(event.get("timeout") or self.ui.approval_timeout)),
             )
-        elif kind == "question" and event.get("status") == "pending":
-            self.push.notify(
-                self._push_words(f"{name} has a question", f"{name} hat eine Frage"),
-                event.get("text") or "",
-                tag=f"question-{event['id']}",
-                url=self._push_url(thread),
-                badge=self.pending_count(),
-                kind="question",
-                card=event["id"],
-                until=int(time.time() + self.ui.approval_timeout),
-            )
         elif kind == "hold" and event.get("status") == "on" and event.get("by") == "agent":
             self.push.notify(
                 self._push_words(f"{name} needs you", f"{name} braucht dich"),
@@ -3041,6 +3121,23 @@ class MuseService:
                 kind="question",
                 card=event["id"],
             )
+
+    def _push_question(self, thread: Thread, event: dict[str, Any]) -> None:
+        if self.calls.finished(thread, str(event.get("text") or ""), False):
+            return  # it is heard on the call
+        if not self.push.reachable:
+            return
+        name = self.profile.name
+        self.push.notify(
+            self._push_words(f"{name} has a question", f"{name} hat eine Frage"),
+            _first_lines(event["ask"]["text"]),
+            tag=f"question-{event['id']}",
+            url=self._push_url(thread.id),
+            badge=self.pending_count(),
+            kind="question",
+            card=event["id"],
+            until=int(time.time() + QUESTION_S),
+        )
 
     def _settled(self, event: dict[str, Any], shown: bool = False) -> None:
         """A card waits no longer: its notification goes from every device."""
@@ -3168,19 +3265,32 @@ class MuseService:
             "thread": thread.id,
         }
 
-    def _put_off(self, thread: Thread, delivery_id: str, notice: dict[str, Any]) -> None:
+    @staticmethod
+    def _waits_to_ask(thread: Thread) -> dict[str, Any]:
+        return {
+            "type": "notice",
+            "level": "info",
+            "code": "waits_to_ask",
+            "text": WAITS_TO_ASK,
+            "thread": thread.id,
+        }
+
+    def _put_off(
+        self, thread: Thread, delivery_id: str, notice: dict[str, Any], asks: bool = False
+    ) -> None:
         """It stays in the outbox. That is said once, however often it is tried."""
         delivery = self.deliveries.get(delivery_id)
         assert delivery is not None
-        self.deliveries.hold(delivery_id, thread.agent.put_off())
+        self.deliveries.hold(delivery_id, thread.agent.put_off(), asks)
         for name, args, result in self._answered.pop(delivery_id, []):
             thread.agent.settle(name, args, result)
         kept = [thread.inbox.get_nowait() for _ in range(thread.inbox.qsize())]
         for item in kept:  # what was to tell the run of them is in its conversation now
             if not isinstance(item, Incoming) or item.task != delivery_id or item.delivery:
                 thread.inbox.put_nowait(item)
-        self._hold_pause = min(max(self._hold_pause * 2, HOLD_S), HOLD_MOST_S)
-        self._hold_until = time.monotonic() + self._hold_pause
+        if not asks:
+            self._hold_pause = min(max(self._hold_pause * 2, HOLD_S), HOLD_MOST_S)
+            self._hold_until = time.monotonic() + self._hold_pause
         if not delivery.held:
             self.ui.emit(notice)
             return
@@ -3221,8 +3331,16 @@ class MuseService:
         for delivery in self._held():
             if self._called_off(delivery):
                 self._call_off(delivery)
-        if time.monotonic() >= self._hold_until and self._held():
+        if any(self._has_its_turn(d) for d in self._held()):
             self.side.start("held", self._bring_held, LOOK_LIMIT_S)
+
+    def _has_its_turn(self, delivery: Delivery) -> bool:
+        """Whether what it waited for can be over: the model's silence, or the question that was
+        open in its chat, with what its answer set going."""
+        if not delivery.asks:
+            return time.monotonic() >= self._hold_until
+        thread = self.threads.get(delivery.thread) or self.threads[MAIN_THREAD]
+        return self.questions.open(thread.id) is None and not self.has_run(thread)
 
     async def _bring_held(self) -> None:
         if not await self.roles.someone_answers():
@@ -3230,7 +3348,9 @@ class MuseService:
         for delivery in self._held():
             if self._called_off(delivery):
                 self._call_off(delivery)
-            elif not (delivery.kind.startswith("goal") and self.profile.in_quiet_hours()):
+            elif self._has_its_turn(delivery) and not (
+                delivery.kind.startswith("goal") and self.profile.in_quiet_hours()
+            ):
                 self._queue_again(delivery)
 
     def _call_off(self, delivery: Delivery) -> None:
@@ -3663,7 +3783,8 @@ class MuseService:
     def _pick_goal_for_pass(self) -> Goal | None:
         """Overdue first, then the one that has waited longest. A goal the last pass left
         untouched counts as served, so it does not hold the others up."""
-        candidates = [g for g in self.app.goals.list("active") if g.workable]
+        asks = self.questions.goals() | {d.source_id for d in self.deliveries.held()}
+        candidates = [g for g in self.app.goals.list("active") if g.workable and g.id not in asks]
         passed = self._goal_passed
         candidates.sort(key=lambda g: (not g.overdue, max(g.updated_at, passed.get(g.id, ""))))
         overdue = [g for g in candidates if g.overdue]
@@ -3765,6 +3886,7 @@ class MuseService:
         tool = self.app.tools.get("triggers")
         if isinstance(tool, Triggers):
             tool.thread_of = current_thread.get
+            tool.rests = self.rests
             tool.on_change = self._triggers_changed
             tool.available = self.app.trigger_kinds
             tool.watch_text = lambda: prompts.watch_text(self.feed_language())
@@ -3802,7 +3924,10 @@ class MuseService:
                 {
                     "mail": "connect a mailbox first",
                     "event": "add a calendar first",
-                    "watch": "connect a mailbox or a calendar first",
+                    "watch": "connect a mailbox, a calendar or an iPhone first",
+                    **dict.fromkeys(
+                        ("phone", "arrive", "leave"), "sign in to this server on the iPhone first"
+                    ),
                     "device": "join the hub first",
                 }.get(kind, "that trigger kind needs a connector")
             )
@@ -3891,6 +4016,9 @@ class MuseService:
             "event": "Coming up: ",
             "watch": "",
             "hook": "Webhook: ",
+            "phone": "iPhone: ",
+            "arrive": "Arrived: ",
+            "leave": "Left: ",
             "device": "Device online: ",
         }[item.kind]
         context = context.strip()[:6000]
@@ -3923,6 +4051,9 @@ class MuseService:
             "mail": "A test: you pressed Run now, as if a matching mail had just arrived (none did)",
             "event": "A test: you pressed Run now, as if a matching event were about to start",
             "watch": "A test: you pressed Run now, as if mail had arrived or an event had changed (nothing did)",
+            "phone": "A test: you pressed Run now, as if the iPhone had just told something (it did not)",
+            "arrive": "A test: you pressed Run now, as if the iPhone had just arrived there (it did not)",
+            "leave": "A test: you pressed Run now, as if the iPhone had just left there (it did not)",
             "hook": "A test: you pressed Run now, as if the webhook had been called (empty body)",
             "device": "A test: you pressed Run now, as if the device had just come online (it did not)",
         }.get(item.kind, "A test: you pressed Run now")
@@ -4028,7 +4159,7 @@ class MuseService:
         store = self.app.triggers
         triggers = store.active("mail") + store.active("watch")
         boxes = self.settings.connectors.email.mailboxes()
-        if not triggers or not boxes:
+        if not triggers or not boxes or not self.app.sources.automatic(MAIL):
             return
         every = max(1, self.settings.triggers.mail_poll_minutes) * 60
         errors: dict[str, str] = {}
@@ -4087,7 +4218,7 @@ class MuseService:
         already begun is left alone (a late brief helps no one)."""
         triggers = self.app.triggers.active("event")
         cal = self.app.calendar
-        if not triggers or not cal.configured:
+        if not triggers or not cal.by_itself():
             return
         now = datetime.now(cal.tz)
         h, m = (int(x) for x in self.settings.connectors.calendar.day_start.split(":"))
@@ -4116,14 +4247,29 @@ class MuseService:
                 )
 
     def _prune_fired(self) -> None:
-        """Firing records (a mail's UID, an event's start) are only needed until the
+        """What the iPhone told goes after as long as the person said. Firing records (a mail's UID, an event's start) are only needed until the
         occurrence is long past; drop the ones older than 90 days, once a day."""
         now = time.monotonic()
         if self._fired_pruned_at is not None and now - self._fired_pruned_at < 86400:
             return
         self._fired_pruned_at = now
+        self.app.phone_events.sweep()
         cutoff = (datetime.now(UTC) - timedelta(days=90)).isoformat(timespec="seconds")
         self.app.triggers.forget_fired_before(cutoff)
+
+    def rests(self, kind: str) -> list[str]:
+        """The sources a routine of this kind waits for that may not be read by themselves now.
+        With all of them it rests; what comes in meanwhile is not told afterwards."""
+        on = {
+            "mail": (MAIL,),
+            "event": (CALENDAR,),
+            "watch": (MAIL, CALENDAR),
+            "phone": (TOLD,),
+            "arrive": (PLACES,),
+            "leave": (PLACES,),
+        }.get(kind, ())
+        sources = self.app.sources
+        return [s for s in on if sources.connected(s) and not sources.automatic(s)]
 
     def triggers_view(self) -> dict[str, Any]:
         items = []
@@ -4131,6 +4277,8 @@ class MuseService:
             d = t.to_dict()
             if t.kind == "hook":
                 d["url"] = self.hook_url(t) if t.status != "cancelled" else ""
+            if rests := self.rests(t.kind):
+                d["rests"] = rests
             items.append(d)
         available = self.app.trigger_kinds()
         mail_error = self.mail_watch_error
@@ -4288,7 +4436,7 @@ class MuseService:
         if self.interests_due():
             self.side.start("model", self._learn_unasked)
             return
-        if any(d.kind == "goal" for d in self.deliveries.held()):
+        if any(d.kind == "goal" and not d.asks for d in self.deliveries.held()):
             return  # one step waits for its model already; the others have it no better
         goal = self._pick_goal_for_pass()
         if goal is None:
@@ -4307,7 +4455,8 @@ class MuseService:
         Feed and the system prompt read the cache. Runs whatever the proactivity level:
         it is the user's own data, not a background task."""
         cal = self.app.calendar
-        if not cal.configured or not cal.stale():
+        off = self.app.sources.reach(CALENDAR) is Reach.OFF
+        if off or not cal.configured or not cal.stale():
             return
         before = cal.fetched_at
         await cal.refresh()
@@ -5021,7 +5170,7 @@ class MuseService:
                 + ")"
             )
         cal = self.app.calendar
-        if cal.configured:
+        if cal.by_itself():
             today = datetime.now().astimezone().date()
             if agenda := cal.agenda(today)[:8]:
                 lines.append("- today on the calendar:\n" + cal.render(agenda, today))
@@ -5450,15 +5599,10 @@ class MuseService:
                     )
                 continue
             if kind == "question":
-                if ev.get("status") == "pending":
-                    out.append(
-                        item(
-                            ev,
-                            "question",
-                            f"{self.profile.name} has a question",
-                            ev.get("text", ""),
-                        )
-                    )
+                continue  # from before 1.4, and nobody listens any more
+            if (ev.get("ask") or {}).get("open"):
+                words = str(ev["ask"]["text"])
+                out.append(item(ev, "question", f"{self.profile.name} has a question", words))
                 continue
             if kind == "notice" and src == "goal_shadow":
                 continue

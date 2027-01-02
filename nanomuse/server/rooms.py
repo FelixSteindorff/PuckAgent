@@ -189,7 +189,11 @@ class Rooms:
             "last_fired_at",
             "fired",
         )
-        items = [{k: t[k] for k in keys} for t in view["items"] if t["status"] != "cancelled"]
+        items = [
+            {k: t[k] for k in (*keys, "rests") if k in t}
+            for t in view["items"]
+            if t["status"] != "cancelled"
+        ]
         return {
             "items": items,
             "available": view["available"],

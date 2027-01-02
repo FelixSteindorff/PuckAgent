@@ -11,6 +11,8 @@ arrives: by the hub, by the sync, or by both.
 * ``chat.reply`` is ``chat.send`` for a message that answers another one or a post of the Feed
   (``reply_to``). It has a name of its own so that an older server refuses it instead of running
   the words without what they refer to.
+* ``chat.send`` with ``choice`` is a tapped answer to the question that is open. ``answered``
+  says that it is not open any more, and the message is not in the chat then.
 * ``chat.watch`` replays the steps of that run and follows it to its end.
 * ``chat.status`` says what became of a message. A phone that lost the connection asks this first.
 * ``chat.stop`` is the stop button. ``chat.seen`` says the answer is on the screen, so no
@@ -32,6 +34,7 @@ import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from nanomuse import replies
@@ -44,6 +47,7 @@ from nanomuse.logger import logger
 from nanomuse.sentinel.grants import normalize_wire_grant_target
 from nanomuse.server.events import STOPPED_NOTICE
 from nanomuse.server.failures import spelled_out
+from nanomuse.server.questions import Answered
 from nanomuse.speech.client import SpeechError
 
 if TYPE_CHECKING:
@@ -199,7 +203,13 @@ class ChatEndpoint:
                 raise HubError("usage", str(exc)) from None
             if about is None:
                 raise HubError("usage", "reply_to is required")
-        said = [cid, text, [f["sha256"] for f in files], *([about] if about else [])]
+        choice = call.args.get("choice") if call.action == "chat.send" else None
+        if choice is not None:
+            if not isinstance(choice, dict) or files:
+                raise HubError("usage", "choice is the id of a question and the n of an answer")
+            choice = {"id": str(choice.get("id") or ""), "n": choice.get("n")}
+        more = about or choice
+        said = [cid, text, [f["sha256"] for f in files], *([more] if more else [])]
         request = json.dumps(said, ensure_ascii=False)
         digest = hashlib.sha256(request.encode()).hexdigest()
         attempt = call.args.get("attempt")
@@ -237,7 +247,17 @@ class ChatEndpoint:
                         raise HubError("not_ready", "This chat belongs to another account")
                     seconds = files[0]["seconds"] if voice else None
                     self._start(
-                        call, key, digest, attempt, cid, thread, text, attachments, seconds, about
+                        call,
+                        key,
+                        digest,
+                        attempt,
+                        cid,
+                        thread,
+                        text,
+                        attachments,
+                        seconds,
+                        about,
+                        choice,
                     )
                     return {"state": "accepted", "attempt": attempt}
                 finally:
@@ -259,6 +279,7 @@ class ChatEndpoint:
         files: list[Attachment],
         seconds: float | None = None,
         about: dict[str, Any] | None = None,
+        choice: dict[str, Any] | None = None,
     ) -> None:
         """The receipt first, then the message. Nothing here waits, so a second arrival of the
         same message cannot come between the two."""
@@ -295,12 +316,14 @@ class ChatEndpoint:
                     voice=seconds is not None,
                     seconds=seconds or 0.0,
                     reply_to=about,
+                    choice=choice,
                 )
         except ValueError as exc:
             self.live.pop(mid, None)
             with contextlib.closing(self._db()) as db, db:
                 db.execute("DELETE FROM chat_messages WHERE relay=? AND account=? AND mid=?", key)
-            raise HubError("busy", str(exc)) from None
+            code = "answered" if isinstance(exc, Answered) else "busy"
+            raise HubError(code, str(exc)) from None
         live.event_id = last if known else str(event["id"])
         if not thread.busy and mid not in self._waiting(thread):
             # answered without a run (the avatar studio took it)
@@ -414,7 +437,12 @@ class ChatEndpoint:
         if state == "accepted":
             # accepted by a process that is gone: its run went with it
             return {"state": "interrupted", "attempt": attempt}
-        return {"state": state, "attempt": attempt, **json.loads(value)}
+        outcome = json.loads(value)
+        if "ask" in outcome:  # as it is now: somebody may have answered since
+            found = self.hub.svc.sync.find(str(outcome.get("mid") or ""))
+            del outcome["ask"]
+            outcome |= _ask(found[1]) if found is not None else {}
+        return {"state": state, "attempt": attempt, **outcome}
 
     # ------------------------------------------------------------------ the end of a run
     @staticmethod
@@ -463,6 +491,7 @@ class ChatEndpoint:
                     "mid": self.hub.svc.sync.mid_of(thread, ev),
                     "event": ev["id"],
                     **_pictures(ev),
+                    **_ask(ev),
                     # very personal: a phone does not read it aloud to a whole room
                     **({"stays_here": True} if ev.get("stays_here") else {}),
                     # another model than the one that was asked: named under the answer
@@ -536,6 +565,8 @@ class ChatEndpoint:
     async def _announce(self, done: list[LiveMessage], outcome: dict[str, Any]) -> None:
         """The answer is ready and no phone says it shows it: a notification."""
         svc = self.hub.svc
+        if "ask" in outcome:
+            return  # a question has a notification of its own
         ids = [m.key[2] for m in done] + [str(outcome.get("mid") or "")]
         await asyncio.sleep(SEEN_S)
         if any(i in self._seen for i in ids) or not svc.push.reachable:
@@ -627,6 +658,16 @@ def _heard(ev: dict[str, Any]) -> dict[str, Any] | None:
         "text": str(ev.get("text") or ""),
         "code": str(ev.get("voice_code") or ""),
     }
+
+
+def _ask(ev: dict[str, Any]) -> dict[str, Any]:
+    """The answer is a question that is open: what the phone needs for its buttons."""
+    ask = ev.get("ask") or {}
+    if not ask.get("open"):
+        return {}
+    # when, by this clock: the phone tells from it what was written before the question
+    at = int(datetime.fromisoformat(str(ev["ts"])).timestamp())
+    return {"ask": {"text": ask["text"], "options": ask["options"], "at": at}}
 
 
 def _pictures(ev: dict[str, Any]) -> dict[str, Any]:
@@ -724,16 +765,6 @@ class _Follower:
                 )
         elif kind == "assistant" and not ev.get("quiet"):
             await self._put_text(eid, str(ev.get("text") or ""), pictures=_pictures(ev))
-        elif kind == "question":
-            await self._say(
-                f"question:{eid}",
-                {
-                    "stage": "question",
-                    "id": eid,
-                    "text": str(ev.get("text") or ""),
-                    "pending": status == "pending",
-                },
-            )
         elif kind == "approval":
             await self._approval(ev, eid, status)
 

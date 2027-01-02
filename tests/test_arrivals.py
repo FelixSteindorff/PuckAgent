@@ -155,7 +155,10 @@ class _Service:
         self.quiet = False
         self.fired: list[dict[str, Any]] = []
         self.data_dir = tmp_path
-        self.app = SimpleNamespace(triggers=TriggerStore(tmp_path / "t.db"))
+        self.app = SimpleNamespace(
+            triggers=TriggerStore(tmp_path / "t.db"),
+            sources=SimpleNamespace(automatic=lambda _source: True),
+        )
         self.profile = SimpleNamespace(in_quiet_hours=lambda: self.quiet)
         self.settings = SimpleNamespace(triggers=SimpleNamespace(watch_wait_seconds=20))
 

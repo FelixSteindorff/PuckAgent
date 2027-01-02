@@ -1,12 +1,20 @@
-Version 1.3.0, build 38. New since build 37:
+Version 1.4.0, build 40. The server should have 1.4.0 as well. New in 1.4.0:
 
-- The link to a document in the chat has the document's title instead of the file's name, where it has a title. This is so for new documents.
-- In the open document the button at the top is called "Close" for VoiceOver, and the document's name is a heading.
-- Puck answers in the chat where it can, comparisons, plans and tables too. It makes a file when you want one or are meant to keep it.
-- The version line in Settings is right for a test version as well, and forgets after an update what was true before.
+- When Puck needs a decision, the answers are buttons under the question. The question stays open until you answer or write something else.
+- Under Settings, "Sources", you say what Puck may read: "Automatically", "Only on request" or "Off".
+- The iPhone can tell Puck when you come to a place or leave it, also while the app is closed, and each night and each workout. Shortcuts has the action "Tell Puck".
+- When Puck takes back a change in the calendar, it no longer overwrites what you changed in the event yourself since then.
 
 Please try:
-- Ask Puck for a document, such as a packing list as a file. Does the link in the chat have a title you understand?
-- Open the document, read in it and close it again. Does VoiceOver say "Close", and the name as a heading?
-- Ask Puck for a comparison. Is it right there in the chat?
-- Go to the line "Version" in Settings and double-tap it. VoiceOver should say which version is published. It should show build 38.
+1. Go to "Sources" in Settings and through the page with VoiceOver. Is it clear what belongs to which group, and what is chosen?
+2. Open "Places" there. At home, tap "I am here now: My home". Later, at a second place, give that one a name.
+3. Under "Sources", tap "Allow in the background" for the location and choose "Always" when iOS asks. If iOS does not ask, open the iOS settings and choose "Always" under "Location". Allow movement as well.
+4. Tap "Allow in the background" for Health, and turn on what Puck may read when iOS asks.
+5. Notifications from Puck have to be on. Go to the Home Screen and lock the iPhone. Ask Puck on the web or at a computer where you are.
+6. Ask Puck: "Ask me a question with three answers to tap." Tap one. Does it appear as your message?
+7. Only with a calendar account: have Puck move a test event, then change it yourself in the calendar and ask Puck to take its change back. Puck should leave your change alone and say what is different.
+
+Good to know:
+- Do not close Puck in the app switcher. iOS can then no longer wake it reliably in the background. If you did, open Puck once.
+- iOS sometimes tells of arriving and leaving only after some minutes.
+- Puck can read Health only while the iPhone is unlocked.

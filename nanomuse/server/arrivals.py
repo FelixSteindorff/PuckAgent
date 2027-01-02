@@ -1,11 +1,12 @@
 """New mail and changed events, noticed as they happen.
 
-Three jobs for the triggers of :mod:`nanomuse.triggers`:
+Four jobs for the triggers of :mod:`nanomuse.triggers`:
 
 - the mailboxes: a standing connection to each (:class:`InboxBell`) while a trigger wants mail,
   and a look at the inbox when one rings, or every few minutes where a server cannot ring;
 - the calendars: every account is asked twice a minute whether anything changed, and what did is
   worked out from the events (:mod:`nanomuse.calendar.changes`);
+- what the iPhone told (:mod:`nanomuse.server.phone_inbox`), for both kinds that hear of it;
 - the ``watch`` triggers: what comes in is gathered for a few seconds and handed over in one
   run, held back during the quiet hours, and kept on disk until then.
 """
@@ -24,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from nanomuse.calendar.changes import Seen, compare, snapshot
 from nanomuse.logger import logger
 from nanomuse.private import keep_private
+from nanomuse.sources import CALENDAR, MAIL
 from nanomuse.tools.email_tool import scrub_email_secrets
 from nanomuse.triggers import Trigger, matches
 from nanomuse.triggers.idle import InboxBell
@@ -31,9 +33,13 @@ from nanomuse.triggers.mail import NewMail
 
 if TYPE_CHECKING:
     from nanomuse.config import MailboxSettings
+    from nanomuse.phone_events import PhoneEvent
     from nanomuse.server.service import MuseService
 
 TICK_S = 5.0
+#: places and health wait this long for something they can go along with, and so many of them go
+PLACES_WAIT_S = 12 * 3600.0
+PLACES_AT_ONCE = 4
 LONGEST_WAIT_S = 180.0  # when things keep coming, the first ones go out after this
 AT_ONCE = 8  # in one run
 CHARS = 5400  # of one run's context (fire_trigger takes 6000)
@@ -116,7 +122,8 @@ class Arrivals:
 
     async def _mail(self) -> None:
         store = self.service.app.triggers
-        if not store.active("mail") and not store.active("watch"):
+        wanted = store.active("mail") or store.active("watch")
+        if not wanted or not self.service.app.sources.automatic(MAIL):
             self._tune_bells([])
             # nothing looks at the inbox: mail that comes until one does again is not told
             # afterwards, as with the calendar below
@@ -157,7 +164,7 @@ class Arrivals:
     async def _calendar(self) -> None:
         cal, store = self.service.app.calendar, self.service.app.triggers
         triggers = store.active("watch")
-        if not triggers or not cal.configured:
+        if not triggers or not cal.by_itself():
             if self._seen or self._file.exists():
                 # switched off: what changes until it is on again is not told afterwards
                 self._file.unlink(missing_ok=True)
@@ -220,6 +227,56 @@ class Arrivals:
         if dirty:
             self._save()
 
+    # ------------------------------------------------------------------ the iPhone
+    def phone(self, event: PhoneEvent) -> bool:
+        """What the iPhone told: to the routines that wait for just this, else to those that go
+        through everything. False when it is left for the review in the background."""
+        store = self.service.app.triggers
+        text, title = scrub_email_secrets(event.text), scrub_email_secrets(event.title)
+        place = event.kind != "note"
+        own = {"note": "phone", "arrive": "arrive", "leave": "leave"}.get(event.kind)
+        fired = False
+        # what only made sense at the time starts nothing when it comes hours later
+        for trigger in store.active(own) if own and not event.late else ():
+            if matches(trigger.match, event.place or event.text):
+                fired = True
+                self.service.fire_trigger(
+                    trigger.id,
+                    what=f"The user's iPhone told this at {event.when()}",
+                    context=text,
+                    key=f"phone:{event.id}",
+                    title=title,
+                )
+        if fired or (place and event.late):
+            return True
+        watches = [t for t in store.active("watch") if matches(t.match, event.text)]
+        head = "The user's iPhone" if place else "A shortcut on the user's iPhone"
+        for trigger in watches:
+            # of the moves only where it is now is worth a word, and of a night the whole one
+            last = event.kind if event.kind in ("move", "night") else ""
+            if last:
+                mine = [
+                    i
+                    for i in self._waiting()
+                    if i["trigger"] == trigger.id and i.get("last") == last
+                ]
+                self._keep([i for i in self._waiting() if i not in mine])
+            self._add(
+                trigger,
+                "phone",
+                title,
+                f"{head} told this at {event.when()}:\n{text}",
+                f"phone:{event.id}",
+                source=event.source,
+                **({"soft": True, "last": last} if place else {}),
+            )
+        if not place:
+            self._wake.set()
+        return place or bool(watches)
+
+    def forget(self, source: str) -> None:
+        self._keep([i for i in self._waiting() if i.get("source") != source])
+
     # ------------------------------------------------------------------ handing over
     def _waiting(self) -> list[dict[str, Any]]:
         try:
@@ -231,11 +288,13 @@ class Arrivals:
     def _keep(self, items: list[dict[str, Any]]) -> None:
         self.service.app.triggers.set_meta(WAITING, json.dumps(items[-KEEP:], ensure_ascii=False))
 
-    def _add(self, trigger: Trigger, kind: str, title: str, text: str, key: str) -> None:
+    def _add(
+        self, trigger: Trigger, kind: str, title: str, text: str, key: str, **more: Any
+    ) -> None:
         items = self._waiting()
         if any(i["trigger"] == trigger.id and i["key"] == key for i in items):
             return
-        entry = {"trigger": trigger.id, "kind": kind, "title": title[:120], "text": text}
+        entry = {"trigger": trigger.id, "kind": kind, "title": title[:120], "text": text, **more}
         self._keep([*items, {**entry, "key": key, "at": time.time()}])
 
     def hand_over(self) -> None:
@@ -245,18 +304,28 @@ class Arrivals:
             return
         store = self.service.app.triggers
         active = {t.id: t for t in store.active("watch")}
-        kept = [i for i in items if i["trigger"] in active]
+        automatic = self.service.app.sources.automatic
+        of = {"mail": MAIL, "event": CALENDAR}
+        kept = [
+            i
+            for i in items
+            if i["trigger"] in active and automatic(i.get("source") or of[i["kind"]])
+        ]
         if not self.service.profile.in_quiet_hours():
             for trigger in active.values():
                 mine = [i for i in kept if i["trigger"] == trigger.id]
+                # a place or a night alone is not worth a run: it goes along with the next thing that is
+                soft = [i for i in mine if i.get("soft")]
+                own = [i for i in mine if not i.get("soft")]
                 now, wait = time.time(), self.service.settings.triggers.watch_wait_seconds
-                if not mine or (
-                    0 <= now - mine[-1]["at"] < wait and now - mine[0]["at"] < LONGEST_WAIT_S
-                ):
+                if own:
+                    if 0 <= now - own[-1]["at"] < wait and now - own[0]["at"] < LONGEST_WAIT_S:
+                        continue
+                elif not soft or 0 <= now - soft[0]["at"] < PLACES_WAIT_S:
                     continue
-                batch = mine[:AT_ONCE]
+                batch = [*own[:AT_ONCE], *soft[-PLACES_AT_ONCE:]]
                 self._fire(trigger, batch)
-                kept = [i for i in kept if i not in batch]
+                kept = [i for i in kept if i not in batch and i not in soft]
         if len(kept) != len(items):
             self._keep(kept)
 
@@ -266,12 +335,12 @@ class Arrivals:
             i["text"] if len(i["text"]) <= room else i["text"][:room] + " […]" for i in batch
         )
         mails = sum(i["kind"] == "mail" for i in batch)
-        events = len(batch) - mails
+        phone = sum(i["kind"] == "phone" for i in batch)
+        events = len(batch) - mails - phone
         words = self.service._push_words
         if len(batch) == 1:
-            title = (words("Mail: ", "Mail: ") if mails else words("Event: ", "Termin: ")) + batch[
-                0
-            ]["title"]
+            kind = "Mail: " if mails else "iPhone: " if phone else words("Event: ", "Termin: ")
+            title = kind + batch[0]["title"]
         else:
             parts = []
             if mails:
@@ -286,11 +355,17 @@ class Arrivals:
                     if events == 1
                     else words(f"{events} calendar changes", f"{events} Terminänderungen")
                 )
+            if phone:
+                parts.append(
+                    words("1 from the iPhone", "1 vom iPhone")
+                    if phone == 1
+                    else words(f"{phone} from the iPhone", f"{phone} vom iPhone")
+                )
             title = " · ".join(parts)
         key = hashlib.sha256("\n".join(i["key"] for i in batch).encode()).hexdigest()[:32]
         self.service.fire_trigger(
             trigger.id,
-            what="New mail or a changed event (possibly several, divided by ---)",
+            what="New mail, a changed event or something from the iPhone (possibly several, divided by ---)",
             context=text,
             key=f"watch:{key}",
             label=title,

@@ -5,6 +5,9 @@ Health, HomeKit, calendar and so on. Nothing thinks there and no Linux system st
 runs the one command, behind the permissions the person gave it on the phone, and sends back
 what it printed and the file it exported.
 
+Where the person is goes sealed past the relay, and so does everything a closed phone is asked:
+it fetches such a question itself (:mod:`nanomuse.phone_questions`).
+
 Risk is judged here, before anything is sent. Looking is safe but private; a new entry is
 moderate; what deletes, operates the home or cannot be told is sensitive.
 """
@@ -14,6 +17,7 @@ from __future__ import annotations
 import base64
 import re
 import shlex
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,7 +27,11 @@ from pydantic import ConfigDict
 from nanomuse.hub import actions
 from nanomuse.hub.client import HubError
 from nanomuse.permissions import Kind
+from nanomuse.phone_events import PLACES, SOURCES, PhoneEvents, render
+from nanomuse.phone_questions import PhoneQuestions
 from nanomuse.schema import RiskLevel, ToolResult
+from nanomuse.sentinel.gate import current_task
+from nanomuse.sources import phone_part
 from nanomuse.tools.base import CallAssessment
 from nanomuse.tools.devices import _DeviceTool, _slug
 from nanomuse.workspace import read_inside, write_inside
@@ -32,7 +40,12 @@ if TYPE_CHECKING:
     from nanomuse.hub.service import HubService
 
 ACTION = "phone.tool"
+#: the phone fetches what it is asked, sealed
+LOOK = "phone.look"
 CALL_TIMEOUT_S = 150.0
+#: an open Puck says at once that it heard; after this long iOS has put it to sleep, though the
+#: relay may take it for connected for more than a minute yet
+THERE_S = 6.0
 MAX_OUTPUT = 60_000
 
 # what each part of the phone can be asked: (looking, adding or changing). Any other word is
@@ -42,9 +55,14 @@ AREAS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("list", "near", "albums", "album", "stats", "export"),
         ("import", "create-album", "add-to-album", "favorite"),
     ),
-    "location": (("current", "geocode", "forward"), ()),
+    "location": (
+        ("current", "history", "places", "geocode", "forward"),
+        ("remember", "forget-place"),
+    ),
+    "movement": (("current",), ()),
     "health": (
         (
+            "history",
             *("steps", "basal-energy", "heart-rate", "resting-heart-rate", "vo2-max", "sleep"),
             *("workouts", "cadence", "elevation", "weight", "blood-oxygen", "blood-glucose"),
             *("hrv", "nutrition", "summary", "characteristic", "ecg", "audiogram", "vision-rx"),
@@ -61,17 +79,33 @@ AREAS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "weather": (("current", "hourly", "minute", "daily", "alerts", "report"), ()),
     "maps": (("search", "route", "eta"), ()),
     "clipboard": (("get", "status"), ("set",)),
+    "shortcuts": (("list",), ()),
     "alarm": (("list",), ("set", "timer")),
     "notification": (("pending", "delivered", "settings"), ("schedule",)),
     "device": (("info", "battery", "storage"), ()),
 }
+#: where the person is: never readable for the relay, whether Puck is open there or not
+SEALED = ("location", "movement")
+#: what a closed phone can be asked: that, and a look at these
+CLOSED = (*SEALED, "health", "calendar", "reminders", "device")
 #: a lock, a gate or an alarm by its name or its characteristic
 _OPENS = re.compile(
     r"lock|door|gate|garage|alarm|security|schloss|schlösser|tür|tor\b|门|門|锁|鎖|鍵|ドア|警報|警报",
     re.IGNORECASE,
 )
 # what an area does when it is named without a word
-DEFAULTS = {"location": "current", "weather": "current", "clipboard": "get", "device": "info"}
+DEFAULTS = {
+    "shortcuts": "list",
+    "location": "current",
+    "weather": "current",
+    "clipboard": "get",
+    "device": "info",
+    "movement": "current",
+}
+
+
+#: the areas that are answered here, from what the phone told
+_KEPT = {area: source for source, area in SOURCES.items()}
 
 
 def _words(command: str) -> list[str]:
@@ -95,18 +129,25 @@ class PhoneData(_DeviceTool):
     model_config = ConfigDict(arbitrary_types_allowed=True)
     name: str = "phone_data"
     description: str = (
-        "Ask the user's iPhone for its own data, or change it there: photos, location, health, "
+        "Ask the user's iPhone for its own data, or change it there: photos, location, movement, health, "
         "HomeKit, calendar, reminders, weather, maps, clipboard, alarms, Puck's own notifications "
         "there (not those of other apps), device. "
         "One `area` and one `command` per call; the answer is JSON. `command` is a word and "
         "options, for example: photos `list --days 7 --limit 10`, then "
         "`export --id <id> --size medium` to look at one (medium is enough to see it, original "
-        "is the file itself); location `current`; health `steps --days 7`, `batch --types "
+        "is the file itself); location `current`, `history --days 2` (the places it came to and left, kept here), "
+        "`places` (those with a name), `remember --name <n>` (the place the iPhone is at now gets "
+        "that name; a routine can wait for it), `forget-place --name <n>`; movement `current` "
+        "(walking, driving, still); health `history --days 7` (each night and workout in a few words, kept here), `steps --days 7`, `batch --types "
         "steps,sleep,heart-rate --days 7`, `types`; homekit `list`, `set --name <accessory> "
         "--characteristic power --value 1`, `trigger --name <scene>`; calendar `list --days 7`, "
         "`create --title <t> --start <iso> --end <iso>`; reminders `create --title <t> --due "
         "<iso>`; weather `report`; maps `search --query <q> --lat <n> --lon <n>`. "
-        "`--help` lists every option of an area. Works while Puck is open on the iPhone."
+        "`--help` lists every option of an area. Works while Puck is open on the iPhone; closed, "
+        "it can be woken for location, movement and a look at health, calendar, reminders and "
+        "device, which iOS does not always allow. "
+        "shortcuts `list --days 7 --limit 20` is what shortcuts there have told Puck; it is kept "
+        "here. That and the `history` of location and health work at any time."
     )
     parameters: dict[str, Any] = {
         "type": "object",
@@ -126,6 +167,15 @@ class PhoneData(_DeviceTool):
     workspace: Path
     # told what the phone said of where it is; the weather keeps the town of it, nothing finer
     on_location: Callable[[str], None] | None = None
+    #: what the phone told earlier, kept here
+    events: PhoneEvents | None = None
+    questions: PhoneQuestions | None = None
+
+    def source_of(self, args: dict[str, Any]) -> str:
+        return phone_part(str(args.get("area") or ""))
+
+    def source_parts(self) -> dict[str, str]:
+        return {area: part for area in AREAS if (part := phone_part(area))}
 
     def assess(self, args: dict[str, Any]) -> CallAssessment:
         area = str(args.get("area") or "")
@@ -171,7 +221,7 @@ class PhoneData(_DeviceTool):
         if able:
             names = ", ".join(str(d.get("name")) for d in able)
             raise HubError("which_device", f"more than one iPhone is there, name one: {names}")
-        if any(d.get("online") for d in phones):
+        if any(d.get("online") and d.get("actions") for d in phones):
             raise HubError(
                 "unsupported",
                 f"{phones[0].get('name')} does not share its data this way; Puck there may be "
@@ -200,10 +250,30 @@ class PhoneData(_DeviceTool):
         if area not in AREAS:
             return ToolResult.fail(f"area is one of: {', '.join(AREAS)}")
         words = _words(command)
+        if area == "shortcuts" or (area in _KEPT and _verb(area, words) == "history"):
+            return self._earlier(_KEPT[area], area, words)
         call: dict[str, Any] = {"area": area, "args": words}
         if file:
             call["file"] = self._upload(area, words, file)
-        phone = self._phone(device.strip())
+        try:
+            phone = self._phone(device.strip())
+        except HubError as exc:
+            if exc.code != "phone_closed":
+                raise
+            return await self._wake(area, words, device.strip(), exc)
+        if self.questions and LOOK in (phone.get("actions") or []):
+            looking = area in CLOSED and _verb(area, words) in AREAS[area][0]
+            try:
+                if area in SEALED:
+                    return await self._look(area, words, phone)
+                if looking:
+                    await self._call(phone, LOOK, {}, timeout=THERE_S)
+            except HubError as exc:
+                if exc.code not in ("timeout", "device_offline"):
+                    raise
+                name = str(phone.get("name") or "")
+                gone = HubError("phone_closed", f"{name} does not answer: Puck sleeps there")
+                return await self._wake(area, words, name, gone)
         try:
             r = await self._call(phone, ACTION, call, timeout=CALL_TIMEOUT_S)
         except HubError as exc:
@@ -214,18 +284,95 @@ class PhoneData(_DeviceTool):
                     "If this was to change something, look first whether it happened",
                 ) from None
             raise
+        return self._said(area, words, str(phone.get("name") or "phone"), r)
+
+    async def _look(self, area: str, words: list[str], phone: dict[str, Any]) -> ToolResult:
+        """Puck is open there: it is told over the hub, and fetches the question itself."""
+        assert self.questions is not None
+
+        async def look() -> None:
+            await self._call(phone, LOOK, {}, timeout=THERE_S)
+
+        said = await self.questions.ask(area, words, str(phone["id"]), look, CALL_TIMEOUT_S)
+        if said is None:
+            raise HubError("no_answer", f"{phone.get('name')} did not answer in time")
+        return self._said(area, words, str(phone.get("name") or "phone"), said)
+
+    async def _wake(self, area: str, words: list[str], device: str, closed: HubError) -> ToolResult:
+        """Puck is closed there: a silent push, and half a minute for the answer."""
+        questions = self.questions
+        looking = _verb(area, words) in AREAS[area][0]
+        if area not in CLOSED or not (looking or area in SEALED):
+            raise closed
+        named = self.hub.find(device) if device else None
+        phones = [named] if named else self.hub.others()
+        if not any(LOOK in (d.get("actions") or []) for d in phones if d.get("kind") == "phone"):
+            raise closed
+        why = "iOS decides whether it wakes Puck, and did not in time"
+        if questions is None or questions.wake is None:
+            raise closed
+        task = current_task()
+        if not questions.allowed(task is not None and task.run == "person"):
+            why = "it was woken twice in the last hour already without the user asking for it"
+        else:
+            told = 1
+
+            async def look() -> None:
+                nonlocal told
+                told = await questions.wake() if questions.wake else 0
+                if not told:
+                    raise HubError("phone_closed", "")
+
+            try:
+                said = await questions.ask(area, words, str(named["id"]) if named else "", look)
+            except HubError:
+                said = None
+            if said is not None:
+                return self._said(area, words, str(said.get("device") or "phone"), said)
+            if not told:
+                why = "it cannot be woken: notifications from Puck are off there"
+        raise HubError(
+            "phone_closed",
+            f"Puck is closed on the iPhone, and there is no answer: {why}. "
+            + self._last(area)
+            + "Say so; opening Puck on the iPhone and asking again always works",
+        )
+
+    def _last(self, area: str) -> str:
+        """What is known from before, with its time."""
+        source = PLACES if area in SEALED else _KEPT.get(area)
+        if source is None or self.events is None:
+            return ""
+        found = self.events.list(source, limit=1)
+        return f"Last known, at {found[0].render()}. " if found else ""
+
+    def _said(self, area: str, words: list[str], name: str, r: dict[str, Any]) -> ToolResult:
         output = str(r.get("output") or "").strip()
         if area == "location" and _verb(area, words) == "current" and r.get("ok") is not False:
             if self.on_location is not None:
                 self.on_location(output)
         if len(output) > MAX_OUTPUT:
             output = output[:MAX_OUTPUT] + "\n… (cut; ask for fewer with --limit)"
-        saved, images = self._save(str(phone.get("name") or "phone"), r.get("files"))
+        saved, images = self._save(name, r.get("files"))
         if saved:
             output += ("\n" if output else "") + "saved to: " + ", ".join(saved)
         if r.get("ok") is False:
             return ToolResult(output=output, error=str(r.get("error") or "the iPhone refused"))
         return ToolResult(output=output or "done", images=images or None)
+
+    def _earlier(self, source: str, area: str, words: list[str]) -> ToolResult:
+        """What is kept here of what the phone told. No phone is asked."""
+        if _verb(area, words) not in ("list", "history") or self.events is None:
+            return ToolResult.fail(f"{area} knows `list --days <n> --limit <n>` only")
+
+        def number(name: str, usual: int, most: int) -> int:
+            at = words.index(name) + 1 if name in words else len(words)
+            said = words[at] if at < len(words) else ""
+            return min(most, max(1, int(said))) if said.isdigit() else usual
+
+        since = time.time() - number("--days", 7, 3650) * 86_400
+        found = self.events.list(source, since, limit=number("--limit", 20, 200))
+        return ToolResult(output=render(found) or "nothing in that time")
 
     def _save(self, name: str, files: Any) -> tuple[list[str], list[str]]:
         root = self.workspace.resolve()

@@ -158,7 +158,7 @@ final class NanoMuseServerChatTests: XCTestCase {
 
     @MainActor
     func testThePhoneOffersItsDataAndNoWorkOfItsOwn() {
-        XCTAssertTrue(NanoMuseHub.actions.contains("phone.tool"))
+        XCTAssertTrue(NanoMuseHub.actions.contains("phone.tool") && NanoMuseHub.actions.contains("phone.look"))
         XCTAssertFalse(NanoMuseHub.actions.contains("task"))
         XCTAssertFalse(NanoMuseHub.actions.contains("chat.send"))
     }

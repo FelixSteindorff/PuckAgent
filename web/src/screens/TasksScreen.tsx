@@ -114,7 +114,7 @@ export function NowView() {
       out.push({ label: "Work on it now", change: { op: "goal_run", id: row.goal_id }, said: "Started" });
     }
     if (row.thread && row.state !== "planned" && row.state !== "paused") {
-      out.push({ label: row.kind === "question" ? "Answer in the chat" : "Open in chat", primary: row.kind === "question" || row.kind === "hold", go: () => openThread(row.thread) });
+      out.push({ label: row.kind === "question" ? "Answer in the chat" : "Open in chat", primary: row.kind === "question" || row.kind === "hold", go: () => (row.kind === "question" ? openThread(row.thread, row.event) : openThread(row.thread)) });
     }
     if (row.goal_id) out.push({ label: "Show the goal", go: () => openGoal(row.goal_id) });
     return out;
@@ -159,7 +159,7 @@ function Task({ row, actions, busy, onAction }: { row: TaskRow; actions: TaskAct
   const at = row.at ?? "";
   const when =
     row.state === "paused" ? t("Paused")
-    : row.state === "queued" ? (row.held ? t("Waits for its model") : t("Next in line"))
+    : row.state === "queued" ? (row.asks ? t("Has a question, after the one that is open") : row.held ? t("Waits for its model") : t("Next in line"))
     : row.state === "waiting_for" ? t("Waiting for this") + (at ? `, ${t("asks again {when}", { when: timeShort(at) })}` : "")
     : row.state === "failed" ? `${t("Did not work")}, ${relativeTime(at)}`
     : row.state === "stopped" ? `${t("Stopped")}, ${relativeTime(at)}`

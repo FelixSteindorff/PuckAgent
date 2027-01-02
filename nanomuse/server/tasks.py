@@ -114,6 +114,23 @@ class Tasks:
         """The cards of a chat that somebody still listens to; one left over from before a
         restart has nobody behind it."""
         ui, out = self.svc.ui, []
+        if (ev := self.svc.questions.open(t.id)) is not None:
+            title = _line(ev["ask"]["text"], 400)
+            text = str(ev.get("text") or "")
+            out.append(
+                self._row(
+                    "question",
+                    title,
+                    t.id,
+                    id=str(ev["id"]),
+                    event=str(ev["id"]),
+                    mid=self.svc.sync.mid_of(t, ev),
+                    at=ev.get("ts") or "",
+                    state="waiting",
+                    detail="" if text.strip() == title else text[:2000],
+                    **self._goal_of(str(ev.get("about") or "")),
+                )
+            )
         for ev in t.timeline.tail(400):
             if ev.get("status") != "pending":
                 continue
@@ -145,20 +162,6 @@ class Tasks:
                         kind_of_step=str(ev.get("kind") or ""),
                         scopes=["once"],  # for a device of an earlier version
                         timeout=int(ev.get("timeout") or ui.approval_timeout),
-                    )
-                )
-            elif kind == "question" and ui.has_pending_question(t.id):
-                goal = self._goal_of(str(ev.get("about") or ""))
-                text = str(ev.get("text") or "")
-                title = _line(text, 400)
-                out.append(
-                    self._row(
-                        "question",
-                        title,
-                        t.id,
-                        **common,
-                        **goal,
-                        detail="" if text.strip() == title else text[:2000],
                     )
                 )
         for hold in self.svc.holds_view():
@@ -248,6 +251,8 @@ class Tasks:
         for d in svc.deliveries.pending():
             if d.id not in running:
                 common = {"id": f"queued:{d.id}", "state": "queued", "held": bool(d.held)}
+                if d.asks:
+                    common["asks"] = True  # it waits for the question that is open, not a model
                 out.append(self._scheduled(d.kind, d.source_id, d.label, d.thread, common))
         queued = {row["goal_id"] for row in out if row["goal_id"]}
         later: list[dict[str, Any]] = []
