@@ -4,8 +4,8 @@ Puck on the iPhone is the iOS half of OpenMinis 1.13 under Puck's name, built by
 Mac runner. This page describes what it does in detail, what is in the tree and how it is built. To
 begin with: [Getting started](getting-started.md#on-the-iphone).
 
-<!-- TestFlight: the public link goes here once Apple has approved it. -->
-**Install.** A public test version through TestFlight is being prepared. Until then you build the app yourself on a Mac with Xcode
+**Install.** The [public test version on TestFlight](https://testflight.apple.com/join/WqaHE1qv). It can be somewhat behind a new
+version of the server, because Apple reviews each new version first. You can also build the app yourself on a Mac with Xcode
 and your own Apple developer account: [release/README.md](../release/README.md).
 
 ## Your own server does the work

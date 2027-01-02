@@ -2,7 +2,7 @@
 
 iPhone 版 Puck 基于 OpenMinis 1.13 的 iOS 代码，采用 Puck 的名称和设计。CI（自动构建与检查流程）在 Mac 执行器上构建，再上传到 TestFlight（Apple 的应用测试分发服务）。本页介绍功能细节、源码位置、构建方法和 TestFlight 配置。
 
-**安装**。 Puck 还没有公开测试版。你需要在 Mac 上用 Xcode 和自己的 Apple 开发者账号构建，步骤见 [release/README.md](../../release/README.md)。
+**安装**。 打开 [TestFlight 公开测试版](https://testflight.apple.com/join/WqaHE1qv)即可安装。Apple 会先审核每个新版本，所以它可能比服务器的新版本稍晚。你也可以在 Mac 上用 Xcode 和自己的 Apple 开发者账号构建，步骤见 [release/README.md](../../release/README.md)。
 
 ## 由你自己的服务器工作 {#your-own-server-does-the-work}
 

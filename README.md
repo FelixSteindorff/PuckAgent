@@ -58,11 +58,9 @@ It asks for your e-mail address, the model and, if you have one, a domain. For a
 
 ## Apps
 
-<!-- TestFlight: once Apple has approved it, put the public link at *iPhone* below and in docs/getting-started.md, docs/index.md and docs/ios.md, and take it out of *Not there yet*. -->
-
 - **Web:** the link the installer shows.
 - **Linux:** a window for the web app. The [release page](https://github.com/FelixSteindorff/PuckAgent/releases/latest) has it as `.deb`, `.rpm` and archive for x64 ([how to install it](docs/desktop.md#packages)).
-- **iPhone:** a public test version through TestFlight is being prepared, its link will stand here. Until then you build the app with Xcode and your own Apple developer account: [release/README.md](release/README.md).
+- **iPhone:** the [public test version on TestFlight](https://testflight.apple.com/join/WqaHE1qv). It can be somewhat behind a new version of the server, because Apple reviews each new version first (at the moment app 1.2.0, server 1.3.0). You can also [build it yourself](release/README.md) with Xcode and your own Apple developer account.
 - **Android:** the code is here and carries the Puck name, but is only built automatically so far, not tried on real devices.
 - **Windows, macOS:** there is no app yet. The web app works there in the browser.
 
@@ -72,8 +70,7 @@ Version and build are counted alike on every device. *Settings → About* shows 
 
 ## Not there yet
 
-- A public test version of the iPhone app.
-- Ready-made apps for anything but Linux on x64.
+- Ready-made apps for anything but the iPhone and Linux on x64.
 
 What the next versions are about: [Roadmap](docs/roadmap.md).
 

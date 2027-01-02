@@ -22,8 +22,7 @@ The Linux app is a window for the same page: [install it](desktop.md#packages), 
 
 ## On the iPhone
 
-<!-- TestFlight: the public link goes here, and into README.md and ios.md, once Apple has approved it. -->
-**Get the app.** A public test version through Apple's TestFlight is being prepared. Its link will stand here. Until then you build the app yourself on a Mac: [release/README.md](../release/README.md).
+**Get the app.** Open the [public test version](https://testflight.apple.com/join/WqaHE1qv) on the iPhone. Apple's app TestFlight installs it and brings the updates. It can be somewhat behind a new version of the server, because Apple reviews each new version first. You can also build the app yourself on a Mac: [release/README.md](../release/README.md).
 
 1. Start at *Connect to your server*. Enter the server address the installer showed, then your e-mail address.
 2. Choose *Send code* and enter the code. When your server sends no mail yet, the code stands in its log: [how to read it](../server/README.md#sign-in-code). Later you can use *Sign in with a password* instead.

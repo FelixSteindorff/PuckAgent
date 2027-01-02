@@ -26,18 +26,16 @@ Each takes a few minutes to read. The other pages have the details.
 
 ## Install
 
-<!-- TestFlight: the public link goes into the row *iPhone* once Apple has approved it. -->
-
 | | |
 |---|---|
 | **Server** | `sudo bash server/install.sh` on Debian 13 or a recent Ubuntu: the agent, its web app and the relay the devices sign in to · [the guide](../server/README.md) |
 | **Web** | the link the installer shows |
 | **Linux** | `.deb`, `.rpm` and archive for x64 on the [release page](https://github.com/FelixSteindorff/PuckAgent/releases/latest) · [the app](desktop.md#packages) |
-| **iPhone** | built with Xcode and your own Apple developer account · [how](../release/README.md) · [the iPhone app](ios.md) |
+| **iPhone** | the [public test version on TestFlight](https://testflight.apple.com/join/WqaHE1qv), which can be somewhat behind a new version of the server, because Apple reviews each new version first · [build it yourself](../release/README.md) · [the iPhone app](ios.md) |
 | **Android** | the code is here, but it is only built automatically so far, not tried on real devices |
 | **Windows, macOS** | no app yet; the web app works there in the browser |
 
-Ready-made downloads exist for the server and for the app on Linux.
+Ready-made versions exist for the server and for the apps on Linux and the iPhone.
 
 [What leaves a device](privacy.md) · [Bring your own model key](own-key.md) · [One Puck on every device](every-device.md) · [All settings](configuration.md) · [The parts one by one](self-hosting.md) · [Troubleshooting](troubleshooting.md)
 
